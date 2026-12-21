@@ -346,11 +346,10 @@ fn cpp_filtered_metadata_request_content_length() {
 }
 
 // filtered_metadata.cc: ContentLengthIsFiltered, with a content-length in
-// the handler's response metadata. It belongs to the transport: sent on, it
-// doesn't match the body, and the client resets the stream.
+// the handler's response metadata. It belongs to the transport and is
+// dropped, as in C++; sent on, it wouldn't match the body and the client
+// would reset the stream (#200).
 #[test]
-#[ignore = "the server sends a content-length from the handler's response metadata, \
-            and the client resets the stream with PROTOCOL_ERROR"]
 fn cpp_filtered_metadata_response_content_length() {
     rt::test(|| filtered(true));
 }

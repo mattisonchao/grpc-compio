@@ -72,10 +72,14 @@ fn owned_value<VE: ValueEncoding>(value: HeaderValue) -> MetadataValue<VE> {
 }
 
 impl MetadataMap {
-    /// Headers that belong to the gRPC protocol itself and are never sent
-    /// as user metadata.
-    pub(crate) const GRPC_RESERVED_HEADERS: [HeaderName; 5] = [
+    /// Headers that belong to the gRPC protocol or its transport and are
+    /// never sent as user metadata. The transport frames the body, so a
+    /// `content-length` from the application would contradict it; gRPC C++
+    /// drops it too (src/core/lib/surface/call_utils.cc:85-86,
+    /// filter_stack_call.cc:427-430).
+    pub(crate) const GRPC_RESERVED_HEADERS: [HeaderName; 6] = [
         HeaderName::from_static("te"),
+        HeaderName::from_static("content-length"),
         HeaderName::from_static("content-type"),
         HeaderName::from_static("grpc-message"),
         HeaderName::from_static("grpc-message-type"),

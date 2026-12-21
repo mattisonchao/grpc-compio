@@ -44,6 +44,17 @@ fn sanitizing_drops_only_reserved_headers() {
 }
 
 #[test]
+fn sanitizing_drops_a_content_length() {
+    // The transport frames the body: a handler's content-length would
+    // contradict it (#200).
+    let mut md = sample();
+    md.insert("content-length", text("45"));
+    let headers = md.into_sanitized_headers();
+    assert!(!headers.contains_key(http::header::CONTENT_LENGTH));
+    assert_eq!(headers["x-size"], "9");
+}
+
+#[test]
 fn names_of_the_wrong_kind_never_match() {
     let mut md = sample();
     assert!(md.get("x-blob-bin").is_none());

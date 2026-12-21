@@ -551,3 +551,21 @@ impl tracing::Subscriber for Capture {
 
     fn exit(&self, _: &tracing::span::Id) {}
 }
+
+#[test]
+fn a_trailers_only_answer_drops_a_content_length() {
+    // The transport frames the body: a handler's content-length would
+    // contradict it (#200).
+    let mut metadata = HeaderMap::new();
+    metadata.insert("content-length", HeaderValue::from_static("45"));
+    metadata.insert("x-kept", HeaderValue::from_static("1"));
+    let answer = super::trailers_only(
+        http::StatusCode::OK,
+        HeaderValue::from_static("application/grpc"),
+        &mut metadata,
+        &Status::new(Code::NotFound, "no"),
+    );
+    assert!(!answer.headers().contains_key("content-length"));
+    assert_eq!(answer.headers()["x-kept"], "1");
+    assert_eq!(answer.headers()["grpc-status"], "5");
+}

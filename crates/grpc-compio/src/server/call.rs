@@ -30,7 +30,7 @@ use std::task::{Context, Poll, Waker};
 use std::time::Instant;
 
 use bytes::Bytes;
-use http::header::CONTENT_TYPE;
+use http::header::{CONTENT_LENGTH, CONTENT_TYPE};
 use http::{HeaderMap, HeaderValue, Response, StatusCode};
 
 use crate::codec::compression::compress;
@@ -562,6 +562,9 @@ impl<S: ServerStream> CallState<S> {
             observed.response_headers(&mut self.outbound.metadata);
         }
         *head.headers_mut() = std::mem::take(&mut self.outbound.metadata);
+        // The transport frames the body: a content-length from the handler or
+        // a hook would contradict it (#200).
+        head.headers_mut().remove(CONTENT_LENGTH);
         head.headers_mut()
             .insert(CONTENT_TYPE, self.outbound.content_type.clone());
         let size = header_limits::response_size(head.headers());
@@ -824,6 +827,7 @@ pub(crate) fn trailers_only(
     *answer.status_mut() = http_status;
     let headers = answer.headers_mut();
     *headers = std::mem::take(metadata);
+    headers.remove(CONTENT_LENGTH);
     headers.insert(CONTENT_TYPE, content_type);
     put_status(status, headers);
     answer
