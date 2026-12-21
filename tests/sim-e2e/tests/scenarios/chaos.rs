@@ -8,15 +8,21 @@
 //! - every stream ends with a status before its deadline (none hangs), a
 //!   stream that ended OK delivered every message once and in order, and a
 //!   stream that failed delivered a gapless prefix, without duplicates, on
-//!   both sides.
+//!   both sides;
+//! - once the nemesis healed every fault, each surviving client makes
+//!   progress again (chaos still on) within a bounded virtual time. Progress
+//!   during the faults isn't required: a seed may keep the KV's primary
+//!   down for most of the run, and channels fail calls fast while they wait
+//!   out their reconnect backoff.
 //!
 //! The per-push run uses the usual seed count; `just sim-chaos [seeds]`
-//! runs only these tests, with many seeds.
+//! runs only these tests, with many seeds. `CHAOS_TRACE=1` prints a run's
+//! timeline (faults, and each KV call's outcome) for a replayed seed.
 
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use compio_sim::linearizability::{KvOp, KvRet};
 use futures_util::StreamExt;
@@ -142,17 +148,53 @@ fn assert_chaos_fired() {
     );
 }
 
+/// With `CHAOS_TRACE` set, prints a line of the run's timeline: the
+/// nemesis' faults and each KV operation's outcome, at virtual times.
+fn trace(line: std::fmt::Arguments<'_>) {
+    if std::env::var_os("CHAOS_TRACE").is_some() {
+        eprintln!("[{:?}] {line}", rt::now());
+    }
+}
+
+/// Which nodes the nemesis faults.
+#[derive(Clone, Copy, PartialEq)]
+enum Target {
+    /// Any node, any fault.
+    Any,
+    /// Node 0 only (the KV's primary), with a fault that takes it away from
+    /// the clients every round: a crash, a power loss, a drain, isolation,
+    /// or a cut from the clients.
+    Primary,
+}
+
 /// `rounds` seeded faults, one at a time, each held for a while and then
 /// healed: crashes and restarts, power losses, graceful shutdowns,
 /// partitions between nodes and between clients and nodes, isolation and
 /// latency. All faults are healed when it returns.
-async fn nemesis(cluster: &Cluster, clients: &[compio_sim::machine::Machine], rounds: u32) {
+async fn nemesis(
+    cluster: &Cluster,
+    clients: &[compio_sim::machine::Machine],
+    rounds: u32,
+    target: Target,
+) {
     for _ in 0..rounds {
         rt::sleep(ms(draw(200..800))).await;
-        let node = &cluster[draw(0..NODES as u64) as usize];
+        let node = match target {
+            Target::Any => &cluster[draw(0..NODES as u64) as usize],
+            Target::Primary => &cluster[0],
+        };
         let other = &cluster[(node.index() + 1 + draw(0..NODES as u64 - 1) as usize) % NODES];
         let hold = ms(draw(200..1500));
-        match draw(0..8) {
+        let fault = match target {
+            Target::Any => draw(0..8),
+            Target::Primary => [0, 1, 2, 4, 5][draw(0..5) as usize],
+        };
+        trace(format_args!(
+            "nemesis: fault {fault} on node {} (other {}) for {hold:?}",
+            node.index(),
+            other.index()
+        ));
+        match fault {
             0 => {
                 node.kill();
                 rt::sleep(hold).await;
@@ -190,6 +232,7 @@ async fn nemesis(cluster: &Cluster, clients: &[compio_sim::machine::Machine], ro
                 rt::sleep(hold).await;
             }
         }
+        trace(format_args!("nemesis: heal"));
         cluster.heal_all();
         if !node.is_up() {
             node.restart();
@@ -358,11 +401,19 @@ async fn kv_cluster(transport: &Transport) -> (Cluster, Disks) {
 type KvHistory = RpcHistory<KvOp<String, u64>, KvRet<u64>>;
 
 /// One seeded KV operation through `channel`, recorded in `history`.
-async fn kv_op(history: &KvHistory, client: u64, channel: &Channel, next_value: &Cell<u64>) {
+/// Whether the operation completed.
+async fn kv_op(
+    history: &KvHistory,
+    client: u64,
+    node: usize,
+    channel: &Channel,
+    next_value: &Cell<u64>,
+) -> bool {
+    let start = rt::now();
     let key = ["a", "b", "c"][draw(0..3) as usize].to_owned();
     let stub = Client::new(channel.clone());
     let timeout = ms(draw(300..3000));
-    if draw(0..2) == 0 {
+    let (op, result) = if draw(0..2) == 0 {
         next_value.set(next_value.get() + 1);
         let value = next_value.get();
         let mut request = Request::new(Kv {
@@ -371,9 +422,11 @@ async fn kv_op(history: &KvHistory, client: u64, channel: &Channel, next_value: 
         });
         request.set_timeout(timeout);
         let call = stub.unary(request, "/chaos.Kv/Put", KvCodec::default());
-        let _ = history
+        let result = history
             .call(client, KvOp::Write(key, value), call, |_| KvRet::Write)
-            .await;
+            .await
+            .map(drop);
+        ("put", result)
     } else {
         let mut request = Request::new(Kv {
             key: key.clone(),
@@ -381,30 +434,69 @@ async fn kv_op(history: &KvHistory, client: u64, channel: &Channel, next_value: 
         });
         request.set_timeout(timeout);
         let call = stub.unary(request, "/chaos.Kv/Get", KvCodec::default());
-        let _ = history
+        let result = history
             .call(client, KvOp::Read(key), call, |r| {
                 KvRet::Read(r.get_ref().value)
             })
-            .await;
+            .await
+            .map(drop);
+        ("get", result)
+    };
+    trace(format_args!(
+        "client {client} {op} via node {node} ({timeout:?}): {:?} after {:?}",
+        result
+            .as_ref()
+            .map_err(|s| (s.code(), s.message().to_owned())),
+        rt::now() - start
+    ));
+    result.is_ok()
+}
+
+/// When the nemesis healed its last fault: `None` while it runs.
+type Healed = Rc<Cell<Option<Instant>>>;
+
+/// How long after the last fault heals every client must have made
+/// progress again. A channel that saw many failed dials waits out its
+/// reconnect backoff first (gRPC's: up to 120 s), so this is generous.
+const RECOVERY: Duration = Duration::from_secs(180);
+
+/// Whether a client is done: the nemesis healed everything, and either the
+/// client made `wanted` successes since, or `RECOVERY` ran out (which the
+/// test then reports).
+fn done(healed: &Healed, since_heal: u32, wanted: u32) -> bool {
+    match healed.get() {
+        None => false,
+        Some(at) => since_heal >= wanted || rt::now() - at > RECOVERY,
     }
 }
 
 const KV_CLIENTS: u64 = 4;
-const KV_OPS: u32 = 40;
+/// The operations each client must complete once every fault healed.
+const KV_AFTER_HEAL: u32 = 3;
 
 /// Clients on machines of their own run KV operations through random nodes
 /// while the nemesis and chaos run; one client crashes partway. The
-/// history must stay linearizable, and enough of it complete.
-async fn kv_under_chaos(transport: Transport, tls: bool) {
+/// history must stay linearizable, and once the nemesis healed every fault
+/// each surviving client must complete operations again (chaos still on).
+///
+/// Progress during the faults isn't required: the nemesis may keep the
+/// primary down or cut off for most of the run, and channels then fail
+/// calls fast while they wait out their reconnect backoff.
+async fn kv_under_chaos(transport: Transport, tls: bool, target: Target) {
     let (cluster, disks) = kv_cluster(&transport).await;
     let history = KvHistory::new();
     let next_value = Rc::new(Cell::new(0u64));
+    let healed = Healed::default();
     arm_chaos(tls);
 
     let clients: Vec<_> = (0..KV_CLIENTS)
         .map(|client| {
-            let (history, next_value, transport) =
-                (history.clone(), next_value.clone(), transport.clone());
+            let (history, next_value, transport, healed) = (
+                history.clone(),
+                next_value.clone(),
+                transport.clone(),
+                healed.clone(),
+            );
             cluster.spawn_client(format!("client-{client}"), async move {
                 let channels: Vec<_> = (0..NODES)
                     .map(|node| {
@@ -412,11 +504,18 @@ async fn kv_under_chaos(transport: Transport, tls: bool) {
                         transport.channel(node, config)
                     })
                     .collect();
-                for _ in 0..KV_OPS {
-                    let channel = &channels[draw(0..NODES as u64) as usize];
-                    kv_op(&history, client, channel, &next_value).await;
-                    rt::sleep(ms(draw(0..150))).await;
+                let mut since_heal = 0;
+                while !done(&healed, since_heal, KV_AFTER_HEAL) {
+                    let node = draw(0..NODES as u64) as usize;
+                    let was_healed = healed.get().is_some();
+                    if kv_op(&history, client, node, &channels[node], &next_value).await
+                        && was_healed
+                    {
+                        since_heal += 1;
+                    }
+                    rt::sleep(ms(draw(50..350))).await;
                 }
+                since_heal
             })
         })
         .collect();
@@ -430,9 +529,20 @@ async fn kv_under_chaos(transport: Transport, tls: bool) {
     })
     .detach();
 
-    nemesis(&cluster, &machines, 8).await;
-    for client in clients.into_iter().take(KV_CLIENTS as usize - 1) {
-        client.join().await;
+    nemesis(&cluster, &machines, 8, target).await;
+    healed.set(Some(rt::now()));
+    trace(format_args!("all faults healed"));
+    for (i, client) in clients
+        .into_iter()
+        .take(KV_CLIENTS as usize - 1)
+        .enumerate()
+    {
+        let since_heal = client.join().await;
+        assert_eq!(
+            since_heal, KV_AFTER_HEAL,
+            "client {i} completed {since_heal} operations in the {RECOVERY:?} after every \
+             fault healed (replay with CHAOS_TRACE=1 for the timeline)"
+        );
     }
 
     if let Err(violation) = history.check_kv() {
@@ -441,13 +551,6 @@ async fn kv_under_chaos(transport: Transport, tls: bool) {
             history.inner().entries()
         );
     }
-    let entries = history.inner().entries();
-    let completed = entries.iter().filter(|e| e.ret.is_some()).count();
-    assert!(
-        completed >= 20,
-        "only {completed} of {} operations completed",
-        entries.len()
-    );
     assert_chaos_fired();
 
     // With every fault healed and chaos off, the KV serves again, and a
@@ -490,12 +593,22 @@ where
 
 #[test]
 fn a_replicated_kv_stays_linearizable_under_chaos() {
-    rt::test(|| kv_under_chaos(Transport::Plain, false));
+    rt::test(|| kv_under_chaos(Transport::Plain, false, Target::Any));
 }
 
 #[test]
 fn a_replicated_kv_over_tls_stays_linearizable_under_chaos() {
-    rt::test(|| kv_under_chaos(Transport::Tls(Rc::new(Pki::new())), true));
+    rt::test(|| kv_under_chaos(Transport::Tls(Rc::new(Pki::new())), true, Target::Any));
+}
+
+/// #172: every round takes the primary away from the clients, so calls
+/// fail (fast, in reconnect backoff) for most of the run. The history
+/// stays linearizable, and the clients make progress again once the
+/// faults heal. This is what seeds 239 and 985 drew before compio-sim 0.4,
+/// pinned so that every seed tests it.
+#[test]
+fn a_kv_whose_primary_keeps_failing_recovers_once_healed() {
+    rt::test(|| kv_under_chaos(Transport::Plain, false, Target::Primary));
 }
 
 // ---------------------------------------------------------------------------
@@ -694,7 +807,8 @@ struct StreamTally {
 }
 
 const STREAM_CLIENTS: u64 = 3;
-const STREAMS_PER_CLIENT: u64 = 12;
+/// The streams each client must end OK once every fault healed.
+const STREAMS_AFTER_HEAL: u32 = 2;
 
 #[test]
 fn streams_deliver_gapless_prefixes_under_chaos() {
@@ -715,16 +829,21 @@ fn streams_deliver_gapless_prefixes_under_chaos() {
             .unwrap();
         arm_chaos(false);
         let tally = Rc::new(RefCell::new(StreamTally::default()));
+        let healed = Healed::default();
 
         let clients: Vec<_> = (0..STREAM_CLIENTS)
             .map(|client| {
-                let (violations, tally) = (violations.clone(), tally.clone());
+                let (violations, tally, healed) =
+                    (violations.clone(), tally.clone(), healed.clone());
                 cluster.spawn_client(format!("client-{client}"), async move {
                     let channels: Vec<_> = (0..NODES)
                         .map(|node| Transport::Plain.channel(node, RETRY))
                         .collect();
-                    for i in 0..STREAMS_PER_CLIENT {
-                        let stream = client * 1000 + i;
+                    let (mut i, mut since_heal) = (0, 0);
+                    while !done(&healed, since_heal, STREAMS_AFTER_HEAL) {
+                        let stream = client * 100_000 + i;
+                        i += 1;
+                        let was_healed = healed.get().is_some();
                         let stub = Client::new(channels[draw(0..NODES as u64) as usize].clone());
                         let n = draw(1..60);
                         let bidi = draw(0..2) == 0;
@@ -744,7 +863,12 @@ fn streams_deliver_gapless_prefixes_under_chaos() {
                                 check_stream(&violations, side, stream, &got, n, end.is_ok());
                                 let mut tally = tally.borrow_mut();
                                 match end {
-                                    Ok(()) => tally.ok += 1,
+                                    Ok(()) => {
+                                        tally.ok += 1;
+                                        if was_healed {
+                                            since_heal += 1;
+                                        }
+                                    }
                                     Err(status) => {
                                         tally.failed += 1;
                                         // A stream fails with a status a
@@ -769,23 +893,28 @@ fn streams_deliver_gapless_prefixes_under_chaos() {
                         }
                         rt::sleep(ms(draw(0..200))).await;
                     }
+                    since_heal
                 })
             })
             .collect();
         let machines: Vec<_> = clients.iter().map(|c| c.machine()).collect();
-        nemesis(&cluster, &machines, 8).await;
+        nemesis(&cluster, &machines, 8, Target::Any).await;
+        healed.set(Some(rt::now()));
+        let mut recovered = Vec::new();
         for client in clients {
-            client.join().await;
+            recovered.push(client.join().await);
         }
 
         let violations = violations.borrow();
         assert!(violations.is_empty(), "{violations:#?}");
-        let tally = tally.borrow();
-        assert_eq!(
-            u64::from(tally.ok + tally.failed),
-            STREAM_CLIENTS * STREAMS_PER_CLIENT
+        // Every client ended streams OK again once the faults healed.
+        assert!(
+            recovered.iter().all(|&n| n == STREAMS_AFTER_HEAL),
+            "streams ended OK per client in the {RECOVERY:?} after every fault healed: \
+             {recovered:?}"
         );
-        assert!(tally.ok >= 3, "only {} streams ended OK", tally.ok);
+        let tally = tally.borrow();
+        assert!(tally.ok + tally.failed > 0);
         assert_chaos_fired();
     });
 }
