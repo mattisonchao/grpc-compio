@@ -11,7 +11,6 @@ use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use super::io::SocketIo;
 
 /// The backlog of a listening socket, as for TCP.
-#[cfg(not(compio_sim))]
 const BACKLOG: i32 = 4096;
 
 /// A Unix domain socket listener on the current core.
@@ -23,26 +22,15 @@ pub struct UnixListener {
 impl UnixListener {
     /// Binds to the socket file at `path`, which must not exist.
     pub async fn bind(path: &Path) -> io::Result<Self> {
-        #[cfg(not(compio_sim))]
-        {
-            let socket = socket2::Socket::new(socket2::Domain::UNIX, socket2::Type::STREAM, None)?;
-            socket.bind(&socket2::SockAddr::unix(path)?)?;
-            socket.listen(BACKLOG)?;
-            socket.set_nonblocking(true)?;
-            let listener =
-                std::os::unix::net::UnixListener::from(std::os::fd::OwnedFd::from(socket));
-            Ok(UnixListener {
-                inner: compio::net::UnixListener::from_std(listener)?,
-            })
-        }
-        // Under compio-sim the socket is the simulated machine's, so it is
-        // bound through compio.
-        #[cfg(compio_sim)]
-        {
-            Ok(UnixListener {
-                inner: compio::net::UnixListener::bind(path).await?,
-            })
-        }
+        // compio-sim simulates sockets made through socket2 too.
+        let socket = socket2::Socket::new(socket2::Domain::UNIX, socket2::Type::STREAM, None)?;
+        socket.bind(&socket2::SockAddr::unix(path)?)?;
+        socket.listen(BACKLOG)?;
+        socket.set_nonblocking(true)?;
+        let listener = std::os::unix::net::UnixListener::from(std::os::fd::OwnedFd::from(socket));
+        Ok(UnixListener {
+            inner: compio::net::UnixListener::from_std(listener)?,
+        })
     }
 
     /// Accepts a connection.
