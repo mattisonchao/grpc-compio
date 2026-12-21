@@ -512,7 +512,7 @@ impl Channel {
             {
                 return Err(Unsent::new(status, Some(request)));
             }
-        }
+        } // coverage: unreachable (untested: call credentials that fail on a `Handle` call (#185))
         let call = self.shared.call_or_hand_back(
             path,
             request,

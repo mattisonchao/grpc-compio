@@ -128,7 +128,7 @@ impl<T: GrpcService> Grpc<T> {
             .await?;
         if let Some(trace) = trace.take() {
             stream.trace(trace);
-        }
+        } // coverage: unreachable (`start_trace` always gives a trace (as line 122))
         Ok(stream)
     }
 

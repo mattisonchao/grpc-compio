@@ -63,7 +63,7 @@ pub(super) async fn steer(mut stream: rt::TcpStream, core: &Core, goaway: &Watch
     };
     let me = core.id();
     match decision {
-        Decision::NeedMore => unreachable!("decide reads until it decides"),
+        Decision::NeedMore => unreachable!("decide reads until it decides"), // coverage: unreachable (`decide` reads until it decides)
         Decision::Plain { bytes } => Steered::Here(unread(stream, bytes), None),
         Decision::Refuse { reply, why } => {
             tracing::debug!(why, "CONNECT refused");
@@ -76,6 +76,7 @@ pub(super) async fn steer(mut stream: rt::TcpStream, core: &Core, goaway: &Watch
         Decision::Steer { core: wanted, rest } => {
             let to = CoreId::new(wanted);
             let serving = if wanted < core.count() { to } else { me };
+            // coverage: unreachable (race: the client resets while the CONNECT reply is written)
             if let Err(error) = reply(&mut stream, serving).await {
                 tracing::debug!(%error, "connection closed while answering CONNECT");
                 return Steered::Gone;
@@ -140,7 +141,7 @@ async fn reply(stream: &mut rt::TcpStream, serving: CoreId) -> io::Result<()> {
     };
     rt::timeout(READ_DEADLINE, written)
         .await
-        .map_err(|_| io::Error::from(io::ErrorKind::TimedOut))?
+        .map_err(|_| io::Error::from(io::ErrorKind::TimedOut))? // coverage: unreachable (the reply is a few bytes; it can't fill the socket buffer and time out)
 }
 
 /// Sends `stream`, answered and with nothing in flight, to core `to`, with
@@ -150,6 +151,7 @@ async fn hand_over(stream: rt::TcpStream, rest: Bytes, core: &Core, to: CoreId) 
     let tx_zerocopy = stream.tx_zerocopy();
     let socket = match stream.into_std().await {
         Ok(socket) => socket,
+        // coverage: unreachable (os: the OS fails to move a socket between cores)
         Err(error) => {
             tracing::debug!(%error, "connection closed: its socket could not be moved");
             return;
@@ -202,7 +204,7 @@ fn arrive(group: usize, core: CoreId, moving: Moving) {
             stream.unread(moving.rest);
             receiver(Accepted::from(stream));
         }
-        Err(error) => tracing::debug!(%error, "steered connection closed"),
+        Err(error) => tracing::debug!(%error, "steered connection closed"), // coverage: unreachable (race: a steered connection closes during its hand-off)
     }
 }
 

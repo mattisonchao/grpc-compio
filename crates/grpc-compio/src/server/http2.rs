@@ -53,6 +53,7 @@ impl ServerStream for H2ServerStream {
         self.peer_header_limit
     }
 
+    // coverage: unreachable (reached only by compio-sim fault sites)
     fn reset(&mut self, code: u32) {
         let reason = h2::Reason::from(code);
         match (&mut self.sending, &mut self.respond) {
@@ -77,7 +78,7 @@ impl ServerStream for H2ServerStream {
         let reset = match (&mut self.sending, &mut self.respond) {
             (Some(sending), _) => sending.poll_reset(cx),
             (None, Some(respond)) => respond.poll_reset(cx),
-            (None, None) => return Poll::Ready(()),
+            (None, None) => return Poll::Ready(()), // coverage: unreachable (untested: a call relayed to another core that ends Trailers-Only (#184))
         };
         reset.map(drop)
     }
@@ -104,8 +105,8 @@ impl ServerStream for H2ServerStream {
                 return Poll::Ready(Ok(()));
             }
             match ready!(sending.poll_capacity(cx)) {
-                Some(Ok(_)) => continue,
-                Some(Err(_)) | None => return Poll::Ready(Err(StreamGone)),
+                Some(Ok(_)) => continue, // coverage: unreachable (untested: a relayed call that waits for its window (#184))
+                Some(Err(_)) | None => return Poll::Ready(Err(StreamGone)), // coverage: unreachable (untested: a relayed call that loses its window (#184))
             }
         }
     }

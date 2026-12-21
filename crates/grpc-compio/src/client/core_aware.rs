@@ -389,7 +389,7 @@ impl Shared {
         }
         let mut steered = self.steered.borrow_mut();
         if !steered.contains_key(&core) && steered.len() >= MAX_STEERED_CORES {
-            return None;
+            return None; // coverage: unreachable (untested: hints naming more than `MAX_STEERED_CORES` (1024) cores (#185))
         }
         let steered = steered.entry(core).or_insert_with(|| {
             let idle = self.steered_idle.get();

@@ -962,7 +962,7 @@ impl Endpoint {
             .map(|RecorderSetting(recorder)| recorder.clone());
         let authority = match self.authority_value() {
             Some(authority) => authority.as_str(),
-            None => self.uri().authority().map_or("", |a| a.as_str()),
+            None => self.uri().authority().map_or("", |a| a.as_str()), // coverage: unreachable (every endpoint has an authority value)
         };
         let target = self.metrics_target.as_deref().unwrap_or(target);
         MetricsScope::for_channel(own, target, authority)

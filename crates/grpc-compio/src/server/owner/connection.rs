@@ -324,7 +324,7 @@ impl ConnState {
                     }
                     self.drain(DrainReason::Shutdown, now, out);
                 }
-                Phase::Closed => {}
+                Phase::Closed => {} // coverage: unreachable (`handle` returns early once the connection is closed)
             },
             Event::DrainRequested(grace) => match self.phase {
                 Phase::Handshaking => {
@@ -337,7 +337,7 @@ impl ConnState {
                     }
                     self.drain(DrainReason::Requested, now, out);
                 }
-                Phase::Closed => {}
+                Phase::Closed => {} // coverage: unreachable (`handle` returns early once the connection is closed)
             },
             Event::FinalGoAwaySent => {
                 if self.phase == Phase::Draining && self.final_deadline.is_none() {

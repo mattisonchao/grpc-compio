@@ -85,6 +85,7 @@ pub(crate) trait CallStream {
     /// After `poll_head` failed: whether the server refused the stream
     /// without processing it (HTTP/2 REFUSED_STREAM, or a stream past the
     /// server's GOAWAY), so the call may be retried transparently (gRFC A6).
+    // coverage: unreachable (every stream type in the crate overrides `refused`)
     fn refused(&self) -> bool {
         false
     }

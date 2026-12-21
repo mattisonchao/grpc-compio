@@ -294,6 +294,7 @@ impl CoreRouting {
         let Some(moving) = parcel.0.as_ref() else {
             return Arrival::Gone;
         };
+        // coverage: unreachable (the cores of one group share one config, so a handed call never meets a core without `route_by`)
         let Some(route) = &self.route else {
             // Nothing here says who owns the key: run it.
             let hint = self.core.as_ref().map(Core::id);
@@ -305,7 +306,7 @@ impl CoreRouting {
         let key = moving.key;
         match route.placement.lookup(key) {
             Lookup::Core(owner) => self.settle(parcel, Some(owner)),
-            Lookup::Here => self.settle(parcel, None),
+            Lookup::Here => self.settle(parcel, None), // coverage: unreachable (the cores of one group share one config, so their lookups agree)
             Lookup::Miss => {
                 let steered = moving.steered;
                 let answer = route.placement.resolve(key);
@@ -333,7 +334,7 @@ impl CoreRouting {
     fn settle(&self, mut parcel: Parcel, owner: Option<CoreId>) -> Arrival {
         let Some(core) = &self.core else {
             return match parcel.0.take() {
-                Some(moving) => Arrival::Run(moving, None),
+                Some(moving) => Arrival::Run(moving, None), // coverage: unreachable (the cores of one group share one config, so their lookups agree)
                 None => Arrival::Gone,
             };
         };
@@ -357,12 +358,12 @@ impl CoreRouting {
             Some(owner) => hint(owner, steered),
             // The accepting core's placement named this core; back on the
             // accepting core itself, nothing named an owner.
-            None if origin != me => hint(me, steered),
-            None => None,
+            None if origin != me => hint(me, steered), // coverage: unreachable (the cores of one group share one config, so their lookups agree)
+            None => None, // coverage: unreachable (the cores of one group share one config, so their lookups agree)
         };
         match parcel.0.take() {
             Some(moving) => Arrival::Run(moving, hint),
-            None => Arrival::Gone,
+            None => Arrival::Gone, // coverage: unreachable (the cores of one group share one config, so their lookups agree)
         }
     }
 
@@ -449,7 +450,7 @@ impl Drop for Serving {
                 .is_some_and(|current| Rc::ptr_eq(current, &self.receiver))
             {
                 r.remove(&self.key);
-            }
+            } // coverage: unreachable (the cores of one group share one config, so their lookups agree)
         });
     }
 }
@@ -601,6 +602,7 @@ impl<S: ServerStream> ServerStream for Hinted<S> {
         self.inner.send_trailers(trailers)
     }
 
+    // coverage: unreachable (`finish_body` is called only by the HTTP adapter, whose calls aren't handed across cores)
     fn finish_body(&mut self) -> Result<(), StreamGone> {
         self.inner.finish_body()
     }
@@ -609,6 +611,7 @@ impl<S: ServerStream> ServerStream for Hinted<S> {
         self.inner.peer_header_limit()
     }
 
+    // coverage: unreachable (reached only by compio-sim fault sites (`reset`))
     fn reset(&mut self, code: u32) {
         self.inner.reset(code);
     }
@@ -643,6 +646,7 @@ impl ServerStream for Box<dyn ServerStream + Send> {
         (**self).send_trailers(trailers)
     }
 
+    // coverage: unreachable (`finish_body` is called only by the HTTP adapter, whose calls aren't handed across cores)
     fn finish_body(&mut self) -> Result<(), StreamGone> {
         (**self).finish_body()
     }
@@ -651,6 +655,7 @@ impl ServerStream for Box<dyn ServerStream + Send> {
         (**self).peer_header_limit()
     }
 
+    // coverage: unreachable (reached only by compio-sim fault sites (`reset`))
     fn reset(&mut self, code: u32) {
         (**self).reset(code);
     }

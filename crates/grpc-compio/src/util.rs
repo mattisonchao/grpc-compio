@@ -59,6 +59,7 @@ pub(crate) const LONGEST_TIMER: std::time::Duration =
 /// `<dir>/<target>/`, to seed that fuzz target's corpus from what the tests
 /// parse: `just fuzz-seeds`.
 #[cfg(test)]
+// coverage: unreachable (the `#[cfg(test)]` fuzz-seed recorder runs only under `just fuzz-seeds`)
 pub(crate) fn record_fuzz_seed(target: &str, input: &[u8]) {
     use std::hash::{DefaultHasher, Hash, Hasher};
     let Some(dir) = std::env::var_os("GRPC_COMPIO_FUZZ_SEEDS") else {

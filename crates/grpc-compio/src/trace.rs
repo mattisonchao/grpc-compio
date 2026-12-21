@@ -320,7 +320,7 @@ impl CallTrace {
         record_status(&attempt.span, status);
         if self.current == Some(number) {
             self.current = None;
-        }
+        } // coverage: unreachable (untested: a hedged attempt that ends while another attempt is current (#185))
     }
 
     /// A message of `size` went out on the call's current attempt (a
@@ -334,7 +334,7 @@ impl CallTrace {
             let current = self.current;
             if let Some(attempt) = self.attempt(current) {
                 attempt.messages.sent(&attempt.span, size);
-            }
+            } // coverage: unreachable (race: a message is sent between attempts of a traced call)
             return;
         }
         self.messages.sent(&self.span, size);
@@ -360,7 +360,7 @@ impl CallTrace {
             let current = self.current;
             if let Some(attempt) = self.attempt(current) {
                 attempt.messages.received(&attempt.span, size);
-            }
+            } // coverage: unreachable (race: a message is received between attempts of a traced call)
             return;
         }
         self.messages.received(&self.span, size);

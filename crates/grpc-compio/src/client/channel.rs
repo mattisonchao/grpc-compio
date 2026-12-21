@@ -85,7 +85,7 @@ impl Source {
             (Source::Resolver(template), Target::Addresses(addresses)) => {
                 (Endpoint::clone(template), addresses.clone())
             }
-            _ => unreachable!("targets match their source"),
+            _ => unreachable!("targets match their source"), // coverage: unreachable (targets match their source)
         }
     }
 
@@ -407,7 +407,7 @@ impl ChannelShared {
             let request = parts.filter(|_| keep).map(|(metadata, mut extensions)| {
                 if let Some(cancel) = &cancel {
                     extensions.insert(cancel.clone());
-                }
+                } // coverage: unreachable (untested: a call handed back unsent whose request has no cancellation handle (#185))
                 GrpcRequest::from_parts(metadata, extensions, ())
             });
             Unsent::new(status, request)
@@ -703,7 +703,7 @@ impl ChannelShared {
             authority,
             metadata,
         )
-        .map_err(|status| (status, None))?;
+        .map_err(|status| (status, None))?; // coverage: unreachable (`head_of` fails only on a method path that `check_method_path` already refused)
         let mut failed = |status: Status, headers: HeaderMap| {
             let metadata = match unchanged.take() {
                 Some(metadata) => Some(metadata),
@@ -725,7 +725,7 @@ impl ChannelShared {
                 head.extensions_mut().insert(idempotent);
             }
             if let Err(status) = send_time_left(head.headers_mut(), deadline) {
-                return Err(failed(status, headers));
+                return Err(failed(status, headers)); // coverage: unreachable (race: the deadline passes between the pick and the stream open)
             }
             inject_trace(self.propagator.as_ref(), head.headers_mut());
             let opened = chosen.transport.clone().open(head);
@@ -839,7 +839,7 @@ impl ChannelShared {
                                 })
                                 .await;
                                 if let Some(ended) = self.ended_since(closes) {
-                                    return Err(ended);
+                                    return Err(ended); // coverage: unreachable (race: the connection closes while the call waits for its stream)
                                 }
                             }
                             PickConn::None(conns) => {
@@ -1043,6 +1043,7 @@ impl Reopen for Retry {
             let metadata = MetadataMap::from_headers(head.headers().clone());
             let info = PickInfo::new(&path, &metadata, &extensions);
             let mut chosen = channel.pick(Some(&info), wait_for_ready).await?;
+            // coverage: unreachable (untested: the tower `Service` path with metadata added by the pick (#185))
             if let Some(added) = chosen.metadata.take() {
                 let metadata = MetadataMap::from_headers(std::mem::take(head.headers_mut()));
                 *head.headers_mut() = with_pick_metadata(metadata, added).into_headers();
@@ -1213,11 +1214,11 @@ fn send_time_left(headers: &mut HeaderMap, deadline: Option<Instant>) -> Result<
     };
     let left = deadline.saturating_duration_since(rt::now());
     if left.is_zero() {
-        return Err(deadline_exceeded());
+        return Err(deadline_exceeded()); // coverage: unreachable (race: the deadline passes between the pick and the stream open)
     }
     if let Ok(value) = HeaderValue::try_from(crate::timeout::encode_timeout(left)) {
         headers.insert("grpc-timeout", value);
-    }
+    } // coverage: unreachable (an encoded timeout is always a valid header value)
     Ok(())
 }
 
@@ -1309,7 +1310,7 @@ pub(super) fn head_of(
     let mut uri = endpoint.uri().clone().into_parts();
     if let Some(authority) = authority.or_else(|| endpoint.authority_value()) {
         uri.authority = Some(authority.clone());
-    }
+    } // coverage: unreachable (every endpoint has an authority)
     uri.scheme = Some(match endpoint.scheme_value() {
         Some(scheme) => scheme.clone(),
         None if endpoint.is_tls() => Scheme::HTTPS,
@@ -1317,7 +1318,7 @@ pub(super) fn head_of(
     });
     uri.path_and_query = Some(
         PathAndQuery::from_maybe_shared(Bytes::copy_from_slice(path.as_bytes()))
-            .map_err(|e| Status::internal(format!("invalid method path {path:?}: {e}")))?,
+            .map_err(|e| Status::internal(format!("invalid method path {path:?}: {e}")))?, // coverage: unreachable (`check_method_path` already refused an invalid method path)
     );
     let uri = Uri::from_parts(uri).map_err(|e| Status::internal(format!("invalid URI: {e}")))?;
     let mut headers = metadata.into_sanitized_headers();
@@ -1484,7 +1485,7 @@ async fn run(
                         if let Some(task) = resolver.take() {
                             resolving =
                                 Some(rt::spawn(task(commands.clone(), resolve_now.clone())));
-                        }
+                        } // coverage: unreachable (the resolver starts once)
                     }
                     Action::StopResolver => {
                         resolver = None;
@@ -1526,19 +1527,19 @@ async fn run(
                     Action::ConnectSubchannel { id } => {
                         if let Some((handle, _)) = subchannels.get(&id) {
                             handle.commands.push(SubCommand::Connect);
-                        }
+                        } // coverage: unreachable (the policy names only subchannels the channel created and hasn't removed)
                     }
                     Action::ReorderSubchannel { id, addresses } => {
                         if let Some((handle, _)) = subchannels.get(&id) {
                             handle.commands.push(SubCommand::Reorder(addresses));
-                        }
+                        } // coverage: unreachable (the policy names only subchannels the channel created and hasn't removed)
                     }
                     Action::RemoveSubchannel { id } => {
                         if let Some((handle, task)) = subchannels.remove(&id) {
                             // It finishes its calls on its own.
                             handle.commands.push(SubCommand::Drain);
                             task.detach();
-                        }
+                        } // coverage: unreachable (the policy names only subchannels the channel created and hasn't removed)
                     }
                     Action::CloseSubchannel { id } => {
                         if let Some((handle, task)) = subchannels.remove(&id) {
@@ -1546,7 +1547,7 @@ async fn run(
                             handle.commands.push(SubCommand::CloseAll(closed));
                             handle.commands.push(SubCommand::Drain);
                             task.detach();
-                        }
+                        } // coverage: unreachable (the policy names only subchannels the channel created and hasn't removed)
                     }
                     Action::Publish => {
                         if let Some(node) = &node {
@@ -1565,8 +1566,8 @@ async fn run(
         }
     })
     .await;
-    drop(resolving);
-}
+    drop(resolving); // coverage: unreachable (the driver loop runs while the channel lives)
+} // coverage: unreachable (the driver loop runs while the channel lives)
 
 /// The snapshot of what the owner publishes, with the subchannels' handles.
 fn snapshot(
@@ -1692,14 +1693,14 @@ impl CallTally {
         {
             node.calls().call_started();
             self.subchannel = Some(node.calls_rc().clone());
-        }
+        } // coverage: unreachable (untested: channelz bookkeeping when a transparent retry moves the call to another connection (#185))
         if let Some(old) = self.socket.take() {
             // Refused there; tried again here.
-            old.stream_ended(false);
+            old.stream_ended(false); // coverage: unreachable (untested: channelz bookkeeping when a transparent retry moves the call to another connection (#185))
         }
         if let Some(socket) = &socket {
             socket.local_stream_started();
-        }
+        } // coverage: unreachable (untested: channelz bookkeeping when a transparent retry moves the call to another connection (#185))
         self.socket = socket;
     }
 

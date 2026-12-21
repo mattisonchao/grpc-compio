@@ -76,6 +76,7 @@ pub(super) fn check_all(
             }
         }
         if let Decision::Deny { rule } = decision {
+            // coverage: unreachable (tracing arg: evaluated only when a subscriber takes the level)
             tracing::debug!(
                 policy = policy.name(),
                 rule = rule.as_deref().unwrap_or("<no allow rule matched>"),

@@ -145,6 +145,7 @@ impl HealthCheck {
                 }
                 self.watching = false;
                 if status.code() == Code::Unimplemented {
+                    // coverage: unreachable (tracing arg: evaluated only when a subscriber takes the level)
                     tracing::error!(
                         service = %self.service,
                         "the server has no health service; health checking is off for this connection"
@@ -222,11 +223,11 @@ async fn run_watch(
 ) -> Status {
     let (uri, headers) = match head_of(endpoint, WATCH, None, MetadataMap::new()) {
         Ok(head) => head,
-        Err(status) => return status,
+        Err(status) => return status, // coverage: unreachable (the health `Watch` path is a constant that parses)
     };
     let stream = match transport.open(request_head(uri, headers)).await {
         Ok(stream) => stream,
-        Err(status) => return status,
+        Err(status) => return status, // coverage: unreachable (race: the connection closes between ready and the health stream's open)
     };
     let call = ClientStream::new(
         stream,

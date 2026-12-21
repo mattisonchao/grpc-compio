@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Tests of scripts/coverage-check.py's region merge (issue #46).
+"""Tests of scripts/coverage-check.py: the region merge and the extent of a
+marked item (issue #46).
 
 Run with `just coverage-check-test` (part of `just ci-lite`).
 """
@@ -74,6 +75,20 @@ class MergeRegions(unittest.TestCase):
         merged, raw = cc.regions_per_crate(path, root)
         self.assertEqual(merged["demo"], [1, 1])
         self.assertEqual(raw["demo"], [1, 2])
+
+
+class SpanEnd(unittest.TestCase):
+    def test_an_item_ends_at_its_closing_line(self):
+        lines = ["if x {", "    a();", "}", "b();"]
+        self.assertEqual(cc.span_end(lines, 0), 2)
+
+    def test_a_long_signature_continues_into_its_body(self):
+        lines = ["const fn f(", "    a: u8,", ") -> u8 {", "    a", "}", "fn g() {}"]
+        self.assertEqual(cc.span_end(lines, 0), 4)
+
+    def test_an_else_is_not_part_of_the_marked_if(self):
+        lines = ["if x {", "    a();", "} else {", "    b();", "}"]
+        self.assertEqual(cc.span_end(lines, 0), 2)
 
 
 if __name__ == "__main__":

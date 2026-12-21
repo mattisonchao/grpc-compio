@@ -110,7 +110,7 @@ impl Done {
     pub(super) fn record(mut self, result: Result<(), Error>) {
         if let Some(finished) = self.0.take() {
             finished.finish(result);
-        }
+        } // coverage: unreachable (a `Done` is always built holding its value)
     }
 }
 
@@ -179,11 +179,11 @@ impl Shutdown {
             }
             self.waiters
                 .lock()
-                .unwrap_or_else(|e| e.into_inner())
+                .unwrap_or_else(|e| e.into_inner()) // coverage: unreachable (nothing panics while holding this lock)
                 .push(cx.waker().clone());
             // Check again: `fire` may have run between the load and the push.
             if self.fired.load(Ordering::Acquire) {
-                Poll::Ready(())
+                Poll::Ready(()) // coverage: unreachable (race: `fire` runs between the load and the push)
             } else {
                 Poll::Pending
             }

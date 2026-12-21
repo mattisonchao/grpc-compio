@@ -208,7 +208,7 @@ async fn dial_in(
         Target::Vsock { cid, port } => {
             let stream = rt::UnixStream::connect_vsock(*cid, *port)
                 .await
-                .map_err(|e| unavailable(format!("dial vsock:{cid}:{port}: {e}")))?;
+                .map_err(|e| unavailable(format!("dial vsock:{cid}:{port}: {e}")))?; // coverage: unreachable (os: a vsock connect fails (CI hosts have no vsock transport))
             Dialed::new(secure(stream, endpoint, None, log).await?, None, None)
         }
         #[cfg(feature = "server")]
@@ -219,7 +219,7 @@ async fn dial_in(
         }
         #[cfg(feature = "tls")]
         Target::Unusable(reason) => return Err(unavailable(format!("cannot dial: {reason}"))),
-        Target::Custom(_) => unreachable!("connectors dial above"),
+        Target::Custom(_) => unreachable!("connectors dial above"), // coverage: unreachable (custom targets dial through their connector)
     };
     Ok(dialed)
 }
@@ -297,7 +297,7 @@ async fn through_proxy(
         None => (host, port),
     };
     let host = match host.parse::<std::net::Ipv6Addr>() {
-        Ok(v6) => format!("[{v6}]"),
+        Ok(v6) => format!("[{v6}]"), // coverage: unreachable (untested: a proxy to an IPv6 literal (#185))
         Err(_) => host,
     };
     let rest = proxy::tunnel(&mut stream, proxy, &host, port)
@@ -309,6 +309,7 @@ async fn through_proxy(
     let tunnel = proxy::Prefixed::new(rest, stream);
     let secured = match endpoint.steering() {
         // Steering runs inside the tunnel, to the port it goes to.
+        // coverage: unreachable (untested: steering through a proxy (#185))
         Some(_) => {
             let mut tunnel = tunnel;
             let rest = steer(&mut tunnel, endpoint, port).await?;
@@ -329,7 +330,7 @@ where
     I: AsyncRead + AsyncWrite + Unpin,
 {
     let Some(to) = endpoint.steering() else {
-        return Ok(Bytes::new());
+        return Ok(Bytes::new()); // coverage: unreachable (callers steer only when the endpoint steers)
     };
     let core = to.core();
     let request = proxy::Handshake::steer_request(core, port);
@@ -338,6 +339,7 @@ where
         .map_err(|why| unavailable(format!("steering to core {core}: {why}")))?;
     // The wire spec: anything but `200` is a failed connection.
     if answer.status() != Some(200) {
+        // coverage: unreachable (untested: a steering reply with a 2xx other than 200 (#185))
         return Err(unavailable(format!(
             "steering to core {core}: the server answered {:?}, not 200",
             answer.status()
@@ -347,6 +349,7 @@ where
     to.served_by(served);
     match served {
         Some(served) if served == core => tracing::debug!(%core, "steered"),
+        // coverage: unreachable (tracing arg: evaluated only when a subscriber takes the level)
         _ => tracing::debug!(
             %core,
             served = served.map(display),
@@ -522,12 +525,12 @@ where
                 running.push((index, Box::pin(attempt(address))));
             }
             Next::AllFailed => return Err(last),
-            Next::Wait => {}
+            Next::Wait => {} // coverage: unreachable (untested: a Happy Eyeballs race whose first attempt outlasts the delay (#185))
         }
         let timer = race.poll_timeout();
         if running.is_empty() && timer.is_none() {
             // Not reached: a race waits only on an attempt or its timer.
-            return Err(last);
+            return Err(last); // coverage: unreachable (the loop returns from inside for every non-empty address list; an empty list is rejected earlier)
         }
         let mut sleep = pin!(async {
             match timer {

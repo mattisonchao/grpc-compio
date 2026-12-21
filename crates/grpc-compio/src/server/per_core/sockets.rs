@@ -45,9 +45,9 @@ pub(super) fn per_core_http3_first_socket(addr: SocketAddr) -> io::Result<std::n
             }
         }
         match reuse_port_socket(candidate) {
-            Err(error) if error.kind() == io::ErrorKind::AddrInUse => last = Some(error),
+            Err(error) if error.kind() == io::ErrorKind::AddrInUse => last = Some(error), // coverage: unreachable (race: other processes take every port the search probes)
             bound => return bound,
         }
     }
-    Err(last.unwrap_or_else(|| io::Error::from(io::ErrorKind::AddrInUse)))
+    Err(last.unwrap_or_else(|| io::Error::from(io::ErrorKind::AddrInUse))) // coverage: unreachable (race: other processes take every port the search probes)
 }

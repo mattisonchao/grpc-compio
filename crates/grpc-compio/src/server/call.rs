@@ -420,13 +420,13 @@ impl<S: ServerStream> CallState<S> {
                     plain_len = Some(plain.len());
                     (packed, true, self.observed.as_ref().map(|_| plain))
                 }
-                Err(status) => return Poll::Ready(Err(self.fail(status))),
+                Err(status) => return Poll::Ready(Err(self.fail(status))), // coverage: unreachable (in-memory compression doesn't fail)
             },
             ToSend::Compressed(bytes) => (bytes, true, None),
         };
         let size = bytes.len();
         if let Err(status) = self.outbound.outbox.push(bytes, compressed) {
-            return Poll::Ready(Err(self.fail(status)));
+            return Poll::Ready(Err(self.fail(status))); // coverage: unreachable (the outbox refuses only a message over 4 GiB)
         }
         if let Some(trace) = &mut self.trace {
             let plain = plain_len.or_else(|| seen.as_ref().map(Bytes::len));
@@ -808,7 +808,7 @@ fn step<S: ServerStream>(
 /// Puts `status` into `headers`, or `Internal` if it can't be written.
 fn put_status(status: &Status, headers: &mut HeaderMap) {
     if status.add_header(headers).is_err() {
-        let _ = Status::new(Code::Internal, "the status could not be encoded").add_header(headers);
+        let _ = Status::new(Code::Internal, "the status could not be encoded").add_header(headers); // coverage: unreachable (a fixed ASCII status always encodes)
     }
 }
 

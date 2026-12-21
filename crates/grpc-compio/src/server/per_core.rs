@@ -102,6 +102,7 @@ impl PerCoreServer {
                 slot.clone(),
             ) {
                 Ok(thread) => server.threads.extend(thread),
+                // coverage: unreachable (os: the OS refuses to start a thread)
                 Err(error) => {
                     // This core counted itself as stopped (its `Done` was
                     // dropped with the thread that never ran); the ones
@@ -115,6 +116,7 @@ impl PerCoreServer {
             bound.push(slot);
         }
         for slot in bound {
+            // coverage: unreachable (os: a later core's reuseport bind fails after the first succeeded)
             if let Err(source) = slot.wait().await {
                 server.shutdown();
                 let _ = server.wait().await;
@@ -231,6 +233,7 @@ where
     let local_addr = first.local_addr().map_err(Error::Io)?;
     let mut sockets = vec![first];
     for _ in 1..cores {
+        // coverage: unreachable (os: a bind fails after the first core's bind succeeded on the same address)
         sockets.push(reuse_port_socket(local_addr).map_err(|source| Error::Bind {
             addr: local_addr,
             source,
@@ -254,7 +257,7 @@ where
                 let listener = Listener::from_std(socket)?.with_tcp(router.config.tcp);
                 router.serve_listener(listener, shutdown.wait()).await
             },
-        )?);
+        )?); // coverage: unreachable (os: a socket option fails after the first core's bind succeeded on the same address)
     }
     Ok(PerCoreServer {
         local_addr: Some(local_addr),
@@ -296,11 +299,13 @@ where
     let local_addr = first.local_addr().map_err(Error::Io)?;
     let mut listeners = vec![first];
     for _ in 1..cores {
+        // coverage: unreachable (os: a bind fails after the first core's bind succeeded on the same address)
         listeners.push(reuse_port_socket(local_addr).map_err(|source| Error::Bind {
             addr: local_addr,
             source,
         })?);
     }
+    // coverage: unreachable (os: a UDP bind fails after the first core's bind succeeded on the same address)
     let udp = crate::transport::http3::reuseport::bind(local_addr, cores).map_err(|source| {
         Error::Bind {
             addr: local_addr,
@@ -334,7 +339,7 @@ where
                 let socket = super::http3::from_std(socket)?;
                 router.serve_h2_h3(listener, socket, shutdown.wait()).await
             },
-        )?);
+        )?); // coverage: unreachable (os: a core fails to start after the first one's bind succeeded)
     }
     Ok(PerCoreServer {
         local_addr: Some(local_addr),
@@ -407,7 +412,7 @@ where
                 let (router, listener) = factory(core).await.map_err(Error::Io)?;
                 router.serve_listener(listener, shutdown.wait()).await
             },
-        )?);
+        )?); // coverage: unreachable (os: a core fails to start after the first one's bind succeeded)
     }
     Ok(PerCoreServer {
         local_addr: None,

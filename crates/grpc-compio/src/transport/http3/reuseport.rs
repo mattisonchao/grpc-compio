@@ -127,7 +127,7 @@ fn bind_unshared(
                 tracing::debug!(
                     port,
                     attempt,
-                    "another bind took the probed port; probing again"
+                    "another bind took the probed port; probing again" // coverage: unreachable (tracing arg: evaluated only when a subscriber takes the level)
                 );
                 attempt += 1;
             }

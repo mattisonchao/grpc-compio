@@ -186,7 +186,7 @@ impl<I> PingWatch<I> {
     fn bytes_to_boundary(&self, buf: &[u8]) -> Option<usize> {
         let f = &self.written;
         if f.at_boundary() {
-            return None;
+            return None; // coverage: unreachable (callers reach it only away from a frame boundary)
         }
         let in_header = HEADER_LEN - f.header_len;
         let to_end = if f.header_len > 0 {

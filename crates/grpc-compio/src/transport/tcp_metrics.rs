@@ -82,7 +82,7 @@ impl TcpTelemetry {
                 if let Ok(info) = socket.tcp_info() {
                     self.sampling
                         .record(&self.scope, &self.labels(), info, last);
-                }
+                } // coverage: unreachable (os: TCP_INFO fails on a live socket)
             }
         }
     }

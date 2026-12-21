@@ -208,7 +208,7 @@ where
     pub(crate) fn socket(&self) -> &S {
         match self {
             SocketIo::Pooled(io) => &io.socket,
-            SocketIo::Buffered(stream) => stream.get_ref().0,
+            SocketIo::Buffered(stream) => stream.get_ref().0, // coverage: platform (only on the polling driver; coverage runs io_uring)
         }
     }
 

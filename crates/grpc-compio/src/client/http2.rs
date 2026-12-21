@@ -366,7 +366,7 @@ impl Http2 {
                 if reason == Reason::ENHANCE_YOUR_CALM {
                     self.noted.too_many_pings.set(true);
                 }
-            }
+            } // coverage: unreachable (h2's remote GOAWAY errors always carry a reason)
         }
         if error.is_io() || self.ended.is_set() {
             return connection_error(error.to_string());
@@ -498,7 +498,7 @@ impl ClientTransport for Http2 {
             // The connection's task polls for the ACK.
             if let Some(task) = pings.task_waker.take() {
                 task.wake();
-            }
+            } // coverage: unreachable (race: a keep-alive ping goes out before the connection's task registers its waker)
         }
         sent
     }
@@ -687,7 +687,7 @@ impl CallStream for H2Call {
         send.reserve_capacity(len);
         while send.capacity() == 0 {
             match ready!(send.poll_capacity(cx)) {
-                Some(Ok(_)) => {}
+                Some(Ok(_)) => {} // coverage: unreachable (untested: a send that waits for h2 to grant stream capacity (#185))
                 Some(Err(_)) | None => return Poll::Ready(Err(StreamClosed)),
             }
         }

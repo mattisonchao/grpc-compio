@@ -109,7 +109,7 @@ impl Router {
             routes.core.serve(move |parcel| {
                 if let Some(routes) = weak.upgrade() {
                     crate::server::driver::start_handed(parcel, &routes);
-                }
+                } // coverage: unreachable (race: a handed parcel arrives after the server ended)
             })?
         };
         let mut config = self.config;
@@ -287,7 +287,7 @@ pub fn bind_http3_per_core(
     let sockets = reuseport::bind(addr, cores).map_err(|source| Error::Bind { addr, source })?;
     if let Some(first) = sockets.first() {
         reuseport::steer(first);
-    }
+    } // coverage: unreachable (bind always returns at least one socket)
     Ok(sockets)
 }
 
@@ -452,10 +452,10 @@ async fn serve_connection(
             connecting
                 .handshake_data()
                 .await
-                .map_err(|e| e.to_string())?;
+                .map_err(|e| e.to_string())?; // coverage: unreachable (race: the client goes before its ClientHello completes)
             match connecting.into_0rtt() {
                 Ok(connection) => connection,
-                Err(connecting) => connecting.await.map_err(|e| e.to_string())?,
+                Err(connecting) => connecting.await.map_err(|e| e.to_string())?, // coverage: unreachable (`into_0rtt` always succeeds on a server connection)
             }
         } else {
             incoming.await.map_err(|e| e.to_string())?
@@ -465,7 +465,7 @@ async fn serve_connection(
             .max_field_section_size(u64::from(config.header_limits.hard()))
             .build::<_, Chunk>(quic.clone())
             .await
-            .map_err(|e| e.to_string())?;
+            .map_err(|e| e.to_string())?; // coverage: unreachable (race: the connection dies between the handshake and SETTINGS)
         Ok::<_, String>((connection, quic, h3))
     };
     let (connection, quic, mut h3) = match waiter
@@ -548,6 +548,7 @@ async fn serve_connection(
         match accepted {
             None => {
                 draining = true;
+                // coverage: unreachable (race: the connection closes mid-shutdown, so GOAWAY fails)
                 if let Err(error) = h3.shutdown(0).await {
                     tracing::debug!(%remote, %error, "HTTP/3 GOAWAY failed");
                     break;
@@ -678,7 +679,7 @@ async fn start_request(
             request.uri().path(),
         );
     if !runs_early && !shared.handshake(&gone).await {
-        return;
+        return; // coverage: unreachable (a replay rustls refuses needs a forged ticket)
     }
     let watches = shared.quic.claim(stream.id());
     let (send, recv) = stream.split();

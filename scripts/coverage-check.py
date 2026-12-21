@@ -96,7 +96,9 @@ def span_end(lines, start):
     """Last line (0-based) of the item that starts at `start`.
 
     The item is the start line, every following line indented deeper (or
-    blank), and one closing line at the start line's indentation.
+    blank), and one closing line at the start line's indentation. A closing
+    `)` that opens a body (`) -> T {`, as rustfmt ends a long signature)
+    continues the item into that body.
     """
     base = indent(lines[start])
     end = start
@@ -112,6 +114,9 @@ def span_end(lines, start):
             continue
         if indent(s) == base and s.strip().startswith(CLOSERS):
             end = i
+            if s.strip().startswith(")") and code_part(s).rstrip().endswith("{"):
+                i += 1
+                continue
         break
     return end
 

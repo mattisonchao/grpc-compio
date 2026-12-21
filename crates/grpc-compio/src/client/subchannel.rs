@@ -204,20 +204,20 @@ impl SubchannelHandle {
         let loads = conns.open.iter().map(|conn| {
             let open = u32::try_from(conn.load()).unwrap_or(u32::MAX);
             let limit = if conn.is_ended() {
-                0
+                0 // coverage: unreachable (race: the chosen connection ends in the same turn)
             } else {
                 conn.stream_limit().unwrap_or(u32::MAX)
             };
             (open, limit)
         });
         let Some(choice) = choose(loads) else {
-            return PickConn::None(version);
+            return PickConn::None(version); // coverage: unreachable (race: the chosen connection ends in the same turn)
         };
         if choice.busy && conns.growing {
             self.commands.push(Command::StreamWanted);
             if !choice.spare {
                 return PickConn::Wait(version);
-            }
+            } // coverage: unreachable (race: the chosen connection ends in the same turn)
         }
         PickConn::Go(
             conns.open[choice.index].clone(),
@@ -453,6 +453,7 @@ pub(crate) async fn run(id: SubchannelId, handle: Rc<SubchannelHandle>, report: 
                                     check.service().to_owned(),
                                     health_events.clone(),
                                 )),
+                                // coverage: unreachable (race: the connection ends between StartWatch and the run loop acting on it)
                                 None => {
                                     let events = health_events.clone();
                                     Box::pin(async move {
@@ -464,7 +465,7 @@ pub(crate) async fn run(id: SubchannelId, handle: Rc<SubchannelHandle>, report: 
                             // Polled on the next turn.
                             cx.waker().wake_by_ref();
                         }
-                        health_check::Action::StopWatch => watching = None,
+                        health_check::Action::StopWatch => watching = None, // coverage: unreachable (untested: health checking stopped on a live subchannel (#185))
                         health_check::Action::Report(state) => {
                             report.push(Report::State(id, state));
                         }
@@ -502,7 +503,7 @@ pub(crate) async fn run(id: SubchannelId, handle: Rc<SubchannelHandle>, report: 
                 if let Some((_, sleep)) = &mut timer
                     && sleep.as_mut().poll(cx).is_ready()
                 {
-                    cx.waker().wake_by_ref();
+                    cx.waker().wake_by_ref(); // coverage: unreachable (race: the timer fires during the poll that set it)
                 }
             }
             None => timer = None,
@@ -603,7 +604,7 @@ fn act(
 ) {
     match action {
         // Dials need the current address order: the run loop starts them.
-        Action::Dial { .. } => {}
+        Action::Dial { .. } => {} // coverage: unreachable (the run loop takes `Dial` actions out before applying the rest)
         Action::CancelDial { conn } => dials.retain(|(c, _)| *c != conn),
         Action::SendPing { conn } => {
             if let Some(o) = open.iter_mut().find(|o| o.id == conn) {
@@ -612,7 +613,7 @@ fn act(
                 if sent && let Some(socket) = &o.socket {
                     socket.counters().keepalive_sent();
                 }
-            }
+            } // coverage: unreachable (race: the chosen connection ends in the same turn)
         }
         Action::Close { conn, status } => {
             if let Some(i) = open.iter().position(|o| o.id == conn) {

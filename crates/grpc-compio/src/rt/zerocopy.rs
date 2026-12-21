@@ -145,7 +145,7 @@ impl ZeroCopySender for TcpSender {
                     release.await;
                 }));
                 match sent {
-                    Ok(0) => return Err(io::ErrorKind::WriteZero.into()),
+                    Ok(0) => return Err(io::ErrorKind::WriteZero.into()), // coverage: unreachable (os: the kernel reports a zero-length zerocopy send)
                     Ok(n) => at += n,
                     Err(error) if send_zc_unsupported(&error) => zerocopy.set(false),
                     Err(error) => return Err(error),

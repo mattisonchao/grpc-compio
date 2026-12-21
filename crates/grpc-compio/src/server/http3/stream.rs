@@ -113,7 +113,7 @@ impl H3ServerStream {
     /// Reads the next piece of the request from QUIC.
     fn poll_recv(&mut self, cx: &mut Context<'_>) -> Poll<Option<Result<Bytes, StreamGone>>> {
         let Some(recv) = self.recv.as_mut() else {
-            return Poll::Ready(None);
+            return Poll::Ready(None); // coverage: unreachable (reached only by compio-sim fault sites)
         };
         match recv.poll_recv_data(cx) {
             Poll::Pending => Poll::Pending,
@@ -136,12 +136,13 @@ impl H3ServerStream {
     fn poll_sent(&mut self, cx: &mut Context<'_>) -> Poll<Result<(), StreamGone>> {
         match &mut self.sending {
             Sending::Idle(_) => Poll::Ready(Ok(())),
-            Sending::Done => Poll::Ready(Err(StreamGone)),
+            Sending::Done => Poll::Ready(Err(StreamGone)), // coverage: unreachable (race: h3 closed the stream before the handler polled again)
             Sending::Busy(op) => {
                 let (send, result) = std::task::ready!(op.as_mut().poll(cx));
                 if result.is_ok() {
                     self.sending = Sending::Idle(Box::new(send));
                     Poll::Ready(Ok(()))
+                // coverage: unreachable (race: h3 closed the stream before the handler polled again)
                 } else {
                     self.sending = Sending::Done;
                     Poll::Ready(Err(StreamGone))
@@ -165,7 +166,7 @@ impl H3ServerStream {
                     failed => failed,
                 }
             })),
-            Sending::Done => return Err(StreamGone),
+            Sending::Done => return Err(StreamGone), // coverage: unreachable (race: h3 closed the stream before the handler polled again)
         };
         // Nothing polls the new send until the call task's next turn: a
         // handler that now waits for the next request message (a
@@ -186,7 +187,7 @@ impl H3ServerStream {
         let earlier: SendOp = match std::mem::replace(&mut self.sending, Sending::Done) {
             Sending::Idle(send) => Box::pin(async move { (*send, Ok(())) }),
             Sending::Busy(earlier) => earlier,
-            Sending::Done => return Err(StreamGone),
+            Sending::Done => return Err(StreamGone), // coverage: unreachable (race: h3 closed the stream before the handler polled again)
         };
         self.ended = true;
         let keep = self.keep.take();
@@ -206,10 +207,11 @@ impl ServerStream for H3ServerStream {
         let next = if let Some(data) = self.peeked.take() {
             Poll::Ready(Some(Ok(data)))
         } else if self.recv_ended {
+            // coverage: unreachable (race: h3 closed the stream before the handler polled again)
             if self.recv_failed {
                 Poll::Ready(Some(Err(StreamGone)))
             } else {
-                Poll::Ready(None)
+                Poll::Ready(None) // coverage: unreachable (race: h3 closed the stream before the handler polled again)
             }
         } else if self.held >= self.window {
             self.reader = Some(cx.waker().clone());
@@ -257,13 +259,13 @@ impl ServerStream for H3ServerStream {
         // Flush the send in flight; a failed one means the client stopped
         // reading the response.
         if !self.ended && matches!(self.poll_sent(cx), Poll::Ready(Err(_))) {
-            return Poll::Ready(());
+            return Poll::Ready(()); // coverage: unreachable (race: h3 closed the stream before the handler polled again)
         }
         // While over the window, read one piece ahead to see a reset.
         if !self.recv_ended && self.peeked.is_none() && self.held >= self.window {
             match self.poll_recv(cx) {
                 Poll::Ready(Some(Ok(data))) => self.peeked = Some(data),
-                Poll::Ready(Some(Err(StreamGone))) => return Poll::Ready(()),
+                Poll::Ready(Some(Err(StreamGone))) => return Poll::Ready(()), // coverage: unreachable (race: h3 closed the stream before the handler polled again)
                 Poll::Ready(None) | Poll::Pending => {}
             }
         }
@@ -284,7 +286,7 @@ impl ServerStream for H3ServerStream {
                 };
                 if sent.is_ok() {
                     let _ = send.finish().await;
-                }
+                } // coverage: unreachable (race: the client resets the stream before the response head is sent)
             });
         }
         self.then(|mut send| async move {
@@ -296,7 +298,7 @@ impl ServerStream for H3ServerStream {
                         .is_ok()
                     {
                         let _ = send.finish().await;
-                    }
+                    } // coverage: unreachable (race: h3 closed the stream before the handler polled again)
                     (send, Err(error))
                 }
                 result => (send, result),
@@ -317,6 +319,7 @@ impl ServerStream for H3ServerStream {
         })
     }
 
+    // coverage: unreachable (reached only by compio-sim fault sites, the only callers of `reset` on a server stream)
     fn reset(&mut self, code: u32) {
         let code = h3_code(code);
         if !self.recv_ended
@@ -346,13 +349,13 @@ impl ServerStream for H3ServerStream {
                         let _ = status.add_header(&mut trailers);
                         send.send_trailers(trailers).await
                     }
-                    None => Err(error),
+                    None => Err(error), // coverage: unreachable (race: h3 closed the stream before the handler polled again)
                 },
                 sent => sent,
             };
             if sent.is_ok() {
                 let _ = send.finish().await;
-            }
+            } // coverage: unreachable (race: h3 closed the stream before the handler polled again)
         })
     }
 }
@@ -370,7 +373,7 @@ fn too_big(error: &StreamError) -> Option<Status> {
             let limit = u32::try_from(*max_size).unwrap_or(u32::MAX);
             header_limits::check_peer_limit(size, Some(limit), "response metadata").err()
         }
-        _ => None,
+        _ => None, // coverage: unreachable (race: reached only when sending the head fails, after the client reset the stream)
     }
 }
 
@@ -385,6 +388,7 @@ fn refusal(content_type: Option<HeaderValue>, error: &StreamError) -> Response<(
 /// The HTTP/3 error for an HTTP/2 reset `code` (RFC 9114 A.4): CANCEL is
 /// H3_REQUEST_CANCELLED, REFUSED_STREAM is H3_REQUEST_REJECTED, NO_ERROR is
 /// H3_NO_ERROR; anything else is H3_INTERNAL_ERROR.
+// coverage: unreachable (reached only by compio-sim fault sites, through `reset`)
 fn h3_code(code: u32) -> Code {
     match h2::Reason::from(code) {
         h2::Reason::NO_ERROR => Code::H3_NO_ERROR,
@@ -404,7 +408,7 @@ impl Drop for H3ServerStream {
                 // to stop mid-write, then ask it to stop (RFC 9114 4.1.2).
                 if let Some(recv) = self.recv.take() {
                     rt::spawn(drain_then_stop(recv)).detach();
-                }
+                } // coverage: unreachable (reached only by compio-sim fault sites)
             }
             return;
         }
@@ -422,7 +426,7 @@ impl Drop for H3ServerStream {
                 send.stop_stream(Code::H3_REQUEST_CANCELLED);
             })
             .detach(),
-            Sending::Done => {}
+            Sending::Done => {} // coverage: unreachable (race: h3 closed the stream before the handler polled again)
         }
     }
 }

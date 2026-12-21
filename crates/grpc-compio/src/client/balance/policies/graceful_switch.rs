@@ -197,7 +197,7 @@ impl LoadBalancer for GracefulSwitch {
                     // Back to the policy in use: the switch is off.
                     if let Some(pending) = self.pending.take() {
                         pending.release(out);
-                    }
+                    } // coverage: unreachable (`pending` was matched just above, so `take()` finds it)
                     true
                 } else {
                     false

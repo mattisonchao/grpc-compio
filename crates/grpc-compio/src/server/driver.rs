@@ -160,7 +160,7 @@ pub(super) async fn run_core(
                             // The action is this parcel's.
                             if let Some(core::Action::StartHanded) = actions.pop() {
                                 start_handed(parcel, &routes);
-                            }
+                            } // coverage: unreachable (race: a handed call meets a core that has already finished)
                         }
                         CoreCommand::Steered(accepted) => {
                             // Counted and served as if this core accepted it.
@@ -232,7 +232,7 @@ pub(super) async fn run_core(
                                 Ok(open) => closed = Some(open.close()),
                                 Err(open) => drop(open),
                             }
-                        }
+                        } // coverage: unreachable (race: a handed call meets a core that has already finished)
                         goaway.fire();
                     }
                     core::Action::CancelCalls => {
@@ -246,7 +246,7 @@ pub(super) async fn run_core(
                     | core::Action::Reject
                     | core::Action::Refuse
                     | core::Action::StartHanded
-                    | core::Action::RefuseHanded => {}
+                    | core::Action::RefuseHanded => {} // coverage: unreachable (race: a handed call meets a core that has already finished)
                 }
             }
             if state.wants_accept() && accept.is_none() {
@@ -376,7 +376,7 @@ pub(super) fn start_handed(parcel: Parcel, routes: &Rc<CoreRoutes>) {
                     routes.core.receive_resolved(parcel, resolve).await
                 {
                     run_handed(call, hint, &routes);
-                }
+                } // coverage: unreachable (race: an accept meets a core that has taken the listener back)
             })
             .detach();
         }
@@ -869,7 +869,7 @@ where
     // at once, without a GOAWAY to wait on or a linger.
     let mut handshaken = client_settings.get();
     if handshaken {
-        state.handle(conn::Event::Handshaken, rt::now(), &mut actions);
+        state.handle(conn::Event::Handshaken, rt::now(), &mut actions); // coverage: unreachable (h2's server handshake reads exactly the 24-byte preface, so the client's SETTINGS is not read yet (line 1085 handles it))
     }
     let socket = routes.observer.open_socket(info.local, info.remote);
     if let (Some(socket), Some(security)) = (&socket, security) {
@@ -894,7 +894,7 @@ where
         None
     };
     if keepalive && ping_pong.is_none() {
-        state.handle(conn::Event::PingRefused, rt::now(), &mut actions);
+        state.handle(conn::Event::PingRefused, rt::now(), &mut actions); // coverage: unreachable (h2 refuses a keep-alive ping only once the connection is gone)
     }
     // Calls past the connection's concurrency limit wait here.
     let mut queue = config.concurrency_limit().map(CallQueue::<Checked>::new);
@@ -987,7 +987,7 @@ where
                 if let Some(window) = bdp.as_mut().and_then(|b| b.on_pong(now)) {
                     tracing::trace!(window, "growing the HTTP/2 windows");
                     if window > config.initial_connection_window_size {
-                        connection.set_target_window_size(window);
+                        connection.set_target_window_size(window); // coverage: unreachable (race: BDP window growth past the setting needs real load)
                     }
                 }
             }
@@ -1109,7 +1109,7 @@ where
                         // Poll for its ACK.
                         progressed = true;
                     } else {
-                        b.cancel();
+                        b.cancel(); // coverage: unreachable (race: the PING send fails only once the connection is gone)
                     }
                 }
             }
@@ -1130,7 +1130,7 @@ where
                             socket.counters().keepalive_sent();
                         }
                         if !sent {
-                            state.handle(conn::Event::PingRefused, now, &mut Vec::new());
+                            state.handle(conn::Event::PingRefused, now, &mut Vec::new()); // coverage: unreachable (h2 refuses a keep-alive ping only once the connection is gone)
                         }
                         #[cfg(compio_sim)]
                         if sent && !bdp_ping {

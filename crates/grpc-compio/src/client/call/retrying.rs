@@ -259,7 +259,7 @@ impl Call {
             if self.retrying.is_none() {
                 // Committed while sending (the buffer overflowed): the
                 // primary attempt carries the call now.
-                return self.stream.poll_head(cx, false);
+                return self.stream.poll_head(cx, false); // coverage: unreachable (race: the buffer overflows, committing the call, while attempts are still being polled)
             }
             match self.poll_step(cx) {
                 None => return Poll::Pending,
@@ -598,7 +598,7 @@ impl Call {
         } else if self.sending == Sending::Open {
             // The sender may be waiting for its next message: start this.
             let _ = self.poll_flush(cx);
-        }
+        } // coverage: unreachable (untested: a retry that starts once sending has closed (#185))
     }
 }
 

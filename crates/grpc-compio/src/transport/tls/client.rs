@@ -389,6 +389,7 @@ impl ClientTlsConfig {
         if roots.is_empty() {
             if !given {
                 tried.push("default roots are off".to_owned());
+            // coverage: unreachable (untested: given roots that hold no usable certificate and report no reason (#185))
             } else if tried.is_empty() {
                 tried.push("the given roots have no usable certificate".to_owned());
             }

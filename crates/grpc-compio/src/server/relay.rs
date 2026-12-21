@@ -103,7 +103,7 @@ impl Relay {
         if !self.gone && !self.reset {
             self.outbound.push_back(Out::Reset(code));
             self.reset = true;
-        }
+        } // coverage: unreachable (reached only by compio-sim fault sites)
     }
 
     /// Queues a response operation; fails once the stream is gone.
@@ -353,7 +353,7 @@ fn step<S: ServerStream>(
                 // Nothing more goes out on a reset stream.
                 Err(StreamGone)
             }
-            None => Ok(()),
+            None => Ok(()), // coverage: unreachable (`pop_out` follows a `peek_out` that saw an item)
         };
         *wake_owner = true;
         if sent.is_err() {

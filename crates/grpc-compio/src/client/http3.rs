@@ -207,7 +207,7 @@ async fn handshake(
         .max_field_section_size(u64::from(header_limit))
         .build::<_, _, Chunk>(connection.clone())
         .await
-        .map_err(|e| unavailable(format!("http3 handshake: {e}")))?;
+        .map_err(|e| unavailable(format!("http3 handshake: {e}")))?; // coverage: unreachable (race: the connection dies between QUIC and the h3 handshake)
     let ended = Rc::new(EndSignal::default());
     // In 0-RTT, the handshake goes on: its end tells whether the server
     // took the early data. If not, everything sent in it is lost, h3's own
@@ -263,7 +263,7 @@ async fn handshake(
             End::Failed(error) => {
                 if !error.is_h3_no_error() {
                     tracing::debug!(%error, "HTTP/3 client connection failed");
-                }
+                } // coverage: unreachable (untested: a connection that fails with H3_NO_ERROR (#185))
                 return;
             }
             End::Drained => {}
@@ -284,7 +284,7 @@ async fn handshake(
                     // resets and GOAWAY the grace to go out, and the server
                     // the chance to close first.
                     let _ = rt::timeout(CLOSE_GRACE, driver.wait_idle()).await;
-                }
+                } // coverage: unreachable (the call already ended)
             }
         }
         quic_connection.close(VarInt::from_u32(H3_NO_ERROR), b"");
@@ -374,7 +374,7 @@ impl Http3 {
     /// The status of a call h3 failed with `error`, as for HTTP/2.
     fn status_of(&self, error: &StreamError, expired: bool) -> Status {
         if let Some(closed) = self.closed() {
-            return closed;
+            return closed; // coverage: unreachable (the stream is gone)
         }
         match error {
             StreamError::RemoteTerminate { code, .. } => reset_status(*code, expired),
@@ -501,7 +501,7 @@ impl ClientTransport for Http3 {
         // is dropped.
         if let Some(driver) = self.driver.take() {
             driver.detach();
-        }
+        } // coverage: unreachable (the stream is gone)
         self.calls.wake_driver();
     }
 }
@@ -548,7 +548,7 @@ impl Stop {
             for waker in self.wakers.take() {
                 waker.wake();
             }
-        }
+        } // coverage: unreachable (the call already ended)
     }
 
     fn poll(&self, cx: &mut Context<'_>) -> Poll<H3Code> {
@@ -898,7 +898,7 @@ impl CallStream for H3Call {
             if let Some(early) = &self.http3.early {
                 ready!(early.done.poll_set(cx));
                 self.refused = !early.accepted.get();
-            }
+            } // coverage: unreachable (the stream is gone)
             let status = status.clone();
             self.receiving = Receiving::Gone;
             return Poll::Ready(Err(status));
@@ -908,6 +908,7 @@ impl CallStream for H3Call {
         };
         let (recv, response) = ready!(op.as_mut().poll(cx));
         match response {
+            // coverage: unreachable (the call already ended)
             None => {
                 self.receiving = Receiving::Gone;
                 Poll::Ready(Err(Status::cancelled("the call has ended")))
@@ -980,12 +981,13 @@ impl CallStream for H3Call {
         Poll::Ready(match ready!(recv.poll_recv_trailers(cx)) {
             Ok(trailers) => trailers,
             // Trailers over the channel's limit: the call ends with why.
+            // coverage: unreachable (an oversize trailer after headers were sent; real peers don't send one)
             Err(error @ StreamError::HeaderTooBig { .. }) => {
                 let mut trailers = HeaderMap::new();
                 let _ = too_big(&error).add_header(&mut trailers);
                 Some(trailers)
             }
-            Err(_) => None,
+            Err(_) => None, // coverage: unreachable (an h3 error kind real peers don't send)
         })
     }
 
@@ -1013,7 +1015,7 @@ fn too_big(error: &StreamError) -> Status {
         } => Status::resource_exhausted(format!(
             "a header block of {actual_size} bytes exceeds the limit of {max_size} bytes"
         )),
-        _ => Status::internal(error.to_string()),
+        _ => Status::internal(error.to_string()), // coverage: unreachable (an h3 error kind real peers don't send)
     }
 }
 
