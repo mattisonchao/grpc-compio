@@ -286,5 +286,4 @@ fn next(in_bytes: &[u8]) -> pb::HandshakerReq {
 }
 
 #[cfg(test)]
-#[path = "machine_tests.rs"]
 mod tests;
