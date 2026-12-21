@@ -34,11 +34,14 @@ default:
 
 # Format the code.
 fmt:
-    cargo fmt --all
+    scripts/dev/with-toolchain.sh stable cargo fmt --all
 
-# Check formatting without changing files.
+# Check formatting without changing files. Both fmt recipes use the stable
+# toolchain's rustfmt (rust-toolchain.toml), as CI does, even where another
+# rustfmt comes first on PATH: rustfmt versions differ in small ways, such as
+# trailing blank lines (scripts/dev/with-toolchain.sh finds it).
 fmt-check:
-    cargo fmt --all --check
+    scripts/dev/with-toolchain.sh stable cargo fmt --all --check
 
 # Build everything.
 build:
