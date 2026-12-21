@@ -18,7 +18,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 /// Bodies pass as they are; the trailers become a frame flagged 0x80, as
 /// grpc-web's are.
-struct PassThrough;
+pub(crate) struct PassThrough;
 
 impl BodyTranslator for PassThrough {
     fn request_data(&mut self, data: Bytes) -> Result<Bytes, Status> {
@@ -48,7 +48,7 @@ impl BodyTranslator for PassThrough {
 }
 
 /// Translates `application/grpc-web+test` requests; passes the rest.
-struct TestWeb;
+pub(crate) struct TestWeb;
 
 impl HttpAdapter for TestWeb {
     fn adapt(&self, head: &mut http::request::Parts) -> Adapt {
@@ -78,7 +78,7 @@ fn echo() -> Script {
     })
 }
 
-fn server() -> Server {
+pub(crate) fn server() -> Server {
     Server::builder().accept_http1(true).http_adapter(TestWeb)
 }
 

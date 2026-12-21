@@ -19,6 +19,7 @@ mod events;
 mod h2_conformance;
 mod h2_limits;
 mod handshaker;
+mod handshaker_shutdown;
 #[cfg(feature = "http3")]
 mod http3;
 #[cfg(feature = "http3")]

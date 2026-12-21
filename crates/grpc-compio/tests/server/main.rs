@@ -23,6 +23,8 @@ mod host_services;
 #[cfg(feature = "http1")]
 mod http1_dispatch;
 #[cfg(feature = "http1")]
+mod http1_exchange;
+#[cfg(feature = "http1")]
 mod http1_serving;
 mod http_adapter;
 mod interceptor;
