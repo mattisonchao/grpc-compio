@@ -51,13 +51,19 @@ impl FakeServer {
             rt::spawn(async move {
                 let mut connections = Vec::new();
                 loop {
-                    let Ok((stream, _)) = listener.accept().await else {
-                        return;
+                    let (stream, peer) = match listener.accept().await {
+                        Ok(accepted) => accepted,
+                        Err(error) => {
+                            // #209: shown only when the test fails.
+                            eprintln!("fake {addr}: accept failed, stopping: {error}");
+                            return;
+                        }
                     };
+                    eprintln!("fake {addr}: accepted {peer}");
                     let requests = requests.clone();
                     let respond = respond.clone();
                     connections.push(rt::spawn(async move {
-                        serve(stream, &requests, &*respond).await;
+                        serve(stream, peer, &requests, &*respond).await;
                     }));
                 }
             })
@@ -84,14 +90,34 @@ impl FakeServer {
     }
 }
 
-async fn serve(mut stream: rt::TcpStream, requests: &RefCell<Vec<Recorded>>, respond: &Respond) {
+async fn serve(
+    mut stream: rt::TcpStream,
+    peer: std::net::SocketAddr,
+    requests: &RefCell<Vec<Recorded>>,
+    respond: &Respond,
+) {
     let mut buf = Vec::new();
     let mut chunk = [0u8; 4096];
     let recorded = loop {
-        let n = stream.read(&mut chunk).await.unwrap_or(0);
-        if n == 0 {
-            return;
-        }
+        // #209: why a connection closes without an answer, shown only when
+        // the test fails.
+        let n = match stream.read(&mut chunk).await {
+            Ok(0) => {
+                eprintln!(
+                    "fake: {peer} closed after {} bytes, before a whole request",
+                    buf.len()
+                );
+                return;
+            }
+            Ok(n) => n,
+            Err(error) => {
+                eprintln!(
+                    "fake: reading from {peer} failed after {} bytes: {error}",
+                    buf.len()
+                );
+                return;
+            }
+        };
         buf.extend_from_slice(&chunk[..n]);
         let mut headers = [httparse::EMPTY_HEADER; 32];
         let mut request = httparse::Request::new(&mut headers);
@@ -125,7 +151,9 @@ async fn serve(mut stream: rt::TcpStream, requests: &RefCell<Vec<Recorded>>, res
     requests.borrow_mut().push(recorded.clone());
     match respond(&recorded) {
         Some(bytes) => {
-            let _ = stream.write_all(&bytes).await;
+            if let Err(error) = stream.write_all(&bytes).await {
+                eprintln!("fake: answering {peer} failed: {error}");
+            }
             let _ = stream.shutdown().await;
         }
         None => std::future::pending().await,
