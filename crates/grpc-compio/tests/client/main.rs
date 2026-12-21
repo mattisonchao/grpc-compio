@@ -52,6 +52,7 @@ mod per_call_credentials_filters;
 mod pick_authority;
 mod propagation;
 mod proxy;
+mod proxy_env_invalid;
 mod remote_addr;
 mod resolver;
 mod retry;
