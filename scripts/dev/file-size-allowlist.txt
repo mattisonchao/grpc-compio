@@ -10,8 +10,6 @@ inline-tests - crates/grpc-compio-build/src/code_gen.rs
 inline-tests - crates/grpc-compio-build/src/shared.rs
 lines 982 crates/grpc-compio-channelz/tests/channelz.rs
 inline-tests - crates/grpc-compio-fault/src/config.rs
-lines 589 crates/grpc-compio-health/src/server.rs
-inline-tests - crates/grpc-compio-health/src/server.rs
 inline-tests - crates/grpc-compio-logging/src/binarylog/filter.rs
 lines 547 crates/grpc-compio-logging/src/calllog/config.rs
 inline-tests - crates/grpc-compio-logging/src/calllog/config.rs
