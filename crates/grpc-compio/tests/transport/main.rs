@@ -32,6 +32,8 @@ mod http3_hop_calls;
 #[cfg(feature = "http3")]
 mod http3_load_shed;
 #[cfg(feature = "http3")]
+mod http3_options;
+#[cfg(feature = "http3")]
 mod http3_rebinding;
 #[cfg(feature = "http3")]
 mod http3_routing;
