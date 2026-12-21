@@ -149,3 +149,7 @@ required-features = ["client", "server"]
 name = "tracing"
 required-features = ["client", "server"]
 
+[[test]]
+name = "metrics_registry"
+required-features = ["client", "server"]
+

@@ -132,6 +132,7 @@ fn every_setting_reaches_the_generated_code() {
         .compile_well_known_types(false)
         .extended_rust_types(true)
         .generate_default_stubs(true)
+        .use_rc_self(true)
         .disable_comments(["demo.Demo.Unary"])
         .include_file("_include.rs")
         .compile_fds(demo())
@@ -147,6 +148,7 @@ fn every_setting_reaches_the_generated_code() {
         "crate::pb::Req",
         "crate::Codec",
         "#[deprecated]",
+        "Rc<Self>",
     ] {
         assert!(code.contains(wanted), "{wanted} missing from:\n{code}");
     }
