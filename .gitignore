@@ -1,4 +1,5 @@
-/target
+# Build output, at the root and wherever cargo-slot.sh links a slot.
+target
 **/*.rs.bk
 /benches/regress/
 interop/grpc-web/node_modules
