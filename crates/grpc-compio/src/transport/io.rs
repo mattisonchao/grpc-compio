@@ -27,6 +27,10 @@ pub(crate) struct TrackedIo<I> {
     settings_first: bool,
     /// Bytes read so far.
     read: Rc<Cell<u64>>,
+    /// Set once the peer's first SETTINGS frame has been read whole, past a
+    /// client's preface: until then a server's connection is still in its
+    /// handshake, as gRPC C++'s HTTP/2 settings handshaker has it.
+    peer_settings_known: Rc<Cell<bool>>,
     settings: PeerSettings,
     /// The peer's `SETTINGS_MAX_HEADER_LIST_SIZE`, as `settings` last saw.
     max_header_list_size: Rc<Cell<Option<u32>>>,
@@ -58,6 +62,7 @@ impl<I> TrackedIo<I> {
                 head: 0,
                 settings_first: false,
                 read: Rc::default(),
+                peer_settings_known: Rc::default(),
                 settings,
                 max_header_list_size: Rc::default(),
                 pending: Vec::new(),
@@ -75,6 +80,12 @@ impl<I> TrackedIo<I> {
     #[cfg(feature = "client")]
     pub(crate) fn has_read(&self) -> Rc<Cell<bool>> {
         self.has_read.clone()
+    }
+
+    /// Set once the peer's first SETTINGS frame has been read whole.
+    #[cfg(feature = "server")]
+    pub(crate) fn peer_settings_known(&self) -> Rc<Cell<bool>> {
+        self.peer_settings_known.clone()
     }
 
     /// The count of bytes read so far.
@@ -147,6 +158,9 @@ impl<I: AsyncRead + Unpin> AsyncRead for TrackedIo<I> {
             }
             if self.settings_first && !self.has_read.get() && self.settings.settings_known() {
                 self.has_read.set(true);
+            }
+            if !self.peer_settings_known.get() && self.settings.settings_known() {
+                self.peer_settings_known.set(true);
             }
         }
         Poll::Ready(Ok(()))

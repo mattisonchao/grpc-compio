@@ -759,9 +759,9 @@ async fn run_connection<I>(
 
 /// Runs one connection's owner: the HTTP/2 handshake, then its calls,
 /// until the client closes it, it fails, or its state machine closes it.
-/// False when it was closed before the client's preface: such a connection
-/// is closed at once rather than lingered on, as gRPC C++ shuts down a
-/// connection still handshaking and grpc-go closes it.
+/// False when it was closed before the client's first SETTINGS (its
+/// handshake, #155 and #173): such a connection is closed at once rather than
+/// lingered on, as gRPC C++ shuts down a connection still handshaking.
 #[allow(clippy::too_many_arguments)]
 async fn run_h2<I>(
     io: I,
@@ -811,6 +811,7 @@ where
     let (io, last_read) = TrackedIo::new(io, theirs, ours);
     let client_header_limit = io.max_header_list_size();
     let bytes_read = io.bytes_read();
+    let client_settings = io.peer_settings_known();
     let handshake = {
         let mut handshake = pin!(builder.handshake::<_, Chunk>(io));
         let mut timer = pin!(timer_at(state.poll_timeout()));
@@ -856,7 +857,14 @@ where
         }
     };
     tracing::debug!("HTTP/2 handshake done");
-    state.handle(conn::Event::Handshaken, rt::now(), &mut actions);
+    // h2's handshake ends with the client's preface; the connection's ends
+    // with its first SETTINGS, as gRPC C++'s HTTP/2 settings handshaker has
+    // it (#173). Until then a shutdown or the handshake timeout closes it
+    // at once, without a GOAWAY to wait on or a linger.
+    let mut handshaken = client_settings.get();
+    if handshaken {
+        state.handle(conn::Event::Handshaken, rt::now(), &mut actions);
+    }
     let socket = routes.observer.open_socket(info.local, info.remote);
     if let (Some(socket), Some(security)) = (&socket, security) {
         socket.set_security(security);
@@ -1066,6 +1074,13 @@ where
                 }
                 Poll::Pending => {}
             }
+            // The client's SETTINGS came in as h2 read: the handshake is done,
+            // before any of its pings count (they come after the SETTINGS).
+            if !handshaken && client_settings.get() {
+                handshaken = true;
+                progressed = true;
+                state.handle(conn::Event::Handshaken, now, &mut actions);
+            }
             // What h2 read and wrote that it doesn't report.
             if seen.sent() != sent_seen {
                 sent_seen = seen.sent();
@@ -1181,7 +1196,9 @@ where
         }
     })
     .await;
-    true
+    // A connection closed before the client's SETTINGS exchanged nothing worth
+    // lingering for.
+    handshaken
 }
 
 /// What a connection knows of the client, for each of its calls.
