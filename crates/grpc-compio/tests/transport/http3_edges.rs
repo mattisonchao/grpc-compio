@@ -189,13 +189,12 @@ impl Running {
 
 /// Serves `svc` over HTTP/3 with `server`, which has the TLS config.
 async fn start(svc: Svc, server: Server) -> Running {
-    // A compio socket, which compio-sim can simulate.
-    let socket = compio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let socket = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
     let addr = socket.local_addr().unwrap();
     let stop = Trigger::default();
     let mut server = server;
     let router = server.add_service(svc);
-    let serving = rt::spawn(router.serve_http3_with_compio_socket(socket, stop.clone().wait()));
+    let serving = rt::spawn(router.serve_http3_with_socket(socket, stop.clone().wait()));
     Running {
         addr,
         stop,
@@ -316,11 +315,11 @@ fn a_tls_config_without_quics_initial_suite_cannot_serve() {
         config = rebuilt;
         let tls = ServerTlsConfig::from_rustls(Arc::new(config));
         async move {
-            let socket = compio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
+            let socket = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
             let mut server = Server::builder().tls_config(tls).unwrap();
             let err = server
                 .add_service(Svc::default())
-                .serve_http3_with_compio_socket(socket, async {})
+                .serve_http3_with_socket(socket, async {})
                 .await
                 .unwrap_err();
             assert!(err.to_string().contains("HTTP/3 needs TLS 1.3"), "{err}");
