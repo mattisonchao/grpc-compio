@@ -138,12 +138,18 @@ fn a_second_server_on_a_served_core_fails_and_the_first_keeps_its_hops() {
         let n = 2;
         let cluster = Cluster::hashed(n, plain).await;
         let placement = HashPlacement::new(n);
-        let second = Server::builder()
-            .core(&cluster.cores[1])
-            .route_by(placement, shard_router)
-            .add_service(Shard { core: 1 })
-            .serve("127.0.0.1:0".parse().unwrap())
-            .await;
+        // Bounded: a second server that does claim the core serves until
+        // dropped, and the test would hang instead of failing (#196).
+        let second = rt::timeout(
+            Duration::from_secs(10),
+            Server::builder()
+                .core(&cluster.cores[1])
+                .route_by(placement, shard_router)
+                .add_service(Shard { core: 1 })
+                .serve("127.0.0.1:0".parse().unwrap()),
+        )
+        .await
+        .expect("the second server claimed core 1 and served");
         match second {
             Err(grpc_compio::transport::Error::Config(message)) => {
                 assert!(message.contains("core 1"), "{message}")
