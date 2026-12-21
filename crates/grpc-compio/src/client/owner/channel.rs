@@ -553,6 +553,8 @@ impl ChannelOwner {
         now: Instant,
         out: &mut Vec<Action>,
     ) {
+        let config = self.service_config.clone();
+        let selector = self.config_selector.clone();
         let update = update.and_then(|update| {
             self.take_service_config(update.service_config.as_deref(), update.config_selector)?;
             self.attributes = update.attributes;
@@ -566,6 +568,14 @@ impl ChannelOwner {
             Err(status) => self.resolver_error = Some(status),
         }
         self.give(now, out);
+        // Calls take a new service config or config selector at once,
+        // whether or not the policy's picker changed, as gRPC C++ swaps it
+        // into the data plane on its own (client_channel.cc:1196-1232).
+        let changed =
+            !same(&config, &self.service_config) || !same(&selector, &self.config_selector);
+        if changed && !out.iter().any(|a| matches!(a, Action::Publish)) {
+            out.push(Action::Publish);
+        }
     }
 
     /// Gives the policy the resolver's endpoints (or its error) and the
@@ -1008,6 +1018,15 @@ impl<T> Watch<T> {
     /// Waits until a value newer than `version` is published.
     pub(crate) async fn changed(&self, version: u64) {
         poll_fn(|cx| self.poll_changed(cx, version)).await
+    }
+}
+
+/// Whether `a` and `b` are the same value, or both absent.
+fn same<T: ?Sized>(a: &Option<Rc<T>>, b: &Option<Rc<T>>) -> bool {
+    match (a, b) {
+        (Some(a), Some(b)) => Rc::ptr_eq(a, b),
+        (None, None) => true,
+        _ => false,
     }
 }
 

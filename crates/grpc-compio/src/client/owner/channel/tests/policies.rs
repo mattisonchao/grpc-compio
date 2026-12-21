@@ -282,3 +282,32 @@ fn dial_security_compares_by_build() {
     assert_eq!(of(&one), of(&one));
     assert_ne!(of(&one), of(&other));
 }
+
+/// #168: a new service config or config selector with the same endpoints
+/// reaches calls, though the policy's picker stays the same; gRPC C++ swaps
+/// them into the data plane on their own (client_channel.cc:1196-1232).
+#[test]
+fn a_new_config_or_selector_alone_is_published() {
+    const TIMEOUT: &str = r#"{"methodConfig": [{"name": [{"service": "s"}], "timeout": "2s"}]}"#;
+    let publishes = |actions: Vec<String>| actions.iter().any(|a| a == "publish");
+    let with = |json: Option<&str>, selector: Option<Rc<dyn ConfigSelector>>| {
+        let mut update = update(&[1]);
+        update.service_config = json.map(str::to_owned);
+        update.config_selector = selector;
+        Event::Resolved(Ok(update))
+    };
+    let mut h = H::new(Policy::PickFirst);
+    h.ev(Event::ExitIdle);
+    h.resolved(&[1]);
+    h.sub(1, SubchannelState::Ready);
+    // The same result again: the picker stays, nothing to publish.
+    assert!(!publishes(h.ev(with(None, None))));
+    // A config, then none again, then a selector: each is published.
+    assert!(publishes(h.ev(with(Some(TIMEOUT), None))));
+    assert!(publishes(h.ev(with(None, None))));
+    assert!(publishes(h.ev(with(None, Some(Rc::new(Marker))))));
+    // An invalid config keeps the last valid one and its selector: nothing
+    // new.
+    assert!(publishes(h.ev(with(Some(TIMEOUT), None))));
+    assert!(!publishes(h.ev(with(Some("{not json"), None))));
+}

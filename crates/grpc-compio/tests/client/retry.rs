@@ -690,3 +690,107 @@ fn a_resolvers_service_config_sets_retries_timeouts_and_throttling() {
         server.shutdown().await;
     });
 }
+
+/// A resolver fed update by update.
+#[derive(Clone, Default)]
+struct Feed(Rc<RefCell<Fed>>);
+
+/// Updates not yet taken, and the waker of a pending `next`.
+type Fed = (
+    std::collections::VecDeque<grpc_compio::client::resolver::ResolverUpdate>,
+    Option<std::task::Waker>,
+);
+
+impl Feed {
+    fn push(&self, update: grpc_compio::client::resolver::ResolverUpdate) {
+        let mut fed = self.0.borrow_mut();
+        fed.0.push_back(update);
+        if let Some(waker) = fed.1.take() {
+            waker.wake();
+        }
+    }
+}
+
+impl grpc_compio::client::resolver::NameResolver for Feed {
+    async fn next(&mut self) -> Result<grpc_compio::client::resolver::ResolverUpdate, Status> {
+        std::future::poll_fn(|cx| {
+            let mut fed = self.0.borrow_mut();
+            match fed.0.pop_front() {
+                Some(update) => std::task::Poll::Ready(Ok(update)),
+                None => {
+                    fed.1 = Some(cx.waker().clone());
+                    std::task::Poll::Pending
+                }
+            }
+        })
+        .await
+    }
+}
+
+/// Configures every call with nothing: no retries.
+struct Plain;
+
+impl grpc_compio::client::ConfigSelector for Plain {
+    fn select(
+        &self,
+        _path: &str,
+        _md: &grpc_compio::metadata::MetadataMap,
+    ) -> Result<grpc_compio::client::CallConfig, Status> {
+        Ok(grpc_compio::client::CallConfig::default())
+    }
+}
+
+/// #131: a resolver's own config selector wins over its service config
+/// (client_channel.cc:1175-1178, 1349-1356), and a later result without a
+/// config brings the channel's own back (1168-1174), its retry throttle
+/// with it.
+#[test]
+fn a_resolvers_selector_wins_and_a_config_that_goes_away_leaves_the_channels_own() {
+    use grpc_compio::client::resolver::{ResolvedEndpoint, ResolverUpdate};
+
+    rt::test(|| async {
+        let (server, attempts) = serve(|_| Answer::Fail(Code::Unavailable)).await;
+        let feed = Feed::default();
+        let template = Endpoint::from_static("http://backends:50051");
+        let channel = Channel::balanced(template, feed.clone()).build();
+        let retrying = format!(
+            r#"{{"methodConfig": [{{"name": [{{"service": "e2e.Core"}}], {RETRY}}}],
+                "retryThrottling": {{"maxTokens": 100, "tokenRatio": 1}}}}"#
+        );
+        let update = || ResolverUpdate::new([ResolvedEndpoint::new([server.addr])]);
+        // Attempts the next failing call makes.
+        let call = || async {
+            let before = attempts.borrow().len();
+            unary(&channel, 1).await.unwrap_err();
+            attempts.borrow().len() - before
+        };
+        // Calls see a new update once the channel has taken it: until a
+        // call makes `want` attempts.
+        let until = |want: usize| async move {
+            for _ in 0..100 {
+                if call().await == want {
+                    return;
+                }
+                rt::sleep(10 * MS).await;
+            }
+            panic!("no call made {want} attempts");
+        };
+
+        // The resolver's selector configures calls, not its config.
+        feed.push(
+            update()
+                .with_service_config(retrying.clone())
+                .with_config_selector(Rc::new(Plain)),
+        );
+        assert_eq!(call().await, 1);
+        // Its config alone: retried.
+        feed.push(update().with_service_config(retrying));
+        until(3).await;
+        // No config: the channel's own, which retries nothing.
+        feed.push(update());
+        until(1).await;
+
+        drop(channel);
+        server.shutdown().await;
+    });
+}
