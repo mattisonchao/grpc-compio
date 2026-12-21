@@ -54,6 +54,7 @@ mod pick_authority;
 mod propagation;
 mod proxy;
 mod proxy_env_invalid;
+mod proxy_unresolvable;
 mod remote_addr;
 mod resolver;
 mod retry;
