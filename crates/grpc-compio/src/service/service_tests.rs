@@ -5,7 +5,9 @@
 use std::future::Future;
 
 use super::*;
-use crate::{Code, Status, rt};
+#[cfg(feature = "client")]
+use crate::Code;
+use crate::{Status, rt};
 
 /// A subscriber that wants every event, so the fields of `error!` are built.
 pub(super) struct Everything;

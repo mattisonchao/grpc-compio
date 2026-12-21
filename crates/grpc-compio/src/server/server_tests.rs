@@ -30,12 +30,15 @@ fn connections_print_their_kind() {
             .unwrap();
         assert!(format!("{:?}", Conn::Tcp(tcp)).starts_with("Tcp("));
 
-        let in_process = crate::transport::in_process::InProcessListener::new();
-        let duplex = crate::transport::in_process::connect(in_process.id()).unwrap();
-        assert_eq!(
-            format!("{:?}", Conn::InProcess(duplex)),
-            "InProcess(DuplexStream { .. })"
-        );
+        #[cfg(feature = "client")]
+        {
+            let in_process = crate::transport::in_process::InProcessListener::new();
+            let duplex = crate::transport::in_process::connect(in_process.id()).unwrap();
+            assert_eq!(
+                format!("{:?}", Conn::InProcess(duplex)),
+                "InProcess(DuplexStream { .. })"
+            );
+        }
 
         let custom = Conn::Custom(Box::new(tokio::io::duplex(64).0));
         assert_eq!(format!("{custom:?}"), "Custom");
