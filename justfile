@@ -71,9 +71,12 @@ style:
         cargo +nightly fmt --all --check -- --config-path style/rustfmt.toml; \
     else echo "style: install a nightly toolchain to check the nightly-only rustfmt options"; fi
 
-# Check that lib.rs and mod.rs hold declarations only (style/api.md); no build.
+# Check that lib.rs and mod.rs hold declarations only (style/api.md), and that
+# a `mod` declaration, `#[path]` or `include!` reaches every .rs file, so none
+# silently stops compiling (and its tests running); no build.
 module-files:
     scripts/dev/module-files.sh
+    scripts/dev/orphan-modules.sh
 
 # Check the file-size budget (style/api.md, "File size"): 500 lines per Rust
 # file, 800 per test file, no inline test modules, with a shrink-only

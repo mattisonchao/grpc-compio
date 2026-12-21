@@ -18,6 +18,8 @@ The point: anyone opening a module file sees its API surface at a glance, and im
 
 A Rust file stays within 500 lines, or 800 for a test file (one under a `tests/` directory or named `tests.rs`). Unit tests live in their own file (`#[cfg(test)] mod tests;`), not in an inline `mod tests { .. }`. `just file-size` checks both, without a build.
 
+A split must keep every file reachable: a `.rs` file that no `mod` declaration, `#[path]` or `include!` reaches neither compiles nor runs, and `just module-files` fails on it.
+
 Files over the budget today are listed in `scripts/dev/file-size-allowlist.txt` with their size as a ceiling. The list only shrinks: a listed file may not grow past its ceiling, and an entry goes once its file is back within budget. Until the existing big files are split (0.9, #29), the CI job reports problems without failing; after that it is strict and joins `just check`.
 
 ## Getters

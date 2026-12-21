@@ -18,7 +18,7 @@ All tasks run through [`just`](https://github.com/casey/just); `just` lists them
 | `just interop` | The interop matrix against gRPC C++, grpc-go, tonic and grpc-rust |
 | `just bench` | Benchmarks against tonic; performance changes report numbers before and after (`just bench-regress` compares two builds) |
 | `just style` | Style-guide findings (report-only for now; see [Style](#style)) |
-| `just module-files` | Checks that `lib.rs` and `mod.rs` files hold declarations only (part of `just check`; see [Style](#style)) |
+| `just module-files` | Checks that `lib.rs` and `mod.rs` files hold declarations only, and that a `mod` declaration reaches every `.rs` file, so none silently stops compiling (part of `just check`; see [Style](#style)) |
 | `just release-check` | A release, locally: the full check, interop and packaging. CI runs the sim e2e scenarios on every push and their deep seed sweep nightly, and a release publishes only a commit whose CI passed |
 
 Use the recipes rather than raw cargo commands: the simulator needs `RUSTFLAGS` and `RUSTDOCFLAGS` set to `--cfg compio_sim`, which the recipes do. Under that cfg the manifests take compio from the `compio-dst` crates (compio with the hooks compio-sim needs) instead of `compio`; the code is the same.
