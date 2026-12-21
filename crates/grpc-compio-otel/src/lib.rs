@@ -19,6 +19,11 @@
 //!   across processes.
 //! - Outside calls, [`OtelMetrics`] records what load-balancing policies
 //!   and the xDS client report ([gRFC A78]), when they are given it.
+//! - With the `prometheus` feature, [`MetricsEndpoint`] renders the metrics
+//!   in the Prometheus text format, and [`serve_metrics`] starts an admin
+//!   server with `/metrics`, `/live` and `/ready`. Nothing listens until it
+//!   is called ([gRFC A38]), and it binds only the address it is given:
+//!   the examples use `127.0.0.1`, never `0.0.0.0`.
 //!
 //! The metrics are built from an [`opentelemetry::metrics::Meter`]: the observers
 //! once per core, [`OtelMetrics`] once for every core.
@@ -29,6 +34,7 @@
 //! [gRFC A96]: https://github.com/grpc/proposal/blob/master/A96-retry-otel-stats.md
 //! [gRFC A78]: https://github.com/grpc/proposal/blob/master/A78-grpc-metrics-wrr-pf-xds.md
 //! [gRFC A72]: https://github.com/grpc/proposal/blob/master/A72-open-telemetry-tracing.md
+//! [gRFC A38]: https://github.com/grpc/proposal/blob/master/A38-admin-interface-api.md
 
 #![deny(missing_docs)]
 #![cfg_attr(docsrs, feature(doc_cfg))]
@@ -37,9 +43,15 @@ mod attributes;
 mod client;
 mod metrics;
 mod observer;
+#[cfg(feature = "prometheus")]
+mod prometheus;
 mod propagator;
 mod server;
 
 pub use self::metrics::{OtelMetrics, OtelMetricsBuilder};
 pub use self::observer::{OtelObserver, OtelSpan};
+#[cfg(feature = "prometheus")]
+pub use self::prometheus::{
+    AdminServer, MetricsEndpoint, MetricsQuery, MetricsReader, serve_metrics,
+};
 pub use self::propagator::OtelPropagator;

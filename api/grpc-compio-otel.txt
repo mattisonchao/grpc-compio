@@ -1,4 +1,45 @@
 pub mod grpc_compio_otel
+pub struct grpc_compio_otel::AdminServer
+impl grpc_compio_otel::AdminServer
+pub fn grpc_compio_otel::AdminServer::local_addr(&self) -> core::net::socket_addr::SocketAddr
+pub fn grpc_compio_otel::AdminServer::shutdown(self)
+impl core::fmt::Debug for grpc_compio_otel::AdminServer
+pub fn grpc_compio_otel::AdminServer::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::ops::drop::Drop for grpc_compio_otel::AdminServer
+pub fn grpc_compio_otel::AdminServer::drop(&mut self)
+pub struct grpc_compio_otel::MetricsEndpoint
+impl grpc_compio_otel::MetricsEndpoint
+pub fn grpc_compio_otel::MetricsEndpoint::is_ready(&self) -> bool
+pub fn grpc_compio_otel::MetricsEndpoint::new() -> Self
+pub fn grpc_compio_otel::MetricsEndpoint::reader(&self) -> grpc_compio_otel::MetricsReader
+pub fn grpc_compio_otel::MetricsEndpoint::render(&self, &grpc_compio_otel::MetricsQuery) -> alloc::string::String
+pub fn grpc_compio_otel::MetricsEndpoint::set_ready(&self, bool)
+impl core::clone::Clone for grpc_compio_otel::MetricsEndpoint
+pub fn grpc_compio_otel::MetricsEndpoint::clone(&self) -> Self
+impl core::default::Default for grpc_compio_otel::MetricsEndpoint
+pub fn grpc_compio_otel::MetricsEndpoint::default() -> Self
+impl core::fmt::Debug for grpc_compio_otel::MetricsEndpoint
+pub fn grpc_compio_otel::MetricsEndpoint::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+#[non_exhaustive] pub struct grpc_compio_otel::MetricsQuery
+impl grpc_compio_otel::MetricsQuery
+pub fn grpc_compio_otel::MetricsQuery::names<I, S>(self, I) -> Self where I: core::iter::traits::collect::IntoIterator<Item = S>, S: core::convert::Into<alloc::string::String>
+pub fn grpc_compio_otel::MetricsQuery::new() -> Self
+pub fn grpc_compio_otel::MetricsQuery::per_core(self, bool) -> Self
+impl core::clone::Clone for grpc_compio_otel::MetricsQuery
+pub fn grpc_compio_otel::MetricsQuery::clone(&self) -> Self
+impl core::default::Default for grpc_compio_otel::MetricsQuery
+pub fn grpc_compio_otel::MetricsQuery::default() -> Self
+impl core::fmt::Debug for grpc_compio_otel::MetricsQuery
+pub fn grpc_compio_otel::MetricsQuery::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub struct grpc_compio_otel::MetricsReader
+impl core::fmt::Debug for grpc_compio_otel::MetricsReader
+pub fn grpc_compio_otel::MetricsReader::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl opentelemetry_sdk::metrics::reader::MetricReader for grpc_compio_otel::MetricsReader
+pub fn grpc_compio_otel::MetricsReader::collect(&self, &mut opentelemetry_sdk::metrics::data::ResourceMetrics) -> opentelemetry_sdk::error::OTelSdkResult
+pub fn grpc_compio_otel::MetricsReader::force_flush(&self) -> opentelemetry_sdk::error::OTelSdkResult
+pub fn grpc_compio_otel::MetricsReader::register_pipeline(&self, alloc::rcs::arc::Weak<opentelemetry_sdk::metrics::pipeline::Pipeline>)
+pub fn grpc_compio_otel::MetricsReader::shutdown_with_timeout(&self, core::time::Duration) -> opentelemetry_sdk::error::OTelSdkResult
+pub fn grpc_compio_otel::MetricsReader::temporality(&self, opentelemetry_sdk::metrics::instrument::InstrumentKind) -> opentelemetry_sdk::metrics::Temporality
 pub struct grpc_compio_otel::OtelMetrics
 impl grpc_compio_otel::OtelMetrics
 pub fn grpc_compio_otel::OtelMetrics::builder() -> grpc_compio_otel::OtelMetricsBuilder
@@ -67,3 +108,4 @@ pub fn grpc_compio_otel::OtelSpan::on_message_received_bytes(&self, usize)
 pub fn grpc_compio_otel::OtelSpan::on_message_sent_bytes(&self, usize)
 pub fn grpc_compio_otel::OtelSpan::on_optional_label(&self, &str, &str)
 pub fn grpc_compio_otel::OtelSpan::on_retry_stats(&self, grpc_compio::client::call::RetryStats)
+pub fn grpc_compio_otel::serve_metrics(core::net::socket_addr::SocketAddr, grpc_compio_otel::MetricsEndpoint) -> core::result::Result<grpc_compio_otel::AdminServer, grpc_compio::transport::error::Error>

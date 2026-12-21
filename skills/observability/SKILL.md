@@ -117,6 +117,33 @@ let channel = channel.observer(
 - **Gauges per core.** The xDS client's gauges are callback gauges (gRFC A79), read when the meter collects; each core's client reports its own view.
 - **Other plugins.** Any `grpc_compio::metrics::MetricsRecorder` works; `grpc_compio::metrics::registry()` lists every metric with its unit and labels. A component can add its own metric with `metrics::register_metric` before plugins are built, and `metrics::register_recorder` gives every channel a recorder (`is_enabled_for_channel` picks which).
 
+### Prometheus scraping and health probes
+
+With the `prometheus` feature, grpc-compio-otel serves the metrics for Prometheus, and liveness and readiness probes, from a small admin server:
+
+```rust
+use grpc_compio_otel::{MetricsEndpoint, serve_metrics};
+use opentelemetry_sdk::metrics::SdkMeterProvider;
+
+let endpoint = MetricsEndpoint::new();
+let provider = SdkMeterProvider::builder().with_reader(endpoint.reader()).build();
+let admin = serve_metrics("127.0.0.1:9464".parse()?, endpoint.clone())?;
+// build the observers from provider.meter(..), start the servers, then:
+endpoint.set_ready(true);
+```
+
+| Path | Answer |
+|---|---|
+| `/metrics` | Prometheus text (0.0.4). `?name[]=grpc_server_call_started_total` selects families; `?per_core=true` keeps the `grpc_core` label on every series |
+| `/live` | 200 while the process runs |
+| `/ready` | 503 until `endpoint.set_ready(true)`, then 200 |
+
+- Nothing listens until you call `serve_metrics` (gRFC A38), and it binds only the address you give. Keep it on loopback or a private address: the examples use `127.0.0.1`, never `0.0.0.0`.
+- It runs on one thread of its own, never on a serving core. `GET` and `HEAD` are answered; other methods get 405, other paths 404.
+- Names follow OpenTelemetry's Prometheus rules: dots become underscores, the unit is appended (`grpc.server.call.duration` in seconds becomes `grpc_server_call_duration_seconds`), and counters end in `_total`. The output is sorted, so two scrapes of the same state are byte for byte equal.
+- Methods the server doesn't register are labelled `other` (gRFC A66), so a client can't create series at will.
+- An HTTP server of your own can serve the same text with `endpoint.render(&MetricsQuery::new())`.
+
 ## Channelz and the admin services
 
 Channelz keeps live counters for servers, channels, subchannels and sockets, and serves them as the `grpc.channelz.v1.Channelz` service.
