@@ -7,8 +7,6 @@
 
 lines 506 benches/src/compare.rs
 inline-tests - benches/src/compare.rs
-lines 568 benches/src/lib.rs
-inline-tests - benches/src/lib.rs
 inline-tests - benches/src/qps/histogram.rs
 inline-tests - benches/src/qps/mod.rs
 lines 710 crates/grpc-compio-build/src/builder.rs
