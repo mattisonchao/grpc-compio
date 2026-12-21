@@ -46,7 +46,11 @@ fn concurrent_calls_spread_too() {
 #[test]
 fn a_server_going_down_leaves_the_rotation() {
     rt::test(|| async {
-        let [b1, b2, b3] = [backend(1).await, backend(2).await, backend(3).await];
+        // b2's port stays this test's once b2 is down: dials there are
+        // refused, not answered by another test's server (#188).
+        let port2 = common::HeldPort::new().await;
+        let b2 = serve_on(2, port2.listener().await);
+        let [b1, b3] = [backend(1).await, backend(3).await];
         let channel = Channel::balance_list([b1.addr, b2.addr, b3.addr].map(endpoint));
         let c = Client::new(channel.clone());
         until_all_answer(&c, &[1, 2, 3]).await;
@@ -54,7 +58,17 @@ fn a_server_going_down_leaves_the_rotation() {
         // Give the client a moment to see the connection end.
         rt::sleep(Duration::from_millis(200)).await;
         let counts = spread(&c, 20).await;
-        assert_eq!(counts, BTreeMap::from([(1, 10), (3, 10)]));
+        // b2 is out of the rotation: every call goes to b1 or b3, about
+        // half each. Not exactly half: each change of b2's state (its
+        // redials are refused, then back off) gives round_robin a new
+        // picker, which starts at a random index, as in gRPC C++; a change
+        // within these 20 calls made it 9 and 11 under load (#188).
+        assert_eq!(
+            counts.keys().copied().collect::<Vec<_>>(),
+            [1, 3],
+            "{counts:?}"
+        );
+        assert!(counts.values().all(|n| *n >= 8), "{counts:?}");
         assert!(channel.is_connected());
         channel.close();
         b1.shutdown().await;
@@ -65,7 +79,10 @@ fn a_server_going_down_leaves_the_rotation() {
 #[test]
 fn a_server_coming_back_rejoins_the_rotation() {
     rt::test(|| async {
-        let [b1, b2] = [backend(1).await, backend(2).await];
+        // b2 comes back on a port held for this test (#188).
+        let port2 = common::HeldPort::new().await;
+        let b2 = serve_on(2, port2.listener().await);
+        let b1 = backend(1).await;
         let addr2 = b2.addr;
         let channel = Channel::balance_list([b1.addr, addr2].map(endpoint));
         let c = Client::new(channel.clone());
@@ -74,7 +91,7 @@ fn a_server_coming_back_rejoins_the_rotation() {
         rt::sleep(Duration::from_millis(200)).await;
         assert_eq!(spread(&c, 4).await, BTreeMap::from([(1, 4)]));
         // Back on the same address: reconnected after its backoff.
-        let b2 = serve(2, addr2).await;
+        let b2 = serve_on(2, port2.listener().await);
         rt::sleep(Duration::from_secs(4)).await;
         assert_eq!(spread(&c, 4).await, BTreeMap::from([(1, 2), (2, 2)]));
         channel.close();
@@ -193,15 +210,15 @@ fn all_addresses_down_with_wait_for_ready_is_deadline_exceeded() {
 #[test]
 fn wait_for_ready_reaches_a_server_that_starts_later() {
     rt::test(|| async {
-        let dead = dead_addr(1);
-        let addr = dead.addr;
+        // Nothing listens until the server starts there, on a port held
+        // for this test all along (#188).
+        let port = common::HeldPort::new().await;
+        let addr = port.addr;
         let channel = Channel::balance_list([endpoint(addr)]);
         let c = Client::new(channel.clone());
         let starter = rt::spawn(async move {
             rt::sleep(Duration::from_millis(200)).await;
-            // Free the port only now, right before the server binds it.
-            dead.release();
-            serve(1, addr).await
+            serve_on(1, port.listener().await)
         });
         let mut req = Request::new(Num { value: 0 });
         req.set_wait_for_ready(true);

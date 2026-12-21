@@ -6,7 +6,9 @@
 use crate::certs;
 use crate::common;
 
+use std::future::Future;
 use std::net::SocketAddr;
+use std::task::Poll;
 
 use common::Trigger;
 use grpc_compio::client::{Endpoint, Grpc as Client};
@@ -57,6 +59,30 @@ fn free_port() -> SocketAddr {
     }
 }
 
+/// Starts `serve`, a form that binds its address itself, on a free port.
+/// Its binds (TCP, UDP or both) happen on the serve future's first poll,
+/// before it waits on anything. A port picked and freed can be another
+/// test's again by then (#188); the bind reports that as AddrInUse, and
+/// another port is tried. Still pending after that first poll, it is bound.
+async fn serve_on_free_port<F>(
+    serve: impl Fn(SocketAddr) -> F,
+) -> (SocketAddr, rt::JoinHandle<Result<(), Error>>)
+where
+    F: Future<Output = Result<(), Error>> + 'static,
+{
+    for _ in 0..100 {
+        let addr = free_port();
+        let mut serving = Box::pin(serve(addr));
+        match std::future::poll_fn(|cx| Poll::Ready(serving.as_mut().poll(cx))).await {
+            Poll::Pending => return (addr, rt::spawn(serving)),
+            Poll::Ready(Err(Error::Bind { source, .. }))
+                if source.kind() == std::io::ErrorKind::AddrInUse => {}
+            Poll::Ready(ended) => panic!("serving ended at once: {ended:?}"),
+        }
+    }
+    panic!("no free port in 100 tries");
+}
+
 /// One call to `addr`, over HTTP/3 or h2.
 async fn echo(addr: SocketAddr, pki: &certs::Pki, http3: bool) {
     let endpoint = Endpoint::from_shared(format!("https://{addr}"))
@@ -80,9 +106,11 @@ async fn echo(addr: SocketAddr, pki: &certs::Pki, http3: bool) {
 fn http3_on_an_address_serves_and_stops() {
     rt::test(|| async {
         let pki = certs::Pki::new();
-        let addr = free_port();
         let stop = Trigger::default();
-        let serving = rt::spawn(router(&pki).serve_http3_with_shutdown(addr, stop.clone().wait()));
+        let (addr, serving) = serve_on_free_port(|addr| {
+            router(&pki).serve_http3_with_shutdown(addr, stop.clone().wait())
+        })
+        .await;
         echo(addr, &pki, true).await;
         stop.fire();
         serving.await.unwrap().unwrap();
@@ -93,10 +121,11 @@ fn http3_on_an_address_serves_and_stops() {
 fn h2_and_http3_on_an_address_serve_and_stop() {
     rt::test(|| async {
         let pki = certs::Pki::new();
-        let addr = free_port();
         let stop = Trigger::default();
-        let serving =
-            rt::spawn(router(&pki).serve_with_http3_and_shutdown(addr, stop.clone().wait()));
+        let (addr, serving) = serve_on_free_port(|addr| {
+            router(&pki).serve_with_http3_and_shutdown(addr, stop.clone().wait())
+        })
+        .await;
         echo(addr, &pki, false).await;
         echo(addr, &pki, true).await;
         stop.fire();
@@ -109,12 +138,10 @@ fn h2_and_http3_on_an_address_serve_and_stop() {
 fn the_forms_without_a_signal_serve_until_dropped() {
     rt::test(|| async {
         let pki = certs::Pki::new();
-        let addr = free_port();
-        let serving = rt::spawn(router(&pki).serve_http3(addr));
+        let (addr, serving) = serve_on_free_port(|addr| router(&pki).serve_http3(addr)).await;
         echo(addr, &pki, true).await;
         drop(serving);
-        let addr = free_port();
-        let serving = rt::spawn(router(&pki).serve_with_http3(addr));
+        let (addr, serving) = serve_on_free_port(|addr| router(&pki).serve_with_http3(addr)).await;
         echo(addr, &pki, true).await;
         drop(serving);
     });

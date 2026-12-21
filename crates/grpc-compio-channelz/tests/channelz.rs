@@ -668,12 +668,9 @@ fn a_failed_call_counts_on_channel_subchannel_and_socket() {
 fn a_dead_address_traces_the_failure() {
     rt::test(|| async {
         let channelz = Channelz::new();
-        // Nothing listens there.
-        let listener = Listener::bind("127.0.0.1:0".parse().unwrap(), ListenerOptions::new())
-            .await
-            .unwrap();
-        let addr = listener.local_addr().unwrap();
-        drop(listener);
+        // Nothing listens there (a freed port could be another test's
+        // server by the time the channel dials, #188).
+        let addr = rt::nothing_listens();
         let endpoint = Endpoint::from_shared(format!("http://{addr}"))
             .unwrap()
             .connect_timeout(std::time::Duration::from_millis(200))

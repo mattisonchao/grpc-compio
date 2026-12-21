@@ -136,6 +136,9 @@ pub(crate) struct Front {
     pub(crate) addr: SocketAddr,
     pub(crate) seen: Rc<RefCell<Seen>>,
     pub(crate) backends: Vec<common::Running>,
+    /// Each backend's port, held for the test, so a backend can stop and
+    /// start again there with no other test taking it meanwhile (#188).
+    pub(crate) ports: Vec<common::HeldPort>,
     _accepting: rt::JoinHandle<()>,
 }
 
@@ -147,9 +150,15 @@ impl Front {
         server: fn() -> Server,
         answers: &[(u32, Answer)],
     ) -> Front {
-        let mut backends = Vec::new();
+        let (mut backends, mut ports) = (Vec::new(), Vec::new());
         for core in 0..cores {
-            backends.push(common::start(Backend { core }, server()).await);
+            let port = common::HeldPort::new().await;
+            backends.push(common::start_on(
+                port.listener().await,
+                Backend { core },
+                server(),
+            ));
+            ports.push(port);
         }
         let addrs: Rc<Vec<SocketAddr>> = Rc::new(backends.iter().map(|b| b.addr).collect());
         let answers: Rc<HashMap<u32, Answer>> = Rc::new(answers.iter().copied().collect());
@@ -172,6 +181,7 @@ impl Front {
             addr,
             seen,
             backends,
+            ports,
             _accepting: accepting,
         }
     }

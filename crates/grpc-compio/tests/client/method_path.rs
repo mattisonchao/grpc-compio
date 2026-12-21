@@ -10,8 +10,8 @@ use crate::common;
 use common::*;
 use grpc_compio::client::{Endpoint, Grpc as Client, GrpcService};
 use grpc_compio::codec::ProstCodec;
+use grpc_compio::server::Server;
 use grpc_compio::server::{Call, Grpc, NamedService, Service};
-use grpc_compio::server::{Listener, ListenerOptions, Server};
 use grpc_compio::{Code, Request, Response, Status, rt};
 
 #[derive(Clone, PartialEq, prost::Message)]
@@ -86,12 +86,9 @@ fn a_path_without_a_slash_is_unimplemented() {
 #[test]
 fn a_path_without_a_slash_is_unimplemented_with_no_server() {
     rt::test(|| async {
-        // A port nobody listens on.
-        let listener = Listener::bind("127.0.0.1:0".parse().unwrap(), ListenerOptions::new())
-            .await
-            .unwrap();
-        let addr = listener.local_addr().unwrap();
-        drop(listener);
+        // A port nobody listens on (a freed one could be another test's
+        // server by the time the channel dials, #188).
+        let addr = rt::nothing_listens();
         let channel = Endpoint::from_shared(format!("http://{addr}"))
             .unwrap()
             .connect_lazy();

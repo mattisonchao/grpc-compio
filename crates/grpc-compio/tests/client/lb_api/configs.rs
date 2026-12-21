@@ -91,7 +91,7 @@ fn resolver_errors_keep_endpoints_and_config() {
 fn an_endpoint_dials_its_addresses_in_turn() {
     rt::test(|| async {
         let servers = backends(1).await;
-        let dead = dead_addr(9).await;
+        let dead = rt::nothing_listens();
         let feed = Feed::default();
         let channel = Channel::balanced(template(), feed.clone()).build();
         feed.push(Ok(ResolverUpdate::new([ResolvedEndpoint::new([

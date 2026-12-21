@@ -27,7 +27,7 @@ use grpc_compio::client::{Channel, Endpoint, Grpc as Client};
 use grpc_compio::codec::ProstCodec;
 use grpc_compio::rt;
 use grpc_compio::server::{Call, Grpc, NamedService, Service};
-use grpc_compio::server::{Listener, ListenerOptions, Server};
+use grpc_compio::server::{Listener, Server};
 use grpc_compio::service::{CallInfo, CallObserver, CallSpan};
 use grpc_compio::transport::Error;
 use grpc_compio::{Request, Response, Status};
@@ -94,7 +94,11 @@ async fn backend(id: i64) -> TestServer {
 /// Backend `id`, listening on `addr`.
 async fn backend_at(id: i64, addr: SocketAddr) -> TestServer {
     // `addr` may be one a test released earlier: wait for it.
-    let listener = common::rebind(addr).await;
+    backend_on(id, common::rebind(addr).await)
+}
+
+/// Backend `id`, on `listener` (such as one on a held port).
+fn backend_on(id: i64, listener: Listener) -> TestServer {
     let addr = listener.local_addr().unwrap();
     let stop = Trigger::default();
     let mut server = Server::builder();
@@ -119,12 +123,11 @@ async fn backends(n: i64) -> Vec<TestServer> {
     out
 }
 
-/// An address nothing listens on.
-async fn dead_addr(id: i64) -> SocketAddr {
-    let l = Listener::bind(listen_addr(id), ListenerOptions::new())
-        .await
-        .unwrap();
-    l.local_addr().unwrap()
+/// A port nothing listens on, held for the test: a port freed instead
+/// could be taken by another test's server, which then answered (#188).
+/// A backend can start on it with [`backend_on`] and its listener.
+async fn dead_addr(_id: i64) -> common::HeldPort {
+    common::HeldPort::new().await
 }
 
 async fn stop(channel: Channel, servers: Vec<TestServer>) {

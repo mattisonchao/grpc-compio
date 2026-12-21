@@ -72,8 +72,7 @@ async fn until_state(channel: &Channel, want: ConnectivityState) -> Vec<Connecti
 #[test]
 fn cpp_connectivity_idle_until_asked() {
     rt::test(|| async {
-        let port = common::HeldPort::new().await;
-        let addr = port.addr;
+        let addr = rt::nothing_listens();
         let channel = Endpoint::from_shared(format!("http://{addr}"))
             .unwrap()
             .connect_lazy();

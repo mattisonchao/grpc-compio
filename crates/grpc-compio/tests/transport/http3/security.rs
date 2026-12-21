@@ -6,13 +6,9 @@ use super::*;
 fn no_server_is_unavailable() {
     rt::test(|| async {
         let client_tls = certs::Pki::new().client();
-        // A port nothing is bound to.
-        let port = std::net::UdpSocket::bind("127.0.0.1:0")
-            .unwrap()
-            .local_addr()
-            .unwrap()
-            .port();
-        let endpoint = Endpoint::from_shared(format!("https://127.0.0.1:{port}"))
+        // A port nothing is bound to (a freed one could be another test's
+        // HTTP/3 server by the time it is dialed, #188).
+        let endpoint = Endpoint::from_shared(format!("https://{}", rt::nothing_listens()))
             .unwrap()
             .http3(true)
             .tls_config(client_tls)

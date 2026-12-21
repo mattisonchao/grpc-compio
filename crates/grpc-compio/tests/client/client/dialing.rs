@@ -142,8 +142,7 @@ fn a_server_that_does_not_speak_http2_is_a_failed_dial() {
 #[test]
 fn no_server_is_unavailable() {
     rt::test(|| async {
-        let port = common::HeldPort::new().await;
-        let addr = port.addr;
+        let addr = rt::nothing_listens();
         let c = client(addr);
         let err = c
             .unary(Request::new(num(1)), "/test.Svc/Echo", Codec::default())
@@ -205,7 +204,9 @@ fn wait_for_ready_waits_for_the_server() {
 #[test]
 fn reconnects_after_the_server_restarts() {
     rt::test(|| async {
-        let server = start(Svc::default(), Server::builder()).await;
+        // The port stays this test's while its server restarts there.
+        let port = common::HeldPort::new().await;
+        let server = common::start_on(port.listener().await, Svc::default(), Server::builder());
         let addr = server.addr;
         let c = client(addr);
         let r = c
@@ -215,7 +216,7 @@ fn reconnects_after_the_server_restarts() {
         c.inner().close();
         server.shutdown().await;
         // A new server on the same port.
-        let listener = common::rebind(addr).await;
+        let listener = port.listener().await;
         let stop = Trigger::default();
         let mut builder = Server::builder();
         let serving = rt::spawn(
@@ -260,8 +261,7 @@ fn many_concurrent_calls_on_one_channel() {
 #[test]
 fn connect_reports_failure() {
     rt::test(|| async {
-        let port = common::HeldPort::new().await;
-        let addr = port.addr;
+        let addr = rt::nothing_listens();
         let endpoint = Endpoint::from_shared(format!("http://{addr}")).unwrap();
         assert!(endpoint.connect().await.is_err());
         assert!(Endpoint::from_shared("http://").is_err());

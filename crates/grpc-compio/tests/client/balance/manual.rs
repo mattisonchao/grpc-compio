@@ -88,19 +88,20 @@ fn manual_resolver_updates_move_pick_first() {
 fn manual_resolver_is_asked_again_after_a_lost_connection() {
     rt::test(|| async {
         for policy in POLICIES {
-            let b1 = backend(1).await;
+            // b1 comes back on a port held for this test (#188).
+            let port = common::HeldPort::new().await;
+            let b1 = serve_on(1, port.listener().await);
             let resolver = ManualResolver::new();
             resolver.update([b1.addr]);
             let channel = Channel::balance_with(template(), resolver.clone(), policy.clone());
             let c = Client::new(channel.clone());
             assert_eq!(who(&c).await.unwrap(), 1, "{policy:?}");
             assert_eq!(resolver.resolve_now_count(), 0, "{policy:?}");
-            let addr = b1.addr;
             b1.shutdown().await;
             rt::sleep(Duration::from_millis(200)).await;
             assert!(resolver.resolve_now_count() > 0, "{policy:?}");
             // The server comes back at the same address: calls recover.
-            let b1 = serve(1, addr).await;
+            let b1 = serve_on(1, port.listener().await);
             until_all_answer(&c, &[1]).await;
             channel.close();
             b1.shutdown().await;

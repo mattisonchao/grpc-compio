@@ -149,6 +149,34 @@ pub fn on_the_real_disk<T>(f: impl FnOnce() -> T) -> T {
     f()
 }
 
+/// An address nothing listens on, for a test that needs its dial refused
+/// at once: port 1 on the loopback address (TCP or UDP).
+///
+/// Port 1 is privileged, so a test, which doesn't run as root, can't bind
+/// it, and the kernel never gives it to a port-0 bind. A port picked and
+/// freed instead can be another test's server by the time it is dialed, and
+/// a call there gets that server's answer (#188). It assumes tests don't run
+/// as root and nothing serves tcpmux on the machine:
+/// [`nothing_listens`] checks the second and fails loudly otherwise. A test
+/// that stops a server and starts it again on its port needs a port held
+/// for it instead.
+pub const NOTHING_LISTENS: std::net::SocketAddr = std::net::SocketAddr::V4(
+    std::net::SocketAddrV4::new(std::net::Ipv4Addr::LOCALHOST, 1),
+);
+
+/// [`NOTHING_LISTENS`], once a TCP dial there has been refused: it panics,
+/// saying so, if something listens there, rather than let a call get a
+/// confusing status. Under compio-sim each run's ports are its own, so
+/// nothing is dialed.
+pub fn nothing_listens() -> std::net::SocketAddr {
+    #[cfg(not(compio_sim))]
+    assert!(
+        std::net::TcpStream::connect(NOTHING_LISTENS).is_err(),
+        "something listens on 127.0.0.1:1, which tests need refused"
+    );
+    NOTHING_LISTENS
+}
+
 /// Runs an async test.
 ///
 /// On compio it runs once. With `RUSTFLAGS="--cfg compio_sim"` it runs on

@@ -293,11 +293,9 @@ async fn listener() -> (Listener, SocketAddr) {
     (listener, addr)
 }
 
-/// An address nothing listens on.
+/// An address nothing listens on (see `rt::nothing_listens`).
 async fn closed_port() -> SocketAddr {
-    let (listener, addr) = listener().await;
-    drop(listener);
-    addr
+    rt::nothing_listens()
 }
 
 /// Resolver updates a test hands out as it goes.

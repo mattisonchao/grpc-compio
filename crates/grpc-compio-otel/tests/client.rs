@@ -279,10 +279,9 @@ fn cancelled_by_dropping_the_call() {
 fn unavailable_when_nothing_listens() {
     rt::test(|| async {
         let metrics = Metrics::new();
-        // A port that was bound and is now closed.
-        let server = start(Server::builder()).await;
-        let addr = server.addr;
-        server.shutdown().await;
+        // Nothing listens there (a port bound and closed again could be
+        // another test's server by the time it is dialed, #188).
+        let addr = rt::nothing_listens();
         let c = client(&metrics, addr);
         let err = c
             .unary(named(num(1), "Echo"), "/test.Svc/Echo", Codec::default())
@@ -557,9 +556,8 @@ fn retry_metrics_are_off_by_default() {
 fn a_call_dropped_while_opening_still_ends() {
     rt::test(|| async {
         let metrics = Metrics::new();
-        let server = start(Server::builder()).await;
-        let addr = server.addr;
-        server.shutdown().await;
+        // Nothing listens there (see `unavailable_when_nothing_listens`).
+        let addr = rt::nothing_listens();
         let c = client(&metrics, addr);
         let mut request = named(num(1), "Echo");
         request.set_wait_for_ready(true);

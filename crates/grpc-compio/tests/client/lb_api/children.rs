@@ -25,7 +25,7 @@ fn priority_fails_over_and_back() {
             .policy(policy)
             .build();
         feed.push(Ok(ResolverUpdate::new([
-            ResolvedEndpoint::new([dead]).with_path(["high"]),
+            ResolvedEndpoint::new([dead.addr]).with_path(["high"]),
             at_path(&low, &["low"]),
         ])));
         let c = Client::new(channel.clone());
@@ -35,7 +35,7 @@ fn priority_fails_over_and_back() {
         assert_eq!(who_with(&c, req).await.unwrap(), 2);
         // The high priority's server comes up: calls move back to it once
         // its subchannel reconnects.
-        let high = backend_at(1, dead).await;
+        let high = backend_on(1, dead.listener().await);
         let mut moved = false;
         for _ in 0..400 {
             if who(&c).await.unwrap() == 1 {

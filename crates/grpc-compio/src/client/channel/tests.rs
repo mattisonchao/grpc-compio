@@ -55,10 +55,9 @@ fn assert_as_it_came(unsent: &Unsent, expected: &Request<()>) {
 
 /// An address nothing listens on.
 async fn dead_addr() -> SocketAddr {
-    let listener = rt::TcpListener::bind("127.0.0.1:0".parse().unwrap())
-        .await
-        .unwrap();
-    listener.local_addr().unwrap()
+    // Not a port picked and freed: another process could take it, and the
+    // "dead" address would answer (#188).
+    rt::nothing_listens()
 }
 
 fn endpoint(addr: SocketAddr) -> Endpoint {

@@ -67,6 +67,16 @@ pub async fn start<S: NamedService + Service>(service: S, server: Server) -> Run
     let listener = Listener::bind("127.0.0.1:0".parse().unwrap(), ListenerOptions::new())
         .await
         .unwrap();
+    start_on(listener, service, server)
+}
+
+/// Starts `server` serving `service` on `listener`, such as one on a
+/// [`HeldPort`] the test restarts its server on.
+pub fn start_on<S: NamedService + Service>(
+    listener: Listener,
+    service: S,
+    server: Server,
+) -> Running {
     let addr = listener.local_addr().unwrap();
     let stop = Trigger::default();
     let mut server = server;

@@ -143,14 +143,9 @@ pub(crate) fn reply(status: u16, headers: &[(&str, &str)], body: &str) -> Vec<u8
     out.into_bytes()
 }
 
-/// An address nothing listens on.
+/// An address nothing listens on (see `rt::nothing_listens`).
 pub(crate) async fn closed_uri() -> Uri {
-    let listener = rt::TcpListener::bind("127.0.0.1:0".parse().unwrap())
-        .await
-        .unwrap();
-    let addr = listener.local_addr().unwrap();
-    drop(listener);
-    format!("http://{addr}").parse().unwrap()
+    format!("http://{}", rt::nothing_listens()).parse().unwrap()
 }
 
 /// A fresh file in the temp directory with `contents`.

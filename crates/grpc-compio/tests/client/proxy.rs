@@ -428,19 +428,17 @@ fn tls_runs_through_the_tunnel() {
 
 // --- The environment --------------------------------------------------------------
 
-/// Set by `proxy_from_the_environment` for the child it runs.
-const CHILD_PORT: &str = "GRPC_COMPIO_TEST_PROXY_PORT";
-const CHILD_EXPECT: &str = "GRPC_COMPIO_TEST_PROXY_EXPECT";
-
-/// Runs this test binary again, with `env` added, to run `env_child`: the
+/// Runs this test binary again, running only `test` (an ignored one), with
+/// `env` added and the proxy variables of this process removed: the
 /// environment can't be changed safely inside a running test.
-fn run_child(env: &[(&str, String)]) {
+fn child(test: &str, env: &[(&str, String)]) -> std::process::Command {
     let mut child = std::process::Command::new(std::env::current_exe().unwrap());
     child.args([
         "--ignored",
         "--exact",
-        "proxy::env_child",
+        test,
         "--test-threads=1",
+        "--nocapture",
     ]);
     for name in [
         "grpc_proxy",
@@ -459,67 +457,135 @@ fn run_child(env: &[(&str, String)]) {
     for (name, value) in env {
         child.env(name, value);
     }
-    let out = child.output().unwrap();
+    child
+}
+
+/// A proxy in a child process (`proxy_child`), which binds a port of its
+/// own and says which, so no port changes hands between processes: a port
+/// the parent picked and freed for it could be another test's by the time
+/// the child bound it (#188).
+struct ChildProxy {
+    process: std::process::Child,
+    lines: std::io::Lines<std::io::BufReader<std::process::ChildStdout>>,
+    port: u16,
+}
+
+impl ChildProxy {
+    fn start() -> ChildProxy {
+        use std::io::BufRead;
+        let mut process = child("proxy::proxy_child", &[])
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        let stdout = process.stdout.take().unwrap();
+        let mut lines = std::io::BufReader::new(stdout).lines();
+        let port = loop {
+            let line = lines
+                .next()
+                .expect("the proxy child says its port")
+                .unwrap();
+            // libtest has printed "test proxy::proxy_child ... " on this line.
+            if let Some((_, port)) = line.split_once("PORT ") {
+                break port.parse().unwrap();
+            }
+        };
+        ChildProxy {
+            process,
+            lines,
+            port,
+        }
+    }
+
+    /// Stops the proxy: how many CONNECTs it got.
+    fn connects(mut self) -> usize {
+        drop(self.process.stdin.take());
+        let count = self
+            .lines
+            .find_map(|line| {
+                line.unwrap()
+                    .split_once("CONNECTS ")
+                    .map(|(_, n)| n.to_owned())
+            })
+            .expect("the proxy child reports its CONNECTs");
+        assert!(self.process.wait().unwrap().success());
+        count.parse().unwrap()
+    }
+}
+
+/// One call from a child process whose environment is `env` plus a proxy
+/// variable `name` naming a proxy of its own: how many CONNECTs the proxy
+/// got.
+fn proxied_call(name: &str, env: &[(&str, String)]) -> usize {
+    let proxy = ChildProxy::start();
+    let mut env = env.to_vec();
+    env.push((name, format!("http://127.0.0.1:{}", proxy.port)));
+    let out = child("proxy::env_child", &env).output().unwrap();
     assert!(
         out.status.success() && String::from_utf8_lossy(&out.stdout).contains("1 passed"),
         "child with {env:?} failed:\n{}\n{}",
         String::from_utf8_lossy(&out.stdout),
         String::from_utf8_lossy(&out.stderr)
     );
-}
-
-/// A free port for the child's proxy.
-fn free_port() -> u16 {
-    std::net::TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port()
+    proxy.connects()
 }
 
 #[test]
 fn proxy_from_the_environment() {
-    // A port of its own for each child: the last one's may still be in
-    // TIME_WAIT.
-    let proxied = |name: &'static str| {
-        let port = free_port();
-        vec![
-            (name, format!("http://127.0.0.1:{port}")),
-            (CHILD_PORT, port.to_string()),
-            (CHILD_EXPECT, "proxied".to_owned()),
-        ]
-    };
-    run_child(&proxied("grpc_proxy"));
-    run_child(&proxied("https_proxy"));
-    run_child(&proxied("HTTP_PROXY"));
-    let mut excluded = proxied("grpc_proxy");
-    excluded[2].1 = "direct".to_owned();
-    excluded.push(("no_proxy", "127.0.0.0/8".to_owned()));
-    run_child(&excluded);
-    let mut no_grpc = proxied("grpc_proxy");
-    no_grpc[2].1 = "direct".to_owned();
-    no_grpc.push(("no_grpc_proxy", "127.0.0.1".to_owned()));
-    run_child(&no_grpc);
+    assert_eq!(proxied_call("grpc_proxy", &[]), 1);
+    assert_eq!(proxied_call("https_proxy", &[]), 1);
+    assert_eq!(proxied_call("HTTP_PROXY", &[]), 1);
+    let excluded = [("no_proxy", "127.0.0.0/8".to_owned())];
+    assert_eq!(proxied_call("grpc_proxy", &excluded), 0);
+    let no_grpc = [("no_grpc_proxy", "127.0.0.1".to_owned())];
+    assert_eq!(proxied_call("grpc_proxy", &no_grpc), 0);
 }
 
-/// Run by `proxy_from_the_environment` in a child process.
+/// Run by `proxy_from_the_environment` in a child process: one call, with
+/// the proxy the environment names (or none).
 #[test]
 #[ignore = "run by proxy_from_the_environment"]
 fn env_child() {
-    let port: u16 = std::env::var(CHILD_PORT).unwrap().parse().unwrap();
-    let proxied = std::env::var(CHILD_EXPECT).unwrap() == "proxied";
-    rt::test(move || async move {
-        // The proxy takes its port first: the server's port 0 could otherwise
-        // be given the port the parent just freed.
-        let at = SocketAddr::from(([127, 0, 0, 1], port));
-        let proxy = TestProxy::start_at(at, Mode::default()).await;
+    rt::test(|| async {
         let server = start(Svc, Server::builder()).await;
         let endpoint = Endpoint::from_shared(format!("http://{}", server.addr)).unwrap();
         let client = Client::new(endpoint.connect_lazy());
         assert_eq!(add_one(&client, 1).await.unwrap(), 2);
-        assert_eq!(proxy.connects().len(), usize::from(proxied));
         client.inner().close();
         server.shutdown().await;
         rt::sleep(Duration::from_millis(1)).await;
     });
+}
+
+/// Run by `proxy_from_the_environment` in a child process: a proxy on a
+/// port of its own, which it prints (`PORT <n>`), until its stdin closes;
+/// then how many CONNECTs it got (`CONNECTS <n>`).
+#[test]
+#[ignore = "run by proxy_from_the_environment"]
+fn proxy_child() {
+    use std::io::{Read, Write};
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let stdin_closed = Arc::new(AtomicBool::new(false));
+    let reader = std::thread::spawn({
+        let stdin_closed = stdin_closed.clone();
+        move || {
+            let _ = std::io::stdin().read_to_end(&mut Vec::new());
+            stdin_closed.store(true, Ordering::Release);
+        }
+    });
+    rt::test(move || {
+        let stdin_closed = stdin_closed.clone();
+        async move {
+            let proxy = TestProxy::start(Mode::default()).await;
+            println!("PORT {}", proxy.addr.port());
+            std::io::stdout().flush().unwrap();
+            while !stdin_closed.load(Ordering::Acquire) {
+                rt::sleep(Duration::from_millis(5)).await;
+            }
+            println!("CONNECTS {}", proxy.connects().len());
+            std::io::stdout().flush().unwrap();
+        }
+    });
+    reader.join().unwrap();
 }

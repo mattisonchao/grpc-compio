@@ -108,7 +108,7 @@ fn a_wait_for_ready_call_waits_on_the_ordinary_connection_while_its_core_is_not_
         rt::sleep(Duration::from_millis(500)).await;
         assert!(!done.get(), "the call waits for ready, never failing fast");
         // Core 0 comes back on its address, and the call goes through.
-        let listener = common::rebind(addr).await;
+        let listener = front.ports[0].listener().await;
         let stop = common::Trigger::default();
         let mut server = Server::builder();
         let router = server.add_service(Backend { core: 0 });

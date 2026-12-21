@@ -10,14 +10,28 @@ use grpc_compio::client::{Channel, Endpoint, GrpcService};
 use grpc_compio::server::{Call, Server};
 use grpc_compio::{Code, Request, Status, rt};
 
-use crate::common::script::{Seen, path, script};
-use crate::common::{Running, Trigger, rebind, start};
+use crate::common::script::{Script, Seen, path, script};
+use crate::common::{HeldPort, Running, Trigger, start, start_on};
 
 /// A server whose `Hold` calls wait for `gate`, then answer one message;
 /// other calls answer at once.
 async fn serving(seen: &Seen, gate: &Trigger) -> Running {
+    start(service(seen, gate), Server::builder()).await
+}
+
+/// [`serving`], on `port`.
+async fn serving_on(seen: &Seen, gate: &Trigger, port: &HeldPort) -> Running {
+    start_on(
+        port.listener().await,
+        service(seen, gate),
+        Server::builder(),
+    )
+}
+
+/// Answers every call, holding `Hold` calls until `gate` fires.
+fn service(seen: &Seen, gate: &Trigger) -> Script {
     let (seen, gate) = (seen.clone(), gate.clone());
-    let service = script(move |mut call: Call| {
+    script(move |mut call: Call| {
         let guard = seen.start(&call);
         let gate = gate.clone();
         async move {
@@ -28,8 +42,7 @@ async fn serving(seen: &Seen, gate: &Trigger) -> Running {
             let _ = call.responses.send_message(Bytes::from_static(b"ok")).await;
             guard.finish(Status::ok(""))
         }
-    });
-    start(service, Server::builder()).await
+    })
 }
 
 /// A unary call to `method`, to its end.
@@ -93,7 +106,9 @@ fn a_successful_reconnect_leaves_a_draining_connections_calls_running() {
     rt::test(|| async {
         let seen = Seen::default();
         let gate = Trigger::default();
-        let server = serving(&seen, &gate).await;
+        // The port stays this test's while its server restarts there.
+        let port = HeldPort::new().await;
+        let server = serving_on(&seen, &gate, &port).await;
         let addr = server.addr;
         let channel = Endpoint::from_shared(format!("http://{addr}"))
             .unwrap()
@@ -112,7 +127,7 @@ fn a_successful_reconnect_leaves_a_draining_connections_calls_running() {
             let _ = call.responses.send_message(Bytes::from_static(b"ok")).await;
             Status::ok("")
         });
-        let listener = rebind(addr).await;
+        let listener = port.listener().await;
         let next = rt::spawn(
             Server::builder()
                 .add_service(fresh)
