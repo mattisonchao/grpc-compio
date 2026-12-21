@@ -96,7 +96,7 @@ pub(crate) enum Action {
         target: Target,
         /// TLS and a proxy the endpoint brings, which its connections use
         /// instead of the channel's.
-        security: Option<DialSecurity>,
+        security: Option<Box<DialSecurity>>,
         /// The optional labels of its metrics.
         labels: SubchannelLabels,
         /// Marked [`AltHandshake`](crate::client::lb::AltHandshake): the
@@ -716,7 +716,7 @@ impl ChannelOwner {
                 out.push(Action::CreateSubchannel {
                     id,
                     target: target.clone(),
-                    security,
+                    security: security.map(Box::new),
                     labels,
                     marked,
                 });

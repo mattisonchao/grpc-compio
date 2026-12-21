@@ -94,10 +94,12 @@ pub struct Hostname(pub Rc<str>);
 /// one at the same address. Without a marked-address handshaker on the
 /// channel's credentials, the mark changes nothing.
 ///
+/// Build it with `AltHandshake::default()`: it is `#[non_exhaustive]`, to
+/// leave room for options later.
+///
 /// ```
 /// use grpc_compio::client::lb::{AltHandshake, Attributes};
 ///
-/// // `#[non_exhaustive]`: made with `default()` outside this crate.
 /// let attributes = Attributes::new().with(AltHandshake::default());
 /// assert!(attributes.get::<AltHandshake>().is_some());
 /// ```

@@ -221,7 +221,9 @@ fn insecure_credentials_replace_tls() {
                     .unwrap(),
             )
             .await;
-            // A plaintext channel to a TLS server: the token is never sent.
+            // Insecure credentials replace the TLS config: the https
+            // endpoint has none left, so no connection is made and the
+            // token, asked only once an attempt picked one, is never sent.
             let channel = endpoint(server.addr)
                 .tls_config(ClientTlsConfig::new().ca_certificate(pki.ca()))
                 .unwrap()
@@ -231,7 +233,8 @@ fn insecure_credentials_replace_tls() {
                 .unwrap()
                 .connect_lazy();
             let err = whoami(channel).await.unwrap_err();
-            assert_eq!(err.code(), Code::Unauthenticated, "{err:?}");
+            assert_eq!(err.code(), Code::Unavailable, "{err:?}");
+            assert!(err.message().contains("needs a TLS config"), "{err:?}");
             server.shutdown().await;
         }
     });

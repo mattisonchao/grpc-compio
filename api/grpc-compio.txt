@@ -468,6 +468,18 @@ impl core::clone::Clone for grpc_compio::client::lb::SubchannelState
 pub fn grpc_compio::client::lb::SubchannelState::clone(&self) -> Self
 impl core::fmt::Debug for grpc_compio::client::lb::SubchannelState
 pub fn grpc_compio::client::lb::SubchannelState::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+#[non_exhaustive] pub struct grpc_compio::client::lb::AltHandshake
+impl core::clone::Clone for grpc_compio::client::lb::AltHandshake
+pub fn grpc_compio::client::lb::AltHandshake::clone(&self) -> Self
+impl core::cmp::Eq for grpc_compio::client::lb::AltHandshake
+impl core::cmp::PartialEq for grpc_compio::client::lb::AltHandshake
+pub fn grpc_compio::client::lb::AltHandshake::eq(&self, &Self) -> bool
+impl core::default::Default for grpc_compio::client::lb::AltHandshake
+pub fn grpc_compio::client::lb::AltHandshake::default() -> Self
+impl core::fmt::Debug for grpc_compio::client::lb::AltHandshake
+pub fn grpc_compio::client::lb::AltHandshake::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for grpc_compio::client::lb::AltHandshake
+impl core::marker::StructuralPartialEq for grpc_compio::client::lb::AltHandshake
 pub struct grpc_compio::client::lb::Attributes(_)
 impl grpc_compio::client::lb::Attributes
 pub fn grpc_compio::client::lb::Attributes::get<T: 'static>(&self) -> core::option::Option<&T>
@@ -1882,6 +1894,7 @@ pub struct grpc_compio::credentials::ChannelCredentials
 impl grpc_compio::credentials::ChannelCredentials
 pub fn grpc_compio::credentials::ChannelCredentials::call_credentials<C>(self, C) -> Self where C: grpc_compio::credentials::CallCredentials + core::clone::Clone + core::marker::Send + core::marker::Sync
 pub fn grpc_compio::credentials::ChannelCredentials::call_credentials_with<C, F>(self, F) -> Self where C: grpc_compio::credentials::CallCredentials, F: core::ops::function::Fn() -> C + core::marker::Send + core::marker::Sync + 'static
+pub fn grpc_compio::credentials::ChannelCredentials::handshaker_for_marked<H, F>(self, F) -> Self where H: grpc_compio::transport::ClientHandshaker, F: core::ops::function::Fn() -> H + core::marker::Send + core::marker::Sync + 'static
 pub fn grpc_compio::credentials::ChannelCredentials::insecure() -> Self
 pub fn grpc_compio::credentials::ChannelCredentials::local() -> Self
 pub fn grpc_compio::credentials::ChannelCredentials::tls(grpc_compio::transport::ClientTlsConfig) -> Self
@@ -1899,6 +1912,7 @@ impl core::fmt::Debug for grpc_compio::credentials::PerCallCredentials
 pub fn grpc_compio::credentials::PerCallCredentials::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub struct grpc_compio::credentials::RequestInfo<'a>
 impl<'a> grpc_compio::credentials::RequestInfo<'a>
+pub fn grpc_compio::credentials::RequestInfo<'a>::auth_type(&self) -> grpc_compio::credentials::AuthType
 pub fn grpc_compio::credentials::RequestInfo<'a>::method_name(&self) -> &'a str
 pub fn grpc_compio::credentials::RequestInfo<'a>::security_level(&self) -> grpc_compio::credentials::SecurityLevel
 pub fn grpc_compio::credentials::RequestInfo<'a>::service_url(&self) -> &'a str

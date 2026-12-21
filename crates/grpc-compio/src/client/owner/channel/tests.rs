@@ -866,6 +866,40 @@ fn endpoints_with_other_metric_labels_get_their_own_subchannel() {
     assert_eq!((&*labels.locality, &*labels.backend_service), ("mine", ""));
 }
 
+#[test]
+fn marked_endpoints_get_their_own_subchannel() {
+    use crate::client::lb::AltHandshake;
+
+    let mut h = H::new(Policy::RoundRobin);
+    h.ev(Event::ExitIdle);
+    let mut out = Vec::new();
+    let marked = ResolvedEndpoint::new([addr(1)]).with_attribute(AltHandshake::default());
+    let update = ResolverUpdate::new([marked, ResolvedEndpoint::new([addr(1)])]);
+    h.owner.handle(Event::Resolved(Ok(update)), h.now, &mut out);
+    let created: Vec<bool> = out
+        .iter()
+        .filter_map(|a| match a {
+            Action::CreateSubchannel { marked, .. } => Some(*marked),
+            _ => None,
+        })
+        .collect();
+    // One address, marked once and once not: two subchannels.
+    assert_eq!(created, [true, false]);
+    // Unmarked alone again: the marked one goes, the other stays.
+    let mut out = Vec::new();
+    let update = ResolverUpdate::new([ResolvedEndpoint::new([addr(1)])]);
+    h.owner.handle(Event::Resolved(Ok(update)), h.now, &mut out);
+    let removed = out
+        .iter()
+        .filter(|a| matches!(a, Action::RemoveSubchannel { .. }))
+        .count();
+    let created = out
+        .iter()
+        .filter(|a| matches!(a, Action::CreateSubchannel { .. }))
+        .count();
+    assert_eq!((removed, created), (1, 0));
+}
+
 /// Calls select nothing in particular: a stand-in for a resolver's
 /// selector.
 struct Marker;

@@ -554,12 +554,12 @@ impl ChannelShared {
             path,
             extensions: &extensions,
             wait_for_ready,
+            credentials: &credentials,
         };
         let opened = self
             .open(
                 &target,
                 metadata,
-                &credentials,
                 deadline,
                 cancel.as_ref(),
                 &mut tally,
@@ -650,7 +650,6 @@ impl ChannelShared {
         &self,
         target: &PickTarget<'_>,
         metadata: MetadataMap,
-        credentials: &AttemptCredentials,
         deadline: Option<Instant>,
         cancel: Option<&CancellationHandle>,
         tally: &mut CallTally,
@@ -709,7 +708,10 @@ impl ChannelShared {
                 Err(status) => return Err(failed(status, headers)),
             };
             let mut head = request_head(attempt, headers.clone());
-            let applied = credentials.apply(target.path, &chosen, deadline, head.headers_mut());
+            let applied =
+                target
+                    .credentials
+                    .apply(target.path, &chosen, deadline, head.headers_mut());
             if let Err(status) = bounded(deadline, cancel, applied).await {
                 // Picked, but never sent.
                 std::mem::take(&mut chosen.tracker).finish_with(CallEnd::not_sent());
@@ -1129,6 +1131,8 @@ struct PickTarget<'a> {
     path: &'a str,
     extensions: &'a http::Extensions,
     wait_for_ready: bool,
+    /// The call credentials each attempt asks once it picked.
+    credentials: &'a AttemptCredentials,
 }
 
 impl PickTarget<'_> {
@@ -1544,7 +1548,7 @@ async fn run(
                                 .map_or_else(|| endpoint.uri().to_string(), |a| a.to_string());
                             node.subchannel(name)
                         });
-                        let mut endpoint = with_security(endpoint, security);
+                        let mut endpoint = with_security(endpoint, security.map(|s| *s));
                         if marked {
                             endpoint = endpoint.for_marked_address();
                         }
