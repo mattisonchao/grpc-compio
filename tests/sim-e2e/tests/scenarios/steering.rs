@@ -301,7 +301,7 @@ fn without_steering_the_client_recovers_from_nat_rebindings() {
 #[cfg_attr(
     debug_assertions,
     ignore = "quinn-proto: Connection::migrate() does not re-arm the loss-detection timer \
-              (not quinn-rs/quinn#2658, which #2660 fixes); debug assertion in pto_time_and_space"
+              (not quinn-rs/quinn#2658, which #2660 fixes); debug assertion in pto_time_and_space: #183"
 )]
 fn streams_in_flight_carry_on_across_nat_rebindings() {
     rt::test(|| async {
