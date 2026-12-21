@@ -307,7 +307,6 @@ impl FilterStart {
 /// Runs the `start` of each of `filters` in order: the delays add up, and
 /// the first failure stops the rest. Returns the per-call filters with the
 /// combined decision.
-#[allow(dead_code)] // Called by calls once the selector is wired into them.
 pub(crate) fn start_filters(
     filters: &[Rc<dyn RouteFilter>],
     request: &mut FilterRequest<'_>,

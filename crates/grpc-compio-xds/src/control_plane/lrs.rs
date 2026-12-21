@@ -49,15 +49,15 @@ struct Lrs {
 /// The responses of one LRS stream: the one that sets what to report, then
 /// nothing until the stream ends. It owns the task reading the reports, so
 /// that task ends with the call.
-struct Responses(
-    Option<LoadStatsResponse>,
-    #[allow(dead_code)] rt::JoinHandle<()>,
-);
+struct Responses {
+    first: Option<LoadStatsResponse>,
+    _reader: rt::JoinHandle<()>,
+}
 
 impl Stream for Responses {
     type Item = Result<LoadStatsResponse, Status>;
     fn poll_next(mut self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
-        match self.0.take() {
+        match self.first.take() {
             Some(r) => Poll::Ready(Some(Ok(r))),
             None => Poll::Pending,
         }
@@ -95,14 +95,14 @@ impl LoadReportingService for Lrs {
             seconds: self.interval.as_secs() as i64,
             nanos: self.interval.subsec_nanos() as i32,
         };
-        Ok(Response::new(Responses(
-            Some(LoadStatsResponse {
+        Ok(Response::new(Responses {
+            first: Some(LoadStatsResponse {
                 clusters: self.clusters.to_vec(),
                 load_reporting_interval: Some(interval),
                 ..Default::default()
             }),
-            reader,
-        )))
+            _reader: reader,
+        }))
     }
 }
 

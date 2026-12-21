@@ -17,18 +17,13 @@ pub(crate) const DEFAULT_MAX_SEND_MESSAGE_SIZE: usize = usize::MAX;
 #[derive(Clone, Copy, Debug)]
 pub struct BufferSettings {
     pub(crate) buffer_size: usize,
-    #[allow(dead_code)]
-    yield_threshold: usize,
 }
 
 impl BufferSettings {
     /// Settings with the given initial buffer size and yield threshold, both
     /// in bytes.
-    pub fn new(buffer_size: usize, yield_threshold: usize) -> Self {
-        BufferSettings {
-            buffer_size,
-            yield_threshold,
-        }
+    pub fn new(buffer_size: usize, _yield_threshold: usize) -> Self {
+        BufferSettings { buffer_size }
     }
 }
 

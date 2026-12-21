@@ -121,8 +121,10 @@ enum Instrument {
     Histogram(Histogram<f64>),
     Gauge(Gauge<i64>),
     UpDownCounter(UpDownCounter<i64>),
-    /// Kept so the callback stays registered with the meter.
-    CallbackGauge(#[allow(dead_code)] ObservableGauge<i64>),
+    /// Held, never read, so the callback stays registered with the meter.
+    CallbackGauge {
+        _registration: ObservableGauge<i64>,
+    },
 }
 
 /// Observes what callbacks report for one callback gauge.
@@ -262,14 +264,14 @@ impl OtelMetricsBuilder {
                 ),
                 InstrumentKind::CallbackGauge => {
                     let (labeling, callbacks) = (labeling.clone(), callbacks.clone());
-                    Instrument::CallbackGauge(
-                        meter
+                    Instrument::CallbackGauge {
+                        _registration: meter
                             .i64_observable_gauge(name)
                             .with_description(description)
                             .with_unit(unit)
                             .with_callback(move |observer| observe(&labeling, &callbacks, observer))
                             .build(),
-                    )
+                    }
                 }
                 // A kind this version doesn't know: not recorded.
                 _ => continue, // coverage: unreachable (no other kind; non_exhaustive)

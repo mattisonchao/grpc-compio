@@ -11,9 +11,6 @@
 //!
 //! [gRFC A102]: https://github.com/grpc/proposal/blob/master/A102-xds-grpc-service.md
 
-// No consumer yet (ext_authz, ext_proc and the like): tests use it.
-#![allow(dead_code)]
-
 use std::time::Duration;
 
 use base64::Engine as _;
@@ -96,6 +93,14 @@ pub(crate) enum SideCallCreds {
 }
 
 /// Validates `g`, from a server described by `ctx`.
+///
+/// Nothing outside the tests calls this yet: its consumers will be the
+/// filters that reach a side-channel service (ext_authz, ext_proc). Being the
+/// root of this module, the `expect` keeps the whole parser alive until then.
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "no consumer before ext_authz and ext_proc")
+)]
 pub(crate) fn parse(g: &core_pb::GrpcService, ctx: &DecodeContext) -> VResult<GrpcService> {
     let timeout = match &g.timeout {
         None => None,

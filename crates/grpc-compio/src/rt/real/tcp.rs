@@ -130,7 +130,9 @@ pub(crate) trait TcpObserver {
 
 /// The socket under a [`TcpStream`], as a [`TcpObserver`] sees it.
 #[derive(Clone, Copy)]
-pub(crate) struct Socket<'a>(#[allow(dead_code)] &'a compio::net::TcpStream);
+pub(crate) struct Socket<'a>(
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))] &'a compio::net::TcpStream,
+);
 
 impl Socket<'_> {
     /// The kernel's `TCP_INFO` for the connection: Linux only.

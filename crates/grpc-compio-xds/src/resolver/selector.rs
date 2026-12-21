@@ -250,11 +250,16 @@ struct HoldCluster(ClusterRef);
 
 impl RouteFilter for HoldCluster {
     fn new_call(&self, _path: &str) -> Box<dyn RouteFilterCall> {
-        Box::new(Held(self.0.clone()))
+        Box::new(Held {
+            _cluster: self.0.clone(),
+        })
     }
 }
 
-struct Held(#[allow(dead_code)] ClusterRef);
+/// Holds the cluster reference until the call ends; never read.
+struct Held {
+    _cluster: ClusterRef,
+}
 
 impl RouteFilterCall for Held {
     fn start(&mut self, _request: &mut FilterRequest<'_>) -> FilterStart {
