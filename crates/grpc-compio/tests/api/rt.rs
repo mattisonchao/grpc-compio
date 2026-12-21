@@ -36,8 +36,22 @@ fn detached_task_keeps_running() {
             let _ = tx.send(7);
         })
         .detach();
-        rt::sleep(Duration::from_millis(50)).await;
-        assert_eq!(rx.try_recv().unwrap(), 7);
+        // Wait for the value, not for time: under load the test's own timer
+        // can fire in the same turn as the task's, before the task runs.
+        let value = rt::timeout(Duration::from_secs(10), async {
+            loop {
+                match rx.try_recv() {
+                    Ok(value) => break value,
+                    Err(std::sync::mpsc::TryRecvError::Empty) => {
+                        rt::sleep(Duration::from_millis(1)).await;
+                    }
+                    Err(e) => panic!("the detached task ended without sending: {e}"),
+                }
+            }
+        })
+        .await
+        .expect("the detached task ran");
+        assert_eq!(value, 7);
     });
 }
 
