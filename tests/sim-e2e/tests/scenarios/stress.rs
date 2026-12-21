@@ -66,6 +66,7 @@ fn every_kind_of_stream_carries_all_its_messages_in_order() {
 }
 
 #[test]
+#[ignore = "aborts at some seeds on h2's stream-count assertion at teardown: #169"]
 fn streams_cut_by_a_partition_end_with_a_status_and_no_gaps() {
     rt::test(|| async {
         let cluster = stress_cluster(1, "cut").await;
