@@ -112,8 +112,6 @@ pub struct Endpoint {
     header_table_size: Option<u32>,
     encoder_header_table_size: Option<u32>,
     max_connections: usize,
-    /// Run connections as a group (core-aware channels).
-    connection_group: bool,
     tcp: TcpOptions,
     /// Happy Eyeballs' connection attempt delay (gRFC A61).
     happy_eyeballs_delay: Duration,
@@ -212,7 +210,6 @@ impl Endpoint {
             surface_user_agent: true,
             scheme: None,
             max_connections: 1,
-            connection_group: false,
             tcp: TcpOptions::default(),
             happy_eyeballs_delay: super::owner::happy_eyeballs::CONNECTION_ATTEMPT_DELAY,
             health_check_service: None,
@@ -1494,17 +1491,6 @@ impl Endpoint {
         })
     }
 
-    /// Runs each subchannel's connections as a group (least loaded first,
-    /// growing when busy, extras closing when idle): for a core-aware
-    /// channel's connections steered to one core.
-    // Unused: steered connections follow `max_connections_per_address`
-    // (gRFC A105) per core instead. Kept for now; a candidate to remove.
-    #[allow(dead_code)]
-    pub(crate) fn connection_group(mut self, on: bool) -> Self {
-        self.connection_group = on;
-        self
-    }
-
     /// Steers each connection to one server core (`CONNECT core-K`).
     pub(crate) fn steer(mut self, to: super::steering::SteerTo) -> Self {
         self.steer = Some(to);
@@ -1513,10 +1499,6 @@ impl Endpoint {
 
     pub(crate) fn steering(&self) -> Option<&super::steering::SteerTo> {
         self.steer.as_ref()
-    }
-
-    pub(crate) fn connection_group_value(&self) -> bool {
-        self.connection_group
     }
 
     pub(crate) fn max_connections_value(&self) -> usize {

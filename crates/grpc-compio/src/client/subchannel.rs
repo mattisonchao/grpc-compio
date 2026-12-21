@@ -17,8 +17,8 @@ use super::health_check::{self, HealthCheck};
 use super::owner::channel::Watch;
 use super::owner::queue::Queue;
 use super::owner::subchannel::{
-    Action, ConnId, ConnMetric, Disconnect, Event, GroupConfig, KeepAliveConfig, Subchannel,
-    SubchannelConfig, SubchannelLabels, choose, choose_least,
+    Action, ConnId, ConnMetric, Disconnect, Event, KeepAliveConfig, Subchannel, SubchannelConfig,
+    SubchannelLabels, choose,
 };
 use super::transport::ClientTransport;
 use crate::ConnectivityState;
@@ -159,8 +159,6 @@ pub(crate) struct SubchannelHandle {
     pub(crate) commands: Queue<Command>,
     /// The subchannel in channelz, when the channel reports to it.
     pub(crate) channelz: Option<ChannelNode>,
-    /// Calls picked so far, for ties in a connection group.
-    turn: Cell<usize>,
     /// The channel's keep-alive interval after a server's "too many
     /// pings": at least what new connections use.
     pub(crate) keep_alive: Rc<Cell<Option<Duration>>>,
@@ -188,7 +186,6 @@ impl SubchannelHandle {
                 growing: false,
             }),
             commands: Queue::default(),
-            turn: Cell::new(0),
         })
     }
 
@@ -213,14 +210,7 @@ impl SubchannelHandle {
             };
             (open, limit)
         });
-        let choice = if self.endpoint.connection_group_value() {
-            let turn = self.turn.get();
-            self.turn.set(turn.wrapping_add(1));
-            choose_least(loads, turn)
-        } else {
-            choose(loads)
-        };
-        let Some(choice) = choice else {
+        let Some(choice) = choose(loads) else {
             return PickConn::None(version);
         };
         if choice.busy && conns.growing {
@@ -251,7 +241,6 @@ fn config(endpoint: &Endpoint, floor: Option<Duration>) -> SubchannelConfig {
         }),
         max_connections: endpoint.max_connections_value(),
         backoff: endpoint.backoff_value(),
-        group: endpoint.connection_group_value().then(GroupConfig::default),
         idle_extras: endpoint.steering().map(super::steering::SteerTo::idle),
     }
 }

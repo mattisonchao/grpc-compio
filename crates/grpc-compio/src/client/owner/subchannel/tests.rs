@@ -24,7 +24,6 @@ fn config() -> SubchannelConfig {
             jitter: 0.0,
             ..BackoffConfig::default()
         },
-        group: None,
         idle_extras: None,
     }
 }
@@ -774,88 +773,21 @@ fn choose_takes_the_first_with_a_spare_stream() {
     );
 }
 
-// Connection groups.
+// Idle extra connections (steered connections).
 
-fn group(max: usize) -> SubchannelConfig {
+fn extras(max: usize) -> SubchannelConfig {
     SubchannelConfig {
         max_connections: max,
-        group: Some(GroupConfig::default()),
+        idle_extras: Some(30 * SEC),
         ..config()
     }
 }
 
 #[test]
-fn busy_is_three_quarters_of_the_stream_limit() {
-    assert_eq!(busy_at(100), 75);
-    assert_eq!(busy_at(u32::MAX), 75, "100 when the server sets none");
-    assert_eq!(busy_at(4), 3);
-    assert_eq!(busy_at(10), 8);
-    assert_eq!(busy_at(1), 1);
-    assert_eq!(busy_at(0), 1);
-}
-
-#[test]
-fn choose_least_takes_the_fewest_streams_and_ties_in_turn() {
-    assert_eq!(choose_least([], 0), None);
-    let pick = |loads: &[(u32, u32)], turn| choose_least(loads.iter().copied(), turn).unwrap();
-    assert_eq!(pick(&[(3, 100), (1, 100), (2, 100)], 0).index, 1);
-    // Ties go in turn.
-    let tied = [(1, 100), (2, 100), (1, 100), (1, 100)];
-    let order: Vec<usize> = (0..6).map(|turn| pick(&tied, turn).index).collect();
-    assert_eq!(order, [0, 2, 3, 0, 2, 3]);
-    // A full connection is passed over even with fewer streams (a smaller
-    // limit).
-    let choice = pick(&[(2, 2), (5, 100)], 0);
-    assert_eq!((choice.index, choice.spare, choice.busy), (1, true, false));
-    // Busy at 3/4 of its limit: the call still goes, and the group grows.
-    let choice = pick(&[(3, 4), (4, 4)], 0);
-    assert_eq!((choice.index, choice.spare, choice.busy), (0, true, true));
-    // Every one full: the least busy, with no spare.
-    let choice = pick(&[(5, 4), (4, 4)], 0);
-    assert_eq!((choice.index, choice.spare, choice.busy), (1, false, true));
-}
-
-#[test]
-fn a_group_grows_when_every_connection_is_busy() {
-    let mut h = H::ready(group(3));
-    h.limit(1, 4);
-    h.open(1);
-    h.open(1);
-    assert!(h.ev(Event::StreamWanted).is_empty(), "2 of 4: not busy");
-    h.open(1);
-    assert_eq!(h.ev(Event::StreamWanted), ["dial 2"], "3 of 4: busy");
-    assert!(h.ev(Event::StreamWanted).is_empty(), "one dial at a time");
-    h.done(2);
-    h.limit(2, 4);
-    assert!(h.ev(Event::StreamWanted).is_empty(), "conn 2 is free");
-    for _ in 0..3 {
-        h.open(2);
-    }
-    assert_eq!(h.ev(Event::StreamWanted), ["dial 3"]);
-    h.done(3);
-    h.limit(3, 4);
-    for _ in 0..3 {
-        h.open(3);
-    }
-    assert!(h.ev(Event::StreamWanted).is_empty(), "at the max");
-}
-
-#[test]
-fn a_group_with_no_stream_limit_is_busy_at_75() {
-    let mut h = H::ready(group(2));
-    for _ in 0..74 {
-        h.open(1);
-    }
-    assert!(h.ev(Event::StreamWanted).is_empty());
-    h.open(1);
-    assert_eq!(h.ev(Event::StreamWanted), ["dial 2"]);
-}
-
-#[test]
 fn an_idle_extra_connection_closes_after_30_seconds() {
-    let mut h = H::ready(group(2));
+    let mut h = H::ready(extras(2));
     h.limit(1, 4);
-    for _ in 0..3 {
+    for _ in 0..4 {
         h.open(1);
     }
     h.ev(Event::StreamWanted);
@@ -879,16 +811,16 @@ fn an_idle_extra_connection_closes_after_30_seconds() {
 }
 
 #[test]
-fn the_oldest_connection_of_a_group_never_idles_out() {
-    let mut h = H::ready(group(2));
+fn the_oldest_extra_connection_never_idles_out() {
+    let mut h = H::ready(extras(2));
     h.limit(1, 4);
-    for _ in 0..3 {
+    for _ in 0..4 {
         h.open(1);
     }
     h.ev(Event::StreamWanted);
     h.done(2);
     h.open(2);
-    for _ in 0..3 {
+    for _ in 0..4 {
         h.end(1);
     }
     assert_eq!(h.timeout(), None, "conn 1 idles, but stays");
@@ -903,7 +835,7 @@ fn the_oldest_connection_of_a_group_never_idles_out() {
 }
 
 #[test]
-fn connections_out_of_a_group_never_idle_out() {
+fn connections_without_idle_extras_never_idle_out() {
     let mut h = H::ready(scaling(2));
     h.limit(1, 1);
     h.open(1);
