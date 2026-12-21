@@ -88,9 +88,10 @@ test *args:
 test-default *args:
     cargo test --workspace {{args}}
 
-# Run grpc-compio's tests on compio's polling driver alone.
-test-polling:
-    cargo test -p grpc-compio --no-default-features --features client,server,prost,polling
+# Run grpc-compio's tests on compio's polling driver alone; `just test-polling
+# --no-run` only builds them (as `ci-lite` does).
+test-polling *args:
+    cargo test -p grpc-compio --no-default-features --features client,server,prost,polling {{args}}
 
 # The multi-process end-to-end scenarios (tests/e2e): real e2e-server,
 # e2e-client and e2e-control-plane processes over real sockets. Linux only;
@@ -107,19 +108,27 @@ soak *args:
     cargo build --release -p grpc-compio-e2e --bins
     target/release/e2e-soak --out soak-out {{args}}
 
-# Build, lint and test with only the client, then with only the server (the
-# test binaries that need both sides are skipped; so are doctests, which
-# often show both). Then the TLS tests on ring (`tls` without `tls-aws-lc`).
-features-check:
+# Lint grpc-compio and the crates with client/server features with only the
+# client, then with only the server: the clippy half of `features-check`, no
+# tests (part of `ci-lite`).
+features-lint:
     for side in client server; do \
         echo "== $side only"; \
         cargo clippy -p grpc-compio --all-targets --no-default-features --features "$side,prost,io-uring,polling,tls,tls-webpki-roots,gzip,deflate,zstd,http3" -- -D warnings; \
         cargo clippy -p grpc-compio --all-targets --no-default-features --features "$side,prost,io-uring,polling,tls-aws-lc,http3" -- -D warnings; \
         cargo clippy -p grpc-compio --all-targets --no-default-features --features "$side,prost,io-uring,polling" -- -D warnings; \
-        cargo test -p grpc-compio --lib --tests --no-default-features --features "$side,prost,io-uring,polling"; \
         for crate in codegen-tests grpc-compio-health grpc-compio-reflection grpc-compio-types; do \
             cargo clippy -p "$crate" --all-targets --no-default-features --features "$side" -- -D warnings; \
         done; \
+    done
+
+# Build, lint and test with only the client, then with only the server (the
+# test binaries that need both sides are skipped; so are doctests, which
+# often show both). Then the TLS tests on ring (`tls` without `tls-aws-lc`).
+features-check: features-lint
+    for side in client server; do \
+        echo "== $side only: tests"; \
+        cargo test -p grpc-compio --lib --tests --no-default-features --features "$side,prost,io-uring,polling"; \
     done
     # `just test` runs with --all-features, so on aws-lc-rs: the TLS tests
     # again on ring, the provider of `tls` alone.
@@ -326,6 +335,16 @@ advisories:
 
 # Everything a change must pass before it lands.
 check: fmt-check module-files no-downstream-names lint test features-check sim-lint sim-e2e doc
+
+# What CI builds, compiled and linted but not tested: run it before every push
+# (CONTRIBUTING.md, "Before you push"). Every configuration CI builds, with
+# the same flags: fmt and the no-build checks; clippy with default features and
+# with all of them; the client-only and server-only builds (`features-lint`);
+# the whole workspace under `--cfg compio_sim` (`sim-lint`, which also covers
+# the msrv job's `sim-check-default` configuration on stable); the docs; and
+# the polling-driver test build. Takes minutes; the tests run in CI.
+ci-lite: fmt-check module-files no-downstream-names lint-default lint features-lint sim-lint doc
+    RUSTFLAGS="-D warnings" just test-polling --no-run
 
 # Build every skill crate and run its examples (scripts/examples.sh).
 examples *args:

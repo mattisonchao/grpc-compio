@@ -18,6 +18,7 @@ them. The main ones:
 | Command | What it does |
 |---|---|
 | `just check` | What every change must pass: fmt, clippy, tests and docs on compio, the client-only and server-only builds, the workspace build and clippy on compio-sim, and the sim e2e scenarios |
+| `just ci-lite` | Before every push: every configuration CI builds, compiled and linted with CI's flags, no tests (see [Before you push](#before-you-push)) |
 | `just test [args]` | The tests on compio, all features |
 | `just sim-e2e [seeds]` | The sim e2e scenarios (`grpc-compio-sim-e2e`), the only tests that run on compio-sim (64 seeds by default, each run twice to check it replays) |
 | `just sim-replay <seed> [filter]` | Replay one failing seed of the sim e2e scenarios exactly |
@@ -45,10 +46,19 @@ of the workspace only has to build with `--cfg compio_sim` (`just sim-lint`).
 A failing scenario prints its seed; `just sim-replay <seed> <scenario>`
 replays it exactly.
 
-Before you push, run the scoped gate for what you touched (CI runs the full
-matrix on every push):
+### Before you push
 
-- fmt, clippy and the tests of each crate you touched, on compio;
+Run `just ci-lite` before every push. It builds and lints every configuration
+CI builds, with CI's flags, but runs no tests, so it takes minutes: fmt and
+the no-build checks, clippy with default features and with all of them, the
+client-only and server-only builds, the whole workspace under
+`--cfg compio_sim`, the docs, and the polling-driver test build. A change that
+compiles in one configuration and not another fails here instead of in CI.
+
+Then run the tests for what you touched (CI runs the full matrix on every
+push):
+
+- the tests of each crate you touched, on compio;
 - `just sim-e2e` (64 seeds) if you touched transport, client or server
   behavior, or the sim layer;
 - `just test-polling` (grpc-compio on compio's polling driver, io_uring off)
