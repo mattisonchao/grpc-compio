@@ -539,6 +539,7 @@ fn watch(conn: &mut Open, cx: &mut Context<'_>, events: &mut Vec<Event>) -> bool
         if let Some(reason) = disconnect_reason(&*conn.transport) {
             events.push(Event::Reason { conn: id, reason });
         }
+        // coverage: unreachable (race: taken only when the GOAWAY and the end are seen in one pass; otherwise the going-away path below notes it)
         if conn.transport.too_many_pings() && !conn.calmed {
             conn.calmed = true;
             conn.going_away = true;
@@ -616,6 +617,7 @@ fn act(
             } // coverage: unreachable (race: the chosen connection ends in the same turn)
         }
         Action::Close { conn, status } => {
+            // coverage: unreachable (race: the connection may already have left `open` when its Close is applied)
             if let Some(i) = open.iter().position(|o| o.id == conn) {
                 open.remove(i).transport.close_with(status);
             }
