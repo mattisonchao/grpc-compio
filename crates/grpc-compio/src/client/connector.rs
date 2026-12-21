@@ -15,7 +15,7 @@ use std::time::Duration;
 
 use http::Uri;
 
-use crate::rt;
+use crate::rt::{self, TryWithLocal};
 use crate::transport::custom::{AsyncRead, AsyncWrite, BoxIo};
 use crate::transport::tcp::TcpOptions;
 
@@ -259,13 +259,7 @@ impl fmt::Debug for ConnectorSource {
 /// Ids are random, so another core's id never names one of these.
 type Registry = RefCell<HashMap<u64, Rc<dyn DynConnector>>>;
 
-#[cfg(not(compio_sim))]
-thread_local! {
-    static LOCAL: Registry = RefCell::new(HashMap::new());
-}
-
-#[cfg(compio_sim)]
-compio_sim::core_local! {
+crate::rt::core_local! {
     static LOCAL: Registry = RefCell::new(HashMap::new());
 }
 
@@ -279,10 +273,7 @@ impl Drop for LocalKey {
     fn drop(&mut self) {
         // Dropped on another core, this removes nothing: the entry stays
         // until its own core ends.
-        #[cfg(not(compio_sim))]
-        let _ = LOCAL.try_with(|local| local.borrow_mut().remove(&self.id));
-        #[cfg(compio_sim)]
-        LOCAL.with(|local| local.borrow_mut().remove(&self.id));
+        let _ = LOCAL.try_with_local(|local| local.borrow_mut().remove(&self.id));
     }
 }
 

@@ -14,6 +14,7 @@ use super::builder::Router;
 use super::listener::Listener;
 use super::listener::ListenerOptions;
 use crate::routing::Core;
+use crate::rt::{self, check_cores};
 use crate::transport::Error;
 
 /// Servers running on several cores, started by [`serve_per_core`] or
@@ -424,38 +425,14 @@ where
 }
 
 /// The name of core `index`'s thread.
-#[cfg(not(compio_sim))]
 fn core_name(index: usize) -> String {
     format!("grpc-compio-core-{index}")
 }
 
-/// Fails unless `cores` cores can start. Under compio-sim the cores are the
-/// calling task's simulated process's, so it must have at least `cores` of
-/// them; real builds start threads, so any number can.
-fn check_cores(cores: usize) -> Result<(), Error> {
-    #[cfg(compio_sim)]
-    {
-        let have = compio_sim::process::current().map(|process| process.cores());
-        if have.is_none_or(|have| have < cores) {
-            let here = match have {
-                Some(have) => format!("its process has {have}"),
-                None => "the caller is in no simulated process".to_owned(),
-            };
-            return Err(Error::Config(format!(
-                "{cores} per-core servers under compio-sim run on the calling process's cores, \
-                 and {here}: give it {cores} with compio_sim::process::Builder::cores"
-            )));
-        }
-    }
-    #[cfg(not(compio_sim))]
-    let _ = cores;
-    Ok(())
-}
-
 /// Starts core `index`, which runs `serve` and records its result in
-/// `done`: on a new thread with its own runtime, or under compio-sim on
-/// core `index` of the calling task's simulated process (see
-/// [`check_cores`]). Returns the thread, or nothing for a simulated core.
+/// `done`: a core of its own (`rt::spawn_core`: a thread on compio, a simulated
+/// core under compio-sim). Returns the thread, if it is one. Dropped
+/// unstarted, `done` counts the core as stopped.
 fn spawn_core<S, Fut>(
     index: usize,
     done: Done,
@@ -465,22 +442,9 @@ where
     S: FnOnce() -> Fut + Send + 'static,
     Fut: Future<Output = Result<(), Error>> + 'static,
 {
-    #[cfg(compio_sim)]
-    {
-        // Dropped unstarted, `done` counts the core as stopped.
-        compio_sim::process::try_spawn_on_core(index, async move { done.record(serve().await) })
-            .map_err(|error| Error::Config(format!("core {index} can't start: {error}")))?
-            .detach();
-        Ok(None)
-    }
-    #[cfg(not(compio_sim))]
-    {
-        thread::Builder::new()
-            .name(core_name(index))
-            .spawn(move || done.record(crate::rt::block_on(serve())))
-            .map(Some)
-            .map_err(Error::Io)
-    }
+    rt::spawn_core(index, core_name(index), move || async move {
+        done.record(serve().await);
+    })
 }
 
 /// Starts core `index`, `core`, for [`PerCoreServer::start`]: it binds `addr` with

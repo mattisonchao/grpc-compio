@@ -76,7 +76,16 @@
 
 use std::fmt;
 
+// Only the client keeps per-core statics today.
+#[cfg(feature = "client")]
+mod core_local;
+#[cfg(feature = "server")]
+mod cores;
 mod io;
+#[cfg(feature = "client")]
+pub(crate) use core_local::{TryWithLocal, core_local};
+#[cfg(feature = "server")]
+pub(crate) use cores::{check_cores, spawn_core};
 mod real;
 pub use real::*;
 #[cfg(unix)]

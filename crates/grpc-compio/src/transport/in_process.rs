@@ -12,6 +12,8 @@ use std::task::{Context, Poll, Waker};
 use bytes::{Buf, BytesMut};
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 
+use crate::rt::TryWithLocal;
+
 /// The most unread bytes a pipe holds before its writer waits, as a socket
 /// buffer.
 const PIPE_CAPACITY: usize = 256 * 1024;
@@ -21,22 +23,13 @@ const PIPE_CAPACITY: usize = 256 * 1024;
 /// Ids are random, so another core's id never names one of these.
 type Listeners = RefCell<HashMap<u64, Weak<Backlog>>>;
 
-#[cfg(not(compio_sim))]
-thread_local! {
-    static LISTENERS: Listeners = RefCell::new(HashMap::new());
-}
-
-#[cfg(compio_sim)]
-compio_sim::core_local! {
+crate::rt::core_local! {
     static LISTENERS: Listeners = RefCell::new(HashMap::new());
 }
 
 /// Forgets listener `id`, if this core still has its registry.
 fn forget(id: u64) {
-    #[cfg(not(compio_sim))]
-    let _ = LISTENERS.try_with(|l| l.borrow_mut().remove(&id));
-    #[cfg(compio_sim)]
-    LISTENERS.with(|l| l.borrow_mut().remove(&id));
+    let _ = LISTENERS.try_with_local(|l| l.borrow_mut().remove(&id));
 }
 
 #[derive(Default)]
