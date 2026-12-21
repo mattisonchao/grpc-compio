@@ -9,7 +9,10 @@
 //!   runtime's provided-buffer pool (an io_uring buffer ring) when data
 //!   arrives, and gives it back once the bytes are consumed. An idle
 //!   connection holds no read buffer. When the pool is empty, the read
-//!   falls back to a buffer of its own for that one read.
+//!   falls back to a buffer of its own for that one read. While reads fill
+//!   their buffers (a large message arriving), the next read takes a buffer
+//!   of the connection's own, twice as large, up to 64 KiB, so a large
+//!   message takes fewer reads. The first short read goes back to the pool.
 //! - **Buffered** (the polling driver, or a pool that can't be set up):
 //!   compio's `AsyncStream`, with a read buffer per connection. A pooled
 //!   read on the polling driver takes its buffer when it is submitted, so an
@@ -56,13 +59,27 @@ impl AsRef<[u8]> for Chunk {
     }
 }
 
+/// A read's result: the chunk, and whether it filled its buffer (so more
+/// bytes are likely waiting).
+pub(crate) type Filled = (Chunk, bool);
+
 /// A read in flight: the next chunk, or `None` at the end of the stream.
-type ChunkFuture = Pin<Box<dyn Future<Output = io::Result<Option<Chunk>>>>>;
+type ChunkFuture = Pin<Box<dyn Future<Output = io::Result<Option<Filled>>>>>;
+
+/// The largest buffer a connection reads into on its own, while reads keep
+/// filling their buffers.
+pub(crate) const MAX_READ_LEN: usize = 64 * 1024;
+
+/// The size of the next read after one that filled `len` bytes: twice as
+/// large, from a pool buffer's size up to [`MAX_READ_LEN`].
+fn grown(len: usize) -> usize {
+    len.saturating_mul(2).clamp(POOL_BUFFER_LEN, MAX_READ_LEN)
+}
 
 /// Where a [`PooledReader`] gets its chunks: a socket, or a test's script.
 pub(crate) trait ChunkSource {
-    /// Starts the next read.
-    fn read(&self) -> ChunkFuture;
+    /// Starts the next read: into `own` if given, else into a pool buffer.
+    fn read(&self, own: Option<Vec<u8>>) -> ChunkFuture;
 }
 
 /// A compio socket that pooled reads work on.
@@ -71,7 +88,10 @@ pub(crate) trait PooledSocket:
 {
     /// Reads once into a pool buffer, or into a buffer of its own when the
     /// pool is empty.
-    fn read_chunk(self) -> impl Future<Output = io::Result<Option<Chunk>>> + 'static;
+    fn read_chunk(
+        self,
+        own: Option<Vec<u8>>,
+    ) -> impl Future<Output = io::Result<Option<Filled>>> + 'static;
 }
 
 /// A managed read, falling back to an ordinary one when the pool is empty
@@ -79,20 +99,30 @@ pub(crate) trait PooledSocket:
 macro_rules! pooled_socket {
     ($socket:ty) => {
         impl PooledSocket for $socket {
-            async fn read_chunk(self) -> io::Result<Option<Chunk>> {
+            async fn read_chunk(self, own: Option<Vec<u8>>) -> io::Result<Option<Filled>> {
+                use compio::buf::IoBufMut;
                 use compio_io::{AsyncRead, AsyncReadManaged};
-                match (&self).read_managed(0).await {
-                    Ok(Some(buffer)) if !buffer.is_empty() => Ok(Some(Chunk::Pooled(buffer))),
-                    Ok(_) => Ok(None),
-                    Err(error) if error.kind() == io::ErrorKind::ResourceBusy => {
-                        let buffer = Vec::with_capacity(POOL_BUFFER_LEN);
-                        let BufResult(read, buffer) = (&self).read(buffer).await;
-                        match read? {
-                            0 => Ok(None),
-                            _ => Ok(Some(Chunk::Owned(buffer))),
+                let buffer = match own {
+                    Some(buffer) => buffer,
+                    None => match (&self).read_managed(0).await {
+                        Ok(Some(mut buffer)) if !buffer.is_empty() => {
+                            let full = buffer.len() >= buffer.buf_capacity();
+                            return Ok(Some((Chunk::Pooled(buffer), full)));
                         }
+                        Ok(_) => return Ok(None),
+                        Err(error) if error.kind() == io::ErrorKind::ResourceBusy => {
+                            Vec::with_capacity(POOL_BUFFER_LEN)
+                        }
+                        Err(error) => return Err(error),
+                    },
+                };
+                let BufResult(read, buffer) = (&self).read(buffer).await;
+                match read? {
+                    0 => Ok(None),
+                    n => {
+                        let full = n >= buffer.capacity();
+                        Ok(Some((Chunk::Owned(buffer), full)))
                     }
-                    Err(error) => Err(error),
                 }
             }
         }
@@ -107,8 +137,8 @@ pooled_socket!(compio::net::UnixStream);
 struct SocketSource<S>(S);
 
 impl<S: PooledSocket> ChunkSource for SocketSource<S> {
-    fn read(&self) -> ChunkFuture {
-        Box::pin(self.0.clone().read_chunk())
+    fn read(&self, own: Option<Vec<u8>>) -> ChunkFuture {
+        Box::pin(self.0.clone().read_chunk(own))
     }
 }
 
@@ -122,6 +152,11 @@ pub(crate) struct PooledReader {
     reading: Option<ChunkFuture>,
     /// The stream ended: every later read sees no bytes.
     eof: bool,
+    /// The size of the buffer of its own the next read takes, while reads
+    /// fill their buffers; 0 when it takes a pool buffer.
+    own_len: usize,
+    /// A consumed buffer of that size, for the next read to reuse.
+    spare: Option<Vec<u8>>,
 }
 
 impl PooledReader {
@@ -131,6 +166,8 @@ impl PooledReader {
             chunk: None,
             reading: None,
             eof: false,
+            own_len: 0,
+            spare: None,
         }
     }
 
@@ -138,11 +175,25 @@ impl PooledReader {
     /// stream ended.
     pub(crate) fn poll_fill_buf(&mut self, cx: &mut Context<'_>) -> Poll<io::Result<&[u8]>> {
         if self.chunk.is_none() && !self.eof {
-            let reading = self.reading.get_or_insert_with(|| self.source.read());
+            // A spare buffer is always `own_len` long: it is kept only at
+            // that length, and taken by the next read.
+            let own = (self.reading.is_none() && self.own_len > 0).then(|| {
+                self.spare
+                    .take()
+                    .unwrap_or_else(|| Vec::with_capacity(self.own_len))
+            });
+            let reading = self.reading.get_or_insert_with(|| self.source.read(own));
             let read = ready!(reading.as_mut().poll(cx));
             self.reading = None;
             match read? {
-                Some(chunk) => self.chunk = Some((chunk, 0)),
+                Some((chunk, full)) => {
+                    // A full buffer means more bytes are likely waiting: the
+                    // next read takes a larger buffer of the connection's
+                    // own. A short one means the backlog is gone: back to the
+                    // pool, so an idle connection holds no read buffer.
+                    self.own_len = if full { grown(chunk.as_ref().len()) } else { 0 };
+                    self.chunk = Some((chunk, 0));
+                }
                 None => self.eof = true,
             }
         }
@@ -157,8 +208,14 @@ impl PooledReader {
     pub(crate) fn consume(&mut self, n: usize) {
         if let Some((chunk, at)) = &mut self.chunk {
             *at += n;
-            if *at >= chunk.as_ref().len() {
-                self.chunk = None;
+            if *at >= chunk.as_ref().len()
+                && let Some((Chunk::Owned(mut buffer), _)) = self.chunk.take()
+                && self.own_len > 0
+                && buffer.capacity() >= self.own_len
+            {
+                // Kept for the next read of the same size.
+                buffer.clear();
+                self.spare = Some(buffer);
             }
         }
     }
