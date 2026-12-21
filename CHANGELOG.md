@@ -2,6 +2,18 @@
 
 The notable changes of each release, from 0.8.0 on; older releases are on [GitHub Releases](https://github.com/mattisonchao/grpc-compio/releases). Each entry is drafted by `just release-notes <milestone>`; its Highlights and Upgrading sections are written by hand.
 
+## [0.9.1] - 2026-12-21
+
+A patch release on the `release/0.9` branch.
+
+### Fixed
+
+- client: a channel stays Ready after the server sends GOAWAY, and new calls hang. The client now reads the GOAWAY itself, marks the connection as going away and stops picking it, while calls already on it finish, as gRPC C++ does (#205).
+
+### Dependencies
+
+- compio-sim 0.4.2 on compio-dst 0.19.2-dst.4 (#204), for crates that test under `--cfg compio_sim`. It fixes about 30 simulator bugs; some fixes change what a seed does, so a pinned seed may replay differently than on 0.4.0.
+
 ## [0.9.0] - 2026-12-21
 
 ### Highlights
