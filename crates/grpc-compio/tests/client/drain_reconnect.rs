@@ -8,7 +8,7 @@ use std::time::Duration;
 use bytes::Bytes;
 use grpc_compio::client::{Channel, Endpoint, GrpcService};
 use grpc_compio::server::{Call, Server};
-use grpc_compio::{Code, Request, Status, rt};
+use grpc_compio::{Code, ConnectivityState, Request, Status, rt};
 
 use crate::common::script::{Seen, path, script};
 use crate::common::{Running, Trigger, rebind, start};
@@ -124,5 +124,96 @@ fn a_successful_reconnect_leaves_a_draining_connections_calls_running() {
         server.serving.await.unwrap().unwrap();
         stop.fire();
         next.await.unwrap().unwrap();
+    });
+}
+
+/// A server stopping with a grace (`shutdown_grace`) while call A holds:
+/// new calls on the same channel, started at once and while it waits,
+/// don't hang on the connection that is going away; they end UNAVAILABLE
+/// (the listener is gone) well within the grace, and A still ends OK
+/// (#205).
+#[test]
+fn new_calls_during_a_shutdown_grace_do_not_hang() {
+    rt::test(|| async {
+        let seen = Seen::default();
+        let gate = Trigger::default();
+        let (seen2, gate2) = (seen.clone(), gate.clone());
+        let service = script(move |mut call: Call| {
+            let guard = seen2.start(&call);
+            let gate = gate2.clone();
+            async move {
+                if call.path() == path("Hold") {
+                    gate.wait().await;
+                }
+                call.responses.send_headers();
+                let _ = call.responses.send_message(Bytes::from_static(b"ok")).await;
+                guard.finish(Status::ok(""))
+            }
+        });
+        let server = start(
+            service,
+            Server::builder().shutdown_grace(Duration::from_secs(30)),
+        )
+        .await;
+        let channel = Endpoint::from_shared(format!("http://{}", server.addr))
+            .unwrap()
+            .connect_lazy();
+        let a = rt::spawn({
+            let channel = channel.clone();
+            async move { unary(&channel, "Hold").await }
+        });
+        running(&seen, 1).await;
+        server.stop.fire();
+        for wait in [0, 1, 10, 50, 200] {
+            rt::sleep(Duration::from_millis(wait)).await;
+            let calls: Vec<_> = (0..4)
+                .map(|_| {
+                    let channel = channel.clone();
+                    rt::spawn(async move { unary(&channel, "Now").await })
+                })
+                .collect();
+            for call in calls {
+                if let Err(status) = within(call).await.unwrap() {
+                    assert_eq!(
+                        status.code(),
+                        Code::Unavailable,
+                        "after {wait} ms: {status:?}"
+                    );
+                }
+            }
+        }
+        gate.fire();
+        within(a).await.unwrap().unwrap();
+        server.serving.await.unwrap().unwrap();
+    });
+}
+
+/// The channel leaves READY when its connection's server sends GOAWAY,
+/// although a call is still running on it, as a gRPC C++ subchannel does:
+/// with the listener gone, `wait_for_state_change(Ready)` returns, a new
+/// call fails UNAVAILABLE, and the held call still ends OK (#205).
+#[test]
+fn the_channel_leaves_ready_on_goaway_with_a_call_running() {
+    rt::test(|| async {
+        let seen = Seen::default();
+        let gate = Trigger::default();
+        let server = serving(&seen, &gate).await;
+        let channel = Endpoint::from_shared(format!("http://{}", server.addr))
+            .unwrap()
+            .connect_lazy();
+        let a = rt::spawn({
+            let channel = channel.clone();
+            async move { unary(&channel, "Hold").await }
+        });
+        running(&seen, 1).await;
+        assert_eq!(channel.state(false), ConnectivityState::Ready);
+        server.stop.fire();
+        let now = within(channel.wait_for_state_change(ConnectivityState::Ready)).await;
+        assert_ne!(now, ConnectivityState::Ready);
+        let b = within(unary(&channel, "Now")).await.unwrap_err();
+        assert_eq!(b.code(), Code::Unavailable, "{b:?}");
+        gate.fire();
+        within(a).await.unwrap().unwrap();
+        server.serving.await.unwrap().unwrap();
     });
 }

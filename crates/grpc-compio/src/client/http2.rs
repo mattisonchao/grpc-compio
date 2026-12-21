@@ -22,6 +22,7 @@ use tokio::io::{AsyncRead, AsyncWrite};
 use tracing::{Instrument, Span};
 
 use super::endpoint::Endpoint;
+use super::goaway_watch::GoAwayWatch;
 use super::owner::subchannel::Disconnect;
 use super::transport::{
     CallStream, ClientTransport, EndSignal, Ended, Head, OpenFuture, Peer, Reset, StreamClosed,
@@ -114,6 +115,9 @@ pub(crate) struct Http2 {
     frames_sent: Cell<u64>,
     /// A stream failed because the server is closing the connection.
     going_away: Cell<bool>,
+    /// The error code of the server's GOAWAY, as read: the connection takes
+    /// no new calls, though the ones on it go on (#205).
+    goaway_seen: Rc<Cell<Option<u32>>>,
     /// Set by `close_with`: the status of every call still on it.
     closed: RefCell<Option<Status>>,
     pings: Rc<Pings>,
@@ -176,6 +180,9 @@ impl Http2 {
         let theirs = PeerSettings::new(Direction::ToClient, endpoint.encoder_header_table_size());
         let ours = PeerSettings::new(Direction::ToServer, None)
             .announcing(limits.h2_limit(), limits.hard());
+        // The server's GOAWAY, seen on the raw bytes as it comes (#205).
+        let ended = Rc::new(EndSignal::default());
+        let (io, goaway_seen) = GoAwayWatch::new(io, ended.clone());
         let (io, last_read) = TrackedIo::new(io, theirs, ours);
         let has_read = io.has_read();
         let server_header_limit = io.max_header_list_size();
@@ -211,7 +218,6 @@ impl Http2 {
             ..Pings::default()
         });
         let span = Span::current();
-        let ended = Rc::new(EndSignal::default());
         let noted = Rc::new(Noted::default());
         // Set once the server's preface (its SETTINGS frame) arrives: bytes
         // that are not HTTP/2, such as a TLS alert, do not count.
@@ -316,6 +322,7 @@ impl Http2 {
             calls: Cell::new(0),
             frames_sent: Cell::new(0),
             going_away: Cell::new(false),
+            goaway_seen,
             closed: RefCell::new(None),
             pings,
             let_go,
@@ -358,14 +365,11 @@ impl Http2 {
         }
         if error.is_go_away() && error.is_remote() {
             self.going_away.set(true);
+            // An ENHANCE_YOUR_CALM GOAWAY needs no note here for the
+            // keep-alive backoff (gRFC A8): the GoAwayWatch read its code
+            // before h2 failed any stream with it.
             if let Some(reason) = error.reason() {
                 self.noted.goaway.set(Some(u32::from(reason)));
-                // The connection's task may be dropped before it sees the
-                // reason: a call that sees it notes it, so the subchannel can
-                // slow its pings down (gRFC A8).
-                if reason == Reason::ENHANCE_YOUR_CALM {
-                    self.noted.too_many_pings.set(true);
-                }
             } // coverage: unreachable (h2's remote GOAWAY errors always carry a reason)
         }
         if error.is_io() || self.ended.is_set() {
@@ -418,6 +422,7 @@ impl ClientTransport for Http2 {
     fn is_ended(&self) -> bool {
         self.ended.is_set()
             || self.going_away.get()
+            || self.goaway_seen.get().is_some()
             || self.moving.get()
             || self.closed.borrow().is_some()
     }
@@ -516,10 +521,11 @@ impl ClientTransport for Http2 {
 
     fn too_many_pings(&self) -> bool {
         self.noted.too_many_pings.get()
+            || self.goaway_seen.get() == Some(u32::from(Reason::ENHANCE_YOUR_CALM))
     }
 
     fn goaway_code(&self) -> Option<u32> {
-        self.noted.goaway.get()
+        self.noted.goaway.get().or(self.goaway_seen.get())
     }
 
     fn disconnect_error(&self) -> Option<Disconnect> {

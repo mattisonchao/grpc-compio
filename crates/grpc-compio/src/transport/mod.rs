@@ -12,6 +12,9 @@ pub(crate) mod custom;
 mod data_frames;
 mod error;
 mod frame_size;
+// The server watches frame headers both ways; the client reads GOAWAY payloads.
+#[cfg_attr(not(all(feature = "client", feature = "server")), allow(dead_code))]
+pub(crate) mod frames;
 pub(crate) mod handshake;
 pub(crate) mod header_limits;
 #[cfg(feature = "http3")]

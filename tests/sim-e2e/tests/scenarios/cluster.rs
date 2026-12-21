@@ -11,7 +11,7 @@ use grpc_compio::codec::ProstCodec;
 use grpc_compio::rt::sim::{self, Cluster, ClusterError, NodeCx};
 use grpc_compio::rt::{self, Elapsed};
 use grpc_compio::server::{Call, Grpc, NamedService, Server, Service};
-use grpc_compio::{Code, Request, Response, Status};
+use grpc_compio::{Code, ConnectivityState, Request, Response, Status};
 
 #[derive(Clone, PartialEq, prost::Message)]
 pub(crate) struct Ask {
@@ -246,6 +246,44 @@ fn a_graceful_shutdown_lets_calls_in_flight_finish() {
         cluster[0].restart();
         cluster[0].serving().await;
         assert_eq!(cluster[0].boots(), 2);
+    });
+}
+
+#[test]
+fn a_channel_leaves_ready_when_its_node_starts_a_graceful_shutdown() {
+    // The node's GOAWAY takes the connection out of use at once, though a
+    // call is still in flight on it, as gRPC C++ does: the channel doesn't
+    // stay READY until that call ends (#205).
+    rt::test(|| async {
+        let cluster = Cluster::builder().nodes(1).start(router).await.unwrap();
+        let channel = cluster[0].channel();
+        who(&channel).await.unwrap();
+        assert_eq!(channel.state(false), ConnectivityState::Ready);
+        let slow = rt::spawn({
+            let channel = channel.clone();
+            async move { ask(&channel, 5_000, Duration::from_secs(60)).await }
+        });
+        // Let the call reach the node.
+        rt::sleep(Duration::from_millis(500)).await;
+        let changed = rt::spawn({
+            let channel = channel.clone();
+            async move {
+                let state = channel
+                    .wait_for_state_change(ConnectivityState::Ready)
+                    .await;
+                (state, rt::now())
+            }
+        });
+        let start = rt::now();
+        assert_eq!(cluster[0].shutdown(Duration::from_secs(30)).await, Ok(()));
+        let (state, at) = changed.await.unwrap();
+        assert_ne!(state, ConnectivityState::Ready);
+        assert!(
+            at - start < Duration::from_secs(1),
+            "left READY {:?} after the shutdown began, not at its GOAWAY",
+            at - start
+        );
+        assert_eq!(slow.await.unwrap().unwrap().node, 0);
     });
 }
 

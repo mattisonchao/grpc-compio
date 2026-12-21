@@ -15,9 +15,10 @@ use std::task::{Context, Poll, ready};
 
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 
+use crate::transport::frames::{Frames, HEADER_LEN, payload_len};
+
 /// The client connection preface, which comes before the client's frames.
 const PREFACE_LEN: usize = 24;
-const HEADER_LEN: usize = 9;
 
 const DATA: u8 = 0x0;
 const HEADERS: u8 = 0x1;
@@ -53,59 +54,6 @@ impl Seen {
     /// Has the next ENHANCE_YOUR_CALM GOAWAY say `too_many_pings`.
     pub(crate) fn calm(&self) {
         self.calm.set(true);
-    }
-}
-
-/// Where a byte stream of HTTP/2 frames is: in a frame header, or in a
-/// payload with this many bytes left.
-#[derive(Debug, Default)]
-struct Frames {
-    /// Bytes still to skip before the first frame (the preface).
-    skip: usize,
-    header: [u8; HEADER_LEN],
-    header_len: usize,
-    payload_left: usize,
-}
-
-impl Frames {
-    fn after(skip: usize) -> Self {
-        Frames {
-            skip,
-            ..Frames::default()
-        }
-    }
-
-    /// Whether the next byte starts a frame.
-    fn at_boundary(&self) -> bool {
-        self.skip == 0 && self.header_len == 0 && self.payload_left == 0
-    }
-
-    /// Takes `bytes`, calling `frame` with each frame header completed
-    /// (type, flags, payload length).
-    fn scan(&mut self, mut bytes: &[u8], mut frame: impl FnMut(u8, u8, usize)) {
-        while !bytes.is_empty() {
-            if self.skip > 0 {
-                let n = self.skip.min(bytes.len());
-                self.skip -= n;
-                bytes = &bytes[n..];
-            } else if self.payload_left > 0 {
-                let n = self.payload_left.min(bytes.len());
-                self.payload_left -= n;
-                bytes = &bytes[n..];
-            } else {
-                let n = (HEADER_LEN - self.header_len).min(bytes.len());
-                self.header[self.header_len..self.header_len + n].copy_from_slice(&bytes[..n]);
-                self.header_len += n;
-                bytes = &bytes[n..];
-                if self.header_len == HEADER_LEN {
-                    self.header_len = 0;
-                    let h = self.header;
-                    let len = payload_len(&h);
-                    self.payload_left = len;
-                    frame(h[3], h[4], len);
-                }
-            }
-        }
     }
 }
 
@@ -219,11 +167,6 @@ enum Took {
     Through(usize),
     /// This many bytes went into a held frame.
     Held(usize),
-}
-
-/// The payload length in a frame header.
-fn payload_len(header: &[u8]) -> usize {
-    usize::from(header[0]) << 16 | usize::from(header[1]) << 8 | usize::from(header[2])
 }
 
 /// `frame`, a GOAWAY of 9 + 8 bytes, with ENHANCE_YOUR_CALM and
