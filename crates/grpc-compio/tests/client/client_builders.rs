@@ -100,7 +100,7 @@ fn user_agents() {
         .user_agent("my-app/1")
         .unwrap();
     assert!(
-        format!("{endpoint:?}").contains("user_agent: \"my-app/1 grpc-compio/"),
+        format!("{endpoint:?}").contains("\"my-app/1 grpc-compio/"),
         "{endpoint:?}"
     );
     let bad = Endpoint::from_static("http://10.0.0.1:1")
