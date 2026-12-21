@@ -4,7 +4,7 @@
 //! `ClientContext::FromServerContext`. A parent that ends normally cancels
 //! nothing.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -54,6 +54,8 @@ struct Setup {
     back: Seen,
     /// How the child call ended.
     child: Slot,
+    /// `Front`'s handler has started: the server has the parent call.
+    front: Rc<Cell<bool>>,
 }
 
 /// A server whose `Front` handler spawns a child call to its own `Back`,
@@ -62,10 +64,13 @@ async fn setup(plan: Plan) -> Setup {
     let back = Seen::default();
     let child: Slot = Rc::default();
     let channel: Rc<RefCell<Option<Channel>>> = Rc::default();
+    let front: Rc<Cell<bool>> = Rc::default();
     let service = script({
-        let (back, child, channel) = (back.clone(), child.clone(), channel.clone());
+        let (back, child, channel, front) =
+            (back.clone(), child.clone(), channel.clone(), front.clone());
         move |call: Call| {
-            let (back, child, channel) = (back.clone(), child.clone(), channel.clone());
+            let (back, child, channel, front) =
+                (back.clone(), child.clone(), channel.clone(), front.clone());
             async move {
                 let mut grpc = Grpc::new(Codec::default());
                 if call.path() == path("Back") {
@@ -82,6 +87,7 @@ async fn setup(plan: Plan) -> Setup {
                     return guard.finish(answered);
                 }
                 grpc.unary(call, |parent: Request<()>| async move {
+                    front.set(true);
                     let mut request = Request::new(());
                     if let Some(timeout) = plan.child_timeout {
                         request.set_timeout(timeout);
@@ -116,12 +122,14 @@ async fn setup(plan: Plan) -> Setup {
         client: Client::new(connected),
         back,
         child,
+        front,
     }
 }
 
-/// Waits up to five seconds for `ready` to give a value.
+/// Waits up to ten seconds for `ready` to give a value: steps of a loaded
+/// machine take their time, and only a hang should fail (#174).
 async fn until<T>(what: &str, ready: impl Fn() -> Option<T>) -> T {
-    for _ in 0..1000 {
+    for _ in 0..2000 {
         if let Some(value) = ready() {
             return value;
         }
@@ -275,13 +283,19 @@ fn the_parents_deadline_passing_cancels_the_child() {
 #[test]
 fn a_child_of_a_cancelled_parent_never_starts() {
     rt::test(|| async {
+        // Cancelled once the server has the parent call (a fixed pause
+        // could cancel it first, and then there is no child at all), well
+        // before the child would start (#174).
         let setup = setup(Plan {
-            start_after: Duration::from_millis(500),
+            start_after: Duration::from_millis(2500),
             ..Plan::default()
         })
         .await;
         let (cancel, parent) = call_front(&setup, None);
-        rt::sleep(Duration::from_millis(100)).await;
+        until("the parent call to reach Front", || {
+            setup.front.get().then_some(())
+        })
+        .await;
         cancel.cancel();
         assert_eq!(code(parent.await.unwrap()), Code::Cancelled);
         assert_eq!(code(child_ended(&setup).await), Code::Cancelled);
@@ -293,13 +307,18 @@ fn a_child_of_a_cancelled_parent_never_starts() {
 #[test]
 fn a_child_after_the_parents_deadline_is_never_sent() {
     rt::test(|| async {
+        // The parent's deadline must not pass before the server has the
+        // call, or there is no child at all: the channel connects first,
+        // and the deadline leaves a loaded machine time to deliver it; the
+        // child starts after it (#174).
         let setup = setup(Plan {
             options: PropagationOptions::new().cancellation(false),
-            start_after: Duration::from_millis(500),
+            start_after: Duration::from_millis(2500),
             ..Plan::default()
         })
         .await;
-        let (_cancel, parent) = call_front(&setup, Some(Duration::from_millis(200)));
+        setup.client.inner().ready().await.unwrap();
+        let (_cancel, parent) = call_front(&setup, Some(Duration::from_secs(2)));
         assert_eq!(code(parent.await.unwrap()), Code::DeadlineExceeded);
         assert_eq!(code(child_ended(&setup).await), Code::DeadlineExceeded);
         assert_eq!(setup.back.calls.get(), 0);

@@ -25,11 +25,23 @@ fn binary_metadata_and_status_details_cross_the_wire() {
     });
 }
 
+/// Waits up to 10 s for `flag`, polling: steps of a loaded machine take
+/// their time, and only a hang should fail (#174).
+async fn until_set(flag: &Cell<bool>) -> bool {
+    for _ in 0..1000 {
+        if flag.get() {
+            return true;
+        }
+        rt::sleep(Duration::from_millis(10)).await;
+    }
+    flag.get()
+}
+
 #[test]
 fn closing_the_channel_cancels_its_calls() {
     rt::test(|| async {
         let svc = Svc::default();
-        let dropped = svc.dropped.clone();
+        let (dropped, started) = (svc.dropped.clone(), svc.started.clone());
         let server = start(svc, Server::builder()).await;
         let channel = Endpoint::from_shared(format!("http://{}", server.addr))
             .unwrap()
@@ -39,18 +51,14 @@ fn closing_the_channel_cancels_its_calls() {
             c.unary(Request::new(num(0)), "/test.Svc/Sleep", Codec::default())
                 .await
         });
-        rt::sleep(Duration::from_millis(100)).await;
+        // Closed once the server has the call (a fixed pause could end it
+        // before the handler ran, so nothing was there to drop, #174).
+        assert!(until_set(&started).await, "the server never had the call");
         channel.close();
         let err = call.await.unwrap().unwrap_err();
         assert_eq!(err.code(), Code::Cancelled, "{err:?}");
         // The server sees the call go away.
-        for _ in 0..100 {
-            if dropped.get() {
-                break;
-            }
-            rt::sleep(Duration::from_millis(10)).await;
-        }
-        assert!(dropped.get(), "the handler was dropped");
+        assert!(until_set(&dropped).await, "the handler was dropped");
         // The channel dials again for the next call.
         let c = Client::new(channel.clone());
         let resp = c
@@ -65,31 +73,34 @@ fn closing_the_channel_cancels_its_calls() {
 #[test]
 fn deadline_exceeded_drops_server_handler() {
     rt::test(|| async {
-        let svc = Svc::default();
-        let dropped = svc.dropped.clone();
-        let server = start(svc, Server::builder()).await;
-        let c = client(server.addr);
-        // Connect first: the deadline is about the call, and a dial that
-        // outlasts it under load would end the call before the server saw
-        // it.
-        c.inner().ready().await.unwrap();
-        let mut req = Request::new(num(0));
-        req.set_timeout(Duration::from_millis(50));
-        let start = rt::now();
-        let err = c
-            .unary(req, "/test.Svc/Sleep", Codec::default())
-            .await
-            .unwrap_err();
-        assert_eq!(err.code(), Code::DeadlineExceeded);
-        assert!(rt::now() - start < Duration::from_secs(5));
-        for _ in 0..100 {
-            if dropped.get() {
-                break;
+        // On a loaded machine the 50 ms deadline may pass before the server
+        // has the call, which then has no handler to drop: a run counts
+        // only when the handler started first (#174).
+        for _ in 0..20 {
+            let svc = Svc::default();
+            let (dropped, started) = (svc.dropped.clone(), svc.started.clone());
+            let server = start(svc, Server::builder()).await;
+            let c = client(server.addr);
+            // Connect first: the deadline is about the call.
+            c.inner().ready().await.unwrap();
+            let mut req = Request::new(num(0));
+            req.set_timeout(Duration::from_millis(50));
+            let err = c
+                .unary(req, "/test.Svc/Sleep", Codec::default())
+                .await
+                .unwrap_err();
+            assert_eq!(err.code(), Code::DeadlineExceeded);
+            if started.get() {
+                assert!(
+                    until_set(&dropped).await,
+                    "the server handler is dropped too"
+                );
+                server.shutdown().await;
+                return;
             }
-            rt::sleep(Duration::from_millis(10)).await;
+            server.shutdown().await;
         }
-        assert!(dropped.get(), "the server handler is dropped too");
-        server.shutdown().await;
+        panic!("the deadline passed before the server had the call, 20 times");
     });
 }
 

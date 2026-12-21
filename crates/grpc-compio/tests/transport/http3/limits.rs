@@ -90,15 +90,17 @@ fn draining_gives_a_silent_client_a_moment_then_closes() {
         let server = start(Svc::default(), Server::builder()).await;
         let endpoint = server.endpoint();
         let (called, wait_called) = std::sync::mpsc::channel();
-        // A client that makes a call, then goes silent: its thread blocks,
-        // so it never reads the GOAWAY nor closes the connection.
+        let (release, released) = std::sync::mpsc::channel::<()>();
+        // A client that makes a call, then goes silent: its thread blocks
+        // until the test is done, so it never reads the GOAWAY nor closes
+        // the connection.
         let client = std::thread::spawn(move || {
             rt::block_on(async move {
                 let c = Client::new(endpoint.connect_lazy());
                 let resp = c.unary(Request::new(num(1)), "/test.Svc/Echo", Codec::default());
                 assert_eq!(resp.await.unwrap().into_inner().value, 1);
                 called.send(()).unwrap();
-                std::thread::sleep(Duration::from_secs(3));
+                let _ = released.recv();
             });
         });
         while wait_called.try_recv().is_err() {
@@ -112,7 +114,10 @@ fn draining_gives_a_silent_client_a_moment_then_closes() {
             took >= Duration::from_millis(900),
             "closed at once: {took:?}"
         );
-        assert!(took < Duration::from_secs(3), "{took:?}");
+        // Far from the idle timeout; a loaded machine may stretch the
+        // moment itself, which ran past a 3 s bound (#174).
+        assert!(took < Duration::from_secs(10), "{took:?}");
+        release.send(()).unwrap();
         client.join().unwrap();
     });
 }

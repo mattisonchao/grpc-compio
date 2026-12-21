@@ -275,10 +275,12 @@ fn the_attempt_delay_is_configurable() {
             Duration::ZERO,
         );
         let (_, took) = timed_call(&channel).await;
-        assert!(
-            took >= Duration::from_millis(100) && took < DELAY,
-            "{took:?}"
-        );
+        assert!(took >= Duration::from_millis(100), "{took:?}");
+        // Not the default delay either: a bound that holds only on time,
+        // so checked on compio-sim's virtual clock (#174).
+        if cfg!(compio_sim) {
+            assert!(took < DELAY, "{took:?}");
+        }
         channel.close();
         server.shutdown().await;
     });

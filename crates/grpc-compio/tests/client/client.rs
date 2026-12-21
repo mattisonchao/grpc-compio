@@ -39,6 +39,8 @@ type Codec = ProstCodec<Num, Num>;
 #[derive(Clone, Default)]
 struct Svc {
     dropped: Rc<Cell<bool>>,
+    /// A `Sleep` handler has started: the server has the call.
+    started: Rc<Cell<bool>>,
 }
 
 struct Guard(Rc<Cell<bool>>);
@@ -146,8 +148,10 @@ impl Service for Svc {
             }
             "/test.Svc/Sleep" => {
                 let guard = Guard(self.dropped.clone());
+                let started = self.started.clone();
                 grpc.unary(call, |_req| async move {
                     let _guard = guard;
+                    started.set(true);
                     rt::sleep(Duration::from_secs(3600)).await;
                     Ok(Response::new(num(0)))
                 })

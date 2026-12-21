@@ -439,8 +439,17 @@ fn every_steered_connection_closes_the_first_per_core_too() {
             call(&c, key, 0).await.unwrap();
             until_steered(&c, key).await;
         }
+        // A loaded machine can stretch a pause above past IDLE, so a
+        // steered connection may have closed and opened again before the
+        // batch while the proxy still counted the old one: what the batch
+        // opens is counted from here (#174).
+        let opened = |core: u32| front.connects().iter().filter(|c| **c == core).count();
+        let core_2_before = opened(2);
         // Slow calls fill core 1's first connection; a second one opens.
-        let calls = (0..6).map(|_| call(&c, 1, 300));
+        // Slow enough that all six are open at once even on a loaded
+        // machine, where 300 ms let the first ones end before the last
+        // started (#174).
+        let calls = (0..6).map(|_| call(&c, 1, 3000));
         for answered in futures_util::future::join_all(calls).await {
             let answered = answered.unwrap();
             assert!(
@@ -448,10 +457,10 @@ fn every_steered_connection_closes_the_first_per_core_too() {
                 "{answered:?}"
             );
         }
-        assert_eq!(front.peak(1), 2, "an extra connection to core 1");
+        assert!(front.peak(1) >= 2, "an extra connection to core 1");
         // Core 2 had no calls in the batch, so its connection may already
-        // be closing; it never had more than its first.
-        assert_eq!(front.peak(2), 1, "only the first connection to core 2");
+        // be closing; the batch opened none to it.
+        assert_eq!(opened(2), core_2_before, "no connection to core 2");
         // With no streams, every one of them closes: the extra, and the
         // first to each core.
         front.until_closed(1, IDLE + SLACK).await;
