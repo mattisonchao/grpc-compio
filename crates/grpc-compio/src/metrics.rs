@@ -421,6 +421,7 @@ pub static SERVER_TLS_HANDSHAKES: MetricDescriptor = experimental(
 
 /// A gRFC A80 TCP metric: experimental, no required labels, and the
 /// optional network address labels.
+// coverage: unreachable (a const fn run only in static initializers, at compile time)
 const fn tcp(
     name: &'static str,
     description: &'static str,
@@ -652,7 +653,7 @@ pub fn register_metric(descriptor: &'static MetricDescriptor) -> Result<(), Metr
 pub fn register_recorder(recorder: Arc<dyn MetricsRecorder>) {
     GLOBAL_RECORDERS
         .lock()
-        .unwrap_or_else(|e| e.into_inner())
+        .unwrap_or_else(|e| e.into_inner()) // coverage: unreachable (nothing panics while holding this lock)
         .push(recorder);
 }
 
@@ -663,7 +664,7 @@ fn global_recorders(
 ) -> Vec<Arc<dyn MetricsRecorder>> {
     GLOBAL_RECORDERS
         .lock()
-        .unwrap_or_else(|e| e.into_inner())
+        .unwrap_or_else(|e| e.into_inner()) // coverage: unreachable (nothing panics while holding this lock)
         .iter()
         .filter(|r| accepts(&***r))
         .cloned()
@@ -1037,7 +1038,7 @@ impl MetricsScope {
                 metrics: metrics.to_vec(),
                 f: Box::new(move |inner: &mut dyn CallbackReporter| match &target {
                     Some(target) => f(&mut Targeted { target, inner }),
-                    None => f(inner),
+                    None => f(inner), // coverage: unreachable (untargeted scopes are crate-private and register no callbacks)
                 }),
             });
             for recorder in self.recorders.iter() {

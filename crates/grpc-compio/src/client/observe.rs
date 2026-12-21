@@ -186,7 +186,7 @@ impl ClientObservers {
         }
         let deadline = deadline(&request);
         let Some(parked) = self.start(path, &mut request, deadline) else {
-            return call(request).await;
+            return call(request).await; // coverage: unreachable (start returns None only without observers, which returned earlier)
         };
         let stream = call(request).await;
         // Still parked: the call never reached the opening (a layer

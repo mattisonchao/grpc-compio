@@ -166,7 +166,7 @@ impl Priority {
     /// failover time; going from ready or idle to connecting starts it.
     fn note(&mut self, name: &Rc<str>, now: Instant) {
         let Some(child) = self.children.map.get(name) else {
-            return;
+            return; // coverage: unreachable (note only sees names just updated or listed by the child manager)
         };
         match child.state.state {
             SubchannelState::Ready | SubchannelState::Idle => {
@@ -333,7 +333,7 @@ impl LoadBalancer for Priority {
                     state: SubchannelState::TransientFailure(status.clone()),
                     picker: Rc::new(FixedPicker::Fail(status)),
                 };
-            }
+            } // coverage: unreachable (failover_at is filtered to existing children just before)
         }
         for name in &changed {
             self.note(name, now);

@@ -119,7 +119,7 @@ impl<T: GrpcService> Grpc<T> {
         // pick and connection are its children.
         let attempt = match trace {
             Some(trace) => trace.start_attempt(0, 0, false),
-            None => Span::none(),
+            None => Span::none(), // coverage: unreachable (open always gets the trace start_trace made)
         };
         let stream = self
             .inner

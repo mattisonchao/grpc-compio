@@ -431,7 +431,7 @@ fn endpoints_of(
                 Some(cluster) => endpoint.with_attribute(
                     EndpointLabels::new().with_label(BACKEND_SERVICE, cluster.clone()),
                 ),
-                None => endpoint,
+                None => endpoint, // coverage: unreachable (every tree endpoint's first path segment is a known cluster)
             };
             // The hostname from EDS (or LOGICAL_DNS), for authority
             // rewriting (gRFC A81).

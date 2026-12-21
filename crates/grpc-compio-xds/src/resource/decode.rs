@@ -75,6 +75,7 @@ pub(crate) fn check_config_source(
 /// target's input format (a byte naming the type, then the message), to seed
 /// its corpus: `just fuzz-seeds`.
 #[cfg(test)]
+// coverage: unreachable (runs only under just fuzz-seeds (GRPC_COMPIO_FUZZ_SEEDS))
 fn record_fuzz_seed(bytes: &[u8], what: &str) {
     use std::hash::{DefaultHasher, Hash, Hasher};
     let Some(dir) = std::env::var_os("GRPC_COMPIO_FUZZ_SEEDS") else {

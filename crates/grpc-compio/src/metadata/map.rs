@@ -447,7 +447,7 @@ impl MetadataMap {
             }
             if let Some(name) = &name {
                 self.headers.append(name.clone(), value);
-            }
+            } // coverage: unreachable (a header map's iterator always names the first value)
         }
     }
 

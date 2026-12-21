@@ -647,7 +647,7 @@ impl ChannelOwner {
                 self.by_target
                     .remove(&(sub.target.identity(), sub.security, sub.labels));
                 out.push(Action::RemoveSubchannel { id });
-            }
+            } // coverage: unreachable (a removed id is always in the map)
         }
     }
 
@@ -726,7 +726,7 @@ impl ChannelOwner {
         for id in self.out.connect.drain(..) {
             if self.subchannels.contains_key(&id) {
                 out.push(Action::ConnectSubchannel { id });
-            }
+            } // coverage: unreachable (a connected id is always in the map)
         }
         if std::mem::take(&mut self.out.request_resolution) {
             out.push(Action::RequestResolution);

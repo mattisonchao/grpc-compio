@@ -183,7 +183,7 @@ impl ChildManager {
     /// published a state.
     fn absorb(&mut self, name: &str, out: &mut Output) -> bool {
         let Some(child) = self.map.get_mut(name) else {
-            return false;
+            return false; // coverage: unreachable (absorb runs right after the child was found or inserted)
         };
         match out.absorb(&mut self.scratch, child.ignore_reresolution) {
             Some(state) => {

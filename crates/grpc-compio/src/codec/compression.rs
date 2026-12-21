@@ -49,7 +49,7 @@ impl EnabledCompressionEncodings {
         let used = self.len();
         if let Some(slot) = self.slots.get_mut(used) {
             *slot = Some(encoding);
-        }
+        } // coverage: unreachable (there is a slot for every encoding)
     }
 
     /// Disables and returns the most recently enabled encoding.
@@ -366,7 +366,7 @@ pub(crate) fn compress(encoding: CompressionEncoding, message: &[u8]) -> Result<
     #[allow(unreachable_code)]
     packed
         .map(Bytes::from)
-        .map_err(|err| Status::internal(format!("could not compress the message: {err}")))
+        .map_err(|err| Status::internal(format!("could not compress the message: {err}"))) // coverage: unreachable (compressing into a Vec can't fail)
 }
 
 /// Decompresses one whole message with `encoding`.

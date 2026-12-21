@@ -262,7 +262,7 @@ pub(crate) fn channel_for(server: &ServerConfig) -> Result<Channel, String> {
             }
             let endpoint = Endpoint::from_shared(format!("https://{uri}"))
                 .or_else(|_| Endpoint::from_shared("https://invalid.invalid:1".to_owned()))
-                .map_err(|e| failed(&e))?;
+                .map_err(|e| failed(&e))?; // coverage: unreachable (the fallback parses a constant URI)
             Ok(endpoint
                 .tls_config(tls)
                 .map_err(|e| failed(&e))?

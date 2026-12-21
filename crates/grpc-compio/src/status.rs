@@ -526,7 +526,7 @@ impl Status {
         if self.add_header(headers).is_err() {
             // Only reachable if a header failed to encode; still answer
             // with a well-formed status.
-            Status::internal("status could not be encoded")
+            Status::internal("status could not be encoded") // coverage: unreachable (a fixed ASCII status always encodes)
                 .add_header(headers)
                 .expect("a fixed ASCII status encodes");
         }
@@ -536,6 +536,7 @@ impl Status {
 }
 
 fn header_value(text: String) -> Result<HeaderValue, Status> {
+    // coverage: unreachable (percent-encoded and base64 text is always a valid header value)
     HeaderValue::try_from(text).map_err(|err| {
         tracing::debug!("status header is not a valid header value: {err}");
         Status::internal("status could not be encoded as headers")

@@ -82,7 +82,7 @@ impl TracePropagator for OtelPropagator {
         if self.w3c {
             if let Ok(value) = MetadataValue::try_from(traceparent(context)) {
                 metadata.insert(TRACEPARENT, value);
-            }
+            } // coverage: unreachable (traceparent is hex and dashes, always a header value)
             let state = context.trace_state().header();
             match MetadataValue::try_from(state) {
                 Ok(value) if !value.is_empty() => {

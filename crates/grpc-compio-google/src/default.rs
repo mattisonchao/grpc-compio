@@ -256,7 +256,7 @@ impl DefaultCredentialsBuilder {
 /// gcloud's well-known file, if the home directory is known.
 pub(crate) fn well_known_path(env: Env<'_>) -> Option<PathBuf> {
     let (var, dirs): (&str, &[&str]) = if cfg!(windows) {
-        ("APPDATA", &["gcloud"])
+        ("APPDATA", &["gcloud"]) // coverage: platform (Windows: gcloud's file under APPDATA)
     } else {
         ("HOME", &[".config", "gcloud"])
     };

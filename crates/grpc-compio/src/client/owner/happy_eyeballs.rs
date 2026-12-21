@@ -121,8 +121,8 @@ impl Race {
 
     fn start_next(&mut self, now: Instant) -> Next {
         let Some(slot) = self.attempts.get_mut(self.next) else {
-            self.timer = None;
-            return Next::Wait;
+            self.timer = None; // coverage: unreachable (start_next runs only while an address is left)
+            return Next::Wait; // coverage: unreachable (start_next runs only while an address is left)
         };
         *slot = Attempt::Running;
         let index = self.next;

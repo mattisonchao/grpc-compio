@@ -126,7 +126,7 @@ fn report(gauges: &Gauges, servers: &[String], reporter: &mut dyn CallbackReport
         if let Some(connected) = connected {
             let value = i64::from(*connected);
             reporter.report(&XDS_CLIENT_CONNECTED, value, &[server], &[]);
-        }
+        } // coverage: unreachable (servers report health in order, so none is missing below the last)
     }
     for ((authority, cache_state, ty), count) in &gauges.resources {
         let labels = [authority.as_str(), cache_state, type_label(*ty)];

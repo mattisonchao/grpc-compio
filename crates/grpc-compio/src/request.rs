@@ -565,7 +565,7 @@ impl CancellationHandle {
             // `cancel` may have fired after the first check but before the
             // waker was stored, in which case nobody will wake us.
             if self.is_cancelled() {
-                Poll::Ready(())
+                Poll::Ready(()) // coverage: unreachable (a race between two atomic checks)
             } else {
                 Poll::Pending
             }

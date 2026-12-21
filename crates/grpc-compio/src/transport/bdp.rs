@@ -150,7 +150,7 @@ impl Bdp {
                 self.window = grown;
                 self.unsettled = Some(grown);
                 return Some(grown);
-            }
+            } // coverage: unreachable (growth is at least 1.5x a sample of at least FILL x window)
         }
         None
     }

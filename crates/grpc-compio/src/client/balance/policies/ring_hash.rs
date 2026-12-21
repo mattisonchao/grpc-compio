@@ -414,7 +414,7 @@ impl RingPicker {
     fn fail(&self, index: usize) -> PickResult {
         match &self.endpoints[index].1 {
             SubchannelState::TransientFailure(status) => PickResult::Fail(status.clone()),
-            _ => PickResult::Fail(Status::unavailable("no ready endpoint on the ring")),
+            _ => PickResult::Fail(Status::unavailable("no ready endpoint on the ring")), // coverage: unreachable (fail is reached only with a failing ring entry)
         }
     }
 }

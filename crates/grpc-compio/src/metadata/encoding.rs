@@ -140,7 +140,7 @@ impl ValueEncoding for Binary {
         // Senders emit unpadded base64; its alphabet is always a legal header value.
         let text = STANDARD_NO_PAD.encode(raw);
         HeaderValue::from_maybe_shared(Bytes::from(text))
-            .map_err(|_| InvalidMetadataValueBytes::new())
+            .map_err(|_| InvalidMetadataValueBytes::new()) // coverage: unreachable (base64 is always a valid header value)
     }
 
     fn wire_from_bytes(raw: Bytes) -> Result<HeaderValue, InvalidMetadataValueBytes> {

@@ -289,7 +289,7 @@ impl ClientStream {
                 ToSend::Plain(message) => (message, false, None),
                 ToSend::Compress(plain, encoding) => match compress(encoding, &plain) {
                     Ok(packed) => (packed, true, Some(plain)),
-                    Err(status) => return Err(call.abort(status, Reset::Cancel)),
+                    Err(status) => return Err(call.abort(status, Reset::Cancel)), // coverage: unreachable (in-memory compression into a Vec doesn't fail)
                 },
                 ToSend::Compressed(message) => (message, true, None),
             };
@@ -970,7 +970,7 @@ impl Call {
                         _ => Ok(None),
                     });
                 }
-                Receiving::Head => unreachable!("the head was handled"),
+                Receiving::Head => unreachable!("the head was handled"), // coverage: unreachable (the head was handled above)
             }
         }
     }

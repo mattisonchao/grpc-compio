@@ -54,7 +54,7 @@ pub(crate) fn join(base: &Uri, path_and_query: &str) -> Result<Uri, String> {
     parts.path_and_query = Some(
         path_and_query
             .parse()
-            .map_err(|e| format!("invalid path {path_and_query:?}: {e}"))?,
+            .map_err(|e| format!("invalid path {path_and_query:?}: {e}"))?, // coverage: unreachable (every caller passes a constant path that parses)
     );
     Uri::from_parts(parts).map_err(|e| format!("invalid URI: {e}"))
 }

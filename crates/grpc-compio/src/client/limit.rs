@@ -147,7 +147,7 @@ impl Concurrency {
                 waiter.granted.set(true);
                 if let Some(waker) = waiter.waker.take() {
                     waker.wake();
-                }
+                } // coverage: unreachable (a queued waiter always holds a waker until release pops it)
             }
             None => self.running.set(self.running.get() - 1),
         }

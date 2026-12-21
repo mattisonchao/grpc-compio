@@ -118,7 +118,7 @@ impl StringMatch {
             if self.ignore_case {
                 s.to_ascii_lowercase()
             } else {
-                s.to_owned()
+                s.to_owned() // coverage: unreachable (case folding runs only when case is ignored)
             }
         };
         match &self.kind {

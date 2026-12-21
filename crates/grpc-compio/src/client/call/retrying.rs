@@ -160,7 +160,7 @@ fn send_buffered(
     let mut outbox = Outbox::default();
     for (message, compressed) in buffer.messages() {
         if outbox.push(message.clone(), *compressed).is_err() {
-            return;
+            return; // coverage: unreachable (the outbox refuses only a message over 4 GiB)
         }
         sent(MessageSize::new(None, message.len(), *compressed));
         while let Some(chunk) = outbox.pop() {
@@ -405,7 +405,7 @@ impl Call {
                     None => self.stream.refused(),
                     Some(i) => match &retrying.others[i].1 {
                         Other::Open(stream) => stream.refused(),
-                        Other::Opening(_) => false,
+                        Other::Opening(_) => false, // coverage: unreachable (the head loop visits only open attempts)
                     },
                 };
                 let reached = if refused {
@@ -478,7 +478,7 @@ impl Call {
     fn apply(&mut self, actions: Vec<Action>) {
         for action in actions {
             let Some(retrying) = &mut self.retrying else {
-                return;
+                return; // coverage: unreachable (callers run only while retrying)
             };
             match action {
                 Action::Start {
@@ -538,7 +538,7 @@ impl Call {
     /// already, and the retry state goes.
     fn commit(&mut self, attempt: u32) {
         let Some(mut retrying) = self.retrying.take() else {
-            return;
+            return; // coverage: unreachable (commit runs only while retrying)
         };
         if retrying.primary != Some(attempt) {
             let position = retrying.others.iter().position(|(a, _)| *a == attempt);
@@ -552,7 +552,7 @@ impl Call {
                     self.stream = stream;
                     self.outbox.clear();
                     if self.sending == Sending::Open && retrying.buffer.is_closed() {
-                        self.sending = Sending::Closed;
+                        self.sending = Sending::Closed; // coverage: unreachable (only close_send closes the buffer, and it never leaves sending open)
                     }
                 }
                 _ => {
@@ -574,14 +574,14 @@ impl Call {
     /// A new primary attempt: the buffered request goes out on it.
     fn replay_on_primary(&mut self, cx: &mut Context<'_>) {
         let Some(retrying) = &self.retrying else {
-            return;
+            return; // coverage: unreachable (replay runs right after the primary is set, while retrying)
         };
         let closed = retrying.buffer.is_closed();
         self.outbox.clear();
         let mut sizes = Vec::new();
         for (message, compressed) in retrying.buffer.messages() {
             if self.outbox.push(message.clone(), *compressed).is_err() {
-                break;
+                break; // coverage: unreachable (the outbox refuses only a message over 4 GiB)
             }
             sizes.push((message.len(), *compressed));
         }

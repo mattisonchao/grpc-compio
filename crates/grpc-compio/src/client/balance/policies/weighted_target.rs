@@ -117,7 +117,7 @@ impl WeightedTarget {
         let mut failure = None;
         for (name, target) in &self.config.targets {
             let Some(child) = self.children.map.get(name) else {
-                continue;
+                continue; // coverage: unreachable (every target has a child; only non-targets are deactivated)
             };
             match &child.state.state {
                 SubchannelState::Ready => ready.push((target.weight, child.state.picker.clone())),

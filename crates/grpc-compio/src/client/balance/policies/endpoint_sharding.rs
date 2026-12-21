@@ -95,7 +95,7 @@ impl EndpointSharding {
         let mut failure = None;
         for name in &self.order {
             let Some(child) = self.children.map.get(name) else {
-                continue;
+                continue; // coverage: unreachable (every name in order has a child; children go only with their name)
             };
             match &child.state.state {
                 SubchannelState::Ready => ready.push(child.state.picker.clone()),

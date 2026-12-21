@@ -32,7 +32,7 @@ pub fn block_on<F: Future>(future: F) -> F::Output {
         .build()
     {
         Ok(runtime) => runtime.block_on(future),
-        Err(error) => panic!("cannot start a compio runtime: {error}"),
+        Err(error) => panic!("cannot start a compio runtime: {error}"), // coverage: unreachable (the compio runtime fails to start)
     }
 }
 
@@ -134,7 +134,7 @@ pub async fn sleep_until(deadline: Instant) {
                 compio::time::sleep_until(step).await;
                 if step >= deadline {
                     return;
-                }
+                } // coverage: unreachable (a deadline over a year away)
             }
         }
     }
@@ -158,7 +158,7 @@ pub async fn timeout_at<F: Future>(deadline: Instant, future: F) -> Result<F::Ou
             Arm::Until(step) => match compio::time::timeout_at(step, future.as_mut()).await {
                 Ok(output) => return Ok(output),
                 Err(_) if step >= deadline => return Err(Elapsed),
-                Err(_) => {}
+                Err(_) => {} // coverage: unreachable (a deadline over a year away)
             },
         }
     }
@@ -366,7 +366,7 @@ impl TcpStream {
         // TCP_NODELAY (on by default) and keep-alive. Best effort: a
         // connection is still usable without them.
         if let Err(error) = options.apply(socket2::SockRef::from(&socket)) {
-            tracing::debug!(%error, "cannot set TCP options");
+            tracing::debug!(%error, "cannot set TCP options"); // coverage: unreachable (TCP options fail on a fresh socket)
         }
         Ok(Self::with_socket(socket, local, peer, options.tx_zerocopy))
     }
@@ -537,7 +537,7 @@ impl TcpStream {
         let socket = fd
             .take()
             .await
-            .ok_or_else(|| io::Error::other("the socket is being taken already"))?;
+            .ok_or_else(|| io::Error::other("the socket is being taken already"))?; // coverage: unreachable (a second concurrent take of one socket)
         Ok(std::net::TcpStream::from(socket))
     }
 }

@@ -127,7 +127,7 @@ impl ServiceAccountJwtAccessCredentials {
         let jwt = self.sign(service_url, SystemTime::now())?;
         let mut value: AsciiMetadataValue = format!("Bearer {jwt}")
             .parse()
-            .map_err(|_| Status::unavailable("the JWT isn't a valid header value"))?;
+            .map_err(|_| Status::unavailable("the JWT isn't a valid header value"))?; // coverage: unreachable (a JWT is base64url and dots, always a header value)
         value.set_sensitive(true);
         if cache.len() >= CACHE_SIZE {
             cache.remove(0);
@@ -177,7 +177,7 @@ impl ServiceAccountJwtAccessCredentials {
                 signing_input.as_bytes(),
                 &mut signature,
             )
-            .map_err(|_| Status::unavailable("signing the JWT failed"))?;
+            .map_err(|_| Status::unavailable("signing the JWT failed"))?; // coverage: unreachable (RSA signing with a parsed key fails only internally)
         Ok(format!(
             "{signing_input}.{}",
             URL_SAFE_NO_PAD.encode(signature)

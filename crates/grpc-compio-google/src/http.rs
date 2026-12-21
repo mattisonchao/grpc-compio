@@ -125,7 +125,7 @@ pub(crate) fn encode(request: &Request) -> Result<Vec<u8>, HttpError> {
         .map_or("/", |p| p.as_str())
         .to_owned();
     let target = if target.is_empty() {
-        "/".to_owned()
+        "/".to_owned() // coverage: unreachable (the http crate never yields an empty path)
     } else {
         target
     };
@@ -403,7 +403,7 @@ fn default_tls() -> Arc<ClientConfig> {
             let found = rt::on_the_real_disk(rustls_native_certs::load_native_certs);
             roots.add_parsable_certificates(found.certs);
             if roots.is_empty() {
-                roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
+                roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned()); // coverage: platform (only on hosts without native root certificates)
             }
             Arc::new(tls_config(roots))
         })

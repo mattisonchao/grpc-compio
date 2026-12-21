@@ -314,11 +314,11 @@ impl Attempts {
         }
         self.timer = None;
         match self.policy.clone() {
-            Policy::Single => Vec::new(),
+            Policy::Single => Vec::new(), // coverage: unreachable (a single-attempt call never sets a timer)
             Policy::Retry(_) => vec![self.start_attempt(true, now)],
             Policy::Hedging(policy) => {
                 if self.hedging_stopped || self.counted >= policy.max_attempts() {
-                    return self.fail_if_idle(now);
+                    return self.fail_if_idle(now); // coverage: unreachable (the hedging timer is set only while attempts are left and hedging goes on)
                 }
                 if ctx.throttler().is_some_and(|t| !t.allows_retry()) {
                     self.stop_hedging();
@@ -389,7 +389,7 @@ impl Attempts {
                 Policy::Retry(_) => self.stats.retries += 1,
                 Policy::Hedging(_) => self.stats.hedges += 1,
                 // A single attempt is never followed by a counted one.
-                Policy::Single => {}
+                Policy::Single => {} // coverage: unreachable (a single attempt is never followed by a counted one)
             }
         }
         if counted {

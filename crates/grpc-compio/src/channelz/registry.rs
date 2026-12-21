@@ -294,13 +294,13 @@ impl Channelz {
     pub(super) fn set_security(&self, id: u64, security: Security) {
         if let Some(entry) = self.shared.lock().entries.get_mut(&id) {
             entry.new.security = Some(security);
-        }
+        } // coverage: unreachable (a node is registered while it lives, so its id is there)
     }
 
     pub(super) fn remove(&self, id: u64) {
         let mut table = self.shared.lock();
         let Some(entry) = table.entries.remove(&id) else {
-            return;
+            return; // coverage: unreachable (a node is removed once, while registered)
         };
         table.servers.remove(&id);
         table.top_channels.remove(&id);
@@ -332,7 +332,7 @@ impl Channelz {
         let mut asks: Vec<(Arc<Mailbox>, Vec<u64>)> = Vec::new();
         for plan in &plans {
             match asks.iter_mut().find(|(m, _)| Arc::ptr_eq(m, &plan.mailbox)) {
-                Some((_, ids)) => ids.push(plan.id),
+                Some((_, ids)) => ids.push(plan.id), // coverage: unreachable (each top-level entity has its own scope and mailbox)
                 None => asks.push((plan.mailbox.clone(), vec![plan.id])),
             }
         }

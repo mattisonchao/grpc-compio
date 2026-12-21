@@ -338,7 +338,7 @@ impl EmailRab {
         let result = metadata_get(&self.0.client, &self.0.server, EMAIL_PATH).await;
         let mut state = self.lock();
         let EmailState::Fetching { backoff } = &mut *state else {
-            return;
+            return; // coverage: unreachable (only fetch_email leaves Fetching, and start spawns a fetch only from Idle)
         };
         let mut backoff = std::mem::take(backoff);
         *state = match result.and_then(|r| {

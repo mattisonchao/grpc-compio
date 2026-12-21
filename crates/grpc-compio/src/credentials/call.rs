@@ -128,7 +128,7 @@ impl BearerToken {
         }
         let mut header: MetadataValue<_> = format!("Bearer {token}")
             .parse()
-            .map_err(|_| TokenError::NotVisibleAscii)?;
+            .map_err(|_| TokenError::NotVisibleAscii)?; // coverage: unreachable (visible ASCII, checked above, always parses as a header value)
         header.set_sensitive(true);
         Ok(BearerToken {
             header,

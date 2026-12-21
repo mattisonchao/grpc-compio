@@ -351,7 +351,7 @@ impl Http2 {
     /// The status of a call h2 failed with `error`.
     fn status_of(&self, error: &h2::Error, expired: bool) -> Status {
         if let Some(status) = &*self.closed.borrow() {
-            return status.clone();
+            return status.clone(); // coverage: unreachable (callers check closed_now first, and closing sets the status)
         }
         if error.is_go_away() && error.is_remote() {
             self.going_away.set(true);
@@ -369,7 +369,7 @@ impl Http2 {
             return connection_error(error.to_string());
         }
         let Some(reason) = error.reason() else {
-            return Status::internal(error.to_string());
+            return Status::internal(error.to_string()); // coverage: unreachable (h2 gives no reasonless error here but I/O or a closed connection)
         };
         // As gRPC C++ maps a reset (grpc/grpc at 9e14164,
         // src/core/lib/transport/status_conversion.cc:30-38 and
@@ -679,7 +679,7 @@ impl CallStream for H2Call {
             return Poll::Ready(Err(StreamClosed));
         }
         let Some(send) = &mut self.send else {
-            return Poll::Ready(Err(StreamClosed));
+            return Poll::Ready(Err(StreamClosed)); // coverage: unreachable (the send half is gone only after a close, which closed_now catches first)
         };
         send.reserve_capacity(len);
         while send.capacity() == 0 {

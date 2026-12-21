@@ -215,7 +215,7 @@ async fn pump(scope: Weak<Scope>, mailbox: Arc<Mailbox>) {
     let _close = CloseOnDrop(mailbox.clone());
     while let Some(asks) = poll_fn(|cx| mailbox.poll_asks(cx)).await {
         let Some(scope) = scope.upgrade() else {
-            return;
+            return; // coverage: unreachable (a gone scope's mailbox is closed, so the pump sees no asks)
         };
         for ask in asks {
             let answer = ask

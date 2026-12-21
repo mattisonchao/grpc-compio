@@ -111,7 +111,7 @@ impl HintCache {
     fn evict(&mut self) {
         while self.entries.len() > self.capacity {
             let Some((_, key)) = self.by_use.pop_first() else {
-                break;
+                break; // coverage: unreachable (by_use and entries hold the same keys)
             };
             self.entries.remove(&key);
         }
