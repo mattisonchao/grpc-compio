@@ -2,6 +2,12 @@
 
 The notable changes of each release, from 0.8.0 on; older releases are on [GitHub Releases](https://github.com/mattisonchao/grpc-compio/releases). Each entry is drafted by `just release-notes <milestone>`; its Highlights and Upgrading sections are written by hand.
 
+## [0.11.0] - Unreleased
+
+### Dependencies
+
+- deps: compio-sim 0.4.4 on compio-dst 0.19.2-dst.4: six simulator fixes. Paths follow symlinks before `..` as Linux does, so a pinned seed that opens a path with `..` after a symlink may replay differently than on 0.4.3.
+
 ## [0.10.0] - 2026-12-21
 
 ### Highlights
