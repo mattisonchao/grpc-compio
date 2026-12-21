@@ -76,8 +76,6 @@ inline-tests - crates/grpc-compio-xds/src/routing/xxhash.rs
 inline-tests - crates/grpc-compio-xds/src/server/chain.rs
 inline-tests - crates/grpc-compio-xds/src/server/filter.rs
 lines 1082 crates/grpc-compio-xds/src/server/listener/tests.rs
-lines 1076 crates/grpc-compio-xds/src/server/rbac.rs
-inline-tests - crates/grpc-compio-xds/src/server/rbac.rs
 lines 1062 crates/grpc-compio-xds/src/server/serve/tests.rs
 inline-tests - crates/grpc-compio-xds/src/server/state.rs
 inline-tests - crates/grpc-compio-xds/src/session.rs
