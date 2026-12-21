@@ -217,10 +217,9 @@ jobs:
           tool: cargo-deny@${{ env.DENY_TOOL }}
       - run: just deny
 
-  # The file-size budget (style/api.md, "File size"). Report-only until the
-  # big files are split (#29): the step's failure shows in the job but
-  # doesn't fail it, and ci-result doesn't need this job. Pull requests
-  # compare the allowlist with their base, pushes with the previous head.
+  # The file-size budget (style/api.md, "File size"): strict since every file
+  # is within it (#193), and ci-result needs it. Pull requests compare the
+  # allowlist with their base, pushes with the previous head.
   file-size:
     name: file size
     needs: changes
@@ -234,7 +233,6 @@ jobs:
         with:
           tool: just@1.40.0
       - name: just file-size
-        continue-on-error: true
         env:
           BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
         run: |
@@ -336,7 +334,7 @@ jobs:
   ci-result:
     name: ci-result
     if: always()
-    needs: [changes, docs, docs-rs, check, deny, features, examples, msrv, polling, semver, sim, coverage]
+    needs: [changes, docs, docs-rs, check, deny, features, examples, file-size, msrv, polling, semver, sim, coverage]
     runs-on: ubuntu-latest
     steps:
       - env:

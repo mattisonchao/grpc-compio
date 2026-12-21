@@ -20,7 +20,7 @@ A Rust file stays within 500 lines, or 800 for a test file (one under a `tests/`
 
 A split must keep every file reachable: a `.rs` file that no `mod` declaration, `#[path]` or `include!` reaches neither compiles nor runs, and `just module-files` fails on it.
 
-Files over the budget today are listed in `scripts/dev/file-size-allowlist.txt` with their size as a ceiling. The list only shrinks: a listed file may not grow past its ceiling, and an entry goes once its file is back within budget. Until the existing big files are split (0.9, #29), the CI job reports problems without failing; after that it is strict and joins `just check`.
+Since 0.10.0 every file is within the budget (#193): `just check`, `just ci-lite` and CI fail on any file over it. `scripts/dev/file-size-allowlist.txt` is empty and only shrinks; split a file instead of adding it there.
 
 ## Getters
 

@@ -108,10 +108,10 @@ you can run it locally before CI does.
 
 A Rust file stays within 500 lines (800 for a test file), and unit tests live
 in their own file, not in an inline `mod tests { .. }`
-([style/api.md](style/api.md#file-size)). Files over the budget are listed in
-`scripts/dev/file-size-allowlist.txt` with their size as a ceiling; the list
-only shrinks. Until the big files are split (#29), the CI job reports without
-failing.
+([style/api.md](style/api.md#file-size)). Every file is within the budget, so
+the check is strict: it is part of `just check` and `just ci-lite`, and CI
+fails on it. The allowlist (`scripts/dev/file-size-allowlist.txt`) is empty
+and only shrinks: split a file instead of listing it.
 
 ```sh
 just file-size        # check the tree; no build

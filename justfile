@@ -81,8 +81,8 @@ module-files:
 # Check the file-size budget (style/api.md, "File size"): 500 lines per Rust
 # file, 800 per test file, no inline test modules, with a shrink-only
 # allowlist. With `base` (a revision), the allowlist also may not grow
-# compared with the base. No build. Not in `check` yet: it joins once the big
-# files are split (#29); until then the CI job only reports.
+# compared with the base. No build. Part of `check` and `ci-lite` since every
+# file is within budget (#193): the allowlist is empty.
 file-size base="":
     scripts/dev/file-size.sh {{base}}
 
@@ -354,7 +354,7 @@ advisories:
     cargo audit --deny warnings
 
 # Everything a change must pass before it lands.
-check: fmt-check module-files no-downstream-names lint test features-check sim-lint sim-e2e doc
+check: fmt-check module-files file-size no-downstream-names lint test features-check sim-lint sim-e2e doc
 
 # What CI builds, compiled and linted but not tested: run it before every push
 # (CONTRIBUTING.md, "Before you push"). Every configuration CI builds, with
@@ -363,7 +363,7 @@ check: fmt-check module-files no-downstream-names lint test features-check sim-l
 # the whole workspace under `--cfg compio_sim` (`sim-lint`, which also covers
 # the msrv job's `sim-check-default` configuration on stable); the docs; and
 # the polling-driver test build. Takes minutes; the tests run in CI.
-ci-lite: fmt-check module-files no-downstream-names coverage-check-test lint-default lint features-lint sim-lint doc
+ci-lite: fmt-check module-files file-size no-downstream-names coverage-check-test lint-default lint features-lint sim-lint doc
     RUSTFLAGS="-D warnings" just test-polling --no-run
 
 # Build every skill crate and run its examples (scripts/examples.sh).
