@@ -326,7 +326,9 @@ jobs:
         if: always()
         with:
           name: coverage
-          path: target/coverage
+          path: |
+            target/coverage/report.txt
+            target/coverage/lcov.info
 
   # The one required check. A job skipped on purpose (a docs-only pull
   # request, the push-only jobs) counts as passed; a failed or cancelled

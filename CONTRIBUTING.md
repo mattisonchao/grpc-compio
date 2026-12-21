@@ -135,7 +135,18 @@ just coverage       # the tests on compio, all features; fails below the target
 `just coverage` writes a per-crate report to `target/coverage/report.txt` and
 the line-by-line `lcov.info` next to it, for any lcov viewer. Coverage is
 measured on real compio only: the simulator runs only the sim e2e scenarios.
-The checker is a Python script (`scripts/find-python.sh` finds `python3`).
+The checker is a Python script (`scripts/find-python.sh` finds `python3`;
+`just coverage-check-test` runs its tests, as `just ci-lite` does).
+
+Regions are counted once per source region: a region is covered when any
+instantiation of its function covers it. llvm-cov's own summary counts every
+instantiation apart: a generic or async function once per instantiation,
+and every function twice, once in the unit-test build and once in the
+library build the integration tests link. So a region a unit test covers
+would still count as missed in the other build. Lines already merge this
+way (lcov counts a line covered if any instantiation runs it). The report
+prints the raw per-instantiation count beside the gated one, for
+information.
 
 Code that no test can reach gets a marker with its reason:
 

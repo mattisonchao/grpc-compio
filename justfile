@@ -193,7 +193,9 @@ sim-replay seed *args:
 # scripts/find-python.sh) then drops inline `#[cfg(test)]` modules,
 # `// coverage: <kind> (<reason>)` markers and coverage-allowlist.toml, and
 # fails below 100% lines or 97% regions per crate (COVERAGE_REPORT_ONLY=1
-# reports without failing). Reports: target/coverage/.
+# reports without failing). Regions count each source region once, covered
+# when any instantiation covers it; the raw per-instantiation count is
+# printed beside it. Reports: target/coverage/.
 cov_ignore := '(^|/)(tests|benches|examples|interop|skills)/|/src/(.*/)?(tests|[a-z0-9_]+_tests)\.rs$|/src/(.*/)?tests/|/pb\.rs$|(^|/)build\.rs$|/target/|/\.cargo/registry/|/\.rustup/|/nix/store/'
 
 # Measure library coverage on compio (the `just test` features) and check it.
@@ -213,9 +215,13 @@ sim-report dir *args:
 _coverage-report out *check:
     mkdir -p {{out}}
     cargo llvm-cov report --ignore-filename-regex '{{cov_ignore}}' --lcov --output-path {{out}}/lcov.info
-    cargo llvm-cov report --ignore-filename-regex '{{cov_ignore}}' --json --summary-only --output-path {{out}}/summary.json
-    py=$(scripts/find-python.sh) && "$py" scripts/coverage-check.py {{out}}/lcov.info --json {{out}}/summary.json \
+    cargo llvm-cov report --ignore-filename-regex '{{cov_ignore}}' --json --output-path {{out}}/coverage.json
+    py=$(scripts/find-python.sh) && "$py" scripts/coverage-check.py {{out}}/lcov.info --json {{out}}/coverage.json \
         --output {{out}}/report.txt {{check}}
+
+# The coverage checker's own tests (no build).
+coverage-check-test:
+    py=$(scripts/find-python.sh) && "$py" -I -B scripts/test_coverage_check.py
 
 # List new or changed gRFCs and new gRPC C++/Go/Java and tonic releases since
 # the compatibility table's baseline (the weekly gRFC watch runs the same);
@@ -350,7 +356,7 @@ check: fmt-check module-files no-downstream-names lint test features-check sim-l
 # the whole workspace under `--cfg compio_sim` (`sim-lint`, which also covers
 # the msrv job's `sim-check-default` configuration on stable); the docs; and
 # the polling-driver test build. Takes minutes; the tests run in CI.
-ci-lite: fmt-check module-files no-downstream-names lint-default lint features-lint sim-lint doc
+ci-lite: fmt-check module-files no-downstream-names coverage-check-test lint-default lint features-lint sim-lint doc
     RUSTFLAGS="-D warnings" just test-polling --no-run
 
 # Build every skill crate and run its examples (scripts/examples.sh).

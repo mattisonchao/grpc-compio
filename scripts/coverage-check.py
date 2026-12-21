@@ -8,7 +8,12 @@ llvm-cov JSON summary (regions), and reports per crate under crates/:
   `#[cfg(test)] mod ... { ... }` blocks and the files of `#[cfg(test)] mod
   name;` modules, lines under a marker comment, and
   the entries of the allowlist;
-- region coverage, from llvm-cov's per-file summaries (whole files).
+- region coverage of whole files, from llvm-cov's full JSON export,
+  with each source region counted once: covered when any instantiation of
+  its function covers it (generic and async functions, and the unit-test
+  and library builds, are instantiated separately). The raw
+  per-instantiation count llvm-cov's own summary gives is printed beside
+  it, for information; the target applies to the deduplicated count.
 
 It fails when a crate is below --min-lines or --min-regions, unless
 --report-only is given (or COVERAGE_REPORT_ONLY=1).
@@ -300,21 +305,78 @@ def allowed(entry, rel, line):
     return False
 
 
+# llvm-cov export: a region is [line_start, col_start, line_end, col_end,
+# count, file_id, expanded_file_id, kind]; kind 0 is a code region.
+CODE_REGION = 0
+
+
+def merge_regions(functions, keep):
+    """Code regions deduplicated by source span: {(file, span): covered}.
+
+    llvm-cov counts each instantiation of a function separately: a generic
+    or async function once per instantiation, and every function once in
+    the unit-test build and once in the library build the integration
+    tests link. A span counts once here, and is covered when any
+    instantiation covers it, as lcov already merges lines. `keep(filename)`
+    picks the files to count.
+    """
+    spans = {}
+    for fn in functions:
+        names = fn["filenames"]
+        for r in fn["regions"]:
+            if r[7] != CODE_REGION:
+                continue
+            name = names[r[5]]
+            if not keep(name):
+                continue
+            key = (name, r[0], r[1], r[2], r[3])
+            spans[key] = spans.get(key, False) or r[4] > 0
+    return spans
+
+
 def regions_per_crate(json_path, root):
-    out = defaultdict(lambda: [0, 0])
+    """Per crate: (deduplicated regions, raw per-instantiation regions).
+
+    The deduplicated counts need llvm-cov's full JSON export (with
+    functions); from a summary-only export they are None and the raw
+    counts stand in.
+    """
+    raw = defaultdict(lambda: [0, 0])
     test_files, test_dirs = test_module_files(root)
     with open(json_path) as f:
         data = json.load(f)
+
+    def crate_for(filename):
+        rel = relative(filename, root)
+        if rel in test_files or rel.startswith(tuple(test_dirs)):
+            return None
+        return crate_of(rel, root)
+
+    have_functions = False
+    functions = []
+    # `files` honors llvm-cov's --ignore-filename-regex; `functions` doesn't,
+    # so regions count only in the files `files` lists.
+    kept = set()
     for d in data["data"]:
         for fe in d["files"]:
-            rel = relative(fe["filename"], root)
-            c = crate_of(rel, root)
-            if c is None or rel in test_files or rel.startswith(tuple(test_dirs)):
+            c = crate_for(fe["filename"])
+            if c is None:
                 continue
+            kept.add(fe["filename"])
             r = fe["summary"]["regions"]
-            out[c][0] += r["covered"]
-            out[c][1] += r["count"]
-    return out
+            raw[c][0] += r["covered"]
+            raw[c][1] += r["count"]
+        if "functions" in d:
+            have_functions = True
+            functions.extend(d["functions"])
+    if not have_functions:
+        return None, raw
+    dedup = defaultdict(lambda: [0, 0])
+    for (name, *_), covered in merge_regions(functions, lambda n: n in kept).items():
+        c = crate_for(name)
+        dedup[c][0] += covered
+        dedup[c][1] += 1
+    return dedup, raw
 
 
 def pct(covered, total):
@@ -362,7 +424,9 @@ def main():
             errors.append(f"{args.allowlist}: '{e['path']}' {e['lines'] or ''} matches no instrumented line")
 
     lines = run.per_crate()
-    regions = regions_per_crate(args.json, root) if args.json else None
+    regions, raw_regions = regions_per_crate(args.json, root) if args.json else (None, None)
+    if regions is None:
+        regions = raw_regions
     crates = sorted(set(lines) | set(regions or {}))
     if args.crate:
         crates = [c for c in crates if c in args.crate]
@@ -371,11 +435,14 @@ def main():
     header = f"{'crate':<24} {args.label + ' lines':>24}"
     if regions is not None:
         header += f" {'regions':>24}"
+    if raw_regions is not None and regions is not raw_regions:
+        header += f" {'regions (raw)':>24}"
     if other:
         header += f" {args.compare_label + ' lines':>24} {'union lines':>24}"
     print(header)
     tot = [0, 0]
     rtot = [0, 0]
+    xtot = [0, 0]
     for c in crates:
         cov, total = lines.get(c, [0, 0])
         tot[0] += cov
@@ -390,6 +457,11 @@ def main():
             row += f" {fmt(rc, rt):>24}"
             if pct(rc, rt) < args.min_regions:
                 failures.append(f"{c}: regions {pct(rc, rt):.2f}% < {args.min_regions}%")
+        if raw_regions is not None and regions is not raw_regions:
+            xc, xt = raw_regions.get(c, [0, 0])
+            xtot[0] += xc
+            xtot[1] += xt
+            row += f" {fmt(xc, xt):>24}"
         if other:
             oc, ot = other.per_crate().get(c, [0, 0])
             uc, ut = union_crate(run, other, c)
@@ -403,6 +475,8 @@ def main():
     row = f"{'total':<24} {fmt(*tot):>24}"
     if regions is not None:
         row += f" {fmt(*rtot):>24}"
+    if raw_regions is not None and regions is not raw_regions:
+        row += f" {fmt(*xtot):>24}"
     print(row)
 
     if args.uncovered:
