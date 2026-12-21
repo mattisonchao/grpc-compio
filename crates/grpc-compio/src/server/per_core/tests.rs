@@ -1,3 +1,6 @@
+use std::sync::atomic::Ordering;
+use std::task::Waker;
+
 use super::*;
 
 /// With port 0, `serve_per_core_http3` takes a port no UDP socket holds:

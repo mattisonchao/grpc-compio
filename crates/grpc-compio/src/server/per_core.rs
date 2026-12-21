@@ -5,9 +5,7 @@
 use std::future::{Future, poll_fn};
 use std::io;
 use std::net::SocketAddr;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
-use std::task::{Poll, Waker};
+use std::sync::Arc;
 use std::thread;
 use std::time::Duration;
 
@@ -17,6 +15,14 @@ use super::listener::ListenerOptions;
 use crate::routing::Core;
 use crate::rt::{self, check_cores};
 use crate::transport::Error;
+
+mod sockets;
+mod state;
+
+use sockets::*;
+#[cfg(feature = "http3")]
+use state::SteeringVotes;
+use state::{Bound, Done, Finished, Shutdown};
 
 /// Servers running on several cores, started by [`serve_per_core`] or
 /// [`PerCoreServer::start`].
@@ -301,10 +307,7 @@ where
             source,
         }
     })?;
-    let steering = Arc::new(SteeringVotes {
-        votes: std::sync::atomic::AtomicUsize::new(0),
-        cores,
-    });
+    let steering = Arc::new(SteeringVotes::new(cores));
     let factory = Arc::new(factory);
     let shutdown = Arc::new(Shutdown::default());
     let finished = Arc::new(Finished::new(cores));
@@ -336,31 +339,6 @@ where
         threads,
         finished,
     })
-}
-
-/// Attaches the steering program once every core's router has steering on:
-/// with a core issuing random connection IDs, the program could send that
-/// core's datagrams elsewhere.
-#[cfg(feature = "http3")]
-#[derive(Debug)]
-struct SteeringVotes {
-    // Counted across the cores, once each at start.
-    votes: std::sync::atomic::AtomicUsize,
-    cores: usize,
-}
-
-#[cfg(feature = "http3")]
-impl SteeringVotes {
-    /// Counts the vote of the core that owns `socket`, one of the group's.
-    /// The last vote attaches the program through its own socket, since
-    /// any socket of a reuseport group attaches it for the whole group (a
-    /// duplicated fd would do too, but compio-sim doesn't simulate `dup`,
-    /// so `try_clone` there yields no socket: compio-sim#33).
-    fn vote(&self, socket: &std::net::UdpSocket) {
-        if self.votes.fetch_add(1, Ordering::AcqRel) + 1 == self.cores {
-            crate::transport::http3::reuseport::steer(socket);
-        }
-    }
 }
 
 /// Starts `cores` server threads, each running its own compio runtime and
@@ -490,237 +468,6 @@ where
         let listener = listener.with_tcp(router.config.tcp);
         router.serve_listener(listener, shutdown.wait()).await
     })
-}
-
-/// A core's bind result, handed to the task waiting in
-/// [`PerCoreServer::start`] on another thread or core.
-#[derive(Debug, Default)]
-struct Bound(Mutex<(Option<io::Result<SocketAddr>>, Option<Waker>)>);
-
-impl Bound {
-    fn set(&self, result: io::Result<SocketAddr>) {
-        let mut slot = self.0.lock().unwrap_or_else(|e| e.into_inner());
-        slot.0 = Some(result);
-        if let Some(waker) = slot.1.take() {
-            waker.wake();
-        }
-    }
-
-    async fn wait(&self) -> io::Result<SocketAddr> {
-        poll_fn(|cx| {
-            let mut slot = self.0.lock().unwrap_or_else(|e| e.into_inner());
-            match slot.0.take() {
-                Some(result) => Poll::Ready(result),
-                None => {
-                    slot.1 = Some(cx.waker().clone());
-                    Poll::Pending
-                }
-            }
-        })
-        .await
-    }
-}
-
-/// How many cores still run, and the first error a core ended with.
-#[derive(Debug)]
-struct Finished(Mutex<FinishedState>);
-
-#[derive(Debug)]
-struct FinishedState {
-    running: usize,
-    error: Option<Error>,
-    waiters: Vec<Waker>,
-}
-
-impl Finished {
-    fn new(cores: usize) -> Self {
-        Finished(Mutex::new(FinishedState {
-            running: cores,
-            error: None,
-            waiters: Vec::new(),
-        }))
-    }
-
-    fn lock(&self) -> std::sync::MutexGuard<'_, FinishedState> {
-        self.0.lock().unwrap_or_else(|e| e.into_inner())
-    }
-
-    /// Counts `cores` that never started as stopped.
-    fn abandon(&self, cores: usize) {
-        let waiters = {
-            let mut state = self.lock();
-            state.running -= cores;
-            if state.running > 0 {
-                return;
-            }
-            std::mem::take(&mut state.waiters)
-        };
-        for waker in waiters {
-            waker.wake();
-        }
-    }
-
-    fn poll_done(&self, cx: &mut std::task::Context<'_>) -> Poll<()> {
-        let mut state = self.lock();
-        if state.running == 0 {
-            Poll::Ready(())
-        } else {
-            state.waiters.push(cx.waker().clone());
-            Poll::Pending
-        }
-    }
-
-    fn take_result(&self) -> Result<(), Error> {
-        match self.lock().error.take() {
-            Some(error) => Err(error),
-            None => Ok(()),
-        }
-    }
-}
-
-/// Records how one core ended. Dropped without a result, as when the core
-/// panics, it records that.
-#[derive(Debug)]
-struct Done(Option<Arc<Finished>>);
-
-impl Done {
-    fn new(finished: &Arc<Finished>) -> Self {
-        Done(Some(finished.clone()))
-    }
-
-    fn record(mut self, result: Result<(), Error>) {
-        if let Some(finished) = self.0.take() {
-            finished.finish(result);
-        }
-    }
-}
-
-impl Drop for Done {
-    fn drop(&mut self) {
-        if let Some(finished) = self.0.take() {
-            finished.finish(Err(Error::Io(io::Error::other("a server core panicked"))));
-        }
-    }
-}
-
-impl Finished {
-    /// Counts one core as stopped with `result`.
-    fn finish(&self, result: Result<(), Error>) {
-        let waiters = {
-            let mut state = self.lock();
-            if let Err(error) = result
-                && state.error.is_none()
-            {
-                state.error = Some(error);
-            }
-            state.running -= 1;
-            if state.running > 0 {
-                return;
-            }
-            std::mem::take(&mut state.waiters)
-        };
-        for waker in waiters {
-            waker.wake();
-        }
-    }
-}
-
-/// A listening socket with `SO_REUSEADDR` (so it binds a port that still has
-/// connections from an earlier listener) and `SO_REUSEPORT`.
-fn reuse_port_socket(addr: SocketAddr) -> io::Result<std::net::TcpListener> {
-    let socket = socket2::Socket::new(
-        socket2::Domain::for_address(addr),
-        socket2::Type::STREAM,
-        Some(socket2::Protocol::TCP),
-    )?;
-    #[cfg(not(windows))]
-    socket.set_reuse_address(true)?;
-    socket.set_reuse_port(true)?;
-    socket.bind(&addr.into())?;
-    socket.listen(4096)?;
-    socket.set_nonblocking(true)?;
-    Ok(socket.into())
-}
-
-/// The first TCP listener of `serve_per_core_http3`, whose port the UDP
-/// sockets share. With port 0, a port that no TCP or UDP socket holds:
-/// the kernel's pick for a TCP listener can be a UDP port another
-/// reuseport group holds, which the UDP sockets would join. A plain bind
-/// (no `SO_REUSEPORT`, no `SO_REUSEADDR`) gets only a free port, so each
-/// candidate is checked that way for both protocols; a few tries cover
-/// the rare port the other protocol holds.
-#[cfg(feature = "http3")]
-fn per_core_http3_first_socket(addr: SocketAddr) -> io::Result<std::net::TcpListener> {
-    if addr.port() != 0 {
-        return reuse_port_socket(addr);
-    }
-    let mut last = None;
-    for _ in 0..16 {
-        let port = crate::transport::http3::reuseport::unshared_port(addr)?;
-        let candidate = SocketAddr::new(addr.ip(), port);
-        // Dropped before the listener binds: only checks the port is free.
-        match std::net::TcpListener::bind(candidate) {
-            Ok(_free) => {}
-            Err(error) => {
-                last = Some(error);
-                continue;
-            }
-        }
-        match reuse_port_socket(candidate) {
-            Err(error) if error.kind() == io::ErrorKind::AddrInUse => last = Some(error),
-            bound => return bound,
-        }
-    }
-    Err(last.unwrap_or_else(|| io::Error::from(io::ErrorKind::AddrInUse)))
-}
-
-/// A shutdown signal shared by every core's thread.
-#[derive(Debug, Default)]
-struct Shutdown {
-    fired: AtomicBool,
-    /// The grace this shutdown gives, overriding the cores' own; set
-    /// before `fired`.
-    grace: Mutex<Option<Duration>>,
-    waiters: Mutex<Vec<Waker>>,
-}
-
-impl Shutdown {
-    fn fire(&self, grace: Option<Duration>) {
-        {
-            // Under the lock: of two shutdowns at once, one counts.
-            let mut slot = self.grace.lock().unwrap_or_else(|e| e.into_inner());
-            if self.fired.load(Ordering::Acquire) {
-                return;
-            }
-            *slot = grace;
-            self.fired.store(true, Ordering::Release);
-        }
-        let waiters = std::mem::take(&mut *self.waiters.lock().unwrap_or_else(|e| e.into_inner()));
-        for waker in waiters {
-            waker.wake();
-        }
-    }
-
-    /// Completes once fired, with the grace it overrides the cores' with.
-    async fn wait(self: Arc<Self>) -> Option<Duration> {
-        poll_fn(|cx| {
-            if self.fired.load(Ordering::Acquire) {
-                return Poll::Ready(());
-            }
-            self.waiters
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .push(cx.waker().clone());
-            // Check again: `fire` may have run between the load and the push.
-            if self.fired.load(Ordering::Acquire) {
-                Poll::Ready(())
-            } else {
-                Poll::Pending
-            }
-        })
-        .await;
-        *self.grace.lock().unwrap_or_else(|e| e.into_inner())
-    }
 }
 
 /// The cores of a new group of `cores`.

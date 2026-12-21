@@ -60,7 +60,6 @@ lines 1434 crates/grpc-compio/src/server/builder.rs
 lines 782 crates/grpc-compio/src/server/call.rs
 lines 1105 crates/grpc-compio/src/server/driver.rs
 lines 620 crates/grpc-compio/src/server/http3.rs
-lines 676 crates/grpc-compio/src/server/per_core.rs
 lines 700 crates/grpc-compio/src/server/redirect.rs
 lines 800 crates/grpc-compio/src/service/observer.rs
 lines 971 crates/grpc-compio/src/status.rs
