@@ -462,6 +462,16 @@ fn tcp_connections_record_their_metrics() {
 fn endpoint_getters_read_back_the_settings() {
     let endpoint = Endpoint::from_static("http://localhost:50051");
     assert_eq!(endpoint.uri(), "http://localhost:50051/");
+    // The user timeout follows the keep-alive until set (gRFC A18).
+    assert_eq!(endpoint.get_tcp_user_timeout(), None);
+    let pinging = endpoint
+        .clone()
+        .http2_keep_alive_interval(Duration::from_secs(30))
+        .keep_alive_timeout(Duration::from_secs(4));
+    assert_eq!(pinging.get_tcp_user_timeout(), Some(Duration::from_secs(4)));
+    let set = pinging.clone().tcp_user_timeout(Duration::from_secs(9));
+    assert_eq!(set.get_tcp_user_timeout(), Some(Duration::from_secs(9)));
+    assert_eq!(pinging.tcp_user_timeout(None).get_tcp_user_timeout(), None);
     assert!(endpoint.get_tcp_nodelay());
     assert_eq!(endpoint.get_connect_timeout(), None);
     assert_eq!(endpoint.get_tcp_keepalive(), None);

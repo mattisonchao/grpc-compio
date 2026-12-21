@@ -837,6 +837,14 @@ impl Endpoint {
         self.tcp.keepalive_retries()
     }
 
+    /// The `TCP_USER_TIMEOUT` each connection gets
+    /// ([`tcp_user_timeout`](Self::tcp_user_timeout)): the one set, else the
+    /// [`keep_alive_timeout`](Self::keep_alive_timeout) while keep-alive
+    /// PINGs are on (gRFC A18). `None` when neither applies.
+    pub fn get_tcp_user_timeout(&self) -> Option<Duration> {
+        self.tcp_options().user_timeout()
+    }
+
     /// Sets `TCP_USER_TIMEOUT` on each connection (gRFC A18): how long data
     /// the channel sent may go unacknowledged before the kernel drops the
     /// connection, so a server that stopped acknowledging (a killed node, a
