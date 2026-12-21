@@ -307,7 +307,10 @@ where
             source,
         }
     })?;
-    let steering = Arc::new(SteeringVotes::new(cores));
+    let steering = Arc::new(SteeringVotes::new(
+        cores,
+        udp[0].try_clone().map_err(Error::Io)?,
+    ));
     let factory = Arc::new(factory);
     let shutdown = Arc::new(Shutdown::default());
     let finished = Arc::new(Finished::new(cores));
@@ -325,7 +328,7 @@ where
                 let mut router = factory(core);
                 router.config.http3_core = Some(id);
                 if router.config.http3_steering {
-                    steering.vote(&socket);
+                    steering.vote();
                 }
                 let listener = Listener::from_std(listener)?.with_tcp(router.config.tcp);
                 let socket = super::http3::from_std(socket)?;

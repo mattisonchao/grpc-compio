@@ -202,25 +202,27 @@ pub(super) struct SteeringVotes {
     // Counted across the cores, once each at start.
     votes: std::sync::atomic::AtomicUsize,
     cores: usize,
+    /// A duplicate of one of the group's sockets: any socket of a
+    /// reuseport group attaches the program for the whole group.
+    socket: std::net::UdpSocket,
 }
 
 #[cfg(feature = "http3")]
 impl SteeringVotes {
-    pub(super) fn new(cores: usize) -> Self {
+    /// Votes for `cores` cores, attaching through `socket`, a duplicate of
+    /// one of the group's sockets.
+    pub(super) fn new(cores: usize, socket: std::net::UdpSocket) -> Self {
         SteeringVotes {
             votes: std::sync::atomic::AtomicUsize::new(0),
             cores,
+            socket,
         }
     }
 
-    /// Counts the vote of the core that owns `socket`, one of the group's.
-    /// The last vote attaches the program through its own socket, since
-    /// any socket of a reuseport group attaches it for the whole group (a
-    /// duplicated fd would do too, but compio-sim doesn't simulate `dup`,
-    /// so `try_clone` there yields no socket: compio-sim#33).
-    pub(super) fn vote(&self, socket: &std::net::UdpSocket) {
+    /// Counts one core's vote; the last one attaches the program.
+    pub(super) fn vote(&self) {
         if self.votes.fetch_add(1, Ordering::AcqRel) + 1 == self.cores {
-            crate::transport::http3::reuseport::steer(socket);
+            crate::transport::http3::reuseport::steer(&self.socket);
         }
     }
 }
