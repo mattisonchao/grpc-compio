@@ -242,6 +242,40 @@ fn the_type_is_the_name_after_the_last_slash() {
     );
 }
 
+/// `from_any` fails on every standard type whose bytes don't decode, naming
+/// the type URL it was given.
+#[test]
+fn from_any_fails_on_each_standard_type_that_does_not_decode() {
+    for name in [
+        "RetryInfo",
+        "DebugInfo",
+        "QuotaFailure",
+        "ErrorInfo",
+        "PreconditionFailure",
+        "BadRequest",
+        "RequestInfo",
+        "ResourceInfo",
+        "Help",
+        "LocalizedMessage",
+    ] {
+        let type_url = format!("type.googleapis.com/google.rpc.{name}");
+        // Field 1, length 5, with one byte of the five.
+        let any = Any {
+            type_url: type_url.clone(),
+            value: vec![0x0a, 0x05, 0x01],
+        };
+        let err = ErrorDetail::from_any(any).unwrap_err();
+        match &err {
+            DetailsError::Detail { type_url: got, .. } => assert_eq!(got, &type_url, "{name}"),
+            other => panic!("{name}: unexpected {other:?}"),
+        }
+        assert_eq!(
+            err.to_string(),
+            format!("the status detail of type {type_url} doesn't decode"),
+        );
+    }
+}
+
 #[test]
 fn corrupt_details_fail_the_check_readers_only() {
     // Not a google.rpc.Status at all.
