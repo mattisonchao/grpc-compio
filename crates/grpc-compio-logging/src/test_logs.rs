@@ -69,12 +69,14 @@ impl Subscriber for Capture {
 /// Runs `f` with a capture as the thread's subscriber, and returns what it
 /// logged.
 pub(crate) fn capture(f: impl FnOnce()) -> Vec<Logged> {
+    // tracing-core caches each callsite's interest. While only one dispatcher
+    // is alive it takes a lock-free path that asks the registering thread's
+    // own default, so a test without a capture could cache `never` for a
+    // callsite another test's capture is using. A second, never-dropped
+    // dispatcher keeps every rebuild on the path that asks all of them.
+    static KEEP: std::sync::OnceLock<tracing::Dispatch> = std::sync::OnceLock::new();
+    KEEP.get_or_init(|| tracing::Dispatch::new(tracing::subscriber::NoSubscriber::default()));
     let capture = Capture::default();
-    tracing::subscriber::with_default(capture.clone(), || {
-        // Another test's subscriber may have cached a callsite as never
-        // interesting while this one was not yet installed; recompute.
-        tracing::callsite::rebuild_interest_cache();
-        f()
-    });
+    tracing::subscriber::with_default(capture.clone(), f);
     capture.0.lock().unwrap().clone()
 }
