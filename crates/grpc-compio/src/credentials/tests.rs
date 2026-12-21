@@ -70,8 +70,7 @@ mod client {
             "example.com:443",
             SecurityLevel::NoSecurity,
             None,
-        )
-        .expect("a binding");
+        );
         let err = ready(binding.apply("/s.S/M", None, &mut MetadataMap::new())).unwrap_err();
         assert_eq!(err.code(), crate::Code::Unauthenticated);
     }
@@ -90,8 +89,7 @@ mod client {
             "example.com:443",
             SecurityLevel::PrivacyAndIntegrity,
             None,
-        )
-        .expect("a binding");
+        );
         assert_eq!(
             format!("{binding:?}"),
             r#"Binding { credentials: 1, origin: "https://example.com", level: PrivacyAndIntegrity }"#
