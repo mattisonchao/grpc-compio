@@ -26,7 +26,7 @@
 //! | `sequence_id` | the entry's place among the call's logged entries, from 1 |
 //! | `logger` | `CLIENT` or `SERVER` |
 //! | `service_name`, `method_name` | `pkg.Service` and `Method` |
-//! | `authority`, `peer` | the call's authority and the client's address (the server's client header) |
+//! | `authority`, `peer` | the call's authority (the server's client header); the peer's address: the client's on a server's client header, the server's on a client's server header (or its trailer, for a Trailers-Only response) |
 //! | `timeout_us` | what was left of the deadline when the call started (client header) |
 //! | `metadata` | the application's metadata as a JSON object (headers and trailers): not `grpc-*` but `grpc-trace-bin`, nor `content-type`, `user-agent`, `te`; `-bin` values in base64 |
 //! | `status_code`, `status_message`, `status_details` | the status (trailer): the code's name such as `DEADLINE_EXCEEDED`, the message, and `grpc-status-details-bin` in base64 |
