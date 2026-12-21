@@ -6,9 +6,9 @@ use std::future::Future;
 use std::pin::Pin;
 use std::rc::Rc;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::Instant;
 
-use super::SecurityLevel;
+use super::{AuthInfo, AuthType, SecurityLevel};
 use crate::metadata::{MetadataMap, MetadataValue};
 use crate::{Code, Status, rt};
 
@@ -17,7 +17,7 @@ use crate::{Code, Status, rt};
 pub struct RequestInfo<'a> {
     service_url: &'a str,
     method_name: &'a str,
-    security_level: SecurityLevel,
+    auth: AuthInfo,
 }
 
 impl<'a> RequestInfo<'a> {
@@ -36,9 +36,19 @@ impl<'a> RequestInfo<'a> {
         self.method_name
     }
 
-    /// How well the channel's connections are protected.
+    /// How well the connection the attempt goes on is protected: the one
+    /// its pick chose.
     pub fn security_level(&self) -> SecurityLevel {
-        self.security_level
+        self.auth.security_level()
+    }
+
+    /// How the connection the attempt goes on is secured: the one its pick
+    /// chose, such as [`AuthType::Alts`] for an address marked
+    /// [`AltHandshake`](crate::client::lb::AltHandshake) under
+    /// [`ChannelCredentials::handshaker_for_marked`](crate::credentials::ChannelCredentials::handshaker_for_marked),
+    /// and [`AuthType::Tls`] for one over TLS.
+    pub fn auth_type(&self) -> AuthType {
+        self.auth.auth_type()
     }
 }
 
@@ -48,8 +58,11 @@ impl<'a> RequestInfo<'a> {
 ///
 /// Set them with
 /// [`Endpoint::call_credentials`](crate::client::Endpoint::call_credentials).
-/// The channel asks for them before each call opens, on the channel's core
-/// (the future needs no `Send`), and bounded by the call's deadline.
+/// The channel asks for them for each attempt of a call (its first, a
+/// retry, a hedge), once the attempt has picked its connection, as gRPC C++
+/// does: [`RequestInfo`] describes that connection. They run on the
+/// channel's core (the future needs no `Send`), bounded by the call's
+/// deadline.
 ///
 /// ```
 /// use grpc_compio::credentials::{CallCredentials, RequestInfo};
@@ -198,8 +211,9 @@ impl<C: CallCredentials> DynCallCredentials for C {
 ///
 /// The same rules as the channel's credentials apply: credentials that
 /// require transport security fail the call `Unauthenticated` on an
-/// insecure channel without being asked; they are asked once per call,
-/// after the channel's, within the call's deadline, on the channel's core.
+/// insecure connection without being asked; they are asked for each
+/// attempt once it picked its connection, after the channel's, within the
+/// call's deadline, on the channel's core.
 ///
 /// A filter (such as xDS's GCP authentication filter) puts its own in
 /// [`FilterRequest::extensions`](crate::client::FilterRequest), replacing
@@ -286,8 +300,6 @@ pub(crate) struct Binding {
     list: Vec<Rc<dyn DynCallCredentials>>,
     /// `https://<authority>`, the start of every service URL.
     origin: String,
-    level: SecurityLevel,
-    default_timeout: Option<Duration>,
 }
 
 impl fmt::Debug for Binding {
@@ -295,27 +307,35 @@ impl fmt::Debug for Binding {
         f.debug_struct("Binding")
             .field("credentials", &self.list.len())
             .field("origin", &self.origin)
-            .field("level", &self.level)
             .finish()
     }
 }
 
+/// One attempt of a call, as call credentials are asked for it.
+pub(crate) struct Attempt<'a> {
+    /// `/package.Service/Method`.
+    pub(crate) path: &'a str,
+    /// The call's own authority, if it set one: the service URL names it.
+    pub(crate) authority: Option<&'a str>,
+    /// How the connection the attempt picked is secured.
+    pub(crate) auth: AuthInfo,
+    /// When the call must end: the credentials get until then.
+    pub(crate) deadline: Option<Instant>,
+}
+
 impl Binding {
-    /// The binding of `list` for a channel to `authority`, whose
-    /// connections have security `level`. Made also without credentials,
-    /// for the calls that bring their own.
-    pub(crate) fn new(
-        list: &CallCredentialsList,
-        authority: &str,
-        level: SecurityLevel,
-        default_timeout: Option<Duration>,
-    ) -> Rc<Binding> {
+    /// The binding of `list` for a channel to `authority`. Made also
+    /// without credentials, for the calls that bring their own.
+    pub(crate) fn new(list: &CallCredentialsList, authority: &str) -> Rc<Binding> {
         Rc::new(Binding {
             list: list.0.iter().map(|make| make()).collect(),
             origin: origin(authority),
-            level,
-            default_timeout,
         })
+    }
+
+    /// No credentials: a channel with no endpoint's.
+    pub(crate) fn none() -> Rc<Binding> {
+        Binding::new(&CallCredentialsList::default(), "")
     }
 
     /// The channel has no call credentials of its own.
@@ -323,89 +343,61 @@ impl Binding {
         self.list.is_empty()
     }
 
-    /// Adds the channel's credentials' metadata for a call to `path`
-    /// (`/package.Service/Method`) to `metadata`. A call with an authority
-    /// of its own (`authority`) gets them for that authority, as gRPC
-    /// builds the service URL from the call's `:authority`. A failure adds
-    /// nothing.
+    /// Adds the metadata of the channel's credentials, then of the call's
+    /// own (`per_call`), for one `attempt`, to `metadata`. All or nothing:
+    /// a failure adds nothing.
     pub(crate) async fn apply(
         &self,
-        path: &str,
-        authority: Option<&str>,
+        per_call: Option<&PerCallCredentials>,
+        attempt: &Attempt<'_>,
         metadata: &mut MetadataMap,
     ) -> Result<(), Status> {
-        if self.list.is_empty() {
+        let own = per_call.map_or(&[][..], |p| &p.0[..]);
+        if self.list.is_empty() && own.is_empty() {
             return Ok(());
         }
-        let list: Vec<&dyn DynCallCredentials> = self.list.iter().map(|c| &**c).collect();
-        self.apply_list(&list, path, authority, metadata).await
-    }
-
-    /// Adds the metadata of one call's own credentials, as
-    /// [`apply`](Self::apply) does the channel's.
-    pub(crate) async fn apply_per_call(
-        &self,
-        credentials: &PerCallCredentials,
-        path: &str,
-        authority: Option<&str>,
-        metadata: &mut MetadataMap,
-    ) -> Result<(), Status> {
-        let list: Vec<&dyn DynCallCredentials> = credentials
-            .0
+        let list: Vec<&dyn DynCallCredentials> = self
+            .list
             .iter()
-            .map(|c| &**c as &dyn DynCallCredentials)
+            .map(|c| &**c)
+            .chain(own.iter().map(|c| &**c as &dyn DynCallCredentials))
             .collect();
-        self.apply_list(&list, path, authority, metadata).await
-    }
-
-    async fn apply_list(
-        &self,
-        list: &[&dyn DynCallCredentials],
-        path: &str,
-        authority: Option<&str>,
-        metadata: &mut MetadataMap,
-    ) -> Result<(), Status> {
-        if self.level < SecurityLevel::PrivacyAndIntegrity
+        if attempt.auth.security_level() < SecurityLevel::PrivacyAndIntegrity
             && list.iter().any(|c| c.requires_transport_security())
         {
             return Err(Status::unauthenticated(
                 "transport: cannot send secure credentials on an insecure connection",
             ));
         }
+        let path = attempt.path;
         let (service, method) = path
             .strip_prefix('/')
             .and_then(|p| p.rsplit_once('/'))
             .unwrap_or(("", path));
-        let service_url = match authority {
+        let service_url = match attempt.authority {
             Some(authority) => format!("{}/{service}", origin(authority)),
             None => format!("{}/{service}", self.origin),
         };
         let info = RequestInfo {
             service_url: &service_url,
             method_name: method,
-            security_level: self.level,
+            auth: attempt.auth,
         };
-        let requested = metadata
-            .get("grpc-timeout")
-            .and_then(|v| crate::timeout::decode_timeout(v.as_encoded_bytes()));
-        let timeout = [requested, self.default_timeout]
-            .into_iter()
-            .flatten()
-            .min();
-        // All or nothing: credentials that fail leave `metadata` as it was.
-        let mut added = MetadataMap::new();
-        for credentials in list {
-            let fetch = credentials.metadata(&info);
-            let fetched = match timeout {
-                None => fetch.await,
-                Some(timeout) => rt::timeout(timeout, fetch).await.unwrap_or_else(|_| {
-                    Err(Status::deadline_exceeded(
-                        "deadline exceeded while getting call credentials",
-                    ))
-                }),
-            };
-            added.merge(fetched.map_err(restrict)?);
-        }
+        let fetch = async {
+            let mut added = MetadataMap::new();
+            for credentials in &list {
+                added.merge(credentials.metadata(&info).await.map_err(restrict)?);
+            }
+            Ok(added)
+        };
+        let added = match attempt.deadline {
+            None => fetch.await,
+            Some(deadline) => rt::timeout_at(deadline, fetch).await.unwrap_or_else(|_| {
+                Err(Status::deadline_exceeded(
+                    "deadline exceeded while getting call credentials",
+                ))
+            }),
+        }?;
         metadata.merge(added);
         Ok(())
     }

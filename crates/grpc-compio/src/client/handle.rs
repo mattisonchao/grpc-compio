@@ -25,8 +25,8 @@ use crate::{Request, Status};
 pub struct Channel {
     pub(super) shared: Rc<ChannelShared>,
     /// The call credentials every call carries, and what calls with their
-    /// own need to apply them. `None` only for a channel with no endpoint.
-    pub(super) credentials: Option<Rc<crate::credentials::Binding>>,
+    /// own need to apply them: none for a channel with no endpoint.
+    pub(super) credentials: Rc<crate::credentials::Binding>,
     /// The layers every call goes through, outermost first.
     pub(super) layers: ClientLayers,
     /// The observers that see every call.
@@ -67,7 +67,7 @@ impl Channel {
     /// A channel to one endpoint: pick-first over that one address.
     pub(crate) fn new(endpoint: Endpoint) -> Self {
         Channel {
-            credentials: Some(endpoint.call_credentials_binding()),
+            credentials: endpoint.call_credentials_binding(),
             observers: ClientObservers::from_endpoint(endpoint.observers_value()),
             shared: ChannelShared::from_list(vec![endpoint], Policy::PickFirst),
             layers: ClientLayers::default(),
@@ -89,7 +89,10 @@ impl Channel {
     pub fn balance_list(endpoints: impl IntoIterator<Item = Endpoint>) -> Self {
         let endpoints: Vec<Endpoint> = endpoints.into_iter().collect();
         Channel {
-            credentials: endpoints.first().map(Endpoint::call_credentials_binding),
+            credentials: endpoints.first().map_or_else(
+                crate::credentials::Binding::none,
+                Endpoint::call_credentials_binding,
+            ),
             observers: endpoints
                 .first()
                 .map(|first| ClientObservers::from_endpoint(first.observers_value()))
@@ -142,7 +145,7 @@ impl Channel {
     /// .build();
     /// ```
     pub fn balanced(template: Endpoint, resolver: impl NameResolver) -> Balanced {
-        let credentials = Some(template.call_credentials_binding());
+        let credentials = template.call_credentials_binding();
         let observers = ClientObservers::from_endpoint(template.observers_value());
         Balanced {
             credentials,
@@ -457,24 +460,12 @@ impl Channel {
     async fn open_unobserved(
         &self,
         path: &str,
-        mut request: Request<()>,
+        request: Request<()>,
         max_response_size: usize,
     ) -> Result<ClientStream, Status> {
         check_method_path(path)?;
-        if let Some(credentials) = &self.credentials {
-            let authority = request.authority().map(|a| a.as_str().to_owned());
-            let metadata = request.metadata_mut();
-            credentials
-                .apply(path, authority.as_deref(), metadata)
-                .await?;
-        }
         self.shared
-            .call(
-                path,
-                request,
-                max_response_size,
-                self.credentials.as_deref(),
-            )
+            .call(path, request, max_response_size, &self.credentials)
             .await
     }
 
@@ -485,41 +476,31 @@ impl Channel {
     pub(crate) async fn call_or_hand_back(
         &self,
         path: &str,
-        mut request: Request<()>,
+        request: Request<()>,
         max_response_size: usize,
     ) -> Result<ClientStream, Unsent> {
         if let Err(status) = check_method_path(path) {
             return Err(Unsent::new(status, Some(request)));
         }
-        if let Some(credentials) = &self.credentials {
-            let authority = request.authority().map(|a| a.as_str().to_owned());
-            let metadata = request.metadata_mut();
-            // Credentials that fail add nothing: the request goes back as
-            // it came.
-            if let Err(status) = credentials
-                .apply(path, authority.as_deref(), metadata)
-                .await
-            {
-                return Err(Unsent::new(status, Some(request)));
-            }
-        }
-        let call = self.shared.call_or_hand_back(
-            path,
-            request,
-            max_response_size,
-            HandBack::Yes,
-            self.credentials.as_deref(),
-        );
-        call.await.map_err(|mut unsent| {
-            unsent.credentialed = self.credentials.as_ref().is_some_and(|b| !b.is_empty());
-            unsent
-        })
+        // Call credentials run for each attempt once it picked, and never
+        // stay in the request: one handed back goes as it came.
+        self.shared
+            .call_or_hand_back(
+                path,
+                request,
+                max_response_size,
+                HandBack::Yes,
+                &self.credentials,
+            )
+            .await
     }
 
     /// Sends a request another channel of the same endpoint handed back
     /// ([`call_or_hand_back`](Self::call_or_hand_back)), as this channel's
-    /// call; one handed back with its call credentials isn't given them
-    /// again. A request that was lost fails with the status it failed with.
+    /// call. A request handed back carries no call credentials (they run
+    /// for each attempt, once it picked), so this channel's run once, for
+    /// its own attempts. A request that was lost fails with the status it
+    /// failed with.
     pub(crate) async fn resend(
         &self,
         path: &str,
@@ -533,9 +514,9 @@ impl Channel {
         // channels with no observers (it holds them, so each call is
         // observed once), no layers (its own run outside) and no call
         // limits (it admits each call once, over all its connections). So
-        // the shortcut below, past `GrpcService::call`, skips only the
-        // credentials, which the request carries already, and the path
-        // check it passed. A change that gives these channels layers,
+        // the shortcut below, past `GrpcService::call`, skips only the path
+        // check it passed; the call credentials run in `call`, for each
+        // attempt. A change that gives these channels layers,
         // observers or limits must run them here too.
         debug_assert!(
             self.observers.is_empty()
@@ -543,18 +524,9 @@ impl Channel {
                 && self.shared.limits().is_empty(),
             "a channel that resends has no observers, layers or limits"
         );
-        if unsent.credentialed {
-            self.shared
-                .call(
-                    path,
-                    request,
-                    max_response_size,
-                    self.credentials.as_deref(),
-                )
-                .await
-        } else {
-            GrpcService::call(self, path, request, max_response_size).await
-        }
+        self.shared
+            .call(path, request, max_response_size, &self.credentials)
+            .await
     }
 }
 

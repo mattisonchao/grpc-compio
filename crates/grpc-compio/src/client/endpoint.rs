@@ -36,6 +36,15 @@ fn both_secured() -> Error {
     )
 }
 
+/// A handshaker of the endpoint's own and one for marked addresses: a
+/// connection is secured by one handshaker.
+fn two_handshakers() -> Error {
+    Error::Config(
+        "an endpoint has its own handshaker or credentials with one for marked addresses, not both"
+            .to_owned(),
+    )
+}
+
 /// How many keep-alive PINGs a client sends with no data in between, as
 /// gRPC C++'s `GRPC_ARG_HTTP2_MAX_PINGS_WITHOUT_DATA`.
 const DEFAULT_MAX_PINGS_WITHOUT_DATA: u32 = 2;
@@ -154,6 +163,9 @@ pub struct Endpoint {
     dns_srv_queries: bool,
     /// Secures each connection in place of TLS.
     handshaker: Option<crate::transport::handshake::ClientHandshakerSource>,
+    /// Secures connections to addresses marked `AltHandshake`, in place of
+    /// TLS (`ChannelCredentials::handshaker_for_marked`).
+    marked_handshaker: Option<crate::transport::handshake::ClientHandshakerSource>,
     /// Local credentials: dial only peers on this machine.
     local: bool,
     /// Metadata every call carries.
@@ -233,6 +245,7 @@ impl Endpoint {
             #[cfg(feature = "dns-records")]
             dns_srv_queries: false,
             handshaker: None,
+            marked_handshaker: None,
             local: false,
             call_credentials: Default::default(),
             steer: None,
@@ -1149,6 +1162,9 @@ impl Endpoint {
     ///
     /// [`Error::Config`] if the endpoint uses TLS: an `https` URI, or a
     /// [`tls_config`](Self::tls_config). A connection is secured once.
+    /// [`Error::Config`] too if its credentials have a handshaker for
+    /// marked addresses
+    /// ([`ChannelCredentials::handshaker_for_marked`](crate::credentials::ChannelCredentials::handshaker_for_marked)).
     pub fn handshaker_with<H, F>(mut self, make: F) -> Result<Self, Error>
     where
         H: crate::transport::ClientHandshaker,
@@ -1156,6 +1172,9 @@ impl Endpoint {
     {
         if self.is_tls() {
             return Err(both_secured());
+        }
+        if self.marked_handshaker.is_some() {
+            return Err(two_handshakers());
         }
         self.handshaker = Some(crate::transport::handshake::ClientHandshakerSource::client(
             make,
@@ -1225,7 +1244,12 @@ impl Endpoint {
     /// when this endpoint may move to HTTP/3 on its advertisement.
     #[cfg(feature = "http3")]
     pub(crate) fn discovery_key(&self) -> Option<String> {
-        if self.http3.is_some() || !self.is_tls() || !matches!(self.target, Target::Tcp) {
+        // A handshaker (a marked address's) never moves to HTTP/3.
+        if self.http3.is_some()
+            || self.handshaker.is_some()
+            || !self.is_tls()
+            || !matches!(self.target, Target::Tcp)
+        {
             return None;
         }
         Some(self.uri.authority()?.to_string())
@@ -1276,11 +1300,17 @@ impl Endpoint {
     /// # Errors
     ///
     /// [`Error::Tls`] as [`tls_config`](Self::tls_config).
+    /// [`Error::Config`] if the credentials have a handshaker for marked
+    /// addresses and the endpoint one of its own
+    /// ([`handshaker_with`](Self::handshaker_with)).
     pub fn credentials(
         mut self,
         credentials: crate::credentials::ChannelCredentials,
     ) -> Result<Self, Error> {
         use crate::credentials::ChannelKind;
+        if credentials.marked.is_some() && self.handshaker.is_some() {
+            return Err(two_handshakers());
+        }
         #[cfg(feature = "tls")]
         {
             self.tls = None;
@@ -1293,6 +1323,7 @@ impl Endpoint {
             ChannelKind::Tls(config) => self = self.tls_config(*config)?,
             ChannelKind::Local => self.local = true,
         }
+        self.marked_handshaker = credentials.marked;
         self.call_credentials.extend(&credentials.calls);
         Ok(self)
     }
@@ -1310,38 +1341,54 @@ impl Endpoint {
         self.local
     }
 
-    /// How well the endpoint's connections are protected: as its
-    /// handshaker says when it has one; privacy and integrity over TLS, or
-    /// with local credentials over a Unix socket or in-process; none
+    /// How the endpoint's connections are secured: as its handshaker says
+    /// when it has one; TLS with a TLS config; local credentials (private
+    /// over a Unix socket or in-process, no security over TCP); plaintext
     /// otherwise.
-    pub(crate) fn security_level(&self) -> crate::credentials::SecurityLevel {
-        use crate::credentials::SecurityLevel;
+    pub(crate) fn auth_info(&self) -> crate::credentials::AuthInfo {
+        use crate::credentials::AuthInfo;
         if let Some(handshaker) = &self.handshaker {
-            return handshaker.auth_info().security_level();
+            return handshaker.auth_info();
         }
-        let on_machine = !matches!(self.target, Target::Tcp | Target::Custom(_));
         // A TLS config, not the `https` scheme: without a config the dial
         // fails, and nothing is private.
         #[cfg(feature = "tls")]
-        let tls = self.tls.is_some();
-        #[cfg(not(feature = "tls"))]
-        let tls = false;
-        if tls || (self.local && on_machine) {
-            SecurityLevel::PrivacyAndIntegrity
-        } else {
-            SecurityLevel::NoSecurity
+        if self.tls.is_some() {
+            return AuthInfo::TLS;
         }
+        if self.local {
+            let on_machine = !matches!(self.target, Target::Tcp | Target::Custom(_));
+            return AuthInfo::local(!on_machine);
+        }
+        AuthInfo::INSECURE
+    }
+
+    /// How well the endpoint's connections are protected
+    /// ([`auth_info`](Self::auth_info)).
+    pub(crate) fn security_level(&self) -> crate::credentials::SecurityLevel {
+        self.auth_info().security_level()
+    }
+
+    /// This endpoint, for an address marked
+    /// [`AltHandshake`](crate::client::lb::AltHandshake): secured by the
+    /// credentials' handshaker for marked addresses in place of TLS, if
+    /// they have one; as it is otherwise.
+    pub(crate) fn for_marked_address(mut self) -> Self {
+        if let Some(marked) = self.marked_handshaker.take() {
+            #[cfg(feature = "tls")]
+            {
+                self.tls = None;
+            }
+            self.local = false;
+            self.handshaker = Some(marked);
+        }
+        self
     }
 
     /// What a channel to this endpoint needs to apply its call credentials.
     pub(crate) fn call_credentials_binding(&self) -> std::rc::Rc<crate::credentials::Binding> {
         let authority = self.authority_value().map_or("", Authority::as_str);
-        crate::credentials::Binding::new(
-            &self.call_credentials,
-            authority,
-            self.security_level(),
-            self.timeout,
-        )
+        crate::credentials::Binding::new(&self.call_credentials, authority)
     }
 
     /// Connects now, returning a channel once the connection is up.

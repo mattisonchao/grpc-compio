@@ -40,8 +40,8 @@ mod update;
 use std::time::Instant;
 
 pub use self::attributes::{
-    Attributes, GrpclbBalancer, GrpclbBalancers, Hostname, Locality, OverrideHost, OwnEndpoints,
-    RequestHash, locality_label,
+    AltHandshake, Attributes, GrpclbBalancer, GrpclbBalancers, Hostname, Locality, OverrideHost,
+    OwnEndpoints, RequestHash, locality_label,
 };
 pub use self::call_tracker::{CallCounter, CallEnd, CallTracker};
 pub use self::children::{CHILD_RETENTION, ChildManager};

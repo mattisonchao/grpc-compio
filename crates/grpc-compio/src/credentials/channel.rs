@@ -30,6 +30,8 @@ use super::call::{CallCredentials, CallCredentialsList};
 pub struct ChannelCredentials {
     pub(crate) kind: Kind,
     pub(crate) calls: CallCredentialsList,
+    /// Secures connections to addresses marked `AltHandshake`.
+    pub(crate) marked: Option<crate::transport::handshake::ClientHandshakerSource>,
 }
 
 #[derive(Clone, Debug)]
@@ -45,6 +47,7 @@ impl fmt::Debug for ChannelCredentials {
         f.debug_struct("ChannelCredentials")
             .field("kind", &self.kind)
             .field("calls", &self.calls)
+            .field("marked", &self.marked)
             .finish()
     }
 }
@@ -54,6 +57,7 @@ impl ChannelCredentials {
         ChannelCredentials {
             kind,
             calls: CallCredentialsList::default(),
+            marked: None,
         }
     }
 
@@ -99,6 +103,35 @@ impl ChannelCredentials {
         F: Fn() -> C + Send + Sync + 'static,
     {
         self.calls.push_with(make);
+        self
+    }
+
+    /// Secures connections to addresses marked
+    /// [`AltHandshake`](crate::client::lb::AltHandshake) with the handshaker
+    /// `make` builds on the dialing core, once for each connection; other
+    /// addresses as these credentials say (TLS). gRPC C++'s Google default
+    /// credentials, which secure grpclb and most xDS backends with ALTS.
+    ///
+    /// Marked addresses get subchannels of their own; their connections'
+    /// [`AuthInfo`](crate::credentials::AuthInfo) is the handshaker's
+    /// [`AUTH_INFO`](crate::transport::ClientHandshaker::AUTH_INFO), which
+    /// call credentials see in
+    /// [`RequestInfo::auth_type`](crate::credentials::RequestInfo::auth_type).
+    /// Calling it again replaces the handshaker.
+    ///
+    /// An endpoint that also has
+    /// [`Endpoint::handshaker_with`](crate::client::Endpoint::handshaker_with)
+    /// refuses these credentials with
+    /// [`Error::Config`](crate::transport::Error::Config), and the other way
+    /// round.
+    pub fn handshaker_for_marked<H, F>(mut self, make: F) -> Self
+    where
+        H: crate::transport::ClientHandshaker,
+        F: Fn() -> H + Send + Sync + 'static,
+    {
+        self.marked = Some(crate::transport::handshake::ClientHandshakerSource::client(
+            make,
+        ));
         self
     }
 }

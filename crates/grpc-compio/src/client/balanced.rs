@@ -10,7 +10,7 @@ use crate::service::ClientLayers;
 /// A balanced channel being set up: see [`Channel::balanced`].
 #[must_use = "a channel is made by `build`"]
 pub struct Balanced {
-    pub(super) credentials: Option<Rc<crate::credentials::Binding>>,
+    pub(super) credentials: Rc<crate::credentials::Binding>,
     pub(super) observers: ClientObservers,
     pub(super) make: Box<dyn FnOnce(Policy, Rc<lb::Registry>) -> Rc<ChannelShared>>,
     pub(super) policy: Policy,

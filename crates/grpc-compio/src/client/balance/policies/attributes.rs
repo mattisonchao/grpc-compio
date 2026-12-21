@@ -84,6 +84,27 @@ impl Locality {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Hostname(pub Rc<str>);
 
+/// An endpoint attribute: marks an address whose connections the channel's
+/// alternate handshaker secures, the one
+/// [`ChannelCredentials::handshaker_for_marked`](crate::credentials::ChannelCredentials::handshaker_for_marked)
+/// sets, in place of TLS (gRPC C++: grpclb balancers and backends, and xDS
+/// clusters not named `google_cfe_*`, under Google default credentials).
+///
+/// A marked endpoint gets subchannels of its own, apart from an unmarked
+/// one at the same address. Without a marked-address handshaker on the
+/// channel's credentials, the mark changes nothing.
+///
+/// ```
+/// use grpc_compio::client::lb::{AltHandshake, Attributes};
+///
+/// // `#[non_exhaustive]`: made with `default()` outside this crate.
+/// let attributes = Attributes::new().with(AltHandshake::default());
+/// assert!(attributes.get::<AltHandshake>().is_some());
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[non_exhaustive]
+pub struct AltHandshake;
+
 /// A resolver attribute, in [`Update::attributes`](super::Update::attributes):
 /// the grpclb balancers named by the target's `_grpclb._tcp.<host>` SRV
 /// records (gRFC A5), for the `grpclb` policy. They never appear in the

@@ -110,9 +110,9 @@ async fn read_line(io: &mut BoxedIo) -> io::Result<String> {
 struct PeerName(String);
 
 /// The client side: says `hello <name>`, reads the key.
-struct ToyClient {
-    name: &'static str,
-    attempts: Arc<AtomicU32>,
+pub(crate) struct ToyClient {
+    pub(crate) name: &'static str,
+    pub(crate) attempts: Arc<AtomicU32>,
 }
 
 impl ClientHandshaker for ToyClient {
@@ -154,8 +154,8 @@ impl ClientHandshaker for Silent {
 }
 
 /// The server side: accepts names on `allowed`, answers with the key.
-struct ToyServer {
-    allowed: &'static [&'static str],
+pub(crate) struct ToyServer {
+    pub(crate) allowed: &'static [&'static str],
 }
 
 impl ServerHandshaker for ToyServer {

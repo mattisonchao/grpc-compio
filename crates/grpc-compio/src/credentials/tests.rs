@@ -65,13 +65,14 @@ mod client {
     fn call_credentials_need_transport_security_by_default() {
         assert!(Plain.requires_transport_security());
         let credentials = ChannelCredentials::insecure().call_credentials_with(|| Plain);
-        let binding = Binding::new(
-            &credentials.calls,
-            "example.com:443",
-            SecurityLevel::NoSecurity,
-            None,
-        );
-        let err = ready(binding.apply("/s.S/M", None, &mut MetadataMap::new())).unwrap_err();
+        let binding = Binding::new(&credentials.calls, "example.com:443");
+        let attempt = super::super::Attempt {
+            path: "/s.S/M",
+            authority: None,
+            auth: crate::credentials::AuthInfo::INSECURE,
+            deadline: None,
+        };
+        let err = ready(binding.apply(None, &attempt, &mut MetadataMap::new())).unwrap_err();
         assert_eq!(err.code(), crate::Code::Unauthenticated);
     }
 
@@ -82,17 +83,12 @@ mod client {
         let credentials = ChannelCredentials::local().call_credentials_with(|| Plain);
         assert_eq!(
             format!("{credentials:?}"),
-            "ChannelCredentials { kind: Local, calls: CallCredentialsList(1) }"
+            "ChannelCredentials { kind: Local, calls: CallCredentialsList(1), marked: None }"
         );
-        let binding = Binding::new(
-            &credentials.calls,
-            "example.com:443",
-            SecurityLevel::PrivacyAndIntegrity,
-            None,
-        );
+        let binding = Binding::new(&credentials.calls, "example.com:443");
         assert_eq!(
             format!("{binding:?}"),
-            r#"Binding { credentials: 1, origin: "https://example.com", level: PrivacyAndIntegrity }"#
+            r#"Binding { credentials: 1, origin: "https://example.com" }"#
         );
     }
 }

@@ -78,7 +78,6 @@ fn a_call_that_finds_no_connection_hands_its_request_back_as_it_came() {
         let channel = Channel::from_endpoint(endpoint(dead_addr().await));
         let unsent = hand_back(&channel, PATH, request()).await;
         assert_eq!(unsent.status.code(), Code::Unavailable);
-        assert!(!unsent.credentialed);
         assert_as_it_came(&unsent, &request());
         // A bad path fails before anything else, its request untouched.
         let unsent = hand_back(&channel, "no-slash", request()).await;
@@ -130,7 +129,7 @@ impl CallCredentials for Token {
 }
 
 #[test]
-fn call_credentials_are_handed_back_with_the_request_and_never_applied_twice() {
+fn call_credentials_wait_for_a_pick_and_never_ride_a_handed_back_request() {
     rt::test(|| async {
         let addr = dead_addr().await;
         let asked = Arc::new(AtomicUsize::new(0));
@@ -138,36 +137,21 @@ fn call_credentials_are_handed_back_with_the_request_and_never_applied_twice() {
             asked: asked.clone(),
             fail,
         };
-        // The second credentials fail: the request comes back without the
-        // first's metadata, and the channel that resends it asks again.
-        let failing = endpoint(addr)
-            .call_credentials(token(false))
-            .call_credentials(token(true));
-        let channel = Channel::from_endpoint(failing);
+        // Call credentials run once an attempt picked its connection: a
+        // call that finds none never asks them, and its request comes back
+        // as it came, for the channel that resends it to ask its own.
+        let channel = Channel::from_endpoint(
+            endpoint(addr)
+                .call_credentials(token(false))
+                .call_credentials(token(true)),
+        );
         let unsent = hand_back(&channel, PATH, request()).await;
         assert_eq!(unsent.status.code(), Code::Unavailable);
-        assert!(!unsent.credentialed);
         assert_as_it_came(&unsent, &request());
-        assert_eq!(asked.load(Ordering::Relaxed), 2);
+        assert_eq!(asked.load(Ordering::Relaxed), 0);
         let status = channel.resend(PATH, unsent, usize::MAX).await.unwrap_err();
         assert_eq!(status.code(), Code::Unavailable);
-        assert_eq!(asked.load(Ordering::Relaxed), 4, "asked again");
-
-        // The credentials work and no connection does: the request comes
-        // back with them, and a resend doesn't ask for them again.
-        asked.store(0, Ordering::Relaxed);
-        let channel = Channel::from_endpoint(endpoint(addr).call_credentials(token(false)));
-        let unsent = hand_back(&channel, PATH, request()).await;
-        assert_eq!(unsent.status.code(), Code::Unavailable);
-        assert!(unsent.credentialed);
-        let mut expected = request();
-        expected
-            .metadata_mut()
-            .insert("authorization", "Bearer t".parse().unwrap());
-        assert_as_it_came(&unsent, &expected);
-        let status = channel.resend(PATH, unsent, usize::MAX).await.unwrap_err();
-        assert_eq!(status.code(), Code::Unavailable);
-        assert_eq!(asked.load(Ordering::Relaxed), 1, "asked once");
+        assert_eq!(asked.load(Ordering::Relaxed), 0, "no pick, no credentials");
     });
 }
 

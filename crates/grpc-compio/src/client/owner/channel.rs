@@ -36,7 +36,7 @@ use crate::client::balance::policies::{
 };
 use crate::client::balance::{Policy, SubchannelId, Target};
 use crate::client::config_selector::ConfigSelector;
-use crate::client::lb::{EndpointLabels, LOCALITY_LABEL, Locality, locality_label};
+use crate::client::lb::{AltHandshake, EndpointLabels, LOCALITY_LABEL, Locality, locality_label};
 use crate::client::resolver::{ResolvedEndpoint, ResolverUpdate};
 use crate::client::service_config::ServiceConfig;
 use crate::metadata::MetadataMap;
@@ -99,6 +99,10 @@ pub(crate) enum Action {
         security: Option<DialSecurity>,
         /// The optional labels of its metrics.
         labels: SubchannelLabels,
+        /// Marked [`AltHandshake`](crate::client::lb::AltHandshake): the
+        /// credentials' handshaker for marked addresses secures its
+        /// connections.
+        marked: bool,
     },
     /// Start connecting a subchannel.
     ConnectSubchannel { id: SubchannelId },
@@ -208,8 +212,14 @@ struct Sub {
     target: Target,
     security: Option<DialKey>,
     labels: SubchannelLabels,
+    marked: bool,
     state: SubchannelState,
 }
+
+/// What tells subchannels apart: the endpoint's [`Target::identity`], how
+/// it is dialed, its metric labels, and whether it is marked
+/// [`AltHandshake`](crate::client::lb::AltHandshake).
+type SubchannelKey = (Target, Option<DialKey>, SubchannelLabels, bool);
 
 /// The state machine of one channel.
 pub(crate) struct ChannelOwner {
@@ -242,7 +252,7 @@ pub(crate) struct ChannelOwner {
     waker: PolicyWaker,
     subchannels: BTreeMap<SubchannelId, Sub>,
     /// The subchannels by [`Target::identity`] and security.
-    by_target: HashMap<(Target, Option<DialKey>, SubchannelLabels), SubchannelId>,
+    by_target: HashMap<SubchannelKey, SubchannelId>,
     last_id: SubchannelId,
     /// What the policy last published.
     state: SubchannelState,
@@ -644,8 +654,12 @@ impl ChannelOwner {
             .collect();
         for id in removed {
             if let Some(sub) = self.subchannels.remove(&id) {
-                self.by_target
-                    .remove(&(sub.target.identity(), sub.security, sub.labels));
+                self.by_target.remove(&(
+                    sub.target.identity(),
+                    sub.security,
+                    sub.labels,
+                    sub.marked,
+                ));
                 out.push(Action::RemoveSubchannel { id });
             } // coverage: unreachable (a removed id is always in the map)
         }
@@ -661,7 +675,13 @@ impl ChannelOwner {
         let security = dial_security(&e.attributes);
         let security_key = security.as_ref().map(|s| s.key.clone());
         let labels = metric_labels(&e.attributes);
-        let identity = (target.identity(), security_key.clone(), labels.clone());
+        let marked = e.attributes.get::<AltHandshake>().is_some();
+        let identity = (
+            target.identity(),
+            security_key.clone(),
+            labels.clone(),
+            marked,
+        );
         let id = match self.by_target.get(&identity) {
             Some(id) => {
                 // The same endpoint, maybe with its addresses in a new
@@ -689,6 +709,7 @@ impl ChannelOwner {
                         target: target.clone(),
                         security: security_key,
                         labels: labels.clone(),
+                        marked,
                         state: SubchannelState::Idle,
                     },
                 );
@@ -697,6 +718,7 @@ impl ChannelOwner {
                     target: target.clone(),
                     security,
                     labels,
+                    marked,
                 });
                 id
             }

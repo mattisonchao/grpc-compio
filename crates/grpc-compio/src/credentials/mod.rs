@@ -21,9 +21,9 @@ mod tests;
 
 pub use self::auth_info::{AuthInfo, AuthType, SecurityLevel};
 #[cfg(feature = "client")]
-pub use call::{BearerToken, CallCredentials, PerCallCredentials, RequestInfo, TokenError};
+pub(crate) use call::{Attempt, Binding, CallCredentialsList};
 #[cfg(feature = "client")]
-pub(crate) use call::{Binding, CallCredentialsList};
+pub use call::{BearerToken, CallCredentials, PerCallCredentials, RequestInfo, TokenError};
 #[cfg(feature = "client")]
 pub use channel::ChannelCredentials;
 #[cfg(feature = "client")]

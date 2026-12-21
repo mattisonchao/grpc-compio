@@ -43,6 +43,8 @@ mod http3_rebinding;
 mod http3_routing;
 #[cfg(feature = "http3")]
 mod http3_server;
+#[cfg(feature = "tls")]
+mod marked;
 mod tcp_options;
 #[cfg(feature = "tls")]
 mod tls;

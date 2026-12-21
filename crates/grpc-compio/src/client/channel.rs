@@ -336,7 +336,7 @@ impl ChannelShared {
         path: &str,
         request: GrpcRequest<()>,
         max_response_size: usize,
-        credentials: Option<&Binding>,
+        credentials: &Rc<Binding>,
     ) -> Result<ClientStream, Status> {
         self.call_or_hand_back(path, request, max_response_size, HandBack::No, credentials)
             .await
@@ -357,7 +357,7 @@ impl ChannelShared {
         request: GrpcRequest<()>,
         max_response_size: usize,
         hand_back: HandBack,
-        credentials: Option<&Binding>,
+        credentials: &Rc<Binding>,
     ) -> Result<ClientStream, Unsent> {
         let opened = self
             .open_call(path, request, max_response_size, hand_back, credentials)
@@ -380,7 +380,7 @@ impl ChannelShared {
         mut request: GrpcRequest<()>,
         max_response_size: usize,
         hand_back: HandBack,
-        credentials: Option<&Binding>,
+        credentials: &Rc<Binding>,
     ) -> Result<ClientStream, Unsent> {
         let keep = hand_back == HandBack::Yes;
         if self.shut.get() {
@@ -541,29 +541,15 @@ impl ChannelShared {
             }
         }
 
-        // The call's own credentials, set by the caller or by a filter just
-        // now, are asked after the channel's (as gRPC C++). They add
-        // nothing if they fail, and stay with a request handed back, to be
-        // asked again where it is sent; once they applied, they are gone.
-        if let Some(per_call) = extensions.get::<PerCallCredentials>().cloned() {
-            let authority = authority.as_ref().map(http::uri::Authority::as_str);
-            let applied = match credentials {
-                Some(binding) => {
-                    let apply = binding.apply_per_call(&per_call, path, authority, &mut metadata);
-                    bounded(deadline, cancel.as_ref(), apply).await
-                }
-                None => Err(Status::unavailable("the channel has no endpoint")),
-            };
-            if let Err(status) = applied {
-                if let Some(filters) = &filters {
-                    filters.end(&status);
-                }
-                let parts = original.take().unwrap_or((metadata, extensions));
-                return Err(back(status, Some(parts)));
-            }
-            extensions.remove::<PerCallCredentials>();
-        }
-
+        // Call credentials run for each attempt once it picked its
+        // connection (as gRPC C++): the channel's, then the call's own, set by
+        // the caller or by a filter just now. The request keeps no attempt's
+        // credentials, so a request handed back goes as it came.
+        let credentials = AttemptCredentials {
+            binding: Rc::clone(credentials),
+            per_call: extensions.get::<PerCallCredentials>().cloned(),
+            authority: authority.as_ref().map(|a| a.as_str().into()),
+        };
         let target = PickTarget {
             path,
             extensions: &extensions,
@@ -573,6 +559,7 @@ impl ChannelShared {
             .open(
                 &target,
                 metadata,
+                &credentials,
                 deadline,
                 cancel.as_ref(),
                 &mut tally,
@@ -600,6 +587,7 @@ impl ChannelShared {
             extensions,
             filters: filters.clone(),
             deadline,
+            credentials,
         });
         let on_headers = filters.clone().map(|filters| -> HeadersHook {
             Box::new(move |headers: &mut MetadataMap| filters.response_headers(headers))
@@ -662,6 +650,7 @@ impl ChannelShared {
         &self,
         target: &PickTarget<'_>,
         metadata: MetadataMap,
+        credentials: &AttemptCredentials,
         deadline: Option<Instant>,
         cancel: Option<&CancellationHandle>,
         tally: &mut CallTally,
@@ -720,6 +709,12 @@ impl ChannelShared {
                 Err(status) => return Err(failed(status, headers)),
             };
             let mut head = request_head(attempt, headers.clone());
+            let applied = credentials.apply(target.path, &chosen, deadline, head.headers_mut());
+            if let Err(status) = bounded(deadline, cancel, applied).await {
+                // Picked, but never sent.
+                std::mem::take(&mut chosen.tracker).finish_with(CallEnd::not_sent());
+                return Err(failed(status, headers));
+            }
             if let Err(status) = send_time_left(head.headers_mut(), deadline) {
                 return Err(failed(status, headers));
             }
@@ -1018,6 +1013,8 @@ struct Retry {
     /// The call's deadline, which each attempt's `grpc-timeout` counts
     /// down to.
     deadline: Option<Instant>,
+    /// The call credentials each attempt asks once it picked.
+    credentials: AttemptCredentials,
 }
 
 impl Reopen for Retry {
@@ -1035,6 +1032,7 @@ impl Reopen for Retry {
         let wait_for_ready = self.wait_for_ready;
         let extensions = self.extensions.clone();
         let deadline = self.deadline;
+        let credentials = self.credentials.clone();
         Box::pin(async move {
             let metadata = MetadataMap::from_headers(head.headers().clone());
             let info = PickInfo::new(&path, &metadata, &extensions);
@@ -1047,6 +1045,9 @@ impl Reopen for Retry {
             // `head` names the call's authority; this attempt may name the
             // one its pick gives.
             *head.uri_mut() = attempt_uri(head.uri(), authority, &chosen)?;
+            credentials
+                .apply(&path, &chosen, deadline, head.headers_mut())
+                .await?;
             send_time_left(head.headers_mut(), deadline)?;
             inject_trace(channel.propagator.as_ref(), head.headers_mut());
             let labels = std::mem::take(&mut chosen.labels);
@@ -1070,17 +1071,56 @@ pub(crate) struct Unsent {
     /// The call's request as it came, when it was asked back and not lost
     /// on the way.
     pub(crate) request: Option<GrpcRequest<()>>,
-    /// Whether `request` carries the channel's call credentials already.
-    pub(crate) credentialed: bool,
 }
 
 impl Unsent {
     pub(crate) fn new(status: Status, request: Option<GrpcRequest<()>>) -> Self {
-        Unsent {
-            status,
-            request,
-            credentialed: false,
+        Unsent { status, request }
+    }
+}
+
+/// The call credentials of one call, asked anew for each of its attempts
+/// once the attempt picked its connection.
+#[derive(Clone)]
+struct AttemptCredentials {
+    /// The channel's.
+    binding: Rc<Binding>,
+    /// The call's own.
+    per_call: Option<PerCallCredentials>,
+    /// The authority the call set for itself, which names the service.
+    authority: Option<Rc<str>>,
+}
+
+impl AttemptCredentials {
+    /// Adds the credentials' metadata for an attempt on `chosen` to
+    /// `headers`, the attempt's own copy: as the connection's
+    /// [`AuthInfo`](crate::credentials::AuthInfo) says, within `deadline`.
+    /// A failure adds nothing.
+    async fn apply(
+        &self,
+        path: &str,
+        chosen: &Chosen,
+        deadline: Option<Instant>,
+        headers: &mut HeaderMap,
+    ) -> Result<(), Status> {
+        let binding = &self.binding;
+        if binding.is_empty() && self.per_call.is_none() {
+            return Ok(());
         }
+        let attempt = crate::credentials::Attempt {
+            path,
+            authority: self.authority.as_deref(),
+            auth: chosen.subchannel.endpoint.auth_info(),
+            deadline,
+        };
+        let mut added = MetadataMap::new();
+        binding
+            .apply(self.per_call.as_ref(), &attempt, &mut added)
+            .await?;
+        let mut metadata = MetadataMap::from_headers(std::mem::take(headers));
+        metadata.merge(added);
+        *headers = metadata.into_headers();
+        Ok(())
     }
 }
 
@@ -1492,6 +1532,7 @@ async fn run(
                         target,
                         security,
                         labels,
+                        marked,
                     } => {
                         let (mut endpoint, addresses) = source.endpoint_of(&target);
                         if !owner.checks_health() {
@@ -1503,7 +1544,10 @@ async fn run(
                                 .map_or_else(|| endpoint.uri().to_string(), |a| a.to_string());
                             node.subchannel(name)
                         });
-                        let endpoint = with_security(endpoint, security);
+                        let mut endpoint = with_security(endpoint, security);
+                        if marked {
+                            endpoint = endpoint.for_marked_address();
+                        }
                         let metrics = SubchannelMetrics {
                             scope: metrics.clone(),
                             labels,

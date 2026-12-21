@@ -73,11 +73,42 @@ fn ready<F: Future>(future: F) -> F::Output {
     }
 }
 
-fn apply(binding: &Binding, path: &str) -> Result<MetadataMap, Status> {
+/// A binding, and the security of the connection its attempts pick.
+struct Bound(Rc<Binding>, AuthInfo);
+
+fn bind(list: &CallCredentialsList, authority: &str, level: SecurityLevel) -> Bound {
+    let auth = AuthInfo::new(AuthType::Tls, level);
+    Bound(Binding::new(list, authority), auth)
+}
+
+fn attempt<'a>(bound: &Bound, path: &'a str, authority: Option<&'a str>) -> Attempt<'a> {
+    Attempt {
+        path,
+        authority,
+        auth: bound.1,
+        deadline: None,
+    }
+}
+
+fn apply(bound: &Bound, path: &str) -> Result<MetadataMap, Status> {
     let mut metadata = MetadataMap::new();
     metadata.insert("x-app", "1".parse().unwrap());
-    ready(binding.apply(path, None, &mut metadata))?;
+    ready(
+        bound
+            .0
+            .apply(None, &attempt(bound, path, None), &mut metadata),
+    )?;
     Ok(metadata)
+}
+
+fn apply_per_call(
+    bound: &Bound,
+    per_call: &PerCallCredentials,
+    authority: Option<&str>,
+    metadata: &mut MetadataMap,
+) -> Result<(), Status> {
+    let attempt = attempt(bound, "/p.S/M", authority);
+    ready(bound.0.apply(Some(per_call), &attempt, metadata))
 }
 
 #[test]
@@ -87,12 +118,7 @@ fn credentials_are_asked_in_order_and_merged() {
     let mut list = CallCredentialsList::default();
     list.push(a);
     list.push(b);
-    let binding = Binding::new(
-        &list,
-        "example.com:443",
-        SecurityLevel::PrivacyAndIntegrity,
-        None,
-    );
+    let binding = bind(&list, "example.com:443", SecurityLevel::PrivacyAndIntegrity);
     let metadata = apply(&binding, "/pkg.Svc/Get").unwrap();
     let values: Vec<_> = metadata.get_all("x-a").iter().collect();
     assert_eq!(values, ["1", "2"]);
@@ -109,7 +135,7 @@ fn the_port_stays_in_the_service_url_unless_443() {
     let (a, seen) = probe(Ok(("x-a", "1")), true);
     let mut list = CallCredentialsList::default();
     list.push(a);
-    let binding = Binding::new(&list, "host:8443", SecurityLevel::PrivacyAndIntegrity, None);
+    let binding = bind(&list, "host:8443", SecurityLevel::PrivacyAndIntegrity);
     apply(&binding, "/a.b.C/D").unwrap();
     assert_eq!(
         *seen.lock().unwrap(),
@@ -124,13 +150,13 @@ fn secure_credentials_are_never_asked_on_an_insecure_channel() {
     let mut list = CallCredentialsList::default();
     list.push(open);
     list.push(secure);
-    let binding = Binding::new(&list, "h", SecurityLevel::NoSecurity, None);
+    let binding = bind(&list, "h", SecurityLevel::NoSecurity);
     let err = apply(&binding, "/p.S/M").unwrap_err();
     assert_eq!(err.code(), Code::Unauthenticated);
     assert!(seen_open.lock().unwrap().is_empty());
     assert!(seen_secure.lock().unwrap().is_empty());
     // Integrity alone isn't enough either.
-    let binding = Binding::new(&list, "h", SecurityLevel::IntegrityOnly, None);
+    let binding = bind(&list, "h", SecurityLevel::IntegrityOnly);
     assert_eq!(
         apply(&binding, "/p.S/M").unwrap_err().code(),
         Code::Unauthenticated
@@ -142,7 +168,7 @@ fn insecure_credentials_go_over_plaintext() {
     let (open, seen) = probe(Ok(("x-a", "1")), false);
     let mut list = CallCredentialsList::default();
     list.push(open);
-    let binding = Binding::new(&list, "h", SecurityLevel::NoSecurity, None);
+    let binding = bind(&list, "h", SecurityLevel::NoSecurity);
     let metadata = apply(&binding, "/p.S/M").unwrap();
     assert_eq!(metadata.get("x-a").unwrap(), "1");
     assert_eq!(*seen.lock().unwrap(), ["https://h/p.S M NoSecurity"]);
@@ -167,7 +193,7 @@ fn failures_keep_their_code_unless_reserved_for_servers() {
         let (failing, _) = probe(Err(returned), true);
         let mut list = CallCredentialsList::default();
         list.push(failing);
-        let binding = Binding::new(&list, "h", SecurityLevel::PrivacyAndIntegrity, None);
+        let binding = bind(&list, "h", SecurityLevel::PrivacyAndIntegrity);
         let err = apply(&binding, "/p.S/M").unwrap_err();
         assert_eq!(err.code(), expected, "{returned:?}");
     }
@@ -176,7 +202,7 @@ fn failures_keep_their_code_unless_reserved_for_servers() {
 #[test]
 fn a_binding_without_credentials_adds_nothing() {
     let list = CallCredentialsList::default();
-    let binding = Binding::new(&list, "h", SecurityLevel::NoSecurity, None);
+    let binding = bind(&list, "h", SecurityLevel::NoSecurity);
     let metadata = apply(&binding, "/p.S/M").unwrap();
     assert_eq!(metadata.len(), 1);
 }
@@ -189,9 +215,9 @@ fn per_call_credentials_are_asked_in_order_under_the_channels_rules() {
     per_call.push(b);
     assert_eq!(format!("{per_call:?}"), "PerCallCredentials(2)");
     let list = CallCredentialsList::default();
-    let binding = Binding::new(&list, "h:443", SecurityLevel::NoSecurity, None);
+    let binding = bind(&list, "h:443", SecurityLevel::NoSecurity);
     let mut metadata = MetadataMap::new();
-    ready(binding.apply_per_call(&per_call, "/p.S/M", Some("other"), &mut metadata)).unwrap();
+    apply_per_call(&binding, &per_call, Some("other"), &mut metadata).unwrap();
     let values: Vec<_> = metadata.get_all("x-a").iter().collect();
     assert_eq!(values, ["1", "2"]);
     assert_eq!(*seen_a.lock().unwrap(), ["https://other/p.S M NoSecurity"]);
@@ -201,24 +227,24 @@ fn per_call_credentials_are_asked_in_order_under_the_channels_rules() {
     // insecure one.
     let (secure, seen_secure) = probe(Ok(("x-s", "1")), true);
     let mut metadata = MetadataMap::new();
-    let refused = ready(binding.apply_per_call(
+    let refused = apply_per_call(
+        &binding,
         &PerCallCredentials::new(secure),
-        "/p.S/M",
         None,
         &mut metadata,
-    ))
+    )
     .unwrap_err();
     assert_eq!(refused.code(), Code::Unauthenticated);
     assert!(seen_secure.lock().unwrap().is_empty());
 
     // A reserved code becomes Internal.
     let (failing, _) = probe(Err(Code::NotFound), false);
-    let failed = ready(binding.apply_per_call(
+    let failed = apply_per_call(
+        &binding,
         &PerCallCredentials::new(failing),
-        "/p.S/M",
         None,
         &mut metadata,
-    ))
+    )
     .unwrap_err();
     assert_eq!(failed.code(), Code::Internal);
 }
