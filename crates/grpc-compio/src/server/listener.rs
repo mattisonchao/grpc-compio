@@ -40,6 +40,7 @@ impl fmt::Debug for ListenerOptions {
             .field("configure", &self.configure.is_some())
             .field("tcp_nodelay", &self.tcp.nodelay)
             .field("tcp_keepalive", &self.tcp.keepalive)
+            .field("tcp_user_timeout", &self.tcp.user_timeout())
             .finish()
     }
 }
@@ -107,6 +108,26 @@ impl ListenerOptions {
     /// on. `None` keeps the operating system's value.
     pub fn tcp_keepalive_retries(mut self, retries: impl Into<Option<u32>>) -> Self {
         self.tcp.set_keepalive_retries(retries.into());
+        self
+    }
+
+    /// Sets `TCP_USER_TIMEOUT` on each accepted connection (gRFC A18): how
+    /// long data the server sent may go unacknowledged before the kernel
+    /// drops the connection, so a client that stopped acknowledging is
+    /// found without waiting for keep-alive. Whole milliseconds.
+    ///
+    /// Unset, the server that serves the listener sets its HTTP/2
+    /// keep-alive timeout ([`Server::http2_keepalive_timeout`], 20 s by
+    /// default) while its keep-alive PINGs are on
+    /// ([`Server::http2_keepalive_interval`], on by default), as gRPC C++
+    /// does. `None` leaves the option unset.
+    ///
+    /// Linux only: elsewhere the setting does nothing.
+    ///
+    /// [`Server::http2_keepalive_timeout`]: super::Server::http2_keepalive_timeout
+    /// [`Server::http2_keepalive_interval`]: super::Server::http2_keepalive_interval
+    pub fn tcp_user_timeout(mut self, timeout: impl Into<Option<Duration>>) -> Self {
+        self.tcp.set_user_timeout(timeout.into());
         self
     }
 
@@ -397,6 +418,13 @@ impl Listener {
     /// Sets the TCP options of the connections it accepts from now on.
     pub(crate) fn with_tcp(mut self, tcp: TcpOptions) -> Self {
         self.tcp = tcp;
+        self
+    }
+
+    /// The `TCP_USER_TIMEOUT` of accepted connections when none is set:
+    /// the serving server's keep-alive timeout, if its PINGs are on.
+    pub(crate) fn with_keepalive_user_timeout(mut self, timeout: Option<Duration>) -> Self {
+        self.tcp.set_keepalive_user_timeout(timeout);
         self
     }
 

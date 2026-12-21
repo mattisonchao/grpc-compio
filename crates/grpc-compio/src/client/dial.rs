@@ -281,7 +281,7 @@ async fn through_proxy(
         tracing::debug!(proxy = %at, "connecting to the proxy");
         // The tunnel runs on this connection, so it gets the endpoint's
         // TCP options.
-        match rt::TcpStream::connect_with(at, endpoint.tcp_options()).await {
+        match rt::TcpStream::connect_with(at, &endpoint.tcp_options()).await {
             Ok(connected) => {
                 stream = Some((connected, at));
                 break;
@@ -480,7 +480,7 @@ async fn connect_tcp(
     address: SocketAddr,
     log: &Handshakes,
 ) -> Result<Dialed, Status> {
-    let mut stream = rt::TcpStream::connect_with(address, endpoint.tcp_options())
+    let mut stream = rt::TcpStream::connect_with(address, &endpoint.tcp_options())
         .await
         .map_err(|e| unavailable(format!("dial tcp {address}: {e}")))?;
     crate::transport::tcp_metrics::observe(&mut stream, &log.tcp);
