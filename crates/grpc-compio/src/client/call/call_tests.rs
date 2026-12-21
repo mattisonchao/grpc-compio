@@ -425,6 +425,20 @@ fn a_send_after_the_request_ended_fails_unavailable() {
     });
 }
 
+/// So does a compressed one.
+#[test]
+fn a_compressed_send_after_the_request_ended_fails_unavailable() {
+    rt::test(|| async {
+        let call = call_on(&Fake::default());
+        call.close_send();
+        let err = call
+            .send_compressed_message(Bytes::from_static(b"x"))
+            .await
+            .unwrap_err();
+        assert_eq!(err.code(), Code::Unavailable);
+    });
+}
+
 /// A send on a call that failed fails with the call's status; aborting it
 /// again changes nothing.
 #[test]

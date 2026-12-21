@@ -518,3 +518,25 @@ fn a_connection_lost_from_the_server_is_unavailable() {
         }
     });
 }
+
+/// A message sent after the request ended fails UNAVAILABLE, compressed or
+/// not.
+#[test]
+fn sends_after_the_request_ended_fail() {
+    rt::test(|| async {
+        let seen = Seen::default();
+        let server = holding(&seen).await;
+        let channel = channel(&server);
+        let stream = open(&channel, "Hold").await;
+        stream.close_send();
+        let plain = stream.send_message(Bytes::from_static(b"x")).await;
+        assert_eq!(plain.unwrap_err().code(), Code::Unavailable);
+        let compressed = stream
+            .send_compressed_message(Bytes::from_static(b"x"))
+            .await;
+        assert_eq!(compressed.unwrap_err().code(), Code::Unavailable);
+        drop(stream);
+        channel.close();
+        server.shutdown().await;
+    });
+}

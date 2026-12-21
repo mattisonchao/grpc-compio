@@ -175,3 +175,57 @@ fn a_stream_made_past_the_opening_carries_the_spans() {
         );
     });
 }
+
+/// What an observer saw when its call started: the authority and the
+/// telemetry label.
+#[derive(Clone, Default)]
+struct Seen(Arc<Mutex<Vec<Started>>>);
+
+/// The authority and the telemetry label a call started with.
+type Started = (Option<String>, Option<String>);
+
+impl CallObserver for Seen {
+    type Span = Log;
+
+    fn on_start(&self, call: &CallInfo<'_>) -> Log {
+        self.0.lock().unwrap().push((
+            call.authority().map(str::to_owned),
+            call.telemetry_label().map(str::to_owned),
+        ));
+        Log::default()
+    }
+}
+
+/// A call with an authority, a telemetry label (gRFC A108) and a trace
+/// span: its observers see the authority and the label, and start inside
+/// the span.
+#[test]
+fn observers_see_the_calls_authority_and_label_inside_its_span() {
+    crate::rt::test(|| async {
+        let seen = Seen::default();
+        let mut observers = ClientObservers::default();
+        observers.push(Rc::new(seen.clone()));
+        let mut request = Request::new(());
+        request.set_authority(http::uri::Authority::from_static("example.test"));
+        request
+            .extensions_mut()
+            .insert(TelemetryLabel::new("checkout"));
+        request
+            .extensions_mut()
+            .insert(TraceSpan(tracing::Span::none()));
+        let failed = observers
+            .call(
+                "/test.Svc/Call",
+                request,
+                |_| None,
+                |_request| async { Err(Status::unavailable("no server")) },
+            )
+            .await;
+        assert!(failed.is_err());
+        assert_eq!(
+            *seen.0.lock().unwrap(),
+            [(Some("example.test".to_owned()), Some("checkout".to_owned()))]
+        );
+        assert_eq!(TelemetryLabel::new("checkout").as_str(), "checkout");
+    });
+}

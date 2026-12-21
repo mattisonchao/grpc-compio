@@ -568,3 +568,50 @@ fn streaming_events_in_order() {
         server.shutdown().await;
     });
 }
+
+/// What observers saw when calls started: the authority and the telemetry
+/// label (gRFC A108).
+#[derive(Clone, Default)]
+struct Labels(Arc<Mutex<Vec<Started>>>);
+
+/// The authority and the telemetry label a call started with.
+type Started = (Option<String>, Option<String>);
+
+impl CallObserver for Labels {
+    type Span = EndsSpan;
+
+    fn on_start(&self, call: &CallInfo<'_>) -> EndsSpan {
+        self.0.lock().unwrap().push((
+            call.authority().map(str::to_owned),
+            call.telemetry_label().map(str::to_owned),
+        ));
+        EndsSpan(Ends::default(), call.path().to_owned())
+    }
+}
+
+/// A call's authority override and telemetry label reach the channel's
+/// observers.
+#[test]
+fn observers_see_the_authority_and_telemetry_label() {
+    use grpc_compio::client::TelemetryLabel;
+
+    rt::test(|| async {
+        let (server, endpoint) = setup().await;
+        let labels = Labels::default();
+        let c = Client::new(endpoint.connect_lazy().observer(labels.clone()));
+        let mut request = Request::new(num(3));
+        request.set_authority(http::uri::Authority::from_static("example.test"));
+        request
+            .extensions_mut()
+            .insert(TelemetryLabel::new("checkout"));
+        c.unary(request, "/test.Svc/Echo", Codec::default())
+            .await
+            .unwrap();
+        assert_eq!(
+            *labels.0.lock().unwrap(),
+            [(Some("example.test".to_owned()), Some("checkout".to_owned()))]
+        );
+        c.inner().close();
+        server.shutdown().await;
+    });
+}
