@@ -11,6 +11,7 @@ mod balance;
 mod certs;
 mod channel_api;
 mod channel_config;
+mod channelz_tls;
 mod client;
 mod client_builders;
 mod client_call_type;
