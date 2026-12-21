@@ -237,3 +237,18 @@ fn ip_addresses_and_localhost_skip_srv() {
         assert!(!asked_srv, "{:?}", dns.queries());
     });
 }
+
+#[test]
+fn srv_queries_without_a_dns_server_use_the_system_config() {
+    rt::test(|| async {
+        // No `dns://<server>/` authority: the SRV query takes the system's
+        // DNS config. A label longer than 63 bytes is no DNS name, so neither
+        // the SRV query nor the address lookup leaves the host: this test
+        // never asks the host's DNS servers anything.
+        let host = format!("{}.test", "a".repeat(64));
+        let (addresses, balancers) =
+            first_update(&format!("dns:///{host}:{PORT}"), Some(true)).await;
+        assert!(addresses.is_empty(), "{addresses:?}");
+        assert!(balancers.is_none());
+    });
+}

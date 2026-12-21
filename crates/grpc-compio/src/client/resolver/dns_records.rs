@@ -553,7 +553,8 @@ pub(crate) async fn lookup_ip(
 /// address of a family it has none of (RFC 6761, as c-ares).
 fn files_lookup(config: &DnsConfig, host: &str) -> Vec<IpAddr> {
     let Some(path) = &config.hosts else {
-        return Vec::new(); // coverage: unreachable (untested: a config without a hosts file (#185))
+        // coverage: unreachable (invariant: only `DnsConfig::system` puts `Source::Files` in `lookups`, and it sets `hosts` with it; `with_system_names` copies both together)
+        return Vec::new();
     };
     let path = path.clone();
     let table = rt::on_the_real_disk(move || std::fs::read_to_string(&*path)).unwrap_or_default();
@@ -626,7 +627,9 @@ pub(crate) async fn grpclb_balancers(config: &DnsConfig, host: &str) -> Vec<Grpc
     let mut balancers = Vec::new();
     for record in records {
         let RData::SRV(srv) = record.data else {
-            continue; // coverage: unreachable (untested: an SRV answer carrying a non-SRV record (#185))
+            // An SRV record without data in a reply with opcode UPDATE,
+            // which hickory reads as an update record of the type.
+            continue;
         };
         let target = srv.target.to_ascii();
         let name: Rc<str> = target.trim_end_matches('.').into();

@@ -13,8 +13,8 @@ use std::time::Duration;
 use common::start;
 use grpc_compio::client::{Channel, Endpoint, Grpc as Client, Proxy};
 use grpc_compio::codec::ProstCodec;
-use grpc_compio::server::Server;
 use grpc_compio::server::{Call, Grpc, NamedService, Service};
+use grpc_compio::server::{Listener, ListenerOptions, Server};
 use grpc_compio::{Code, Request, Response, Status, rt};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
@@ -203,6 +203,41 @@ fn calls_go_through_the_tunnel() {
             [format!("CONNECT {} HTTP/1.1", server.addr)]
         );
         assert!(!proxy.seen.borrow()[0].contains("Proxy-Authorization"));
+        client.inner().close();
+        server.shutdown().await;
+    });
+}
+
+#[test]
+fn a_tunnel_to_a_resolved_ipv6_address_names_it_in_brackets() {
+    use grpc_compio::client::lb::Policy;
+    use grpc_compio::client::resolver::{ResolvedEndpoint, ResolverUpdate};
+    rt::test(|| async {
+        // Skipped where the host has no IPv6 loopback.
+        let Ok(listener) = Listener::bind("[::1]:0".parse().unwrap(), ListenerOptions::new()).await
+        else {
+            return;
+        };
+        let server = common::start_on(listener, Svc, Server::builder());
+        let proxy = TestProxy::start(Mode::default()).await;
+        // A resolved address (not the target's authority, which keeps its
+        // brackets): the tunnel goes to the address, through the proxy its
+        // endpoint names (gRFC A86).
+        let channel = Channel::balance_with(
+            Endpoint::from_static("http://localhost").proxy(None),
+            OneUpdate(Some(ResolverUpdate::new([ResolvedEndpoint::new([
+                server.addr
+            ])
+            .with_attribute(Proxy::from(proxy.addr))]))),
+            Policy::PickFirst,
+        );
+        let client = Client::new(channel);
+        assert_eq!(add_one(&client, 1).await.unwrap(), 2);
+        // `[::1]:port`: the host of an authority, never a bare `::1:port`.
+        assert_eq!(
+            proxy.connects(),
+            [format!("CONNECT [::1]:{} HTTP/1.1", server.addr.port())]
+        );
         client.inner().close();
         server.shutdown().await;
     });

@@ -209,7 +209,6 @@ impl DnsResolver {
         let system;
         let config = match &self.dns {
             Some(config) => config,
-            // coverage: unreachable (untested: SRV lookups with the system DNS config; tests pin a config to stay off the host's DNS (#185))
             None => {
                 system = dns_records::DnsConfig::system();
                 &system

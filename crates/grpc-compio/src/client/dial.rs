@@ -297,7 +297,7 @@ async fn through_proxy(
         None => (host, port),
     };
     let host = match host.parse::<std::net::Ipv6Addr>() {
-        Ok(v6) => format!("[{v6}]"), // coverage: unreachable (untested: a proxy to an IPv6 literal (#185))
+        Ok(v6) => format!("[{v6}]"),
         Err(_) => host,
     };
     let rest = proxy::tunnel(&mut stream, proxy, &host, port)
@@ -309,7 +309,6 @@ async fn through_proxy(
     let tunnel = proxy::Prefixed::new(rest, stream);
     let secured = match endpoint.steering() {
         // Steering runs inside the tunnel, to the port it goes to.
-        // coverage: unreachable (untested: steering through a proxy (#185))
         Some(_) => {
             let mut tunnel = tunnel;
             let rest = steer(&mut tunnel, endpoint, port).await?;
@@ -324,7 +323,7 @@ async fn through_proxy(
 /// `endpoint` steers to: sends `CONNECT core-K` and reads the reply up to
 /// the end of its head, then records the core the reply names
 /// (`X-Core-Id`). Gives back what the server sent after the head. Anything
-/// but a 2xx fails the dial, which backs the connection off.
+/// but `200` fails the dial, which backs the connection off.
 async fn steer<I>(io: &mut I, endpoint: &Endpoint, port: u16) -> Result<Bytes, Status>
 where
     I: AsyncRead + AsyncWrite + Unpin,
@@ -339,7 +338,6 @@ where
         .map_err(|why| unavailable(format!("steering to core {core}: {why}")))?;
     // The wire spec: anything but `200` is a failed connection.
     if answer.status() != Some(200) {
-        // coverage: unreachable (untested: a steering reply with a 2xx other than 200 (#185))
         return Err(unavailable(format!(
             "steering to core {core}: the server answered {:?}, not 200",
             answer.status()
@@ -525,7 +523,8 @@ where
                 running.push((index, Box::pin(attempt(address))));
             }
             Next::AllFailed => return Err(last),
-            Next::Wait => {} // coverage: unreachable (untested: a Happy Eyeballs race whose first attempt outlasts the delay (#185))
+            // An attempt that wasn't the latest failed: the others go on.
+            Next::Wait => {}
         }
         let timer = race.poll_timeout();
         if running.is_empty() && timer.is_none() {
@@ -564,3 +563,6 @@ where
         };
     }
 }
+
+#[cfg(test)]
+mod tests;

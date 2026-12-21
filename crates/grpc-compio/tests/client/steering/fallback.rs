@@ -101,3 +101,39 @@ fn a_failed_steered_connection_falls_back_to_the_ordinary_connection() {
         front.stop().await;
     });
 }
+
+#[test]
+fn a_steering_reply_other_than_200_fails_the_steered_connection() {
+    rt::test(|| async {
+        // The wire spec: anything but `200` is a failed connection, even
+        // another 2xx.
+        let front = Front::start(2, plain, &[(1, Answer::NoContent)]).await;
+        let channel = channel(&front, 1);
+        let c = Client::new(channel.clone());
+        let first = call(&c, 1, 0).await.unwrap();
+        assert_eq!((first.core, first.hint), (0, Some(1)));
+        // Calls for core 1 ask for a steered connection, which the 204
+        // fails: they stay on the ordinary connection.
+        rt::timeout(Duration::from_secs(10), async {
+            while front.connects().is_empty() {
+                let answered = call(&c, 1, 0).await.unwrap();
+                assert_eq!(answered.conn, first.conn, "the ordinary connection");
+                rt::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .expect("a steering request for core 1");
+        for _ in 0..5 {
+            let answered = call(&c, 1, 0).await.unwrap();
+            assert_eq!(answered.conn, first.conn, "the ordinary connection");
+        }
+        assert!(
+            front.connects().iter().all(|&k| k == 1),
+            "{:?}",
+            front.connects()
+        );
+        assert_eq!(front.open(1), 0, "no connection steered to core 1");
+        channel.shutdown();
+        front.stop().await;
+    });
+}

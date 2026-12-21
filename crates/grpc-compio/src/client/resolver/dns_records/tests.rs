@@ -623,6 +623,32 @@ fn grpclb_balancers_keep_dns_order_and_skip_targets_without_addresses() {
 }
 
 #[test]
+fn grpclb_balancers_skip_an_srv_record_without_srv_data() {
+    rt::test(|| async {
+        // A broken server answers with opcode UPDATE, in which an SRV record
+        // with no data (RDLENGTH 0) parses as an update record of type SRV:
+        // it is of the type asked, but names no balancer. The well-formed
+        // record beside it still counts.
+        let (addr, _tasks) = scripted(Some(|query| {
+            let id = query.metadata.id;
+            let mut reply = Message::new(id, MessageType::Response, OpCode::Update);
+            let owner = "_grpclb._tcp.svc";
+            let mut name = Name::from_ascii(owner).unwrap();
+            name.set_fqdn(true);
+            reply.add_answer(Record::update0(name, 60, RecordType::SRV));
+            let srv = SRV::new(0, 0, 1001, target("192.0.2.1"));
+            reply.add_answer(record(owner, RData::SRV(srv)));
+            reply.to_vec().unwrap()
+        }))
+        .await;
+        let balancers = grpclb_balancers(&quick(vec![addr]), "svc").await;
+        let found: Vec<(SocketAddr, &str)> =
+            balancers.iter().map(|b| (b.address, &*b.name)).collect();
+        assert_eq!(found, [("192.0.2.1:1001".parse().unwrap(), "192.0.2.1")]);
+    });
+}
+
+#[test]
 fn join_waits_for_both() {
     rt::test(|| async {
         let start = rt::now();

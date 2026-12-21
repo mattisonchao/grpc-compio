@@ -38,6 +38,7 @@ use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, ReadBuf};
 
 mod fallback;
 mod owner;
+mod proxied;
 mod requests;
 
 #[derive(Clone, PartialEq, prost::Message)]
@@ -114,6 +115,8 @@ pub(crate) enum Answer {
     Accept,
     /// `400` and close.
     Refuse,
+    /// `204`, a 2xx other than the `200` the wire spec asks for, and close.
+    NoContent,
     /// Serves it on this core, and says so in `X-Core-Id`.
     ServeOn(u32),
 }
@@ -328,6 +331,11 @@ async fn front(
             Answer::Refuse => {
                 let refused = b"HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\n\r\n";
                 let _ = client.write_all(refused).await;
+                let _ = client.flush().await;
+                return;
+            }
+            Answer::NoContent => {
+                let _ = client.write_all(b"HTTP/1.1 204 No Content\r\n\r\n").await;
                 let _ = client.flush().await;
                 return;
             }
