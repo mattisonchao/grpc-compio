@@ -199,3 +199,6 @@ impl Sampling {
         }
     }
 }
+
+#[cfg(all(test, target_os = "linux", not(compio_sim)))]
+mod sampling_tests;
