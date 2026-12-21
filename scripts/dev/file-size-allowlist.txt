@@ -58,8 +58,6 @@ inline-tests - crates/grpc-compio-xds/src/bootstrap.rs
 inline-tests - crates/grpc-compio-xds/src/certs.rs
 lines 1861 crates/grpc-compio-xds/src/client/state.rs
 inline-tests - crates/grpc-compio-xds/src/client/state.rs
-lines 1045 crates/grpc-compio-xds/src/config/dependencies.rs
-inline-tests - crates/grpc-compio-xds/src/config/dependencies.rs
 inline-tests - crates/grpc-compio-xds/src/control_plane/lrs.rs
 lines 1105 crates/grpc-compio-xds/src/control_plane/scenario.rs
 inline-tests - crates/grpc-compio-xds/src/control_plane/scenario.rs
