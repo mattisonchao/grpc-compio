@@ -33,7 +33,8 @@
 //!    the handshake for it, over the `grpc.gcp.HandshakerService/DoHandshake`
 //!    stream, and relays the handshake messages to the peer. The service
 //!    returns the shared key and both sides' identities (service accounts).
-//!    Off Google Cloud, ALTS works only with a handshaker service named with
+//!    Off Google Cloud (see [`is_running_on_google_cloud`]), ALTS works
+//!    only with a handshaker service named with
 //!    `handshaker_service_address`, as in gRPC C++.
 //! 2. **Record protocol.** Every byte after the handshake goes in frames
 //!    sealed with AES-128-GCM under that key (`ALTSRP_GCM_AES128_REKEY`, or
@@ -66,6 +67,7 @@ mod server;
 pub use self::client::AltsClient;
 pub use self::context::AltsContext;
 pub use self::error::AltsError;
+pub use self::handshaker_service::is_running_on_google_cloud;
 pub use self::server::AltsServer;
 
 #[cfg(test)]
