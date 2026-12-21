@@ -520,3 +520,4 @@ pub fn grpc_compio_alts::AltsServer::fmt(&self, &mut core::fmt::Formatter<'_>) -
 impl grpc_compio::transport::ServerHandshaker for grpc_compio_alts::AltsServer
 pub const grpc_compio_alts::AltsServer::AUTH_INFO: grpc_compio::credentials::auth_info::AuthInfo
 pub async fn grpc_compio_alts::AltsServer::handshake(&self, grpc_compio::transport::handshake::BoxedIo, &grpc_compio::server::gate::IncomingConnection) -> core::io::error::Result<grpc_compio::transport::handshake::Handshaken>
+pub fn grpc_compio_alts::is_running_on_google_cloud() -> bool

@@ -46,7 +46,7 @@ impl HandshakerService {
     /// gRPC C++, ALTS works off Google Cloud only with a handshaker service
     /// named explicitly.
     pub(crate) fn channel(&self) -> io::Result<Channel> {
-        Ok(self.endpoint(running_on_google_cloud)?.connect_lazy())
+        Ok(self.endpoint(is_running_on_google_cloud)?.connect_lazy())
     }
 
     /// The endpoint of the service; `on_google_cloud` says whether the
@@ -73,9 +73,19 @@ pub(crate) fn frame_size(bytes: usize) -> usize {
     )
 }
 
-/// Whether this machine is a Google Cloud VM, as gRPC C++ decides on Linux:
-/// by the DMI product name. Read once per process.
-fn running_on_google_cloud() -> bool {
+/// Whether this is a Google Cloud VM, as gRPC C++ decides on Linux: the DMI
+/// product name is "Google" or "Google Compute Engine". Read once per process;
+/// false on other systems or when the file can't be read.
+///
+/// Linux only: gRPC C++ also checks the BIOS through the registry on Windows,
+/// which this doesn't, so it is false on Windows.
+///
+/// ```no_run
+/// if grpc_compio_alts::is_running_on_google_cloud() {
+///     // ALTS with Google Cloud's handshaker service is available.
+/// }
+/// ```
+pub fn is_running_on_google_cloud() -> bool {
     static ON_GOOGLE_CLOUD: OnceLock<bool> = OnceLock::new();
     *ON_GOOGLE_CLOUD.get_or_init(|| {
         grpc_compio::rt::on_the_real_disk(|| std::fs::read_to_string(PRODUCT_NAME))
