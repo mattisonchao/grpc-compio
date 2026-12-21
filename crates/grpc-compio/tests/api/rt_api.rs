@@ -6,7 +6,9 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::pin::Pin;
 use std::task::{Context, Waker};
 
-use grpc_compio::rt::{self, JoinError, SocketOptions, TcpListener, TcpStream};
+#[cfg(not(compio_sim))]
+use grpc_compio::rt::JoinError;
+use grpc_compio::rt::{self, SocketOptions, TcpListener, TcpStream};
 
 /// A handle awaited to the end can still be detached: there is nothing left to let run.
 #[test]

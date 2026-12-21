@@ -1,6 +1,7 @@
 //! Checking a call head against policies: no policies, TLS peers whose
 //! certificate can't be read or wasn't sent, and the log of a denial.
 
+#[cfg(feature = "tls")]
 use std::sync::Arc;
 
 use super::check::check_all;
