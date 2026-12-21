@@ -48,6 +48,7 @@ impl Decoder for Lengths {
 /// A source without trailers ends with none; `Streaming` shows what is
 /// buffered and whether it ended, and ends once its source does.
 #[test]
+#[cfg_attr(miri, ignore = "starts a compio runtime; Miri has no timerfd")]
 fn a_source_without_trailers_and_the_streams_state() {
     crate::rt::test(|| async {
         let mut stream = Streaming::new(Box::new(Source { left: 1 }), Lengths);
