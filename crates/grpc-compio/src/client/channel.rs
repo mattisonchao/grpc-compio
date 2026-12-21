@@ -407,7 +407,7 @@ impl ChannelShared {
             let request = parts.filter(|_| keep).map(|(metadata, mut extensions)| {
                 if let Some(cancel) = &cancel {
                     extensions.insert(cancel.clone());
-                } // coverage: unreachable (untested: a call handed back unsent whose request has no cancellation handle (#185))
+                }
                 GrpcRequest::from_parts(metadata, extensions, ())
             });
             Unsent::new(status, request)
@@ -1043,7 +1043,6 @@ impl Reopen for Retry {
             let metadata = MetadataMap::from_headers(head.headers().clone());
             let info = PickInfo::new(&path, &metadata, &extensions);
             let mut chosen = channel.pick(Some(&info), wait_for_ready).await?;
-            // coverage: unreachable (untested: the tower `Service` path with metadata added by the pick (#185))
             if let Some(added) = chosen.metadata.take() {
                 let metadata = MetadataMap::from_headers(std::mem::take(head.headers_mut()));
                 *head.headers_mut() = with_pick_metadata(metadata, added).into_headers();
@@ -1698,14 +1697,14 @@ impl CallTally {
         {
             node.calls().call_started();
             self.subchannel = Some(node.calls_rc().clone());
-        } // coverage: unreachable (untested: channelz bookkeeping when a transparent retry moves the call to another connection (#185))
+        } // coverage: unreachable (race: a GOAWAY that lands between the pick and the stream open (channel.rs open, repick); since #205 it takes the connection out of the picker as it arrives (#185))
         if let Some(old) = self.socket.take() {
             // Refused there; tried again here.
-            old.stream_ended(false); // coverage: unreachable (untested: channelz bookkeeping when a transparent retry moves the call to another connection (#185))
+            old.stream_ended(false); // coverage: unreachable (race: a GOAWAY that lands between the pick and the stream open (channel.rs open, repick); since #205 it takes the connection out of the picker as it arrives (#185))
         }
         if let Some(socket) = &socket {
             socket.local_stream_started();
-        } // coverage: unreachable (untested: channelz bookkeeping when a transparent retry moves the call to another connection (#185))
+        } // coverage: unreachable (race: a GOAWAY that lands between the pick and the stream open (channel.rs open, repick); since #205 it takes the connection out of the picker as it arrives (#185))
         self.socket = socket;
     }
 

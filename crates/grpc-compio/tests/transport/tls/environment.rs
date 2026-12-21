@@ -130,6 +130,43 @@ fn native_roots_with_an_empty_os_store_use_the_other_roots() {
     let _ = std::fs::remove_dir(&empty_dir);
 }
 
+/// An OS trust store whose only certificate rustls can't use: the store
+/// loads without an error, the certificate is skipped, and a config with no
+/// other roots fails saying the given roots hold no usable certificate
+/// (#185).
+#[test]
+fn native_roots_with_only_unusable_certificates_fail() {
+    let bad_file = temp_file("unusable-store.pem");
+    std::fs::write(
+        &bad_file,
+        "-----BEGIN CERTIFICATE-----\nAAECAwQFBgcICQ==\n-----END CERTIFICATE-----\n",
+    )
+    .unwrap();
+    let empty_dir = temp_file("unusable-store-dir");
+    std::fs::create_dir_all(&empty_dir).unwrap();
+    run_child(
+        "unusable_os_store_child",
+        &[("SSL_CERT_FILE", &bad_file), ("SSL_CERT_DIR", &empty_dir)],
+    );
+    let _ = std::fs::remove_file(&bad_file);
+    let _ = std::fs::remove_dir(&empty_dir);
+}
+
+#[test]
+fn unusable_os_store_child() {
+    if std::env::var_os(CHILD).is_none() {
+        return;
+    }
+    let err = Endpoint::from_static("https://localhost:1")
+        .tls_config(ClientTlsConfig::new().with_native_roots())
+        .unwrap_err()
+        .to_string();
+    assert!(
+        err.contains("the given roots have no usable certificate"),
+        "{err}"
+    );
+}
+
 #[test]
 fn empty_os_store_child() {
     if std::env::var_os(CHILD).is_none() {

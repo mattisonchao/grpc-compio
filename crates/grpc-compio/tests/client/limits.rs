@@ -202,3 +202,46 @@ fn a_core_aware_channel_keeps_its_endpoint_limits() {
         server.shutdown().await;
     });
 }
+
+/// Two request messages of 1,019 bytes (1,024 framed) to a server whose
+/// stream window is 1,024: the first fills the window, so the second waits
+/// for the server's WINDOW_UPDATE as it reads; both arrive (#185).
+#[test]
+fn a_request_bigger_than_the_servers_window_waits_for_it() {
+    rt::test(|| async {
+        let service = script(|mut call| async move {
+            let mut total = 0;
+            while let Ok(Some(message)) = call.requests.message().await {
+                total += message.len();
+            }
+            call.responses.send_headers();
+            let answer = bytes::Bytes::from(total.to_string());
+            let _ = call.responses.send_message(answer).await;
+            Status::ok("")
+        });
+        let server = start(
+            service,
+            grpc_compio::server::Server::builder().initial_stream_window_size(1024),
+        )
+        .await;
+        let channel = Endpoint::from_shared(format!("http://{}", server.addr))
+            .unwrap()
+            .connect_lazy();
+        let stream = channel
+            .call(&path("Sum"), Request::new(()), 1024)
+            .await
+            .unwrap();
+        for _ in 0..2 {
+            stream
+                .send_message(bytes::Bytes::from(vec![7u8; 1019]))
+                .await
+                .unwrap();
+        }
+        stream.close_send();
+        let answer = stream.message().await.unwrap().expect("one answer");
+        assert_eq!(answer, bytes::Bytes::from((2 * 1019).to_string()));
+        while stream.message().await.unwrap().is_some() {}
+        channel.shutdown();
+        server.shutdown().await;
+    });
+}

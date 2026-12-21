@@ -177,3 +177,59 @@ fn key_logs_cover_http3() {
         let _ = crate::common::real_fs::remove_file(&client_log);
     });
 }
+
+/// A server that closes the connection with H3_NO_ERROR under a running
+/// call, with no GOAWAY first: the call fails UNAVAILABLE, and the client
+/// takes the close as a quiet one (#185).
+#[test]
+fn a_connection_closed_with_h3_no_error_fails_its_call() {
+    rt::test(|| async {
+        let pki = certs::Pki::new();
+        let quic = compio::quic::ServerBuilder::new_with_rustls_server_config(pki.rustls_server())
+            .bind("127.0.0.1:0")
+            .await
+            .unwrap();
+        let addr = quic.local_addr().unwrap();
+        rt::spawn(async move {
+            let incoming = quic.wait_incoming().await.unwrap();
+            let connection = incoming.await.unwrap();
+            let raw = connection.clone();
+            let mut h3 = compio::quic::h3::server::Connection::<_, Bytes>::new(connection)
+                .await
+                .unwrap();
+            if let Ok(Some(resolver)) = h3.accept().await {
+                let (_, mut stream) = resolver.resolve_request().await.unwrap();
+                let head = http::Response::builder()
+                    .header("content-type", "application/grpc")
+                    .body(())
+                    .unwrap();
+                stream.send_response(head).await.unwrap();
+                raw.close(compio::quic::VarInt::from_u32(0x100), b"");
+                // Keeps the endpoint until the close is out.
+                rt::sleep(Duration::from_millis(200)).await;
+            }
+            drop(quic);
+        })
+        .detach();
+        let channel = Endpoint::from_shared(format!("https://{addr}"))
+            .unwrap()
+            .http3(true)
+            .tls_config(pki.client())
+            .unwrap()
+            .connect_lazy();
+        let stream: ClientStream = channel
+            .call("/test.Svc/Hold", Request::new(()), 1024)
+            .await
+            .unwrap();
+        // The close may come before the headers do.
+        let failed = async {
+            stream.headers().await?;
+            stream.message().await.map(drop)
+        };
+        let failed = rt::timeout(Duration::from_secs(3), failed)
+            .await
+            .expect("the call ends promptly");
+        assert_eq!(failed.unwrap_err().code(), Code::Unavailable);
+        channel.close();
+    });
+}

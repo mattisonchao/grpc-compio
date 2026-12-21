@@ -131,6 +131,30 @@ fn a_serving_backend_takes_calls() {
     });
 }
 
+/// The server stops gracefully (GOAWAY) while the health watch runs: the
+/// subchannel leaves READY at once (#205), so the watch is stopped and its
+/// stream reset, and the server, which waits for its calls, can finish
+/// (#185).
+#[test]
+fn a_graceful_stop_ends_the_health_watch() {
+    rt::test(|| async {
+        let seen = Seen::default();
+        let server = backend(Watch::Answer(&[0x08, 0x01]), &seen).await;
+        let channel = checked(&server);
+        reach(&channel, ConnectivityState::Ready).await;
+        let stop = server.stop.clone();
+        let serving = server.serving;
+        stop.fire();
+        rt::timeout(Duration::from_secs(5), serving)
+            .await
+            .expect("the server still waits for the health watch")
+            .unwrap()
+            .unwrap();
+        assert_ne!(channel.state(false), ConnectivityState::Ready);
+        channel.shutdown();
+    });
+}
+
 /// A server without the health service (Watch is UNIMPLEMENTED) counts as
 /// healthy.
 #[test]

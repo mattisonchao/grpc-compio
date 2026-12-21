@@ -598,7 +598,7 @@ impl Call {
         } else if self.sending == Sending::Open {
             // The sender may be waiting for its next message: start this.
             let _ = self.poll_flush(cx);
-        } // coverage: unreachable (untested: a retry that starts once sending has closed (#185))
+        } // coverage: unreachable (invariant: while retrying, sending leaves Open only through close_send, which closes the buffer first, or stop_sending as the call ends, so an open buffer means sending is Open (#185))
     }
 }
 

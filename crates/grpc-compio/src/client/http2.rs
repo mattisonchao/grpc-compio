@@ -693,7 +693,7 @@ impl CallStream for H2Call {
         send.reserve_capacity(len);
         while send.capacity() == 0 {
             match ready!(send.poll_capacity(cx)) {
-                Some(Ok(_)) => {} // coverage: unreachable (untested: a send that waits for h2 to grant stream capacity (#185))
+                Some(Ok(_)) => {} // coverage: unreachable (invariant: h2's poll_capacity is Ready(Some(Ok)) only with capacity above zero (h2 send.rs poll_capacity), which the capacity() check just before ruled out, in the same task (#185))
                 Some(Err(_)) | None => return Poll::Ready(Err(StreamClosed)),
             }
         }

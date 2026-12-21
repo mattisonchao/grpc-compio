@@ -91,6 +91,22 @@ fn a_call_that_finds_no_connection_hands_its_request_back_as_it_came() {
     });
 }
 
+/// A request without a cancellation handle comes back without one: the
+/// channel adds none of its own (#185).
+#[test]
+fn a_request_without_a_cancellation_handle_comes_back_without_one() {
+    rt::test(|| async {
+        let channel = Channel::from_endpoint(endpoint(dead_addr().await));
+        let mut request = Request::new(());
+        request.metadata_mut().insert("x-one", "1".parse().unwrap());
+        let unsent = hand_back(&channel, PATH, request).await;
+        assert_eq!(unsent.status.code(), Code::Unavailable);
+        let back = unsent.request.as_ref().expect("the request comes back");
+        assert_eq!(back.metadata().get("x-one").unwrap(), "1");
+        assert!(back.extensions().get::<CancellationHandle>().is_none());
+    });
+}
+
 #[test]
 fn a_lost_request_is_not_resent() {
     rt::test(|| async {

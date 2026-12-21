@@ -513,7 +513,7 @@ impl Channel {
             {
                 return Err(Unsent::new(status, Some(request)));
             }
-        } // coverage: unreachable (untested: call credentials that fail on a `Handle` call (#185))
+        } // coverage: unreachable (invariant: only CoreAwareChannel calls this, and its channels come from one endpoint, so they always have credentials; only balance_list of no endpoints has none (#185))
         let call = self.shared.call_or_hand_back(
             path,
             request,

@@ -263,7 +263,7 @@ async fn handshake(
             End::Failed(error) => {
                 if !error.is_h3_no_error() {
                     tracing::debug!(%error, "HTTP/3 client connection failed");
-                } // coverage: unreachable (untested: a connection that fails with H3_NO_ERROR (#185))
+                }
                 return;
             }
             End::Drained => {}

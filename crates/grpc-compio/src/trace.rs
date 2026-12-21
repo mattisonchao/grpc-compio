@@ -320,7 +320,7 @@ impl CallTrace {
         record_status(&attempt.span, status);
         if self.current == Some(number) {
             self.current = None;
-        } // coverage: unreachable (untested: a hedged attempt that ends while another attempt is current (#185))
+        }
     }
 
     /// A message of `size` went out on the call's current attempt (a

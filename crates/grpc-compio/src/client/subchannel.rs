@@ -469,7 +469,7 @@ pub(crate) async fn run(id: SubchannelId, handle: Rc<SubchannelHandle>, report: 
                             // Polled on the next turn.
                             cx.waker().wake_by_ref();
                         }
-                        health_check::Action::StopWatch => watching = None, // coverage: unreachable (untested: health checking stopped on a live subchannel (#185))
+                        health_check::Action::StopWatch => watching = None,
                         health_check::Action::Report(state) => {
                             report.push(Report::State(id, state));
                         }

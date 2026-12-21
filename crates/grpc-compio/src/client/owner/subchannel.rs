@@ -664,7 +664,7 @@ impl Subchannel {
             // Nothing takes calls (draining connections only finish
             // theirs): the subchannel is in transient failure.
             self.failure = Some((later(now, delay), status));
-        } // coverage: unreachable (untested: a dial that fails while only draining connections are left (#185))
+        } // coverage: unreachable (invariant: one dial at a time (connect dials only when nothing is live, stream_wanted not while one dials), so a failed dial with no usable connection leaves nothing live (#185))
     }
 
     fn go_away(&mut self, conn: ConnId, too_many_pings: bool, out: &mut Vec<Action>) {
@@ -781,7 +781,7 @@ impl Subchannel {
                     Ping::Awaiting(at) if at <= now => {
                         if !up.draining {
                             self.changed = true;
-                        } // coverage: unreachable (untested: a keep-alive timeout on a draining connection (#185))
+                        } // coverage: unreachable (invariant: go_away and drain set a draining connection's ping to Off, which nothing leaves, so it never awaits a PING (#185))
                         let reason = up.disconnect.unwrap_or(Disconnect::TimedOut);
                         self.metrics.push(ConnMetric::Disconnected(reason));
                         self.conns.remove(i);
@@ -882,7 +882,7 @@ impl Subchannel {
             }
             let reason = up.disconnect.unwrap_or(Disconnect::Unknown);
             self.metrics.push(ConnMetric::Disconnected(reason));
-        } // coverage: unreachable (untested: a connection removed before it came up (#185))
+        } // coverage: unreachable (invariant: remove is called with an open connection (up_mut, idle_extras) or one already gone; a dialing one goes through remove_dialing (#185))
         self.conns.remove(i);
         true
     }

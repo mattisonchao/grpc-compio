@@ -115,3 +115,28 @@ fn an_enabled_span_records_only_what_it_is_given() {
         });
     });
 }
+
+/// Hedging: attempt 0 is current, attempt 1 runs beside it and ends first;
+/// the current attempt stays 0, and ending an unknown attempt does nothing
+/// (#185).
+#[cfg(feature = "client")]
+#[test]
+fn a_hedged_attempt_that_ends_first_leaves_the_current_one() {
+    rt::test(|| async {
+        crate::test_support::keep_a_second_dispatcher();
+        tracing::subscriber::with_default(Everything, || {
+            let mut trace = CallTrace::client("/pkg.Echo/Say", CallType::Unary);
+            let _first = trace.start_attempt(0, 0, false);
+            let _second = trace.start_attempt(1, 1, false);
+            assert_eq!(trace.current, Some(0));
+            trace.end_attempt(1, &Status::unavailable("hedge lost"));
+            assert_eq!(trace.current, Some(0));
+            assert_eq!(trace.attempts.len(), 1);
+            trace.end_attempt(7, &Status::ok(""));
+            assert_eq!(trace.attempts.len(), 1);
+            trace.end_attempt(0, &Status::ok(""));
+            assert_eq!(trace.current, None);
+            trace.end(&Status::ok(""));
+        });
+    });
+}

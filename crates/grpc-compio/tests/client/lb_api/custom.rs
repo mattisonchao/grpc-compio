@@ -385,3 +385,72 @@ fn a_label_set_again_replaces_its_value() {
         assert_eq!(Picked::new(2).locality(), None);
     });
 }
+
+/// A server that refuses each connection's first stream (REFUSED_STREAM:
+/// never processed), then answers OK with an empty message, recording each
+/// answered stream's `x-pick-data`.
+async fn refusing_once(seen: Rc<RefCell<Vec<String>>>) -> SocketAddr {
+    let listener = rt::TcpListener::bind("127.0.0.1:0".parse().unwrap())
+        .await
+        .unwrap();
+    let addr = listener.local_addr().unwrap();
+    rt::spawn(async move {
+        while let Ok((io, _)) = listener.accept().await {
+            let seen = seen.clone();
+            rt::spawn(async move {
+                let Ok(mut conn) = h2::server::handshake(io).await else {
+                    return;
+                };
+                let mut refused = false;
+                while let Some(Ok((request, mut respond))) = conn.accept().await {
+                    if !std::mem::replace(&mut refused, true) {
+                        respond.send_reset(h2::Reason::REFUSED_STREAM);
+                        continue;
+                    }
+                    let tag = request.headers().get("x-pick-data");
+                    seen.borrow_mut()
+                        .push(tag.map_or("", |v| v.to_str().unwrap()).to_owned());
+                    let response = http::Response::builder()
+                        .status(200)
+                        .header("content-type", "application/grpc")
+                        .body(())
+                        .unwrap();
+                    let mut send = respond.send_response(response, false).unwrap();
+                    send.send_data(bytes::Bytes::from_static(&[0, 0, 0, 0, 0]), false)
+                        .unwrap();
+                    let mut trailers = http::HeaderMap::new();
+                    trailers.insert("grpc-status", "0".parse().unwrap());
+                    send.send_trailers(trailers).unwrap();
+                }
+            })
+            .detach();
+        }
+    })
+    .detach();
+    addr
+}
+
+/// A refused stream is opened again on a new pick (a transparent retry),
+/// and that attempt carries the metadata its own pick added (#185).
+#[test]
+fn a_retried_attempt_carries_its_picks_metadata() {
+    rt::test(|| async {
+        let seen = Rc::new(RefCell::new(Vec::new()));
+        let addr = refusing_once(seen.clone()).await;
+        let mut registry = Registry::default();
+        registry.register(Tagging);
+        let policy = Policy::from_json_with(&registry, r#"[{"tagging": {}}]"#).unwrap();
+        let feed = Feed::default();
+        let channel = Channel::balanced(template(), feed.clone())
+            .policy(policy)
+            .registry(registry)
+            .build();
+        feed.push(Ok(ResolverUpdate::new([ResolvedEndpoint::new([addr])])));
+        let c = Client::new(channel.clone());
+        let mut req = Request::new(Num { value: 0 });
+        req.set_wait_for_ready(true);
+        assert_eq!(who_with(&c, req).await.unwrap(), 0);
+        assert_eq!(*seen.borrow(), ["picked"]);
+        channel.close();
+    });
+}

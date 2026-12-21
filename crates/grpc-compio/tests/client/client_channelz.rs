@@ -258,3 +258,65 @@ fn an_idle_channel_shows_idle() {
         server.shutdown().await;
     });
 }
+
+/// A server that refuses the first stream (REFUSED_STREAM: never
+/// processed) and answers every later one OK, with an empty message.
+async fn refuses_the_first_stream() -> std::net::SocketAddr {
+    let listener = rt::TcpListener::bind("127.0.0.1:0".parse().unwrap())
+        .await
+        .unwrap();
+    let addr = listener.local_addr().unwrap();
+    rt::spawn(async move {
+        let mut refused = false;
+        while let Ok((io, _)) = listener.accept().await {
+            let Ok(mut conn) = h2::server::handshake(io).await else {
+                continue;
+            };
+            while let Some(Ok((_request, mut respond))) = conn.accept().await {
+                if !std::mem::replace(&mut refused, true) {
+                    respond.send_reset(h2::Reason::REFUSED_STREAM);
+                    continue;
+                }
+                let response = http::Response::builder()
+                    .status(200)
+                    .header("content-type", "application/grpc")
+                    .body(())
+                    .unwrap();
+                let mut send = respond.send_response(response, false).unwrap();
+                send.send_data(Bytes::from_static(&[0, 0, 0, 0, 0]), false)
+                    .unwrap();
+                let mut trailers = http::HeaderMap::new();
+                trailers.insert("grpc-status", "0".parse().unwrap());
+                send.send_trailers(trailers).unwrap();
+            }
+        }
+    })
+    .detach();
+    addr
+}
+
+/// A refused stream is retried transparently: channelz counts one call,
+/// started and succeeded once, on the channel and on its subchannel.
+#[test]
+fn a_transparent_retry_counts_one_call() {
+    rt::test(|| async {
+        let addr = refuses_the_first_stream().await;
+        let channelz = Channelz::new();
+        let channel = endpoint(addr, &channelz).connect_lazy();
+        call(&channel, "Ok").await.unwrap();
+        let info = only_channel(&channelz).await;
+        assert_eq!(
+            (info.calls.started, info.calls.succeeded, info.calls.failed),
+            (1, 1, 0)
+        );
+        let sub = channelz
+            .subchannel_info(info.subchannels[0].id)
+            .await
+            .unwrap();
+        assert_eq!(
+            (sub.calls.started, sub.calls.succeeded, sub.calls.failed),
+            (1, 1, 0)
+        );
+        channel.shutdown();
+    });
+}
