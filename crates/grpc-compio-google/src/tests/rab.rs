@@ -267,6 +267,7 @@ fn email_lookups_that_fail_or_find_no_email() {
                 HttpClient::default(),
                 "https://iam".to_owned(),
             );
+            assert_eq!(rab.state(), "idle");
             rab.start();
             assert_eq!(rab.state(), "fetching");
             rab.start();

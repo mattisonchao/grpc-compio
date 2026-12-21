@@ -14,8 +14,9 @@ use grpc_compio::rt;
 use grpc_compio::server::{Call, Grpc, Listener, NamedService, Server, Service};
 use grpc_compio::{Code, Request, Response, Status};
 use grpc_compio_google::{
-    ComputeEngineCredentials, DefaultCredentials, IamCredentials, IdentityTokenCredentials,
-    RefreshTokenCredentials, ServiceAccountJwtAccessCredentials, StsCredentials, StsOptions,
+    ComputeEngineCredentials, DefaultCredentials, ExternalAccountCredentials, IamCredentials,
+    IdentityTokenCredentials, RefreshTokenCredentials, ServiceAccountJwtAccessCredentials,
+    StsCredentials, StsOptions,
 };
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
@@ -151,7 +152,7 @@ const AUTHORIZED_USER: &str =
     r#"{"type":"authorized_user","client_id":"c","client_secret":"s","refresh_token":"r"}"#;
 
 #[test]
-fn compute_engine_identity_refresh_and_sts_tokens_reach_the_server() {
+fn compute_engine_refresh_sts_and_external_account_tokens_reach_the_server() {
     rt::test(|| async {
         let (uri, _serving) = token_server(TOKEN).await;
         let expected = vec!["authorization: Bearer at".to_owned()];
@@ -165,6 +166,18 @@ fn compute_engine_identity_refresh_and_sts_tokens_reach_the_server() {
         rt::on_the_real_disk(|| std::fs::write(&subject, "s").unwrap());
         let sts = StsCredentials::new(StsOptions::new(uri.clone(), &subject, "t")).unwrap();
         assert_eq!(echo(sts).await.unwrap(), expected);
+        let external = ExternalAccountCredentials::from_json(
+            serde_json::json!({
+                "type": "external_account",
+                "audience": "//iam.googleapis.com/projects/1/locations/global/workloadIdentityPools/p/providers/q",
+                "subject_token_type": "urn:ietf:params:oauth:token-type:jwt",
+                "token_url": uri.to_string(),
+                "credential_source": {"file": subject},
+            })
+            .to_string(),
+        )
+        .unwrap();
+        assert_eq!(echo(external).await.unwrap(), expected);
         let default = DefaultCredentials::builder()
             .credentials_file(None)
             .well_known_file(None)

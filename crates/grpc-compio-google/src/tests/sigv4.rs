@@ -172,3 +172,27 @@ fn url_encoding_is_cpps() {
         "aZ09-_!'()*~.%20%2F%3A%7B%7D%22%C3%A9"
     );
 }
+
+/// A URI with no path signs as the root path `/`, as AWS canonicalizes it.
+#[test]
+fn an_empty_path_signs_as_the_root() {
+    let keys = amz_keys(false);
+    assert_eq!(
+        authorization(
+            &keys,
+            "GET",
+            "sts.amazonaws.com",
+            "us-east-1",
+            &[],
+            AMZ_DATE
+        ),
+        authorization(
+            &keys,
+            "GET",
+            "https://sts.amazonaws.com/",
+            "us-east-1",
+            &[],
+            AMZ_DATE
+        ),
+    );
+}
