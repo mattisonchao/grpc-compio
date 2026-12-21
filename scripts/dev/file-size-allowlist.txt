@@ -19,7 +19,6 @@ inline-tests - crates/grpc-compio-fault/src/config.rs
 lines 589 crates/grpc-compio-health/src/server.rs
 inline-tests - crates/grpc-compio-health/src/server.rs
 inline-tests - crates/grpc-compio-logging/src/binarylog/filter.rs
-inline-tests - crates/grpc-compio-logging/src/binarylog/sink.rs
 lines 547 crates/grpc-compio-logging/src/calllog/config.rs
 inline-tests - crates/grpc-compio-logging/src/calllog/config.rs
 inline-tests - crates/grpc-compio-logging/src/capture.rs
