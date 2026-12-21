@@ -39,6 +39,16 @@ jobs:
         sanitizer: [address, thread]
     steps:
       - uses: actions/checkout@v7
+      # The sanitizers symbolize each report, a suppressed one too, before
+      # matching the suppressions, on the thread that hit it. Without
+      # llvm-symbolizer they fall back to addr2line, which took 6-13 s per
+      # report on these binaries: the test's thread stalled and its hang
+      # guard fired (#212: 29 of 1000 health runs failed, 0 with this).
+      - name: Put llvm-symbolizer on PATH
+        run: |
+          dir=$(ls -d /usr/lib/llvm-*/bin 2>/dev/null | sort -V | tail -1)
+          test -x "$dir/llvm-symbolizer" || { echo "no llvm-symbolizer on the runner" >&2; exit 1; }
+          echo "$dir" >> "$GITHUB_PATH"
       - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: nightly-2026-12-01
