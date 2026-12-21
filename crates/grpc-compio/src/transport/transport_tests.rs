@@ -75,6 +75,7 @@ impl Subscriber for Events {
 /// the fields of `tracing` macros are evaluated and formatted. Returns what
 /// `f` did and the events, one line each.
 pub(crate) fn capture<T>(f: impl FnOnce() -> T) -> (T, Vec<String>) {
+    crate::test_support::keep_a_second_dispatcher();
     let events = Events::default();
     let out = tracing::subscriber::with_default(events.clone(), f);
     let lines = std::mem::take(&mut *events.0.lock().unwrap_or_else(|e| e.into_inner()));

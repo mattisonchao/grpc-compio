@@ -289,6 +289,7 @@ fn a_message_past_the_length_limit_is_refused_by_the_deframer() {
 #[test]
 fn a_call_past_its_budget_fails_with_a_debug_event() {
     let events = Capture::default();
+    crate::test_support::keep_a_second_dispatcher();
     tracing::subscriber::with_default(events.clone(), || {
         let fake = Fake::default();
         let (mut state, _load) = budgeted(&fake, 100);

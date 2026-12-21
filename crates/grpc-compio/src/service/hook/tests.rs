@@ -90,6 +90,7 @@ fn a_panic_becomes_unknown() {
 #[test]
 fn a_panicking_hook_is_logged_and_kept() {
     let mut slot = None;
+    crate::test_support::keep_a_second_dispatcher();
     let status = tracing::subscriber::with_default(super::super::service_tests::Everything, || {
         guard::<()>(&mut slot, || panic!("the hook panicked"))
     })

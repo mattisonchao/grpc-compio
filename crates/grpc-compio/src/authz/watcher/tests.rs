@@ -241,6 +241,7 @@ fn debug_names_the_file_and_interval() {
 fn logged_reloads_take_good_policies_and_keep_the_last_one() {
     let path = file("logged", &policy("v1"));
     let watcher = PolicyFileWatcher::new(&path, INTERVAL).unwrap();
+    crate::test_support::keep_a_second_dispatcher();
     tracing::subscriber::with_default(crate::authz::check_tests::Everything, || {
         write(&path, policy("v2"));
         watcher.shared.reload_and_log();

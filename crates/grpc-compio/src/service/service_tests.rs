@@ -144,6 +144,7 @@ mod client {
                 format!("{next:?}"),
                 "ClientNext { layers: 2, max_response_size: 1024, .. }"
             );
+            crate::test_support::keep_a_second_dispatcher();
             let _log = tracing::subscriber::set_default(Everything);
             let err = next
                 .run("/pkg.Svc/Get", Request::new(()))

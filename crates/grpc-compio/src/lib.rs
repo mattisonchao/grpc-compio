@@ -149,6 +149,8 @@ mod macros;
 mod request;
 mod response;
 mod status;
+#[cfg(test)]
+mod test_support;
 mod timeout;
 mod trace;
 mod util;

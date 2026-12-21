@@ -63,6 +63,7 @@ fn no_policies_allow_everything() {
 #[test]
 fn a_denied_call_is_logged_and_fails() {
     let policy = nameless_peers_only();
+    crate::test_support::keep_a_second_dispatcher();
     let err = tracing::subscriber::with_default(Everything, || {
         check_all(&[&policy], &head(AuthInfo::INSECURE))
     })

@@ -54,6 +54,7 @@ fn micros_saturate() {
 fn disabled_spans_cost_no_clock_read() {
     // No subscriber: the span is disabled and nothing is recorded. Another
     // test may have installed a global subscriber, so hide it here.
+    crate::test_support::keep_a_second_dispatcher();
     let _none = tracing::subscriber::set_default(tracing::subscriber::NoSubscriber::default());
     let mut trace = CallTrace::server("/pkg.Echo/Say", None, None, None, None);
     assert!(trace.span().is_disabled());
@@ -66,6 +67,7 @@ fn disabled_spans_cost_no_clock_read() {
 #[cfg(feature = "client")]
 #[test]
 fn disabled_client_spans_make_no_attempts() {
+    crate::test_support::keep_a_second_dispatcher();
     let _none = tracing::subscriber::set_default(tracing::subscriber::NoSubscriber::default());
     let mut trace = CallTrace::client("/pkg.Echo/Say", CallType::Unary);
     assert!(trace.span().is_disabled());
@@ -103,6 +105,7 @@ impl tracing::Subscriber for Everything {
 fn an_enabled_span_records_only_what_it_is_given() {
     // On a runtime: the clock is read when the span is enabled.
     rt::test(|| async {
+        crate::test_support::keep_a_second_dispatcher();
         tracing::subscriber::with_default(Everything, || {
             let mut trace = CallTrace::client("/pkg.Echo/Say", CallType::Unary);
             assert!(trace.started.is_some());
