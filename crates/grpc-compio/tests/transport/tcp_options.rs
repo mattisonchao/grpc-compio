@@ -314,6 +314,7 @@ fn a_server_binding_its_own_listeners_takes_the_builder_options() {
 }
 
 /// Waits until `recorder`'s `name` sums to at least `at_least`.
+#[cfg(not(compio_sim))]
 async fn summed(recorder: &grpc_compio::metrics::TestRecorder, name: &str, at_least: f64) -> f64 {
     for _ in 0..500 {
         if recorder.sum(name) >= at_least {
