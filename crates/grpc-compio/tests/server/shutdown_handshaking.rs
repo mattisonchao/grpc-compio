@@ -103,3 +103,44 @@ mod tls {
         });
     }
 }
+
+/// The whole HTTP/2 preface, then no SETTINGS (#173): h2's handshake is
+/// done, the connection's isn't, as gRPC C++'s settings handshaker has it.
+/// The stop neither waits for a PING ACK nor lingers.
+#[test]
+fn a_connection_that_sent_only_the_preface_does_not_hold_the_shutdown() {
+    rt::test(|| async {
+        let server = start(answers(), Server::builder()).await;
+        let mut preface = rt::TcpStream::connect(server.addr).await.unwrap();
+        preface
+            .write_all(b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n")
+            .await
+            .unwrap();
+        preface.flush().await.unwrap();
+        returns_promptly(server).await;
+    });
+}
+
+/// A client that sends the preface and no SETTINGS is closed once the
+/// handshake timeout passes.
+#[test]
+fn a_connection_that_sent_only_the_preface_times_out() {
+    use tokio::io::AsyncReadExt;
+    rt::test(|| async {
+        let server = start(
+            answers(),
+            Server::builder().handshake_timeout(Duration::from_millis(200)),
+        )
+        .await;
+        let mut preface = rt::TcpStream::connect(server.addr).await.unwrap();
+        preface
+            .write_all(b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n")
+            .await
+            .unwrap();
+        preface.flush().await.unwrap();
+        let mut seen = Vec::new();
+        let closed = rt::timeout(Duration::from_secs(5), preface.read_to_end(&mut seen)).await;
+        assert!(closed.is_ok(), "closed at the handshake timeout");
+        server.shutdown().await;
+    });
+}
