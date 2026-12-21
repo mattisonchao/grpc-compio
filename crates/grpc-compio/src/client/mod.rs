@@ -19,6 +19,7 @@ mod connector;
 mod core_aware;
 mod dial;
 mod endpoint;
+mod goaway_watch;
 mod grpc;
 mod handle;
 mod health_check;
