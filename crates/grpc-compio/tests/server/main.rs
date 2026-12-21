@@ -21,6 +21,8 @@ mod gate;
 mod handler_panic;
 mod host_services;
 #[cfg(feature = "http1")]
+mod http1_backpressure;
+#[cfg(feature = "http1")]
 mod http1_dispatch;
 #[cfg(feature = "http1")]
 mod http1_exchange;
