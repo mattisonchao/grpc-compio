@@ -238,5 +238,4 @@ impl Drop for Waiter {
 }
 
 #[cfg(test)]
-#[path = "handshaker_client_tests.rs"]
 mod tests;
