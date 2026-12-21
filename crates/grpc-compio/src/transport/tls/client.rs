@@ -42,7 +42,7 @@ use super::*;
 pub struct ClientTlsConfig {
     pub(super) domain_name: Option<String>,
     cas: Vec<Certificate>,
-    native_roots: bool,
+    pub(super) native_roots: bool,
     #[cfg(feature = "tls-webpki-roots")]
     webpki_roots: bool,
     /// `default_roots(false)`.
@@ -453,7 +453,7 @@ impl ClientTlsConfig {
 }
 
 impl ClientTlsConfig {
-    fn webpki_roots(&self) -> bool {
+    pub(super) fn webpki_roots(&self) -> bool {
         #[cfg(feature = "tls-webpki-roots")]
         {
             self.webpki_roots

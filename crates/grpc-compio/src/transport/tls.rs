@@ -333,3 +333,6 @@ mod sni_tests;
 
 #[cfg(all(test, feature = "client", feature = "server"))]
 mod provider_tests;
+
+#[cfg(all(test, feature = "client", feature = "server"))]
+mod tls_tests;

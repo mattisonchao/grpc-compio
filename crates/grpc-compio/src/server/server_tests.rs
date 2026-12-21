@@ -144,3 +144,34 @@ fn closing_leaves_a_connection_h2_still_holds() {
         assert!(Pin::new(&mut h2).poll_shutdown(&mut noop()).is_ready());
     });
 }
+
+/// A service that says nothing about its methods holds none of them safe
+/// to replay from 0-RTT, and knows none of their kinds.
+#[test]
+fn a_service_holds_no_method_idempotent_by_default() {
+    struct Plain;
+    impl super::Service for Plain {
+        async fn call(&self, _call: super::Call) -> crate::Status {
+            crate::Status::new(crate::Code::Unimplemented, "")
+        }
+    }
+    let plain = Plain;
+    assert!(!super::Service::is_idempotent(&plain, "/pkg.Svc/Get"));
+    assert!(super::Service::call_type(&plain, "/pkg.Svc/Get").is_none());
+}
+
+/// A Unix listener dropped without `close` still removes its socket file.
+#[cfg(all(unix, not(compio_sim)))]
+#[test]
+fn a_dropped_unix_listener_removes_its_socket_file() {
+    rt::test(|| async {
+        let path =
+            std::env::temp_dir().join(format!("grpc-compio-unix-drop-{}.sock", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let listener = super::unix::UnixListener::bind(&path).await.unwrap();
+        assert_eq!(listener.path(), path);
+        assert!(path.exists());
+        drop(listener);
+        assert!(!path.exists(), "the socket file is gone");
+    });
+}

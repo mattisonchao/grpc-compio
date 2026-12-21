@@ -1,9 +1,11 @@
 //! TLS settings built without the network: what `Debug` shows, rustls
 //! configs from elsewhere with a key log, and the host check of a call.
 
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use rcgen::{CertificateParams, KeyPair, PKCS_ED25519};
+use rustls::{ClientConfig, ServerConfig};
 
 use super::*;
 

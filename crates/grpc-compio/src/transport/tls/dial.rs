@@ -21,7 +21,7 @@ use super::*;
 /// every endpoint it is applied to follows the provider's changes.
 #[derive(Clone)]
 pub struct TransportSecurity {
-    source: Source<ClientConfig>,
+    pub(super) source: Source<ClientConfig>,
     domain_name: Option<String>,
     /// Whether the server is checked by host name (no `server_name_check`).
     checks_host_names: bool,
