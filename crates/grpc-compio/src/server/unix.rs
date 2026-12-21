@@ -46,9 +46,8 @@ impl UnixListener {
         self.inner.accept().await
     }
 
-    /// Closes the socket now and removes its file from the simulated disk
-    /// in the returned future, so a server's shutdown can wait for it.
-    #[cfg(compio_sim)]
+    /// Closes the socket now and removes its file in the returned future
+    /// (`rt::remove_unix_socket`), so a server's shutdown can wait for it.
     pub(crate) fn close(mut self) -> impl Future<Output = ()> + use<> {
         // An empty path tells `drop` the file is taken care of.
         let path = std::mem::take(&mut self.path);

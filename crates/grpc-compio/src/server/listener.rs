@@ -403,19 +403,18 @@ impl Listener {
     }
 
     /// Closes the listener: no connection is accepted from now on. The
-    /// future finishes the cleanup that has to wait: under compio-sim, the
-    /// removal of a Unix socket's file from the simulated disk. Otherwise
-    /// the file is removed at once and the future does nothing.
+    /// future finishes the cleanup that has to wait: the removal of a Unix
+    /// socket's file. For other listeners it does nothing.
     pub(crate) fn close(self) -> impl Future<Output = ()> + use<> {
-        #[cfg(all(unix, compio_sim))]
+        #[cfg(unix)]
         let removal = match self.inner {
             Inner::Unix(listener) => Some(listener.close()),
             _ => None,
         };
-        #[cfg(not(all(unix, compio_sim)))]
+        #[cfg(not(unix))]
         drop(self);
         async move {
-            #[cfg(all(unix, compio_sim))]
+            #[cfg(unix)]
             if let Some(removal) = removal {
                 removal.await;
             }
