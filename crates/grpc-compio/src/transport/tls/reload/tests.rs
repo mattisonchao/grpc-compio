@@ -228,7 +228,8 @@ fn debug_shows_the_watched_files_and_no_material() {
     );
     let store = CertificateStore::new(identity(&a)).unwrap();
     assert_eq!(format!("{store:?}"), "CertificateStore { .. }");
-    let reloading = Reloading::new(Arc::new(store), |_: &KeyMaterial| Ok(())).unwrap();
+    let certs: Arc<dyn CertificateProvider> = Arc::new(store);
+    let reloading = Reloading::new(Some(certs), None, |_: &KeyMaterial, _: &[Crl]| Ok(())).unwrap();
     assert_eq!(format!("{reloading:?}"), "Reloading { .. }");
     std::fs::remove_dir_all(&dir).unwrap();
 }

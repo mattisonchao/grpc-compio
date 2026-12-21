@@ -370,7 +370,7 @@ mod tests {
         roots
             .add(params.self_signed(&key).unwrap().der().clone())
             .unwrap();
-        let webpki = WebPkiServerVerifier::builder_with_provider(
+        let webpki = rustls::client::WebPkiServerVerifier::builder_with_provider(
             Arc::new(roots),
             crate::transport::tls::provider(),
         )
