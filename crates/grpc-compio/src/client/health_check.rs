@@ -145,7 +145,6 @@ impl HealthCheck {
                 }
                 self.watching = false;
                 if status.code() == Code::Unimplemented {
-                    // coverage: unreachable (tracing arg: evaluated only when a subscriber takes the level)
                     tracing::error!(
                         service = %self.service,
                         "the server has no health service; health checking is off for this connection"

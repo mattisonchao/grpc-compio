@@ -839,7 +839,7 @@ impl ChannelShared {
                                 })
                                 .await;
                                 if let Some(ended) = self.ended_since(closes) {
-                                    return Err(ended); // coverage: unreachable (race: the connection closes while the call waits for its stream)
+                                    return Err(ended);
                                 }
                             }
                             PickConn::None(conns) => {

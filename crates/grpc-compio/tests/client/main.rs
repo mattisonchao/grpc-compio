@@ -20,6 +20,7 @@ mod client_channelz;
 mod client_events;
 mod client_on_end;
 mod close;
+mod close_while_waiting;
 #[path = "../common/mod.rs"]
 mod common;
 // The fake DNS server, here rather than in `common`: other crates include
@@ -40,6 +41,7 @@ mod dns_srv;
 mod drain_reconnect;
 mod dualstack;
 mod health_check;
+mod health_no_service_log;
 mod idle;
 mod keepalive;
 mod keepalive_pings;
@@ -58,6 +60,7 @@ mod proxy_env_invalid;
 mod proxy_unresolvable;
 mod remote_addr;
 mod resolver;
+mod resolver_config_dropped;
 mod retry;
 mod scheme;
 mod settings;
