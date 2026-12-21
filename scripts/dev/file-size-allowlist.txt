@@ -42,7 +42,6 @@ lines 708 crates/grpc-compio/src/client/proxy.rs
 lines 537 crates/grpc-compio/src/client/subchannel.rs
 lines 1405 crates/grpc-compio/src/metadata/map.rs
 lines 679 crates/grpc-compio/src/metadata/value.rs
-lines 619 crates/grpc-compio/src/request.rs
 lines 1434 crates/grpc-compio/src/server/builder.rs
 lines 782 crates/grpc-compio/src/server/call.rs
 lines 1105 crates/grpc-compio/src/server/driver.rs
