@@ -203,9 +203,12 @@ sim-replay seed *args:
 cov_ignore := '(^|/)(tests|benches|examples|interop|skills)/|/src/(.*/)?(tests|[a-z0-9_]+_tests)\.rs$|/src/(.*/)?tests/|/pb\.rs$|(^|/)build\.rs$|/target/|/\.cargo/registry/|/\.rustup/|/nix/store/'
 
 # Measure library coverage on compio (the `just test` features) and check it.
+# COVERAGE_RUNS=n runs the tests n times into the same profiles, so a line
+# counts as covered when any run covers it: a timing-dependent line one run
+# misses doesn't fail the gate. CI uses 2.
 coverage *args:
     cargo llvm-cov clean --workspace
-    cargo llvm-cov --workspace --all-features --no-report {{args}}
+    for run in $(seq "${COVERAGE_RUNS:-1}"); do cargo llvm-cov --workspace --all-features --no-report {{args}} || exit; done
     just _coverage-report target/coverage
 
 # Summarize what a compio-sim run explored, from the lines its tests wrote

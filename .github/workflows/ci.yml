@@ -306,6 +306,8 @@ jobs:
     name: coverage
     if: github.event_name == 'push'
     runs-on: ubuntu-latest
+    env:
+      COVERAGE_RUNS: "2"
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
