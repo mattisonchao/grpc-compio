@@ -61,6 +61,16 @@ impl Server {
     }
 }
 
+/// The placement of [`Server::route`]: no key has an owner.
+#[derive(Clone)]
+struct NoOwners;
+
+impl Placement for NoOwners {
+    fn lookup(&self, _key: crate::routing::RouteKey) -> crate::routing::Lookup {
+        crate::routing::Lookup::Here
+    }
+}
+
 /// Slot routing: see [`routing`](crate::routing).
 impl Server {
     /// Serves as `slot`, one of the slots of a server that serves on
@@ -169,6 +179,34 @@ impl Server {
         self.slot.set_route(placement, router);
         self.config.routing.route_by = true;
         self
+    }
+
+    /// Routes calls that have no key: `router` says of each whether it runs
+    /// where it arrived ([`Route::Here`](crate::routing::Route::Here)), is
+    /// refused ([`Route::Reject`](crate::routing::Route::Reject)) or crosses
+    /// the server's bridge ([`Route::Bridge`](crate::routing::Route::Bridge)).
+    ///
+    /// It is [`route_by`](Self::route_by) without a [`Placement`]: a call it
+    /// gives a key ([`Route::Key`](crate::routing::Route::Key)) runs where it
+    /// arrived, as nothing says which slot owns the key. The last of `route`
+    /// and `route_by` counts.
+    ///
+    /// ```
+    /// use grpc_compio::routing::{Route, RouteRequest};
+    /// use grpc_compio::server::Server;
+    ///
+    /// let server = Server::builder().route(|req: &RouteRequest| match req.service() {
+    ///     "acme.control.v1.Admin" => Route::Bridge,
+    ///     _ => Route::Here,
+    /// });
+    /// # drop(server);
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// As [`route_by`](Self::route_by), it needs a server on slots.
+    pub fn route(self, router: impl RouteRouter) -> Self {
+        self.route_by(NoOwners, router)
     }
 
     /// Joins the server to `bridge`: calls its router sends to
