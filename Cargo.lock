@@ -1193,6 +1193,7 @@ dependencies = [
  "compio-sim",
  "fastrand",
  "flate2",
+ "futures-channel",
  "futures-core",
  "futures-io",
  "futures-util",

@@ -26,6 +26,11 @@ const WARN_EVERY: Duration = Duration::from_secs(10);
 /// slots, and code outside the slots, [`mail`](MailboxRef::mail) it a
 /// message.
 ///
+/// There is no reply: put a oneshot sender in the message for that, and
+/// await it in a handler or a task, never in `on_message`, where two slots
+/// that ask each other would both wait. A slot that stops drops the messages
+/// it didn't handle, and so their senders: the wait then ends with an error.
+///
 /// It lives longer than the servers: it is made before its slot's servers,
 /// takes messages until the servers of every slot have stopped, handles
 /// those already in the mailbox, and stops. A panic in it stops all the
@@ -256,7 +261,7 @@ impl<T> fmt::Display for MailError<T> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self.reason {
             Reason::NoSlot => "there is no slot with that number",
-            Reason::NoBridge => "these slots joined no SlotBridge (slot_bridge)",
+            Reason::NoBridge => "these slots joined no SlotBridge (bridge)",
             Reason::NotStarted => "the other side of the bridge hasn't started",
             Reason::Refused(Refused::Full) => "the slot's mailbox is full",
             Reason::Refused(Refused::Closed) => "the slot has stopped",

@@ -38,7 +38,7 @@ pub trait Bridged: Mailbox {
 /// other's, whichever starts first.
 ///
 /// Give a clone, or a reference, to each with
-/// [`slot_bridge`](super::Slots::slot_bridge); their code then reaches the
+/// [`bridge`](super::Slots::bridge); their code then reaches the
 /// other side with [`SlotContext::bridge`](super::SlotContext::bridge). It
 /// has two sides: another set that joins fails with [`Error::Config`]. It
 /// keeps neither side running.

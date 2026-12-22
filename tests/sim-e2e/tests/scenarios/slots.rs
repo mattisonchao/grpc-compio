@@ -298,7 +298,7 @@ fn a_bridge_loses_nothing_whichever_side_starts_first() {
                         delay().await;
                         let control = Slot::new("control")
                             .mailbox(move |_slot| Control(log))
-                            .slot_bridge(&link)
+                            .bridge(&link)
                             .serve();
                         for shard in 0..200 {
                             let to = (shard % u64::from(SLOTS)) as u32;
@@ -311,7 +311,7 @@ fn a_bridge_loses_nothing_whichever_side_starts_first() {
                         delay().await;
                         [Slots::new("data", SLOTS as usize)
                             .mailbox(|_slot| Shards)
-                            .slot_bridge(&to)
+                            .bridge(&to)
                             .serve()]
                     };
                     let ([control], [data]) = futures_util::join!(control, data);

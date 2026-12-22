@@ -6,6 +6,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use futures_channel::oneshot;
 use grpc_compio::routing::SlotId;
 use grpc_compio::server::{
     Bridged, Call, Mailbox, MailboxRef, Server, Service, Slot, SlotBridge, SlotContext, SlotHandle,
@@ -283,6 +284,94 @@ fn a_panic_with_mail_waiting_is_an_error() {
     });
 }
 
+/// Answers in the message, as applications do: there is no reply of our own.
+struct Answers;
+
+enum Question {
+    Hold(Arc<AtomicBool>),
+    Panic,
+    Ask(oneshot::Sender<u32>),
+}
+
+impl Mailbox for Answers {
+    type Message = Question;
+
+    async fn on_message(&self, slot: &SlotContext<Self>, question: Question) {
+        match question {
+            Question::Hold(release) => set(&release).await,
+            Question::Panic => panic!("as the test asks"),
+            Question::Ask(answer) => {
+                let _ = answer.send(slot.id().get());
+            }
+        }
+    }
+}
+
+/// Five questions in slot 0's mailbox, behind `first`.
+async fn asked(first: Question) -> (SlotsHandle<Answers>, Vec<oneshot::Receiver<u32>>) {
+    let handle = Slots::new("asked", 2).mailbox(|_slot| Answers).serve();
+    handle.ready().await.unwrap();
+    handle.mailbox(0).mail(first).await.unwrap();
+    let mut answers = Vec::new();
+    for _ in 0..5 {
+        let (answer, answered) = oneshot::channel();
+        // Refused, by a slot that has failed already: dropped here.
+        let _ = handle.mailbox(0).mail(Question::Ask(answer)).await;
+        answers.push(answered);
+    }
+    (handle, answers)
+}
+
+/// Who awaits an answer from a slot that stops without giving it gets an
+/// error, not a wait for ever: the messages left are dropped.
+#[test]
+fn a_question_a_stopped_slot_did_not_answer_is_dropped() {
+    rt::block_on(async {
+        async fn none_come(answers: Vec<oneshot::Receiver<u32>>) {
+            for answered in answers {
+                let answer = rt::timeout(Duration::from_secs(10), answered).await;
+                assert!(answer.expect("the wait ends").is_err());
+            }
+        }
+
+        // It panics with them in its mailbox.
+        let (handle, answers) = asked(Question::Panic).await;
+        none_come(answers).await;
+        assert!(end_within(handle, SOON).await.is_err());
+
+        // Another slot fails while this one is held up.
+        let (handle, answers) = asked(Question::Hold(Arc::default())).await;
+        handle.mailbox(1).mail(Question::Panic).await.unwrap();
+        none_come(answers).await;
+        // The held message is dropped, once the slot had its time.
+        assert!(end_within(handle, SOON * 2).await.is_err());
+
+        // A shutdown whose grace runs out.
+        let (handle, answers) = asked(Question::Hold(Arc::default())).await;
+        handle.shutdown_with_grace(Duration::from_millis(50));
+        none_come(answers).await;
+        end_within(handle, SOON).await.unwrap();
+
+        // Asked too late.
+        let handle = Slots::new("asked", 1).mailbox(|_slot| Answers).serve();
+        let mailbox = handle.mailbox(0);
+        stop(handle).await;
+        let (answer, answered) = oneshot::channel();
+        assert!(mailbox.mail(Question::Ask(answer)).await.is_err());
+        none_come(vec![answered]).await;
+
+        // A shutdown without one answers them first.
+        let release = Arc::new(AtomicBool::new(false));
+        let (handle, answers) = asked(Question::Hold(release.clone())).await;
+        handle.shutdown();
+        release.store(true, Ordering::Release);
+        for answered in answers {
+            assert_eq!(answered.await, Ok(0));
+        }
+        end_within(handle, SOON).await.unwrap();
+    });
+}
+
 /// Counts calls in its slot's own [`Logger`], and once told to go on, mails
 /// slot 1 a note.
 struct Counts {
@@ -454,14 +543,14 @@ fn control(link: &Link, log: &Log) -> SlotHandle<Control> {
             opened: RefCell::default(),
             log,
         })
-        .slot_bridge(link)
+        .bridge(link)
         .serve()
 }
 
 fn data(link: &Link) -> SlotsHandle<Shards> {
     Slots::new("data", 4)
         .mailbox(|_slot| Shards)
-        .slot_bridge(link)
+        .bridge(link)
         .serve()
 }
 
@@ -553,11 +642,11 @@ fn mail_that_went_in_first_is_handled_first_whoever_sent_it() {
         let of_data = log.clone();
         let data = Slots::new("data", 3)
             .mailbox(move |_slot| Logger::new(&of_data))
-            .slot_bridge(&link)
+            .bridge(&link)
             .serve();
         let control = Slot::new("control")
             .mailbox(|_slot| Tells)
-            .slot_bridge(&link)
+            .bridge(&link)
             .serve();
         for round in 0..ROUNDS {
             control.mailbox().mail(round).await.unwrap();

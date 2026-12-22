@@ -155,7 +155,7 @@ impl Slots {
 impl<M: Bridged> Slots<M> {
     /// Joins the mailboxes to those of another set, over `bridge`: see
     /// [`SlotContext::bridge`]. The last one given counts.
-    pub fn slot_bridge<A, B, K>(self, bridge: &SlotBridge<A, B>) -> Self
+    pub fn bridge<A, B, K>(self, bridge: &SlotBridge<A, B>) -> Self
     where
         A: Bridged<Peer = B>,
         B: Bridged<Peer = A>,
@@ -280,7 +280,7 @@ impl Slot {
 impl<M: Bridged> Slot<M> {
     /// Joins the mailbox to those of another set, over `bridge`: see
     /// [`SlotContext::bridge`]. The last one given counts.
-    pub fn slot_bridge<A, B, K>(self, bridge: &SlotBridge<A, B>) -> Self
+    pub fn bridge<A, B, K>(self, bridge: &SlotBridge<A, B>) -> Self
     where
         A: Bridged<Peer = B>,
         B: Bridged<Peer = A>,

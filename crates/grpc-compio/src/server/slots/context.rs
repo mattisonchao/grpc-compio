@@ -86,7 +86,7 @@ impl<M: Mailbox> SlotContext<M> {
 impl<M: Bridged> SlotContext<M> {
     /// The slots at the other side of this set's
     /// [`SlotBridge`](super::SlotBridge). Without one
-    /// ([`Slots::slot_bridge`](super::Slots::slot_bridge)), mail to them
+    /// ([`Slots::bridge`](super::Slots::bridge)), mail to them
     /// fails.
     pub fn bridge(&self) -> FarSlots<M::Peer> {
         FarSlots {
