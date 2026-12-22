@@ -73,6 +73,7 @@ where
         // The start failed, or gave up on this slot.
         Err(_) => return end.record(Ok(())),
     };
+    let paired = paired.and_then(|mut paired| check(&mut paired).map(|()| paired));
     let paired = match paired {
         Ok(paired) => {
             ready.set(Ok(()));
@@ -185,6 +186,26 @@ fn pair(
         }
     }
     Ok(paired)
+}
+
+/// Fails on what each server would find only as it starts serving on its
+/// sockets: settings it can't serve with on its bound port, and for an
+/// HTTP/3 server, a TLS config QUIC refuses. Checked before the slot reports
+/// ready, so the start fails instead of returning with a server dead.
+fn check(paired: &mut [(Router, Sockets)]) -> Result<(), Error> {
+    for (router, sockets) in paired {
+        let port = sockets.tcp.local_addr()?.port();
+        router
+            .routes
+            .slot
+            .set_lane(crate::routing::Lane::Port(port));
+        router.check_settings()?;
+        #[cfg(feature = "http3")]
+        if sockets.udp.is_some() {
+            router.check_http3()?;
+        }
+    }
+    Ok(())
 }
 
 /// Serves every server of slot `id`, each as its own task, until each has

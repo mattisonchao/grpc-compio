@@ -182,6 +182,13 @@ impl Router {
         Box::pin(self.serve_h2_h3(listener, socket, no_override(signal))).await
     }
 
+    /// Fails if this server's TLS config can't serve QUIC (no TLS 1.3, say):
+    /// `PerSlot` checks it before a slot reports ready, so the start fails
+    /// rather than the server once it serves.
+    pub(in crate::server) fn check_http3(&self) -> Result<(), Error> {
+        quic_config(&self.config).map(drop)
+    }
+
     /// [`serve_with_http3_compio_listeners`](Self::serve_with_http3_compio_listeners),
     /// with a signal that may give the shutdown a grace of its own,
     /// overriding [`Server::shutdown_grace`](crate::server::Server::shutdown_grace).

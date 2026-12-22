@@ -8,6 +8,8 @@ use std::time::Duration;
 
 use grpc_compio::routing::Slot;
 use grpc_compio::server::{Call, Listener, ListenerOptions, Server, Service};
+#[cfg(feature = "http3")]
+use grpc_compio::server::{PerSlot, Router};
 use grpc_compio::transport::Error;
 use grpc_compio::{Status, rt};
 
@@ -22,6 +24,61 @@ impl Service for Okay {
 
 fn any() -> SocketAddr {
     "127.0.0.1:0".parse().unwrap()
+}
+
+#[cfg(feature = "http3")]
+fn okay(addr: SocketAddr) -> Router {
+    Server::builder().listen(addr).fallback(Okay)
+}
+
+/// A TLS config whose provider has no TLS 1.3 cipher suite: fine for h2,
+/// refused by QUIC.
+#[cfg(feature = "http3")]
+fn tls12_only() -> grpc_compio::transport::ServerTlsConfig {
+    use rustls::pki_types::pem::PemObject;
+    let pki = crate::certs::Pki::new();
+    let key = rustls::pki_types::PrivateKeyDer::from_pem_slice(pki.key.as_bytes()).unwrap();
+    let cert = rustls::pki_types::CertificateDer::from_pem_slice(pki.cert.as_bytes()).unwrap();
+    #[allow(deprecated)]
+    let mut provider = rustls::crypto::ring::default_provider();
+    provider
+        .cipher_suites
+        .retain(|suite| suite.version() == &rustls::version::TLS12);
+    let config = rustls::ServerConfig::builder_with_provider(Arc::new(provider))
+        .with_protocol_versions(&[&rustls::version::TLS12])
+        .unwrap()
+        .with_no_client_auth()
+        .with_single_cert(vec![cert], key)
+        .unwrap();
+    grpc_compio::transport::ServerTlsConfig::from_rustls(Arc::new(config))
+}
+
+/// A server that fails as it would start serving (HTTP/3 without TLS 1.3)
+/// fails the start: it never returns `Ok` with that server dead.
+#[cfg(feature = "http3")]
+#[test]
+fn an_error_found_after_the_bind_fails_the_start() {
+    let tls = tls12_only();
+    let started = PerSlot::new(2).serve(move |_slot| {
+        [
+            okay(any()),
+            Server::builder()
+                .listen(any())
+                .http3(true)
+                .tls_config(tls.clone())
+                .unwrap()
+                .fallback(Okay),
+        ]
+    });
+    match started {
+        Err(Error::Tls(message)) => assert!(message.contains("TLS 1.3"), "{message}"),
+        Err(other) => panic!("expected the HTTP/3 server's TLS error, got {other:?}"),
+        Ok(server) => {
+            server.shutdown();
+            let _ = server.join();
+            panic!("the start returned Ok with a server that can't serve");
+        }
+    }
 }
 
 /// Every server of a slot runs on one thread, which drains the slot's
