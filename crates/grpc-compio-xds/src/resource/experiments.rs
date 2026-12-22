@@ -66,7 +66,7 @@ impl Experiments {
     /// Every guard that lets parsing accept more on; the ones that change
     /// how the client behaves (A88, A113, the A101 revert switch) keep
     /// C++'s defaults, and the tests of those features set them.
-    #[cfg(test)]
+    #[cfg(any(test, fuzzing))]
     pub(crate) fn all() -> Self {
         Experiments {
             rbac_audit_logging: true,

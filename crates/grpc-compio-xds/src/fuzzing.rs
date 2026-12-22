@@ -50,6 +50,9 @@ pub fn decode(
             .map(|name| (*name).to_owned())
             .collect(),
         trusted_xds_server: trusted,
+        // Every guarded parse path, so the fuzzer reaches them all.
+        experiments: crate::resource::experiments::Experiments::all(),
+        allowed_grpc_services: Default::default(),
     };
     match ty.decode(&any, &ctx) {
         Err(_) => Decoded::Unnamed,
