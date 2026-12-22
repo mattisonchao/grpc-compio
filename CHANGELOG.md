@@ -2,6 +2,22 @@
 
 The notable changes of each release, from 0.8.0 on; older releases are on [GitHub Releases](https://github.com/mattisonchao/grpc-compio/releases). Each entry is drafted by `just release-notes <milestone>`; its Highlights and Upgrading sections are written by hand.
 
+## [0.12.0] - Unreleased
+
+### Dependencies
+
+- deps: compio-sim (and compio-sim-buggify) 0.4.11, for simulated builds (`--cfg compio_sim`) only; compio-dst stays 0.19.2-dst.5. The simulated network now behaves as Linux does for:
+  - TCP self-connect and simultaneous open;
+  - closing both ways, and TIME_WAIT;
+  - shutdown before connect;
+  - af_unix sockets;
+  - a write that used to hang, which now fails with EPIPE;
+  - a datagram receive or Unix accept, which now ends when its socket shuts down reading;
+  - a TCP connect still in its handshake, which shutdown now aborts (ECONNRESET);
+  - a late SYN-ACK, which no longer completes a later connect.
+
+  Seeds that touch these paths can replay differently than on 0.4.8.
+
 ## [0.11.1] - Unreleased
 
 ### Upgrading
