@@ -41,9 +41,9 @@ struct Mailbox {
     state: Mutex<MailState>,
     /// The [`Inbox`] has been taken.
     taken: AtomicBool,
-    /// The lanes servers serve this slot on: one [`SlotClaim`] alive for
-    /// each.
-    lanes: Mutex<Vec<Lane>>,
+    /// The lanes servers serve this slot on (one [`SlotClaim`] alive for
+    /// each), and the thread they serve it from.
+    lanes: Mutex<Claims>,
     /// What the slot counts for per-slot metrics.
     counters: SlotCounters,
 }
@@ -72,7 +72,7 @@ impl Mailbox {
     }
 
     /// The lanes claimed on this slot.
-    fn claimed(&self) -> MutexGuard<'_, Vec<Lane>> {
+    fn claimed(&self) -> MutexGuard<'_, Claims> {
         // Nothing panics under the lock: a poisoned lock holds a
         // consistent list.
         self.lanes.lock().unwrap_or_else(|e| e.into_inner())
@@ -200,12 +200,13 @@ impl SlotGroup {
     /// If `id` is not below [`len`](Self::len).
     pub(crate) fn claim(&self, id: SlotId, lane: Lane) -> Option<SlotClaim> {
         self.check(id);
-        let mut lanes = self.inner.mailboxes[id.index()].claimed();
-        if lanes.contains(&lane) {
+        let mut claims = self.inner.mailboxes[id.index()].claimed();
+        if claims.lanes.contains(&lane) || claims.elsewhere() {
             return None;
         }
-        lanes.push(lane);
-        if lanes.len() > 1 {
+        claims.lanes.push(lane);
+        claims.thread = Some(std::thread::current().id());
+        if claims.lanes.len() > 1 {
             self.inner.several_lanes.store(true, Ordering::Release);
         }
         Some(SlotClaim {
@@ -222,7 +223,22 @@ impl SlotGroup {
     /// If `id` is not below [`len`](Self::len).
     pub(crate) fn is_claimed(&self, id: SlotId, lane: Lane) -> bool {
         self.check(id);
-        self.inner.mailboxes[id.index()].claimed().contains(&lane)
+        self.inner.mailboxes[id.index()]
+            .claimed()
+            .lanes
+            .contains(&lane)
+    }
+
+    /// If servers serve slot `id` now from another thread than the calling
+    /// one. A slot is served from one thread, which drains its inbox: a
+    /// server there takes the slot's work, so all of them must run there.
+    ///
+    /// # Panics
+    ///
+    /// If `id` is not below [`len`](Self::len).
+    pub(crate) fn served_elsewhere(&self, id: SlotId) -> bool {
+        self.check(id);
+        self.inner.mailboxes[id.index()].claimed().elsewhere()
     }
 
     /// Whether work handed between slots may go to a slot's single server
@@ -243,7 +259,7 @@ impl SlotGroup {
     #[cfg(test)]
     pub(crate) fn servers(&self, id: SlotId) -> usize {
         self.check(id);
-        self.inner.mailboxes[id.index()].claimed().len()
+        self.inner.mailboxes[id.index()].claimed().lanes.len()
     }
 
     /// Closes slot `id`'s inbox, as [`close`](Self::close) does every one.
@@ -303,8 +319,26 @@ pub(crate) struct SlotClaim {
 
 impl Drop for SlotClaim {
     fn drop(&mut self) {
-        let mut lanes = self.inner.mailboxes[self.id.index()].claimed();
-        lanes.retain(|&lane| lane != self.lane);
+        let mut claims = self.inner.mailboxes[self.id.index()].claimed();
+        claims.lanes.retain(|&lane| lane != self.lane);
+        if claims.lanes.is_empty() {
+            claims.thread = None;
+        }
+    }
+}
+
+/// A slot's claims: its servers' lanes, and the thread they serve from.
+#[derive(Debug, Default)]
+struct Claims {
+    lanes: Vec<Lane>,
+    thread: Option<std::thread::ThreadId>,
+}
+
+impl Claims {
+    /// The slot is served from another thread than the calling one.
+    fn elsewhere(&self) -> bool {
+        self.thread
+            .is_some_and(|thread| thread != std::thread::current().id())
     }
 }
 

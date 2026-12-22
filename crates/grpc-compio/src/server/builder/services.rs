@@ -91,7 +91,9 @@ impl Server {
     /// every `serve*` method of another server given the same slot, on the
     /// same port (or also without one), returns [`Error::Config`] before it
     /// binds or accepts anything. Once a server stops serving, a new server
-    /// can serve as its slot on its port.
+    /// can serve as its slot on its port. Every server of a slot runs on
+    /// one thread, the slot's, which takes its hand-offs: a server given the
+    /// slot on another thread while it is served fails the same way.
     pub fn slot(mut self, slot: &Slot) -> Self {
         self.slot.set_slot(slot);
         self.config.routing.slot = true;

@@ -41,6 +41,7 @@ mod one_slot;
 mod overload;
 mod per_slot;
 mod per_slot_lanes;
+mod per_slot_startup;
 mod ping_enforcement;
 mod plumbing;
 mod redirect;

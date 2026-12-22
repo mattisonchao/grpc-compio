@@ -130,9 +130,13 @@ impl SlotRouting {
         };
         let lane = self.lane();
         let group = slot.slot_group();
-        let claim = group
-            .claim(slot.id(), lane)
-            .ok_or_else(|| slot_taken(slot, lane))?;
+        let claim = group.claim(slot.id(), lane).ok_or_else(|| {
+            if group.served_elsewhere(slot.id()) {
+                served_elsewhere(slot) // coverage: unreachable (race: check_settings refuses it first, unless another thread claims the slot in between)
+            } else {
+                slot_taken(slot, lane)
+            }
+        })?;
         let key = (group.id(), slot.id());
         let receiver: Receiver = Rc::new(receiver);
         RECEIVERS.with(|r| r.insert(key, lane, receiver.clone()));

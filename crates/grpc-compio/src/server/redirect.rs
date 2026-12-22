@@ -237,6 +237,11 @@ impl SlotRouting {
     /// that lane's hand-offs and steered connections. Nothing to check
     /// before the lane is known (a port the system has yet to pick).
     pub(crate) fn check_free(&self) -> Result<(), Error> {
+        if let Some(slot) = &self.slot
+            && slot.slot_group().served_elsewhere(slot.id())
+        {
+            return Err(served_elsewhere(slot));
+        }
         match (&self.slot, self.lane) {
             (Some(slot), Some(lane)) if slot.slot_group().is_claimed(slot.id(), lane) => {
                 Err(slot_taken(slot, lane))
@@ -296,6 +301,16 @@ impl SlotRouting {
     ) {
         refuse(stream, content_type, status);
     }
+}
+
+/// The error for a server given a slot that servers on another thread
+/// serve.
+fn served_elsewhere(slot: &Slot) -> Error {
+    Error::Config(format!(
+        "slot {} of this group is served on another thread; every server of a slot runs on \
+         that slot's thread, which takes its hand-offs",
+        slot.id()
+    ))
 }
 
 /// The error for a second server given a slot that already has one on
