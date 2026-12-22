@@ -17,11 +17,12 @@
 
 use std::net::SocketAddr;
 
+use grpc_compio::BoxError;
 use grpc_compio::codec::ProstCodec;
 use grpc_compio::metadata::MetadataValue;
-use grpc_compio::routing::{Lookup, Placement, Route, RouteKey, RouteRequest, Slot, SlotId};
+use grpc_compio::routing::{Lookup, Placement, Route, RouteKey, RouteRequest, SlotId};
 use grpc_compio::server::{Call, Grpc, NamedService, Service};
-use grpc_compio::server::{PerSlot, Server};
+use grpc_compio::server::{Server, Slots};
 use grpc_compio::transport::{Identity, ServerTlsConfig};
 use grpc_compio::{Request, Response, Status};
 use grpc_compio_interop::pb::Empty;
@@ -87,7 +88,8 @@ impl Service for Steered {
     }
 }
 
-fn main() -> Result<(), Box<dyn std::error::Error>> {
+#[compio::main]
+async fn main() -> Result<(), BoxError> {
     let flags = Flags::from_env()?;
     let port: u16 = flags.num("port", 10000)?;
     let slots: usize = flags.num("slots", 4)?;
@@ -104,30 +106,23 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         None
     };
     let addr: SocketAddr = format!("[::]:{port}").parse()?;
-    let server = PerSlot::new(slots).serve(move |slot: Slot| {
-        let mut builder = Server::builder()
-            .listen(addr)
-            .route_by(Modulo(slot.count()), by_key);
-        if let Some(tls) = &tls {
-            builder = builder
-                .tls_config(tls.clone())
-                .expect("the interop test certificate is valid");
-        }
-        [builder.add_service(Steered {
-            slot: slot.id().get(),
-        })]
-    })?;
-    eprintln!(
-        "grpc-compio steer server listening on {} ({slots} slots{})",
-        server
-            .local_addr()
-            .map_or_else(|| format!("[::]:{port}"), |addr| addr.to_string()),
-        if flags.bool("use_tls", false) {
-            ", TLS"
-        } else {
-            ""
-        }
-    );
-    server.join()?;
+    let with_tls = if tls.is_some() { ", TLS" } else { "" };
+    let handle = Slots::new("steer", slots)
+        .add_server(move |slot| {
+            let mut server = Server::builder()
+                .listen(addr)
+                .route_by(Modulo(slot.count()), by_key);
+            if let Some(tls) = &tls {
+                server = server.tls_config(tls.clone())?;
+            }
+            Ok::<_, BoxError>(server.add_service(Steered {
+                slot: slot.id().get(),
+            }))
+        })
+        .serve();
+    handle.ready().await?;
+    let addr = handle.local_addrs()[0];
+    eprintln!("grpc-compio steer server listening on {addr} ({slots} slots{with_tls})");
+    handle.await?;
     Ok(())
 }

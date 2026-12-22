@@ -43,7 +43,7 @@ async fn server_status(
             if server.is_some() {
                 return Err(Status::failed_precondition("the server is set up already"));
             }
-            let started = BenchServer::start(&config)?;
+            let started = BenchServer::start(&config).await?;
             let status = ServerStatus {
                 stats: Some(ServerStats::default()),
                 port: i32::from(started.port),

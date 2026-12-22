@@ -6,8 +6,7 @@ use std::net::SocketAddr;
 
 use futures_util::stream::{self, LocalBoxStream, StreamExt};
 use grpc_compio::codec::Streaming;
-use grpc_compio::routing::Slot;
-use grpc_compio::server::{PerSlot, PerSlotServer, Server};
+use grpc_compio::server::{Server, Slots, SlotsHandle};
 use grpc_compio::{Request, Response, Status};
 
 use super::pb::benchmark_service_server::{BenchmarkService, BenchmarkServiceServer};
@@ -94,7 +93,8 @@ impl BenchmarkService for Bench {
 
 /// A running benchmark server and the times its statistics count from.
 pub struct BenchServer {
-    server: Option<PerSlotServer>,
+    /// Dropped, it shuts the slots down.
+    _slots: SlotsHandle,
     /// The port every slot listens on.
     pub port: u16,
     /// How many slots serve, reported to the driver as the server's cores.
@@ -105,7 +105,7 @@ pub struct BenchServer {
 impl BenchServer {
     /// Starts a server for `config`: on its port (0 for any), on
     /// `async_server_threads` slots, or `core_limit`, or every slot.
-    pub fn start(config: &ServerConfig) -> Result<BenchServer, Status> {
+    pub async fn start(config: &ServerConfig) -> Result<BenchServer, Status> {
         if config.security_params.is_some() {
             return Err(Status::unimplemented(
                 "TLS benchmark servers are not supported",
@@ -123,16 +123,20 @@ impl BenchServer {
         let addr: SocketAddr = format!("[::]:{}", config.port.max(0))
             .parse()
             .map_err(|e| Status::invalid_argument(format!("{e}")))?;
-        let server = PerSlot::new(n)
-            .serve(move |_slot: Slot| {
-                [Server::builder()
+        let slots = Slots::new("qps", n)
+            .add_server(move |_slot| {
+                Server::builder()
                     .listen(addr)
-                    .add_service(BenchmarkServiceServer::new(Bench))]
+                    .add_service(BenchmarkServiceServer::new(Bench))
             })
+            .serve();
+        slots
+            .ready()
+            .await
             .map_err(|e| Status::unavailable(format!("can't serve: {e}")))?;
         Ok(BenchServer {
-            port: server.local_addr().map_or(0, |addr| addr.port()),
-            server: Some(server),
+            port: slots.local_addrs().first().map_or(0, |addr| addr.port()),
+            _slots: slots,
             cores: n,
             since: Times::now(),
         })
@@ -154,18 +158,6 @@ impl BenchServer {
             total_cpu_time,
             idle_cpu_time,
             cq_poll_count: 0,
-        }
-    }
-}
-
-impl Drop for BenchServer {
-    fn drop(&mut self) {
-        if let Some(server) = self.server.take() {
-            server.shutdown();
-            // Joining waits for the slots; don't block the worker's slot.
-            std::thread::spawn(move || {
-                let _ = server.join();
-            });
         }
     }
 }

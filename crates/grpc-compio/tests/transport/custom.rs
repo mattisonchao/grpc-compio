@@ -14,7 +14,7 @@ use grpc_compio::client::{Channel, DialTarget, Endpoint, Grpc as Client, TcpConn
 use grpc_compio::codec::ProstCodec;
 use grpc_compio::rt;
 use grpc_compio::server::{Accepted, ExternalAcceptor, Listener, Server};
-use grpc_compio::server::{Call, Grpc, NamedService, Service, Slot, Slots};
+use grpc_compio::server::{Call, Grpc, NamedService, Service};
 use grpc_compio::transport::Error;
 use grpc_compio::{Code, Request, Response, Status};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, DuplexStream};
@@ -578,6 +578,7 @@ fn std_sockets_and_compio_streams_carry_calls() {
 #[cfg(unix)]
 #[test]
 fn each_slot_serves_a_unix_socket_of_its_own() {
+    use grpc_compio::server::Slots;
     rt::test(|| async {
         let dir = std::env::temp_dir().join(format!("grpc-compio-per-slot-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
@@ -616,6 +617,8 @@ fn a_runtime_outlives_the_wakes_of_the_slots_it_awaits() {
     use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::task::{Context, Wake, Waker};
+
+    use grpc_compio::server::Slot;
 
     /// Wakes `inner`, then takes 50 ms more before it returns.
     struct SlowTail {

@@ -496,28 +496,24 @@ fn channelz_shows_a_tls_socket_and_its_keepalives() {
     });
 }
 
-/// Per-slot HTTP/3 serves with steering turned off on its routers.
+/// Slots serve HTTP/3 with steering turned off.
 #[cfg(all(feature = "http3", not(compio_sim)))]
 #[test]
-fn per_slot_http3_serves_without_steering() {
+fn slots_serve_http3_without_steering() {
     use crate::certs::Pki;
     use grpc_compio::client::{Endpoint, Grpc as Client};
     let pki = Pki::new();
     let tls = pki.server();
-    let any = "127.0.0.1:0".parse().unwrap();
-    let server = grpc_compio::server::PerSlot::new(2)
-        .serve(move |_slot| {
-            [Server::builder()
-                .listen(any)
+    rt::block_on(async {
+        let (handle, addr) = common::on_slots(2, move |_slot, server| {
+            server
                 .http3(true)
                 .tls_config(tls.clone())
                 .unwrap()
                 .http3_steering(false)
-                .add_service(echo())]
+                .add_service(echo())
         })
-        .unwrap();
-    let addr = server.local_addr().unwrap();
-    rt::block_on(async {
+        .await;
         let endpoint = Endpoint::from_shared(format!("https://{addr}"))
             .unwrap()
             .http3(true)
@@ -534,7 +530,6 @@ fn per_slot_http3_serves_without_steering() {
             .unwrap();
         assert_eq!(reply.into_inner().text, "h3");
         client.inner().close();
+        common::stop_slots(handle).await;
     });
-    server.shutdown();
-    server.join().unwrap();
 }

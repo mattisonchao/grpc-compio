@@ -9,7 +9,7 @@
 //! | [`layers`] | a server `Layer` and a client interceptor in place of a tower stack |
 //! | [`health`] | `HealthReporter` in place of `tonic_health::server::health_reporter()` |
 //! | [`reflection`] | the reflection service, from the descriptor set `build.rs` writes |
-//! | [`per_slot`] | serving on every slot: a factory instead of one `serve` on a multi-threaded runtime |
+//! | [`per_slot`] | serving on every slot: a closure run on each instead of one `serve` on a multi-threaded runtime |
 //!
 //! Run them all with `cargo run -p skill-migrating-from-tonic`, or one by
 //! name (`cargo run -p skill-migrating-from-tonic -- tls`). The tests run

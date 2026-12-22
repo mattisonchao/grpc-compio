@@ -1,18 +1,19 @@
 //! Several ports on one slot: every slot serves a public port and an
 //! internal one, both routing by a `key` header, and both of a slot's
-//! servers count into one counter per key that only that slot touches: an
-//! `Rc<RefCell<..>>`, no locks. Calls for a key, on either port, all run on
+//! servers count into one counter per key that only that slot touches: the
+//! slot's `local()` value, a `RefCell` with no locks. Calls for a key, on either port, all run on
 //! the key's owner slot, on the server of the port they came in on.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::net::SocketAddr;
-use std::rc::Rc;
 
 use grpc_compio::client::{Endpoint, Grpc as Client};
 use grpc_compio::codec::ProstCodec;
-use grpc_compio::routing::{RouteKey, Slot};
-use grpc_compio::server::{Call, Grpc, NamedService, PerSlot, Router, Server, Service};
+use grpc_compio::routing::RouteKey;
+use grpc_compio::server::{
+    Call, Grpc, Mailbox, NamedService, Router, Server, Service, SlotContext, Slots,
+};
 use grpc_compio::{Request, Response, Status, rt};
 use skill_slot_routing::{HashPlacement, by_header};
 
@@ -29,12 +30,22 @@ struct Count {
 type Codec = ProstCodec<Count, Count>;
 
 /// One slot's state, shared by its servers on every port.
-type Counters = Rc<RefCell<HashMap<u64, u64>>>;
+#[derive(Default)]
+struct Counters(RefCell<HashMap<u64, u64>>);
+
+/// It takes messages from other slots too: here, to forget a key.
+impl Mailbox for Counters {
+    type Message = u64;
+
+    async fn on_message(&self, _slot: &SlotContext<Self>, key: u64) {
+        self.0.borrow_mut().remove(&key);
+    }
+}
 
 /// Adds one to the call's key.
 struct Counter {
     ran_on: String,
-    counters: Counters,
+    slot: SlotContext<Counters>,
 }
 
 impl NamedService for Counter {
@@ -43,7 +54,7 @@ impl NamedService for Counter {
 
 impl Service for Counter {
     async fn call(&self, call: Call) -> Status {
-        let (ran_on, counters) = (self.ran_on.clone(), self.counters.clone());
+        let (ran_on, slot) = (self.ran_on.clone(), self.slot.clone());
         Grpc::new(Codec::default())
             .unary(call, move |req: Request<Count>| async move {
                 let key = req
@@ -53,7 +64,7 @@ impl Service for Counter {
                     .ok_or_else(|| Status::invalid_argument("no key"))?;
                 // No `.await` while the borrow is held.
                 let count = {
-                    let mut counters = counters.borrow_mut();
+                    let mut counters = slot.local().0.borrow_mut();
                     let count = counters.entry(key).or_default();
                     *count += 1;
                     *count
@@ -64,15 +75,17 @@ impl Service for Counter {
     }
 }
 
-/// Slot `slot`'s server for `port` on `addr`.
-fn server(slot: &Slot, port: &str, addr: SocketAddr, counters: &Counters) -> Router {
-    Server::builder()
-        .listen(addr)
-        .route_by(HashPlacement::new(slot.count()), by_header("key"))
-        .add_service(Counter {
-            ran_on: format!("{}/{port}", slot.id()),
-            counters: counters.clone(),
-        })
+/// The server for `port` on each slot, on a port of the system's choice.
+fn server(port: &'static str) -> impl Fn(SlotContext<Counters>) -> Router + Send + Sync {
+    move |slot| {
+        Server::builder()
+            .listen(SocketAddr::from(([127, 0, 0, 1], 0)))
+            .route_by(HashPlacement::new(slot.count()), by_header("key"))
+            .add_service(Counter {
+                ran_on: format!("{}/{port}", slot.id()),
+                slot,
+            })
+    }
 }
 
 async fn add(addr: SocketAddr, key: u64) -> Count {
@@ -96,19 +109,13 @@ async fn add(addr: SocketAddr, key: u64) -> Count {
 #[test]
 fn both_ports_of_a_slot_share_its_state() {
     rt::test(|| async {
-        let any: SocketAddr = "127.0.0.1:0".parse().unwrap();
-        let server = PerSlot::new(2)
-            .start(move |slot| {
-                // Made on the slot's own thread: never crosses threads.
-                let counters = Counters::default();
-                [
-                    server(&slot, "public", any, &counters),
-                    server(&slot, "internal", any, &counters),
-                ]
-            })
-            .await
-            .unwrap();
-        let (public, internal) = (server.local_addrs()[0], server.local_addrs()[1]);
+        let slots = Slots::new("counter", 2)
+            .mailbox(|_slot| Counters::default())
+            .add_server(server("public"))
+            .add_server(server("internal"))
+            .serve();
+        slots.ready().await.unwrap();
+        let (public, internal) = (slots.local_addrs()[0], slots.local_addrs()[1]);
         let key = (0..)
             .find(|&key| HashPlacement::new(2).owner(RouteKey::from(key)).get() == 1)
             .unwrap();
@@ -123,7 +130,10 @@ fn both_ports_of_a_slot_share_its_state() {
                 assert_eq!(reply.count, count);
             }
         }
-        server.shutdown();
-        server.wait().await.unwrap();
+        // From outside the slots, or from another slot: a message.
+        slots.mailbox(1).mail(key).await.unwrap();
+        while add(public, key).await.count != 1 {}
+        slots.shutdown();
+        slots.await.unwrap();
     });
 }

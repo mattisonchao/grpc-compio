@@ -1,11 +1,11 @@
-//! The grpc-compio benchmark server: `PerSlot::serve`, one compio runtime per
-//! slot, each with its own listener on the same port (`SO_REUSEPORT`).
+//! The grpc-compio benchmark server: `Slots`, one compio runtime per slot,
+//! each with its own listener on the same port (`SO_REUSEPORT`).
 //!
 //! ```text
 //! cargo run --release -p benches --bin compio-server -- --addr 127.0.0.1:50051 --threads 4
 //! ```
 //!
-//! `--transport h3` serves HTTP/3 as well as h2 (`PerSlot` with `Server::http3(true)`),
+//! `--transport h3` serves HTTP/3 as well as h2 (`Server::http3(true)`),
 //! with a new self-signed certificate written to `--tls-dir` for the client.
 //! `--routing hop` or `steer` routes each call by its `bench-key` header to
 //! the key's owner slot (key `k` on slot `k % threads`); the two differ only
@@ -14,8 +14,10 @@
 
 use futures_util::stream::{self, LocalBoxStream, StreamExt};
 use grpc_compio::codec::Streaming;
-use grpc_compio::routing::{Route, RouteRequest, Slot};
-use grpc_compio::server::{PerSlot, PerSlotServer, Router, Server, ServerBridge, SlotPlacement};
+use grpc_compio::routing::{Route, RouteRequest};
+use grpc_compio::server::{
+    Cpus, Router, Server, ServerBridge, Slot, SlotContext, SlotHandle, Slots,
+};
 use grpc_compio::transport::{Identity, ServerTlsConfig};
 use grpc_compio::{Request, Response, Status};
 
@@ -72,7 +74,7 @@ fn certificate(options: &Options) -> Result<ServerTlsConfig, Box<dyn std::error:
 
 /// The router of one slot.
 fn router(
-    slot: Slot,
+    slot: &SlotContext,
     options: &Options,
     tls: Option<&ServerTlsConfig>,
     bridge: &ServerBridge,
@@ -84,16 +86,11 @@ fn router(
     match options.routing {
         Routing::None => {}
         Routing::Hop | Routing::Steer => {
-            server = server
-                .slot(&slot)
-                .route_by(ModuloPlacement(slot.count()), benches::key_router);
+            server = server.route_by(ModuloPlacement(slot.count()), benches::key_router);
         }
         Routing::Bridge => {
             server = server
-                .slot(&slot)
-                .route_by(ModuloPlacement(slot.count()), |_: &RouteRequest| {
-                    Route::Bridge
-                })
+                .route(|_: &RouteRequest| Route::Bridge)
                 .bridge(bridge);
         }
     }
@@ -109,17 +106,17 @@ fn router(
     server.add_service(BenchServer::new(BenchService))
 }
 
-/// The CPU placement of the slots, from `GRPC_COMPIO_BENCH_CPU_PLACEMENT`:
+/// The CPUs of the slots, from `GRPC_COMPIO_BENCH_CPU_PLACEMENT`:
 /// `unpinned` (or unset), `spread`, `pack`, or a CPU list such as `2,3,4,5`.
-fn slot_placement() -> Result<SlotPlacement, Box<dyn std::error::Error>> {
+fn cpus() -> Result<Cpus, Box<dyn std::error::Error>> {
     let Ok(value) = std::env::var("GRPC_COMPIO_BENCH_CPU_PLACEMENT") else {
-        return Ok(SlotPlacement::Unpinned);
+        return Ok(Cpus::Any);
     };
     Ok(match value.as_str() {
-        "" | "unpinned" => SlotPlacement::Unpinned,
-        "spread" => SlotPlacement::Spread,
-        "pack" => SlotPlacement::Pack,
-        list => SlotPlacement::Explicit(
+        "" | "unpinned" => Cpus::Any,
+        "spread" => Cpus::Spread,
+        "pack" => Cpus::Pack,
+        list => Cpus::List(
             list.split(',')
                 .map(str::parse::<usize>)
                 .collect::<Result<_, _>>()?,
@@ -132,52 +129,50 @@ fn slot_placement() -> Result<SlotPlacement, Box<dyn std::error::Error>> {
 fn bridged_end(
     options: &Options,
     bridge: &ServerBridge,
-) -> Result<PerSlotServer, Box<dyn std::error::Error>> {
+) -> Result<SlotHandle, Box<dyn std::error::Error>> {
     if options.transport != Transport::H2 {
         return Err("--routing bridge runs on h2 only: an HTTP/3 call can't cross a bridge".into());
     }
     let mut addr = options.addr;
     addr.set_port(addr.port() + 1);
     let bridge = bridge.clone();
-    Ok(PerSlot::new(1).serve(move |_slot| {
-        [Server::builder()
-            .listen(addr)
-            .bridge(&bridge)
-            .add_service(BenchServer::new(BenchService))]
-    })?)
+    Ok(Slot::new("bridged")
+        .add_server(move |_slot| {
+            Server::builder()
+                .listen(addr)
+                .bridge(&bridge)
+                .add_service(BenchServer::new(BenchService))
+        })
+        .serve())
 }
 
-fn main() -> Result<(), Box<dyn std::error::Error>> {
+#[compio::main]
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let options = Options::from_args()?;
     let bridge = ServerBridge::new().label("bench");
     let far_end = match options.routing {
         Routing::Bridge => Some(bridged_end(&options, &bridge)?),
         _ => None,
     };
-    let per_slot = PerSlot::new(options.threads).slot_placement(slot_placement()?);
-    let server = match options.transport {
-        Transport::H2 => {
-            let o = options.clone();
-            per_slot.serve(move |slot| [router(slot, &o, None, &bridge)])?
-        }
-        Transport::H3 => {
-            let tls = certificate(&options)?;
-            let o = options.clone();
-            per_slot.serve(move |slot| [router(slot, &o, Some(&tls), &bridge)])?
-        }
+    let tls = match options.transport {
+        Transport::H2 => None,
+        Transport::H3 => Some(certificate(&options)?),
     };
+    let of_slots = options.clone();
+    let slots = Slots::new("bench", options.threads)
+        .cpus(cpus()?)
+        .add_server(move |slot| router(&slot, &of_slots, tls.as_ref(), &bridge))
+        .serve();
+    slots.ready().await?;
+    let on: Vec<Option<usize>> = slots.stats().slots().map(|slot| slot.cpu).collect();
     eprintln!(
-        "grpc-compio benchmark server on {} with {} slots ({}, routing {}, CPUs {:?})",
-        options.addr,
-        options.threads,
-        options.transport,
-        options.routing,
-        server.cpus()
+        "grpc-compio benchmark server on {} with {} slots ({}, routing {}, CPUs {on:?})",
+        options.addr, options.threads, options.transport, options.routing,
     );
-    server.join()?;
+    slots.await?;
     if let Some(far_end) = far_end {
         far_end.shutdown();
-        far_end.join()?;
+        far_end.await?;
     }
     Ok(())
 }

@@ -410,33 +410,30 @@ fn the_shutdown_grace_cancels_calls_on_both_transports() {
     });
 }
 
-/// A `PerSlot` server's slots, with `Server::http3(true)`, serve both transports; a shutdown with a
+/// Slots with `Server::http3(true)` serve both transports; a shutdown with a
 /// grace cancels the calls still running on each.
 #[test]
-fn shutdown_with_grace_cancels_calls_on_per_slot_http3() {
-    use grpc_compio::server::PerSlot;
+fn shutdown_with_grace_cancels_calls_on_slots_with_http3() {
     let grace = Duration::from_millis(200);
     let pki = certs::Pki::new();
     let tls = pki.server();
     let svc = Svc::default();
     let sleeping = svc.sleeping.clone();
-    let server = PerSlot::new(2)
-        .serve(move |_slot| {
+    let client_tls = pki.client();
+    rt::block_on(async move {
+        let (handle, addr) = common::on_slots(2, move |_slot, server| {
             // Each slot has its own instance; they share the count of sleeps.
             let svc = Svc {
                 sleeping: sleeping.clone(),
                 ..Svc::default()
             };
-            [Server::builder()
-                .listen("127.0.0.1:0".parse().unwrap())
+            server
                 .http3(true)
                 .tls_config(tls.clone())
                 .unwrap()
-                .add_service(svc)]
+                .add_service(svc)
         })
-        .unwrap();
-    let (addr, client_tls) = (server.local_addr().unwrap(), pki.client());
-    rt::block_on(async move {
+        .await;
         let sleep = |c: Client<Channel>| async move {
             c.unary(
                 Request::new(Num { value: 3_600_000 }),
@@ -450,8 +447,8 @@ fn shutdown_with_grace_cancels_calls_on_per_slot_http3() {
         let h3 = rt::spawn(sleep(client(addr, &client_tls, true)));
         svc.sleeping(2).await;
         let start = rt::now();
-        server.shutdown_with_grace(grace);
-        server.wait().await.unwrap();
+        handle.shutdown_with_grace(grace);
+        handle.await.unwrap();
         let took = rt::now() - start;
         assert!(took >= grace, "{took:?}");
         // Nowhere near the calls' hour; slack for a loaded machine.

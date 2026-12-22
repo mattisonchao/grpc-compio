@@ -32,11 +32,10 @@ use grpc_compio::routing::Placement;
 use grpc_compio::routing::Route;
 use grpc_compio::routing::RouteKey;
 use grpc_compio::routing::RouteRequest;
-use grpc_compio::routing::Slot;
 use grpc_compio::routing::SlotId;
 use grpc_compio::server::Router;
 use grpc_compio::server::Server;
-use grpc_compio::server::{PerSlot, PerSlotServer};
+use grpc_compio::server::{SlotContext, Slots, SlotsHandle};
 use grpc_compio::service::CallInfo;
 use grpc_compio::service::CallObserver;
 use grpc_compio::service::CallSpan;
@@ -203,7 +202,7 @@ struct Settings {
     counters: Arc<Counters>,
 }
 
-fn router(settings: &Settings, slot: Slot) -> Router {
+fn router(settings: &Settings, slot: &SlotContext) -> Router {
     let mut server = Server::builder()
         .listen(settings.addr)
         .http3(settings.http3)
@@ -214,7 +213,7 @@ fn router(settings: &Settings, slot: Slot) -> Router {
             .expect("the identity parsed at startup");
     }
     if settings.route {
-        server = server.slot(&slot).route_by(Modulo(slot.count()), by_shard);
+        server = server.route_by(Modulo(slot.count()), by_shard);
     }
     server.add_service(EchoServer::new(EchoService {
         slot: slot.id().get(),
@@ -223,7 +222,7 @@ fn router(settings: &Settings, slot: Slot) -> Router {
     }))
 }
 
-fn start(flags: &Flags) -> Result<PerSlotServer, Box<dyn std::error::Error>> {
+fn start(flags: &Flags) -> Result<SlotsHandle, Box<dyn std::error::Error>> {
     let addr: SocketAddr = flags.parse_or("addr", "127.0.0.1:0".parse()?)?;
     let slots: usize = flags.parse_or("slots", 2)?;
     let tls = match flags.get("tls-dir") {
@@ -252,23 +251,27 @@ fn start(flags: &Flags) -> Result<PerSlotServer, Box<dyn std::error::Error>> {
         tls,
         counters: Arc::default(),
     };
-    Ok(PerSlot::new(slots).serve(move |slot: Slot| [router(&settings, slot)])?)
+    Ok(Slots::new("e2e", slots)
+        .add_server(move |slot| router(&settings, &slot))
+        .serve())
 }
 
-fn main() {
+#[compio::main]
+async fn main() {
     let flags = Flags::from_env();
-    let server = match start(&flags) {
-        Ok(server) => server,
-        Err(error) => {
-            eprintln!("e2e-server: {error}");
-            std::process::exit(1);
-        }
-    };
-    let addr = server
-        .local_addr()
-        .expect("PerSlot::serve binds the address");
-    println!("LISTENING {addr}");
+    if let Err(error) = serve(&flags).await {
+        eprintln!("e2e-server: {error}");
+        std::process::exit(1);
+    }
+}
+
+/// Serves until told to shut down on stdin.
+async fn serve(flags: &Flags) -> Result<(), Box<dyn std::error::Error>> {
+    let handle = start(flags)?;
+    handle.ready().await?;
+    println!("LISTENING {}", handle.local_addrs()[0]);
     let _ = std::io::stdout().flush();
+    // Blocks this thread only: the slots have their own.
     for line in std::io::stdin().lock().lines() {
         match line {
             Ok(line) if line.trim() == "shutdown" => break,
@@ -278,12 +281,8 @@ fn main() {
     }
     println!("SHUTTING-DOWN");
     let _ = std::io::stdout().flush();
-    server.shutdown();
-    match server.join() {
-        Ok(()) => println!("STOPPED"),
-        Err(error) => {
-            eprintln!("e2e-server: {error}");
-            std::process::exit(1);
-        }
-    }
+    handle.shutdown();
+    handle.await?;
+    println!("STOPPED");
+    Ok(())
 }

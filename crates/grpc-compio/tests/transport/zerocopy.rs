@@ -8,7 +8,7 @@
 use futures_util::{StreamExt, stream};
 use grpc_compio::client::{Endpoint, Grpc as Client};
 use grpc_compio::codec::{Outgoing, ProstCodec, Streaming};
-use grpc_compio::server::{Call, Grpc, NamedService, PerSlot, Server, Service};
+use grpc_compio::server::{Call, Grpc, NamedService, Server, Service};
 use grpc_compio::{Request, Response, Status, rt};
 
 #[derive(Clone, PartialEq, prost::Message)]
@@ -93,21 +93,12 @@ async fn exchange(addr: std::net::SocketAddr, threshold: usize) {
 /// Serves [`Echo`] with zero-copy past `threshold`, and runs [`exchange`].
 fn round_trip(threshold: usize) {
     rt::test(|| async move {
-        let run = async move {
-            let server = PerSlot::new(1)
-                .start(move |_slot| {
-                    [Server::builder()
-                        .listen("127.0.0.1:0".parse().unwrap())
-                        .tcp_tx_zerocopy(threshold)
-                        .add_service(Echo)]
-                })
-                .await
-                .unwrap();
-            exchange(server.local_addr().unwrap(), threshold).await;
-            server.shutdown();
-            server.wait().await.unwrap();
-        };
-        run.await;
+        let (handle, addr) = crate::common::on_slots(1, move |_slot, server| {
+            server.tcp_tx_zerocopy(threshold).add_service(Echo)
+        })
+        .await;
+        exchange(addr, threshold).await;
+        crate::common::stop_slots(handle).await;
     });
 }
 

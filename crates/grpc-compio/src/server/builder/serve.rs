@@ -84,8 +84,7 @@ impl Prepared {
                 }
             }
         }
-        // Boxed, as in `serve_with_listener`.
-        Box::pin(router.run(bound, signal, gate)).await
+        router.run(bound, signal, gate).await
     }
 }
 
@@ -116,7 +115,10 @@ impl Router {
     /// accepting, tells every client to open no more calls (GOAWAY), and
     /// returns once the calls in flight have ended.
     pub async fn serve_with_shutdown(self, signal: impl Future<Output = ()>) -> Result<(), Error> {
-        // Boxed, as in `serve_with_listener`.
+        // Boxed before it is passed on: each async fn keeps its arguments
+        // beside the future it awaits, and debug builds copy both across the
+        // caller's stack, so a large signal would overflow it.
+        let signal = Box::pin(signal);
         Box::pin(self.serve_until(signal)).await
     }
 
@@ -161,7 +163,8 @@ impl Router {
         Ok((bound, shape))
     }
 
-    /// Serves on what is `bound`.
+    /// Serves on what is `bound`. Each way is a large future: boxed, so this
+    /// one isn't as large as the largest, wherever it is awaited.
     async fn run(
         self,
         bound: Bound,
@@ -170,15 +173,15 @@ impl Router {
     ) -> Result<(), Error> {
         #[cfg(feature = "http3")]
         match (bound.tcp, bound.udp) {
-            (Some(tcp), Some(udp)) => self.serve_h2_h3(tcp, udp, signal, gate).await,
-            (Some(tcp), None) => self.serve_listener(tcp, signal, gate).await,
-            (None, Some(udp)) => self.serve_h3(udp, signal, gate).await,
-            (None, None) => self.serve_crossing(signal, gate).await,
+            (Some(tcp), Some(udp)) => Box::pin(self.serve_h2_h3(tcp, udp, signal, gate)).await,
+            (Some(tcp), None) => Box::pin(self.serve_listener(tcp, signal, gate)).await,
+            (None, Some(udp)) => Box::pin(self.serve_h3(udp, signal, gate)).await,
+            (None, None) => Box::pin(self.serve_crossing(signal, gate)).await,
         }
         #[cfg(not(feature = "http3"))]
         match bound.tcp {
-            Some(tcp) => self.serve_listener(tcp, signal, gate).await,
-            None => self.serve_crossing(signal, gate).await,
+            Some(tcp) => Box::pin(self.serve_listener(tcp, signal, gate)).await,
+            None => Box::pin(self.serve_crossing(signal, gate)).await,
         }
     }
 

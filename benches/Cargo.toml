@@ -68,7 +68,7 @@ workspace = true
 
 # compio, or the same release with compio-sim's hooks under `--cfg compio_sim`.
 [target.'cfg(not(compio_sim))'.dependencies]
-compio = { workspace = true }
+compio = { workspace = true, features = ["macros"] }
 
 [target.'cfg(compio_sim)'.dependencies]
 compio-dst = { workspace = true }

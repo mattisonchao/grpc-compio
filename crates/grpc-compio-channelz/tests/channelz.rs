@@ -500,25 +500,26 @@ fn a_server_without_channelz_reports_nothing() {
     });
 }
 
-/// Every slot of a per-slot server reports its own server, and any slot
-/// answers for all of them.
+/// Every slot reports a server of its own, and any slot answers for all of
+/// them.
 #[test]
-fn per_slot_servers_answer_across_slots() {
-    use grpc_compio::server::PerSlot;
+fn slots_answer_for_each_other() {
+    use grpc_compio::server::Slots;
 
     let channelz = Channelz::new();
     let slots = 2;
-    let factory_channelz = channelz.clone();
-    let running = PerSlot::new(slots)
-        .serve(move |_slot| {
-            [add_admin_services(
-                Server::builder().listen("127.0.0.1:0".parse().unwrap()),
-                &factory_channelz,
-            )]
-        })
-        .unwrap();
-    let target = format!("http://{}", running.local_addr().unwrap());
+    let of_slots = channelz.clone();
     rt::block_on(async {
+        let handle = Slots::new("api", slots)
+            .add_server(move |_slot| {
+                add_admin_services(
+                    Server::builder().listen("127.0.0.1:0".parse().unwrap()),
+                    &of_slots,
+                )
+            })
+            .serve();
+        handle.ready().await.unwrap();
+        let target = format!("http://{}", handle.local_addrs()[0]);
         let endpoint = Endpoint::from_shared(target.clone()).unwrap();
         let client = ChannelzClient::new(channelz.track(target.clone(), endpoint.connect_lazy()));
         // The slots register as they start.
@@ -547,9 +548,10 @@ fn per_slot_servers_answer_across_slots() {
             .unwrap()
             .into_inner();
         assert_eq!(top.channel.len(), 1);
+        drop(client);
+        handle.shutdown();
+        handle.await.unwrap();
     });
-    running.shutdown();
-    running.join().unwrap();
     let after = rt::block_on(channelz.servers(0, 0));
     assert!(after.items.is_empty(), "stopped slots leave nothing behind");
 }
