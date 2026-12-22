@@ -114,20 +114,3 @@ fn slot_ids() {
     assert_eq!(SlotId::from(3), id);
     assert_eq!(id.to_string(), "3");
 }
-
-#[cfg(feature = "server")]
-#[test]
-fn a_group_of_slots() {
-    use grpc_compio::routing::Slot;
-
-    let slots: Vec<Slot> = Slot::group(4).collect();
-    assert_eq!(slots.len(), 4);
-    for (index, slot) in slots.iter().enumerate() {
-        assert_eq!(slot.id(), SlotId::new(index as u32));
-        assert_eq!(slot.count(), 4);
-    }
-    // A slot goes to its own thread.
-    let slot = slots[2].clone();
-    let id = std::thread::spawn(move || slot.id()).join().unwrap();
-    assert_eq!(id, SlotId::new(2));
-}

@@ -49,32 +49,6 @@ fn key(_req: &RouteRequest<'_>) -> Route {
     Route::Key(RouteKey::from(0))
 }
 
-/// Serves as `slot` on a listener of its own, until `stop`.
-async fn serve_slot(
-    slot: Slot,
-    placement: AllOnOne,
-    addr: Arc<Mutex<Option<SocketAddr>>>,
-    stop: Arc<Mutex<bool>>,
-) {
-    let any = "127.0.0.1:0".parse().unwrap();
-    let listener = Listener::bind(any, ListenerOptions::new()).await.unwrap();
-    let local = listener.local_addr().unwrap();
-    *addr.lock().unwrap() = Some(local);
-    let stopped = async move {
-        while !*stop.lock().unwrap() {
-            rt::sleep(Duration::from_millis(5)).await;
-        }
-    };
-    Server::builder()
-        .listener(listener)
-        .slot(&slot)
-        .route_by(placement, key)
-        .add_service(Handed)
-        .serve_with_shutdown(stopped)
-        .await
-        .unwrap();
-}
-
 #[test]
 fn handed_call_nests_under_its_span() {
     handed_call_nests(AllOnOne { miss: false });
@@ -92,31 +66,15 @@ fn handed_call_nests(placement: AllOnOne) {
         let cap = cap.clone();
         async move {
             cap.clear();
-            let stop = Arc::new(Mutex::new(false));
-            let mut addrs = Vec::new();
-            let mut runners = Vec::new();
-            for slot in Slot::group(2) {
-                let addr = Arc::new(Mutex::new(None));
-                addrs.push(addr.clone());
-                let make = {
-                    let stop = stop.clone();
-                    move || serve_slot(slot, placement, addr, stop)
-                };
-                runners.push(std::thread::spawn(move || rt::block_on(make())));
-            }
-            let mut ready = Vec::new();
-            for addr in addrs {
-                loop {
-                    if let Some(addr) = *addr.lock().unwrap() {
-                        ready.push(addr);
-                        break;
-                    }
-                    rt::sleep(Duration::from_millis(1)).await;
-                }
-            }
+            let (handle, addrs) = common::on_own_ports(2, move |_slot| {
+                Server::builder()
+                    .route_by(placement, key)
+                    .add_service(Handed)
+            })
+            .await;
 
             // Accepted on slot 0, run on slot 1.
-            let c = client(ready[0]);
+            let c = client(addrs[0]);
             c.unary(Request::new(num(3)), "/test.Handed/Echo", Codec::default())
                 .await
                 .unwrap();
@@ -128,19 +86,10 @@ fn handed_call_nests(placement: AllOnOne) {
             // Its parent is the connection, on the accepting slot.
             let conn = cap.span(call.parent.expect("a parent"));
             assert_eq!(conn.name, "grpc.server.connection");
-            assert_eq!(field(&conn, "local"), ready[0].to_string());
+            assert_eq!(field(&conn, "local"), addrs[0].to_string());
 
             c.inner().close();
-            *stop.lock().unwrap() = true;
-            for runner in runners {
-                {
-                    // Joined off this thread: its runtime must keep going.
-                    while !runner.is_finished() {
-                        rt::sleep(Duration::from_millis(1)).await;
-                    }
-                    runner.join().unwrap();
-                }
-            }
+            common::stop_slots(handle).await;
         }
     });
 }

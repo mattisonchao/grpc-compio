@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use grpc_compio::Status;
 use grpc_compio::client::RetryStats;
-use grpc_compio::routing::Slot;
+use grpc_compio::server::SlotContext;
 use grpc_compio::service::{CallInfo, CallObserver, CallSpan, OverloadEvent};
 use opentelemetry::KeyValue;
 use opentelemetry::metrics::Meter;
@@ -200,7 +200,7 @@ impl OtelObserver {
     /// histograms), for the observer of one slot of a per-slot server:
     /// one series per slot (sum them in the query for one per method).
     /// Off by default. A client observer ignores it.
-    pub fn slot(mut self, slot: &Slot) -> Self {
+    pub fn slot<M>(mut self, slot: &SlotContext<M>) -> Self {
         self.slot = Some(slot_attribute(slot.id()));
         self
     }

@@ -390,20 +390,18 @@ fn in_process_without_a_server_is_unavailable() {
 /// another thread.
 #[test]
 fn in_process_on_another_thread_is_unavailable() {
-    rt::test(|| {
-        common::with_another_slot(async {
-            let (listener, endpoint) = Listener::in_process();
-            let server = serve(listener);
-            let elsewhere = endpoint.clone();
-            let code = common::on_another_slot(move || async move {
-                echo(elsewhere.connect_lazy()).await.unwrap_err().code()
-            })
-            .await;
-            assert_eq!(code, Code::Unavailable);
-            // Its own slot still dials it.
-            echo(endpoint.connect_lazy()).await.unwrap();
-            server.shutdown().await;
+    rt::test(|| async {
+        let (listener, endpoint) = Listener::in_process();
+        let server = serve(listener);
+        let elsewhere = endpoint.clone();
+        let code = common::on_another_thread(move || async move {
+            echo(elsewhere.connect_lazy()).await.unwrap_err().code()
         })
+        .await;
+        assert_eq!(code, Code::Unavailable);
+        // Its own slot still dials it.
+        echo(endpoint.connect_lazy()).await.unwrap();
+        server.shutdown().await;
     });
 }
 

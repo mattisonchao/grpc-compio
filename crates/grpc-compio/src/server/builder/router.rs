@@ -281,7 +281,7 @@ impl Router {
         let routing = self.config.routing;
         if routing.route_by && !routing.slot {
             return Err(Error::Config(
-                "Server::route_by needs Server::slot: give the server the Slot it serves as"
+                "Server::route_by needs a server on slots: add it with Slots::add_server"
                     .to_owned(),
             ));
         }

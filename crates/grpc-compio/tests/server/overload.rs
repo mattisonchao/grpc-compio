@@ -4,9 +4,9 @@
 
 use crate::common;
 
-use std::cell::Cell;
 use std::net::SocketAddr;
-use std::rc::Rc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use crate::common::placements::HashPlacement;
@@ -17,7 +17,7 @@ use grpc_compio::channelz::Channelz;
 use grpc_compio::client::service_config::ServiceConfig;
 use grpc_compio::client::{Channel, Endpoint, Grpc as Client};
 use grpc_compio::codec::ProstCodec;
-use grpc_compio::routing::{Route, RouteKey, RouteRequest, Slot};
+use grpc_compio::routing::{Route, RouteKey, RouteRequest};
 use grpc_compio::server::Call;
 use grpc_compio::server::{LoadShed, Server};
 use grpc_compio::service::{CallInfo, CallObserver, CallSpan, OverloadEvent};
@@ -70,7 +70,7 @@ async fn call_on_new_connection(addr: SocketAddr) -> Option<Code> {
 
 /// Keeps what overload protection told the observer.
 #[derive(Clone, Default)]
-struct Events(Rc<std::cell::RefCell<Vec<OverloadEvent>>>);
+struct Events(Arc<Mutex<Vec<OverloadEvent>>>);
 
 struct Quiet;
 
@@ -84,7 +84,7 @@ impl CallObserver for Events {
         Quiet
     }
     fn on_overload(&self, event: OverloadEvent) {
-        self.0.borrow_mut().push(event);
+        self.0.lock().unwrap().push(event);
     }
 }
 
@@ -100,11 +100,26 @@ async fn until(what: &str, done: impl Fn() -> bool) {
 const MS: Duration = Duration::from_millis(1);
 
 /// An echo service that counts the handlers that started.
-fn counted_echo() -> (common::script::Script, Rc<Cell<usize>>) {
-    let started = Rc::new(Cell::new(0));
-    let count = started.clone();
-    let service = script(move |mut call: Call| {
-        count.set(count.get() + 1);
+fn counted_echo() -> (common::script::Script, Started) {
+    let started = Started::default();
+    (echo_counting(&started), started)
+}
+
+/// How many handlers started.
+#[derive(Clone, Default)]
+struct Started(Arc<AtomicUsize>);
+
+impl Started {
+    fn get(&self) -> usize {
+        self.0.load(Ordering::SeqCst)
+    }
+}
+
+/// An echo service that counts the handlers that started in `started`.
+fn echo_counting(started: &Started) -> common::script::Script {
+    let started = started.clone();
+    script(move |mut call: Call| {
+        started.0.fetch_add(1, Ordering::SeqCst);
         async move {
             match call.requests.message().await {
                 Ok(Some(message)) => {
@@ -115,8 +130,7 @@ fn counted_echo() -> (common::script::Script, Rc<Cell<usize>>) {
                 Err(status) => status,
             }
         }
-    });
-    (service, started)
+    })
 }
 
 /// An echo call that waits for its request: its handler runs until

@@ -59,7 +59,8 @@ impl SlotRouting {
         }
         if self.bridge.is_some() && self.slot.is_none() {
             return Err(Error::Config(
-                "Server::bridge needs Server::slot (or PerSlot): calls cross to a slot".to_owned(),
+                "Server::bridge needs a server on slots (Slots::add_server): calls cross to a slot"
+                    .to_owned(),
             ));
         }
         Ok(())

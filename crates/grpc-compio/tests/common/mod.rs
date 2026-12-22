@@ -14,8 +14,10 @@ use std::task::{Poll, Waker};
 use bytes::{BufMut, Bytes, BytesMut};
 use grpc_compio::codec::message_prefix;
 use grpc_compio::rt;
-use grpc_compio::server::{Listener, ListenerOptions, Server};
-use grpc_compio::server::{NamedService, Service};
+use grpc_compio::server::{
+    IntoServer, Listener, ListenerOptions, NamedService, Router, Server, Service, SlotContext,
+    Slots, SlotsHandle,
+};
 use grpc_compio::transport::Error;
 use grpc_compio::{Code, Status};
 use http::{HeaderMap, Request};
@@ -91,6 +93,55 @@ pub fn start_on<S: NamedService + Service>(
         stop,
         serving,
     }
+}
+
+/// Starts `count` slots with the server `make` makes on each, all on one free
+/// port: the slots, once they serve, and the port.
+pub async fn on_slots<T, K>(
+    count: usize,
+    make: impl Fn(SlotContext, Server) -> T + Send + Sync + 'static,
+) -> (SlotsHandle, SocketAddr)
+where
+    T: IntoServer<K>,
+{
+    let any = "127.0.0.1:0".parse().unwrap();
+    let handle = Slots::new("slot", count)
+        .add_server(move |slot| make(slot, Server::builder().listen(any)))
+        .serve();
+    handle.ready().await.unwrap();
+    let addr = handle.local_addrs()[0];
+    (handle, addr)
+}
+
+/// As [`on_slots`], each slot on a port of its own, so a test picks the slot
+/// that accepts by the port it dials.
+pub async fn on_own_ports(
+    count: usize,
+    make: impl Fn(&SlotContext) -> Router + Send + Sync + 'static,
+) -> (SlotsHandle, Vec<SocketAddr>) {
+    let (sender, bound) = std::sync::mpsc::channel();
+    let make = std::sync::Arc::new(make);
+    let handle = Slots::new("slot", count)
+        .add_server(move |slot| {
+            let (make, sender) = (make.clone(), sender.clone());
+            async move {
+                let any = "127.0.0.1:0".parse().unwrap();
+                let listener = Listener::bind(any, ListenerOptions::new()).await?;
+                sender.send((slot.id(), listener.local_addr()?))?;
+                Ok(make(&slot).listener(listener))
+            }
+        })
+        .serve();
+    handle.ready().await.unwrap();
+    let mut addrs: Vec<_> = bound.try_iter().collect();
+    addrs.sort_unstable();
+    (handle, addrs.into_iter().map(|(_, addr)| addr).collect())
+}
+
+/// Shuts the slots down and waits for them.
+pub async fn stop_slots<M, N>(handle: SlotsHandle<M, N>) {
+    handle.shutdown();
+    handle.await.unwrap();
 }
 
 /// Binds `addr`, a port this test had (a server it stopped, or a port it
@@ -311,21 +362,9 @@ impl Refusing {
     pub fn release(self) {}
 }
 
-/// Runs `body` where `slots` slots can start: as it is, since each slot is a
-/// thread.
-pub async fn with_slots<T: 'static>(_slots: usize, body: impl Future<Output = T> + 'static) -> T {
-    body.await
-}
-
-/// Runs `body` where [`on_another_slot`] has another slot (see
-/// [`with_slots`]).
-pub async fn with_another_slot<T: 'static>(body: impl Future<Output = T> + 'static) -> T {
-    with_slots(2, body).await
-}
-
-/// Runs the future `make` makes on another slot and returns its output,
-/// while this slot keeps running: on a new thread with its own runtime.
-pub async fn on_another_slot<T, Fut>(make: impl FnOnce() -> Fut + Send + 'static) -> T
+/// Runs the future `make` makes on another thread with its own runtime, and
+/// returns its output, while this one keeps running.
+pub async fn on_another_thread<T, Fut>(make: impl FnOnce() -> Fut + Send + 'static) -> T
 where
     T: Send + 'static,
     Fut: Future<Output = T> + 'static,
@@ -334,7 +373,7 @@ where
     while !thread.is_finished() {
         rt::sleep(std::time::Duration::from_millis(5)).await;
     }
-    thread.join().expect("the other slot's thread panicked")
+    thread.join().expect("the other thread panicked")
 }
 
 /// `std::fs` on the real machine's disk, for files a test shares with the

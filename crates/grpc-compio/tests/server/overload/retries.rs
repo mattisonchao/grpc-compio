@@ -36,7 +36,7 @@ async fn echo_call(channel: &Channel) -> Result<Vec<u8>, Status> {
 /// shed a call: the test's first attempt always finds the server busy,
 /// and a later one finds it free, however slow the machine (no timed
 /// window).
-async fn busy_until_a_call_is_shed() -> (common::Running, Rc<Cell<usize>>) {
+async fn busy_until_a_call_is_shed() -> (common::Running, Started) {
     let (service, started) = counted_echo();
     let events = Events::default();
     let shed = LoadShed::new()
@@ -49,7 +49,7 @@ async fn busy_until_a_call_is_shed() -> (common::Running, Rc<Cell<usize>>) {
     until("the held call runs", || started.get() == 1).await;
     rt::spawn(async move {
         until("a call is shed", || {
-            let events = events.0.borrow();
+            let events = events.0.lock().unwrap();
             events
                 .iter()
                 .any(|event| matches!(event, OverloadEvent::CallShed { .. }))
@@ -138,7 +138,7 @@ fn observers_and_channelz_see_what_overload_protection_did() {
         assert_eq!(c.code(), Code::ResourceExhausted);
         assert_eq!(call_on_new_connection(server.addr).await, None);
 
-        let seen = events.0.borrow().clone();
+        let seen = events.0.lock().unwrap().clone();
         let kinds: Vec<&str> = seen
             .iter()
             .map(|event| match event {

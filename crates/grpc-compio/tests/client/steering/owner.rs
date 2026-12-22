@@ -1,8 +1,8 @@
-//! Steered calls on routing per-slot servers: they run on their owner slot, over HTTP/2 and HTTP/3, and wait for ready while the slot is not steered.
+//! Steered calls on slots that route: they run on their owner slot, over HTTP/2 and HTTP/3, and wait for ready while the slot is not steered.
 
 use super::*;
 
-/// Names the slot that answered, on a routing per-slot server.
+/// Names the slot that answered, on slots that route.
 struct Owner {
     slot: u32,
 }
@@ -26,49 +26,41 @@ impl Service for Owner {
     }
 }
 
-/// Against grpc-compio's own steering server: `PerSlot::serve` with
-/// `route_by`, all slots on one port.
+/// Against grpc-compio's own steering server: `Slots` with `route_by`,
+/// all on one port.
 #[test]
-fn a_routing_per_slot_server_serves_steered_calls_on_their_owner() {
+fn slots_that_route_serve_steered_calls_on_their_owner() {
     use common::placements::{HashPlacement, shard_router};
-    use grpc_compio::routing::Slot;
-    use grpc_compio::server::PerSlot;
 
     let n = 3u32;
-    rt::test(|| {
-        common::with_slots(n as usize, async move {
-            let server = PerSlot::new(n as usize)
-                .serve(|slot: Slot| {
-                    [Server::builder()
-                        .listen("127.0.0.1:0".parse().unwrap())
-                        .route_by(HashPlacement::new(slot.count()), shard_router)
-                        .add_service(Owner {
-                            slot: slot.id().get(),
-                        })]
+    rt::test(|| async move {
+        let (handle, addr) = common::on_slots(n as usize, |slot, server| {
+            server
+                .route_by(HashPlacement::new(slot.count()), shard_router)
+                .add_service(Owner {
+                    slot: slot.id().get(),
                 })
-                .unwrap();
-            let addr = server.local_addr().unwrap();
-            let placement = HashPlacement::new(n);
-            let endpoint = Endpoint::from_shared(format!("http://{addr}")).unwrap();
-            let channel = SlotAwareChannel::new(endpoint).route_by(shard_router);
-            let c = Client::new(channel.clone());
-            for owner in 0..n {
-                let key = placement.key_on(owner);
-                // The ordinary connection lands on whichever slot the
-                // kernel picks: the call hops there unless that is its
-                // owner, and the answer names the owner either way.
-                let first = call(&c, key, 0).await.unwrap();
-                assert_eq!(first.slot, owner);
-                assert_eq!(first.hint, Some(owner));
-                // Then its calls come on a connection steered to the owner.
-                let steered = until_steered(&c, key).await;
-                assert_eq!(steered.slot, owner);
-                assert_ne!(steered.conn, first.conn, "a connection of its own");
-            }
-            channel.shutdown();
-            server.shutdown();
-            server.wait().await.unwrap();
         })
+        .await;
+        let placement = HashPlacement::new(n);
+        let endpoint = Endpoint::from_shared(format!("http://{addr}")).unwrap();
+        let channel = SlotAwareChannel::new(endpoint).route_by(shard_router);
+        let c = Client::new(channel.clone());
+        for owner in 0..n {
+            let key = placement.key_on(owner);
+            // The ordinary connection lands on whichever slot the
+            // kernel picks: the call hops there unless that is its
+            // owner, and the answer names the owner either way.
+            let first = call(&c, key, 0).await.unwrap();
+            assert_eq!(first.slot, owner);
+            assert_eq!(first.hint, Some(owner));
+            // Then its calls come on a connection steered to the owner.
+            let steered = until_steered(&c, key).await;
+            assert_eq!(steered.slot, owner);
+            assert_ne!(steered.conn, first.conn, "a connection of its own");
+        }
+        channel.shutdown();
+        common::stop_slots(handle).await;
     });
 }
 
@@ -136,7 +128,7 @@ fn a_wait_for_ready_call_waits_on_the_ordinary_connection_while_its_slot_is_not_
     });
 }
 
-/// Over HTTP/3, against `PerSlot` with `Server::http3(true)` with `route_by`: the steered
+/// Over HTTP/3, against `Slots` with `Server::http3(true)` with `route_by`: the steered
 /// connection's first Initial names the owner slot, which the server's
 /// reuseport program routes it to.
 ///
@@ -148,51 +140,44 @@ fn a_wait_for_ready_call_waits_on_the_ordinary_connection_while_its_slot_is_not_
 #[test]
 fn http3_calls_are_steered_to_their_owner_slot() {
     use common::placements::{HashPlacement, shard_router};
-    use grpc_compio::server::PerSlot;
 
     let n = 3u32;
-    rt::test(|| {
-        common::with_slots(n as usize, async move {
-            // Made in the run: every run of a seed draws the same entropy.
-            let pki = crate::certs::Pki::new();
-            let tls = pki.server();
-            let server = PerSlot::new(n as usize)
-                .serve(move |slot| {
-                    [Server::builder()
-                        .listen("127.0.0.1:0".parse().unwrap())
-                        .http3(true)
-                        .tls_config(tls.clone())
-                        .unwrap()
-                        .route_by(HashPlacement::new(slot.count()), shard_router)
-                        .add_service(Owner {
-                            slot: slot.id().get(),
-                        })]
-                })
-                .unwrap();
-            let addr = server.local_addr().unwrap();
-            let placement = HashPlacement::new(n);
-            let endpoint = Endpoint::from_shared(format!("https://{addr}"))
-                .unwrap()
+    rt::test(|| async move {
+        // Made in the run: every run of a seed draws the same entropy.
+        let pki = crate::certs::Pki::new();
+        let tls = pki.server();
+        let (handle, addr) = common::on_slots(n as usize, move |slot, server| {
+            server
                 .http3(true)
-                .tls_config(pki.client())
-                .unwrap();
-            let channel = SlotAwareChannel::new(endpoint).route_by(shard_router);
-            let c = Client::new(channel.clone());
-            for owner in 0..n {
-                let key = placement.key_on(owner);
-                let first = call(&c, key, 0).await.unwrap();
-                assert_eq!((first.slot, first.hint), (owner, Some(owner)));
-                let steered = until_steered(&c, key).await;
-                assert_eq!(steered.slot, owner);
-                for _ in 0..5 {
-                    let again = call(&c, key, 0).await.unwrap();
-                    assert_eq!((again.slot, again.hint), (owner, None), "stays steered");
-                }
-            }
-            channel.shutdown();
-            server.shutdown();
-            server.wait().await.unwrap();
+                .tls_config(tls.clone())
+                .unwrap()
+                .route_by(HashPlacement::new(slot.count()), shard_router)
+                .add_service(Owner {
+                    slot: slot.id().get(),
+                })
         })
+        .await;
+        let placement = HashPlacement::new(n);
+        let endpoint = Endpoint::from_shared(format!("https://{addr}"))
+            .unwrap()
+            .http3(true)
+            .tls_config(pki.client())
+            .unwrap();
+        let channel = SlotAwareChannel::new(endpoint).route_by(shard_router);
+        let c = Client::new(channel.clone());
+        for owner in 0..n {
+            let key = placement.key_on(owner);
+            let first = call(&c, key, 0).await.unwrap();
+            assert_eq!((first.slot, first.hint), (owner, Some(owner)));
+            let steered = until_steered(&c, key).await;
+            assert_eq!(steered.slot, owner);
+            for _ in 0..5 {
+                let again = call(&c, key, 0).await.unwrap();
+                assert_eq!((again.slot, again.hint), (owner, None), "stays steered");
+            }
+        }
+        channel.shutdown();
+        common::stop_slots(handle).await;
     });
 }
 
@@ -204,54 +189,46 @@ fn http3_calls_are_steered_to_their_owner_slot() {
 #[test]
 fn to_slot_sends_every_call_on_the_slots_steered_connection() {
     use common::placements::{HashPlacement, shard_router};
-    use grpc_compio::routing::Slot;
-    use grpc_compio::server::PerSlot;
 
     let n = 3u32;
-    rt::test(|| {
-        common::with_slots(n as usize, async move {
-            let server = PerSlot::new(n as usize)
-                .serve(|slot: Slot| {
-                    [Server::builder()
-                        .listen("127.0.0.1:0".parse().unwrap())
-                        .route_by(HashPlacement::new(slot.count()), shard_router)
-                        .add_service(Owner {
-                            slot: slot.id().get(),
-                        })]
+    rt::test(|| async move {
+        let (handle, addr) = common::on_slots(n as usize, |slot, server| {
+            server
+                .route_by(HashPlacement::new(slot.count()), shard_router)
+                .add_service(Owner {
+                    slot: slot.id().get(),
                 })
-                .unwrap();
-            let addr = server.local_addr().unwrap();
-            // The application's table says slot 2 owns `key`.
-            let key = HashPlacement::new(n).key_on(2);
-            let endpoint = Endpoint::from_shared(format!("http://{addr}")).unwrap();
-            let channel = SlotAwareChannel::new(endpoint);
-            let to_two = Client::new(channel.to_slot(SlotId::new(2)));
-            // The first calls take the ordinary connection and hop to slot
-            // 2, which names itself; then they come on the steered
-            // connection and need no hop.
-            let steered = until_steered(&to_two, key).await;
-            assert_eq!(steered.slot, 2);
-            for _ in 0..20 {
-                let answered = call(&to_two, key, 0).await.unwrap();
-                assert_eq!((answered.slot, answered.hint), (2, None));
-                assert_eq!(answered.conn, steered.conn, "the one steered connection");
-            }
-            // The channel itself has no router: its calls take the
-            // ordinary connection, and it learned nothing.
-            assert_eq!(channel.cached_slot(RouteKey::from(key)), None);
-            let plain = call(&Client::new(channel.clone()), key, 0).await.unwrap();
-            assert_eq!((plain.slot, plain.hint), (2, Some(2)));
-            assert_ne!(plain.conn, steered.conn);
-            // A slot the server doesn't have: calls take the ordinary
-            // connection, and never fail.
-            let to_nine = Client::new(channel.to_slot(SlotId::new(9)));
-            for _ in 0..10 {
-                assert_eq!(call(&to_nine, key, 0).await.unwrap().slot, 2);
-                rt::sleep(Duration::from_millis(5)).await;
-            }
-            channel.shutdown();
-            server.shutdown();
-            server.wait().await.unwrap();
         })
+        .await;
+        // The application's table says slot 2 owns `key`.
+        let key = HashPlacement::new(n).key_on(2);
+        let endpoint = Endpoint::from_shared(format!("http://{addr}")).unwrap();
+        let channel = SlotAwareChannel::new(endpoint);
+        let to_two = Client::new(channel.to_slot(SlotId::new(2)));
+        // The first calls take the ordinary connection and hop to slot
+        // 2, which names itself; then they come on the steered
+        // connection and need no hop.
+        let steered = until_steered(&to_two, key).await;
+        assert_eq!(steered.slot, 2);
+        for _ in 0..20 {
+            let answered = call(&to_two, key, 0).await.unwrap();
+            assert_eq!((answered.slot, answered.hint), (2, None));
+            assert_eq!(answered.conn, steered.conn, "the one steered connection");
+        }
+        // The channel itself has no router: its calls take the
+        // ordinary connection, and it learned nothing.
+        assert_eq!(channel.cached_slot(RouteKey::from(key)), None);
+        let plain = call(&Client::new(channel.clone()), key, 0).await.unwrap();
+        assert_eq!((plain.slot, plain.hint), (2, Some(2)));
+        assert_ne!(plain.conn, steered.conn);
+        // A slot the server doesn't have: calls take the ordinary
+        // connection, and never fail.
+        let to_nine = Client::new(channel.to_slot(SlotId::new(9)));
+        for _ in 0..10 {
+            assert_eq!(call(&to_nine, key, 0).await.unwrap().slot, 2);
+            rt::sleep(Duration::from_millis(5)).await;
+        }
+        channel.shutdown();
+        common::stop_slots(handle).await;
     });
 }

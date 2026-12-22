@@ -12,7 +12,6 @@ use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
-use std::task::{Poll, Waker};
 use std::time::Duration;
 
 use bytes::Bytes;
@@ -22,18 +21,21 @@ use futures_util::StreamExt;
 use grpc_compio::client::{Channel, Endpoint, Grpc as Client, SlotAwareChannel};
 use grpc_compio::codec::{ProstCodec, Streaming};
 use grpc_compio::metadata::MetadataMap;
-use grpc_compio::routing::{Lookup, Placement, RouteKey, Slot, SlotId};
+use grpc_compio::routing::{Lookup, Placement, RouteKey, SlotId};
 use grpc_compio::rt;
-use grpc_compio::server::{Call, Grpc, NamedService, Service};
-use grpc_compio::server::{Listener, ListenerOptions, Server};
+use grpc_compio::server::{
+    Call, Grpc, Listener, ListenerOptions, NamedService, Router, Server, Service, SlotContext,
+    Slots, SlotsHandle,
+};
 use grpc_compio::service::{CallInfo, CallObserver, CallSpan};
 use grpc_compio::{Code, Request, Response, Status};
 
 mod hops;
 mod load;
-mod per_slot;
+
 mod placement;
 mod route_request;
+mod shared_port;
 
 #[derive(Clone, PartialEq, prost::Message)]
 pub(super) struct Msg {
@@ -202,34 +204,6 @@ impl CallSpan for Span {
     }
 }
 
-/// A shutdown signal that crosses threads.
-#[derive(Default)]
-struct Stop {
-    fired: AtomicBool,
-    waiters: Mutex<Vec<Waker>>,
-}
-
-impl Stop {
-    fn fire(&self) {
-        self.fired.store(true, Ordering::SeqCst);
-        for waker in std::mem::take(&mut *self.waiters.lock().unwrap()) {
-            waker.wake();
-        }
-    }
-
-    async fn wait(self: Arc<Self>) {
-        std::future::poll_fn(|cx| {
-            self.waiters.lock().unwrap().push(cx.waker().clone());
-            if self.fired.load(Ordering::SeqCst) {
-                Poll::Ready(())
-            } else {
-                Poll::Pending
-            }
-        })
-        .await;
-    }
-}
-
 /// How each slot of a test cluster routes calls.
 #[derive(Clone)]
 enum Routing {
@@ -243,59 +217,60 @@ enum Routing {
     Views(Arc<Stale>),
 }
 
-type Runner = std::thread::JoinHandle<()>;
-
 /// `n` slots, each serving on its own address with its own placement.
 pub(super) struct Cluster {
-    n: u32,
     pub(super) addrs: Vec<SocketAddr>,
-    /// Each slot, as its server was given it.
-    slots: Vec<Slot>,
     log: Log,
-    stops: Vec<Arc<Stop>>,
-    runners: Vec<Option<Runner>>,
+    slots: SlotsHandle,
+    /// Ends the server of the slot a test stops alone.
+    stop: Arc<AtomicBool>,
 }
 
 impl Cluster {
     async fn start(n: u32, routing: Routing, configure: fn(Server) -> Server) -> Self {
+        Cluster::start_with(n, routing, configure, None).await
+    }
+
+    /// As [`start`](Self::start); slot `alone`'s server ends when
+    /// [`stop_alone`](Self::stop_alone) says so.
+    async fn start_with(
+        n: u32,
+        routing: Routing,
+        configure: fn(Server) -> Server,
+        alone: Option<u32>,
+    ) -> Self {
         let log = Log::default();
-        let mut addr_cells = Vec::new();
-        let mut stops = Vec::new();
-        let mut runners = Vec::new();
-        let mut given = Vec::new();
-        for slot in Slot::group(n) {
-            given.push(slot.clone());
-            let addr_cell = Arc::new(Mutex::new(None));
-            let stop = Arc::new(Stop::default());
-            let (log, routing) = (log.clone(), routing.clone());
-            let (cell2, stop2) = (addr_cell.clone(), stop.clone());
-            let index = slot.id().get();
-            let make = move || serve_slot(slot, routing, configure, log, cell2, stop2);
-            let runner = std::thread::Builder::new()
-                .name(format!("slot-{index}"))
-                .spawn(move || rt::block_on(make()))
-                .unwrap();
-            addr_cells.push(addr_cell);
-            stops.push(stop);
-            runners.push(Some(runner));
-        }
-        let mut addrs = Vec::new();
-        for addr_cell in addr_cells {
-            loop {
-                if let Some(addr) = *addr_cell.lock().unwrap() {
-                    addrs.push(addr);
-                    break;
+        let stop = Arc::new(AtomicBool::new(false));
+        let (sender, bound) = std::sync::mpsc::channel();
+        let (seen, stopping) = (log.clone(), stop.clone());
+        let slots = Slots::new("slot", n as usize)
+            .add_server(move |slot| {
+                let (sender, stopping) = (sender.clone(), stopping.clone());
+                let router = router(&slot, &routing, configure, seen.clone());
+                async move {
+                    let me = slot.id().get();
+                    let any = "127.0.0.1:0".parse().unwrap();
+                    let listener = if alone == Some(me) {
+                        let listener = rt::TcpListener::bind(any).await?;
+                        sender.send((me, listener.local_addr()?))?;
+                        Listener::from_incoming(accepted_until(listener, stopping))
+                    } else {
+                        let listener = Listener::bind(any, ListenerOptions::new()).await?;
+                        sender.send((me, listener.local_addr()?))?;
+                        listener
+                    };
+                    Ok(router.listener(listener))
                 }
-                rt::sleep(Duration::from_millis(1)).await;
-            }
-        }
+            })
+            .serve();
+        slots.ready().await.unwrap();
+        let mut addrs: Vec<(u32, SocketAddr)> = bound.try_iter().collect();
+        addrs.sort_unstable();
         Cluster {
-            n,
-            addrs,
-            slots: given,
+            addrs: addrs.into_iter().map(|(_, addr)| addr).collect(),
             log,
-            stops,
-            runners,
+            slots,
+            stop,
         }
     }
 
@@ -307,6 +282,12 @@ impl Cluster {
     /// A cluster routing by hash.
     pub(super) async fn hashed(n: u32, configure: fn(Server) -> Server) -> Self {
         Cluster::start(n, Routing::Hash, configure).await
+    }
+
+    /// A cluster routing by hash, slot `alone`'s server to be stopped with
+    /// [`stop_alone`](Self::stop_alone).
+    pub(super) async fn hashed_with(n: u32, alone: u32) -> Self {
+        Cluster::start_with(n, Routing::Hash, plain, Some(alone)).await
     }
 
     fn client(&self, slot: u32) -> Client<Channel> {
@@ -341,72 +322,68 @@ impl Cluster {
         .expect("calls did not end")
     }
 
-    /// Stops slot `slot`'s server and waits for it.
-    pub(super) async fn stop_slot(&mut self, slot: u32) {
-        self.stops[slot as usize].fire();
-        let runner = self.runners[slot as usize].take().unwrap();
-        {
-            // Join off this slot, so its runtime keeps going meanwhile.
-            while !runner.is_finished() {
+    /// Ends the server of the slot named at the start, which has no
+    /// connection open; the slot runs on without one.
+    pub(super) async fn stop_alone(&self, slot: u32) {
+        self.stop.store(true, Ordering::Release);
+        let closed = async {
+            while rt::TcpStream::connect(self.addrs[slot as usize])
+                .await
+                .is_ok()
+            {
                 rt::sleep(Duration::from_millis(1)).await;
             }
-            runner.join().unwrap();
-        }
+        };
+        rt::timeout(Duration::from_secs(10), closed)
+            .await
+            .expect("the slot's server stops");
+        // The listener is closed; the server is gone a moment later.
+        rt::sleep(Duration::from_millis(20)).await;
     }
 
-    pub(super) async fn stop(mut self) {
-        for slot in 0..self.n {
-            if self.runners[slot as usize].is_some() {
-                self.stop_slot(slot).await;
-            }
-        }
+    pub(super) async fn stop(self) {
+        common::stop_slots(self.slots).await;
     }
 }
 
-async fn serve_slot(
-    slot: Slot,
-    routing: Routing,
+/// The connections `listener` accepts, until `stop` is set.
+fn accepted_until(
+    listener: rt::TcpListener,
+    stop: Arc<AtomicBool>,
+) -> impl futures_util::Stream<Item = std::io::Result<rt::TcpStream>> {
+    futures_util::stream::unfold(listener, move |listener| {
+        let stop = stop.clone();
+        async move {
+            while !stop.load(Ordering::Acquire) {
+                let accept = rt::timeout(Duration::from_millis(5), listener.accept()).await;
+                if let Ok(accepted) = accept {
+                    return Some((accepted.map(|(stream, _)| stream), listener));
+                }
+            }
+            None
+        }
+    })
+}
+
+/// Slot `slot`'s server.
+fn router(
+    slot: &SlotContext,
+    routing: &Routing,
     configure: fn(Server) -> Server,
     log: Log,
-    addr_cell: Arc<Mutex<Option<SocketAddr>>>,
-    stop: Arc<Stop>,
-) {
-    let (bind, ip) = ("127.0.0.1:0", None);
-    let listener = Listener::bind(bind.parse().unwrap(), ListenerOptions::new())
-        .await
-        .unwrap();
-    let mut addr = listener.local_addr().unwrap();
-    if let Some(ip) = ip {
-        addr.set_ip(ip);
-    }
+) -> Router {
     let me = slot.id();
-    let server = configure(Server::builder())
-        .observer(Recorder {
-            slot: me.get(),
-            log,
-        })
-        .slot(&slot);
-    let mut server = match routing {
+    let server = configure(Server::builder()).observer(Recorder {
+        slot: me.get(),
+        log,
+    });
+    let mut server = match routing.clone() {
         Routing::None => server,
         Routing::Hash => server.route_by(HashPlacement::new(slot.count()), shard_router),
         Routing::Table(table) => server.route_by(TablePlacement::new(&table, me), shard_router),
         Routing::Views(stale) => server.route_by(View { stale, me }, shard_router),
     };
-    let serving = server
-        .add_service(Shard { slot: me.get() })
-        .listener(listener)
-        .serve_with_shutdown(stop.wait());
-    let mut serving = std::pin::pin!(serving);
-    // The first poll claims the slot for this server. Only then is the
-    // address published, so a test that starts another server on the slot
-    // finds it served: published at bind, the other server could claim the
-    // slot first, and this one fail (#196).
-    let first = std::future::poll_fn(|cx| Poll::Ready(serving.as_mut().poll(cx))).await;
-    *addr_cell.lock().unwrap() = Some(addr);
-    match first {
-        Poll::Ready(served) => served.unwrap(),
-        Poll::Pending => serving.await.unwrap(),
-    }
+    server.add_service(Shard { slot: me.get() })
 }
 
 pub(super) fn plain(server: Server) -> Server {

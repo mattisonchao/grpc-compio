@@ -23,20 +23,15 @@ fn recording(req: &RouteRequest<'_>) -> Route {
 /// `:authority` on the server.
 #[test]
 fn routers_see_the_service_path_and_authority() {
-    fn per_slot(slot: Slot) -> [grpc_compio::server::Router; 1] {
-        [Server::builder()
-            .listen("127.0.0.1:0".parse().unwrap())
-            .route_by(HashPlacement::new(slot.count()), recording)
-            .add_service(Shard {
-                slot: slot.id().get(),
-            })]
-    }
-
-    let server = grpc_compio::server::PerSlot::new(2)
-        .serve(per_slot)
-        .unwrap();
-    let addr = server.local_addr().unwrap();
     rt::block_on(async {
+        let (handle, addr) = common::on_slots(2, |slot, server| {
+            server
+                .route_by(HashPlacement::new(slot.count()), recording)
+                .add_service(Shard {
+                    slot: slot.id().get(),
+                })
+        })
+        .await;
         let endpoint = Endpoint::from_shared(format!("http://{addr}"))
             .unwrap()
             .authority("db.example".parse().unwrap());
@@ -46,9 +41,8 @@ fn routers_see_the_service_path_and_authority() {
             .await
             .unwrap();
         channel.shutdown();
+        common::stop_slots(handle).await;
     });
-    server.shutdown();
-    server.join().unwrap();
     let seen = SEEN.lock().unwrap();
     let expected = (
         Some("db.example".to_owned()),

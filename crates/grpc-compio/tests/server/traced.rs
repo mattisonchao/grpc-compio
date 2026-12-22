@@ -11,7 +11,7 @@ use std::time::Duration;
 use bytes::Bytes;
 use common::script::{open, path, script};
 use common::{call, connect, framed, request};
-use grpc_compio::routing::{Lookup, Placement, RouteKey, Slot};
+use grpc_compio::routing::{Lookup, Placement, RouteKey};
 use grpc_compio::server::{Call, LoadShed, Server};
 use grpc_compio::{Code, Status, rt};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -183,20 +183,25 @@ impl Placement for First {
     }
 }
 
-/// A CONNECT to a slot past the group is served where it arrives, with an
+/// A CONNECT to a slot that isn't there is served where it arrives, with an
 /// event naming the slot asked for and how many there are.
 #[test]
 fn a_connect_to_a_slot_out_of_range_is_logged() {
     rt::test(|| async {
         let capture = Capture::default();
-        let _default = tracing::subscriber::set_default(capture.clone());
-        let slot = Slot::group(2).next().unwrap();
-        let server = Server::builder()
-            .slot(&slot)
-            .route_by(First, common::placements::shard_router);
-        let server = common::start(echo(), server).await;
-        let mut stream = rt::TcpStream::connect(server.addr).await.unwrap();
-        let target = format!("slot-9:{}", server.addr.port());
+        let of_slots = capture.clone();
+        // Each slot answers with its own number: slot 0 is the one asked.
+        let (handle, addrs) = common::on_own_ports(2, move |_slot| {
+            // For the slot's thread, as long as it runs.
+            std::mem::forget(tracing::subscriber::set_default(of_slots.clone()));
+            Server::builder()
+                .route_by(First, common::placements::shard_router)
+                .add_service(echo())
+        })
+        .await;
+        let addr = addrs[0];
+        let mut stream = rt::TcpStream::connect(addr).await.unwrap();
+        let target = format!("slot-9:{}", addr.port());
         let head = format!("CONNECT {target} HTTP/1.1\r\nHost: {target}\r\n\r\n");
         stream.write_all(head.as_bytes()).await.unwrap();
         stream.flush().await.unwrap();
@@ -212,6 +217,6 @@ fn a_connect_to_a_slot_out_of_range_is_logged() {
             "{event}"
         );
         drop(stream);
-        server.shutdown().await;
+        common::stop_slots(handle).await;
     });
 }

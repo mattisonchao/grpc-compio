@@ -1,4 +1,4 @@
-//! A per-slot server's metrics: `OtelObserver::slot` puts `grpc.slot` on
+//! The metrics of a server on slots: `OtelObserver::slot` puts `grpc.slot` on
 //! the call metrics of each slot, and `OtelMetrics::per_slot` reports what
 //! each slot is doing (`grpc.server.slot.*`, `grpc.slot.info`). Runs on
 //! compio and on compio-sim.
@@ -9,7 +9,7 @@ use std::net::SocketAddr;
 
 use common::*;
 use grpc_compio::client::{Endpoint, Grpc as Client};
-use grpc_compio::server::{PerSlot, Server, SlotPlacement};
+use grpc_compio::server::{Cpus, Server, Slots};
 use grpc_compio::{Request, rt};
 use grpc_compio_otel::{OtelMetrics, OtelObserver};
 
@@ -19,19 +19,19 @@ fn per_slot_call_metrics_and_slot_metrics() {
         let metrics = Metrics::new();
         let meter = metrics.meter();
         let any: SocketAddr = "127.0.0.1:0".parse().unwrap();
-        let server = PerSlot::new(2)
-            .slot_placement(SlotPlacement::Pack)
-            .start(move |slot| {
+        let slots = Slots::new("api", 2)
+            .cpus(Cpus::Pack)
+            .add_server(move |slot| {
                 let observer = OtelObserver::new(&meter).slot(&slot);
                 let mut server = Server::builder().listen(any).observer(observer);
-                [server.add_service(Svc)]
+                server.add_service(Svc)
             })
-            .await
-            .unwrap();
+            .serve();
+        slots.ready().await.unwrap();
         let recorder = OtelMetrics::builder().build(&metrics.meter());
-        recorder.per_slot(server.stats());
+        recorder.per_slot(slots.stats());
         let client = Client::new(
-            Endpoint::from_shared(format!("http://{}", server.local_addrs()[0]))
+            Endpoint::from_shared(format!("http://{}", slots.local_addrs()[0]))
                 .unwrap()
                 .connect_lazy(),
         );
@@ -79,8 +79,8 @@ fn per_slot_call_metrics_and_slot_metrics() {
         }
 
         client.inner().close();
-        server.shutdown();
-        server.wait().await.unwrap();
+        slots.shutdown();
+        slots.await.unwrap();
     });
 }
 
@@ -90,23 +90,20 @@ fn unpinned_slots_name_no_cpu() {
     rt::test(|| async {
         let metrics = Metrics::new();
         let any: SocketAddr = "127.0.0.1:0".parse().unwrap();
-        let server = PerSlot::new(1)
-            .start(move |_slot| {
-                let mut server = Server::builder().listen(any);
-                [server.add_service(Svc)]
-            })
-            .await
-            .unwrap();
+        let slots = Slots::new("api", 1)
+            .add_server(move |_slot| Server::builder().listen(any).add_service(Svc))
+            .serve();
+        slots.ready().await.unwrap();
         OtelMetrics::builder()
             .build(&metrics.meter())
-            .per_slot(server.stats());
+            .per_slot(slots.stats());
         let info = metrics.points("grpc.slot.info");
         assert_eq!(info.len(), 1, "{info:?}");
         assert_eq!(
             info[0].attributes,
             [("grpc.slot".to_owned(), "0".to_owned())]
         );
-        server.shutdown();
-        server.wait().await.unwrap();
+        slots.shutdown();
+        slots.await.unwrap();
     });
 }

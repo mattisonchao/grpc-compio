@@ -1,23 +1,25 @@
 //! Bridges: a call one server's router sends to `Route::Bridge` crosses,
 //! unread, to the server at the bridge's other end, which routes it as its
-//! own. Here the data end is a group of two slots on one port and the
-//! control end a group of one slot on another, all on the test's thread.
+//! own. Here the data end is two slots on one port and the control end one
+//! slot on another.
 
-use std::cell::{Cell, RefCell};
 use std::net::SocketAddr;
-use std::rc::Rc;
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use bytes::Bytes;
-use grpc_compio::routing::{Lookup, Placement, Route, RouteKey, RouteRequest, Slot, SlotId};
-use grpc_compio::server::{Call, Listener, ListenerOptions, Router, Server, ServerBridge, Service};
+use grpc_compio::routing::{Lookup, Placement, Route, RouteKey, RouteRequest, SlotId};
+use grpc_compio::server::{
+    Call, Cpus, Router, Server, ServerBridge, Service, Slot, Slots, SlotsHandle,
+};
 use grpc_compio::service::InterceptedService;
-use grpc_compio::transport::Error;
 use grpc_compio::{Code, Request, Status, rt};
 
 use super::slot_lanes::{h2_on, steer};
+use super::slots::{any, expect_config};
 use crate::common::placements::{HashPlacement, shard_router};
-use crate::common::{Answer, Trigger, call, request};
+use crate::common::{Answer, call, on_slots, request, stop_slots};
 
 /// The control service's name: the data port's router sends it across.
 const CONTROL: &str = "test.Control";
@@ -37,7 +39,7 @@ impl Service for Labeled {
 
 /// What the control server's interceptor saw of each call: the address it
 /// arrived on, and the client's.
-type Seen = Rc<RefCell<Vec<(Option<SocketAddr>, Option<SocketAddr>)>>>;
+type Seen = Arc<Mutex<Vec<(Option<SocketAddr>, Option<SocketAddr>)>>>;
 
 /// The data port's router: control calls cross, the rest go by shard.
 fn data_router(req: &RouteRequest<'_>) -> Route {
@@ -47,56 +49,13 @@ fn data_router(req: &RouteRequest<'_>) -> Route {
     shard_router(req)
 }
 
-fn data_server(slot: &Slot) -> Server {
-    Server::builder()
-        .slot(slot)
-        .route_by(HashPlacement::new(slot.count()), data_router)
-}
-
-fn control_server(slot: &Slot) -> Server {
-    Server::builder().slot(slot)
-}
-
-/// A listener on `addr` (port 0: a new port) that shares its port.
-async fn shared(addr: SocketAddr) -> Listener {
-    Listener::bind(addr, ListenerOptions::new().reuse_port(true))
-        .await
-        .unwrap()
-}
-
-fn any() -> SocketAddr {
-    "127.0.0.1:0".parse().unwrap()
-}
-
-/// A server running on this thread until stopped.
-struct Running(Trigger, rt::JoinHandle<Result<(), Error>>);
-
-impl Running {
-    async fn start(router: Router, listener: Listener) -> Running {
-        let stop = Trigger::default();
-        let task = rt::spawn(
-            router
-                .listener(listener)
-                .serve_with_shutdown(stop.clone().wait()),
-        );
-        // Let it start serving, and so attach to its bridge.
-        rt::sleep(Duration::from_millis(10)).await;
-        Running(stop, task)
-    }
-
-    async fn stop(self) {
-        self.0.fire();
-        self.1.await.unwrap().unwrap();
-    }
-}
-
 /// The data end (two slots, one port) and the control end (one slot,
 /// another port) of one bridge.
 struct Ends {
     data_port: SocketAddr,
     control_port: SocketAddr,
-    data: Vec<Running>,
-    control: Option<Running>,
+    data: SlotsHandle,
+    control: Option<SlotsHandle>,
     seen: Seen,
 }
 
@@ -108,17 +67,17 @@ impl Ends {
     }
 
     async fn data_only(link: &ServerBridge) -> Ends {
-        let first = shared(any()).await;
-        let data_port = first.local_addr().unwrap();
-        let mut data = Vec::new();
-        for (slot, listener) in Slot::group(2).zip([first, shared(data_port).await]) {
-            let label = format!("{}/data", slot.id());
-            let router = data_server(&slot).bridge(link).fallback(Labeled(label));
-            data.push(Running::start(router, listener).await);
-        }
+        let link = link.clone();
+        let (data, data_port) = on_slots(2, move |slot, server| {
+            server
+                .route_by(HashPlacement::new(slot.count()), data_router)
+                .bridge(&link)
+                .fallback(Labeled(format!("{}/data", slot.id())))
+        })
+        .await;
         Ends {
             data_port,
-            control_port: any(),
+            control_port: data_port,
             data,
             control: None,
             seen: Seen::default(),
@@ -126,31 +85,40 @@ impl Ends {
     }
 
     async fn start_control(&mut self, link: &ServerBridge) {
-        let slot = Slot::group(1).next().unwrap();
-        let listener = shared(any()).await;
-        self.control_port = listener.local_addr().unwrap();
-        let mut server = control_server(&slot)
-            .shutdown_grace(Duration::from_millis(50))
-            .bridge(link);
-        // Records each call's addresses, as an authorization check reads them.
-        let seen = self.seen.clone();
-        let record = move |req: Request<()>| {
-            seen.borrow_mut()
-                .push((req.local_addr(), req.remote_addr()));
-            Ok(req)
-        };
-        let control = Labeled("0/control".to_owned());
-        let router = server.fallback(InterceptedService::new(control, record));
-        self.control = Some(Running::start(router, listener).await);
+        let (link, seen) = (link.clone(), self.seen.clone());
+        self.start_control_with(move |server| {
+            // Records each call's addresses, as an authorization check reads
+            // them.
+            let seen = seen.clone();
+            let record = move |req: Request<()>| {
+                let addrs = (req.local_addr(), req.remote_addr());
+                seen.lock().unwrap().push(addrs);
+                Ok(req)
+            };
+            let control = Labeled("0/control".to_owned());
+            server
+                .shutdown_grace(Duration::from_millis(50))
+                .bridge(&link)
+                .fallback(InterceptedService::new(control, record))
+        })
+        .await;
+    }
+
+    /// Starts the control end with the server `make` makes.
+    async fn start_control_with(
+        &mut self,
+        make: impl Fn(Server) -> Router + Send + Sync + 'static,
+    ) {
+        let (control, port) = on_slots(1, move |_slot, server| make(server)).await;
+        self.control_port = port;
+        self.control = Some(control);
     }
 
     /// Stops the data end, then the control end, as the docs advise.
     async fn stop(self) {
-        for server in self.data {
-            server.stop().await;
-        }
+        stop_slots(self.data).await;
         if let Some(control) = self.control {
-            control.stop().await;
+            stop_slots(control).await;
         }
     }
 }
@@ -199,7 +167,7 @@ fn control_calls_on_the_data_port_run_at_the_control_end() {
         let answer = call(&mut send, request("/test.Control/Do", &[]), Bytes::new()).await;
         assert_eq!(answer.status().message(), "0/control");
         expected.push((Some(ends.control_port), Some(client)));
-        assert_eq!(*ends.seen.borrow(), expected);
+        assert_eq!(*ends.seen.lock().unwrap(), expected);
         ends.stop().await;
     });
 }
@@ -207,19 +175,17 @@ fn control_calls_on_the_data_port_run_at_the_control_end() {
 #[test]
 fn route_bridge_without_a_bridge_is_unavailable() {
     rt::test(|| async {
-        let slot = Slot::group(1).next().unwrap();
-        let listener = shared(any()).await;
-        let port = listener.local_addr().unwrap();
-        let server = Running::start(
-            data_server(&slot).fallback(Labeled("data".to_owned())),
-            listener,
-        );
-        let server = server.await;
+        let (handle, port) = on_slots(1, |_slot, server| {
+            server
+                .route_by(HashPlacement::new(1), data_router)
+                .fallback(Labeled("data".to_owned()))
+        })
+        .await;
         for _ in 0..2 {
             let answer = ask(port, 0, "/test.Control/Do", None).await;
             assert_eq!(answer.code(), Code::Unavailable, "{:?}", answer.status());
         }
-        server.stop().await;
+        stop_slots(handle).await;
     });
 }
 
@@ -229,13 +195,14 @@ fn a_call_that_crossed_cannot_cross_again() {
         let link = ServerBridge::new();
         let mut ends = Ends::data_only(&link).await;
         // The control end's router sends everything across too: a mistake.
-        let slot = Slot::group(1).next().unwrap();
-        let listener = shared(any()).await;
-        let router = control_server(&slot)
-            .route_by(HashPlacement::new(1), |_: &RouteRequest| Route::Bridge)
-            .bridge(&link)
-            .fallback(Labeled("control".to_owned()));
-        ends.control = Some(Running::start(router, listener).await);
+        let far = link.clone();
+        ends.start_control_with(move |server| {
+            server
+                .route(|_: &RouteRequest| Route::Bridge)
+                .bridge(&far)
+                .fallback(Labeled("control".to_owned()))
+        })
+        .await;
         let answer = ask(ends.data_port, 0, "/test.Control/Do", None).await;
         assert_eq!(answer.code(), Code::Unavailable, "{:?}", answer.status());
         assert!(answer.status().message().contains("cross it again"));
@@ -271,7 +238,7 @@ fn a_call_waits_at_most_a_second_for_the_far_end() {
         let answer = waiting.await.unwrap();
         assert_eq!(answer.status().message(), "0/control");
         // Once the control end has stopped, calls fail at once.
-        ends.control.take().unwrap().stop().await;
+        stop_slots(ends.control.take().unwrap()).await;
         let started = rt::now();
         let answer = ask(ends.data_port, 0, "/test.Control/Do", None).await;
         assert_eq!(answer.code(), Code::Unavailable, "{:?}", answer.status());
@@ -326,7 +293,7 @@ fn the_control_end_stopping_mid_call_ends_the_call() {
         });
         rt::sleep(Duration::from_millis(50)).await;
         // The control end stops first here: its grace ends the held call.
-        ends.control.take().unwrap().stop().await;
+        stop_slots(ends.control.take().unwrap()).await;
         let ended = rt::timeout(Duration::from_secs(5), held).await;
         let ended = ended.expect("the call ended").unwrap();
         assert_ne!(ended, Some(Some("0".to_owned())), "the held call isn't OK");
@@ -344,12 +311,12 @@ fn the_control_end_stopping_mid_call_ends_the_call() {
 #[derive(Clone)]
 struct PingPong {
     me: u32,
-    lookups: Rc<Cell<u32>>,
+    lookups: Arc<AtomicU32>,
 }
 
 impl Placement for PingPong {
     fn lookup(&self, _key: RouteKey) -> Lookup {
-        self.lookups.set(self.lookups.get() + 1);
+        self.lookups.fetch_add(1, Ordering::SeqCst);
         Lookup::Slot(SlotId::new(1 - self.me))
     }
 }
@@ -359,134 +326,111 @@ fn the_bridge_counts_as_a_hand_off() {
     rt::test(|| async {
         let link = ServerBridge::new();
         let ends = Ends::data_only(&link).await;
-        let lookups = Rc::new(Cell::new(0));
-        let first = shared(any()).await;
-        let control_port = first.local_addr().unwrap();
-        let mut control = Vec::new();
-        for (slot, listener) in Slot::group(2).zip([first, shared(control_port).await]) {
+        let lookups = Arc::new(AtomicU32::new(0));
+        let (counted, far) = (lookups.clone(), link.clone());
+        let (control, control_port) = on_slots(2, move |slot, server| {
             let placement = PingPong {
                 me: slot.id().get(),
-                lookups: lookups.clone(),
+                lookups: counted.clone(),
             };
-            let router = control_server(&slot)
+            server
                 .route_by(placement, |_: &RouteRequest| Route::Key(RouteKey::from(7)))
-                .bridge(&link)
-                .fallback(Labeled("control".to_owned()));
-            control.push(Running::start(router, listener).await);
-        }
+                .bridge(&far)
+                .fallback(Labeled("control".to_owned()))
+        })
+        .await;
         let direct = ask(control_port, 0, "/test.Control/Do", None).await; // steered: it routes
         assert_eq!(direct.code(), Code::Unavailable, "{:?}", direct.status());
-        let direct_lookups = lookups.replace(0);
+        let direct_lookups = lookups.swap(0, Ordering::SeqCst);
         let bridged = ask(ends.data_port, 0, "/test.Control/Do", None).await;
         assert_eq!(bridged.code(), Code::Unavailable, "{:?}", bridged.status());
         assert!(bridged.status().message().contains("kept moving"));
         // One hand-off fewer, so one lookup fewer on each of the two slots.
-        assert_eq!(lookups.get() + 2, direct_lookups);
+        assert_eq!(lookups.load(Ordering::SeqCst) + 2, direct_lookups);
         ends.stop().await;
-        for server in control {
-            server.stop().await;
-        }
+        stop_slots(control).await;
     });
 }
 
 #[test]
 fn bridge_misuse_is_a_config_error() {
     rt::test(|| async {
-        let config_error = |result: Result<(), Error>, says: &str| match result {
-            Err(Error::Config(message)) => assert!(message.contains(says), "{message}"),
-            other => panic!("expected Error::Config, got {other:?}"),
-        };
+        // Serves on one slot the server `make` makes, which must fail.
+        async fn fails(make: impl FnOnce(Server) -> Router + Send + 'static, says: &str) {
+            let handle = Slot::new("wrong")
+                .add_server(move |_slot| make(Server::builder().listen(any())))
+                .serve();
+            expect_config(handle.await, says);
+        }
         let (a, b) = (ServerBridge::new(), ServerBridge::new());
-        let slot = Slot::group(1).next().unwrap();
-        let twice = control_server(&slot)
+        let first = a.clone();
+        let twice = move |server: Server| server.bridge(&first).bridge(&b).fallback(nobody());
+        fails(twice, "called twice").await;
+        let no_slots = Server::builder()
+            .listen(any())
             .bridge(&a)
-            .bridge(&b)
-            .fallback(Labeled(String::new()));
-        let served = twice
-            .listener(shared(any()).await)
-            .serve_with_shutdown(std::future::ready(()));
-        config_error(served.await, "called twice");
-        let no_slot = Server::builder()
-            .bridge(&a)
-            .fallback(Labeled(String::new()));
-        let served = no_slot
-            .listener(shared(any()).await)
-            .serve_with_shutdown(std::future::ready(()));
-        config_error(served.await, "needs Server::slot");
-        // Two ends serve; a third group joining fails.
+            .fallback(nobody());
+        expect_config(no_slots.serve().await, "Slots");
+        // Two ends serve; a third set joining fails.
         let ends = Ends::start(&a).await;
-        let third = Slot::group(1).next().unwrap();
-        let third = control_server(&third)
-            .bridge(&a)
-            .fallback(Labeled(String::new()));
-        let served = third
-            .listener(shared(any()).await)
-            .serve_with_shutdown(std::future::ready(()));
-        config_error(served.await, "two ends already");
+        let third = move |server: Server| server.bridge(&a).fallback(nobody());
+        fails(third, "two ends already").await;
         ends.stop().await;
     });
 }
 
-/// The recommended shape: a data `PerSlot` group and a control one, on
-/// disjoint CPUs (on Linux, when the test may use three), joined by a
-/// bridge. A control call on the data port runs on the control slot; a data
-/// call stays on the data group; both stop cleanly, data end first.
-#[test]
-fn two_per_slot_groups_joined_by_a_bridge() {
-    use grpc_compio::server::{PerSlot, SlotPlacement};
+fn nobody() -> Labeled {
+    Labeled(String::new())
+}
 
-    #[cfg(target_os = "linux")]
-    let cpus = {
-        let allowed = super::per_slot::allowed_cpus();
-        (allowed.len() >= 3).then(|| (vec![allowed[0], allowed[1]], vec![allowed[2]]))
-    };
-    #[cfg(not(target_os = "linux"))]
-    let cpus: Option<(Vec<usize>, Vec<usize>)> = None;
-    let (data_group, control_group) = match cpus {
-        Some((data, control)) => (
-            PerSlot::new(2).slot_placement(SlotPlacement::Explicit(data)),
-            PerSlot::new(1).slot_placement(SlotPlacement::Explicit(control)),
-        ),
-        None => (PerSlot::new(2), PerSlot::new(1)),
-    };
-    let link = ServerBridge::new().label("data-to-control");
-    let control_link = link.clone();
-    let control = control_group
-        .serve(move |slot| {
-            [Server::builder()
-                .listen(any())
-                .bridge(&control_link)
-                .fallback(Labeled(format!("{}/control", slot.id())))]
-        })
-        .unwrap();
-    let data = data_group
-        .serve(move |slot| {
-            [Server::builder()
-                .listen(any())
-                .route_by(HashPlacement::new(slot.count()), data_router)
-                .bridge(&link)
-                .fallback(Labeled(format!("{}/data", slot.id())))]
-        })
-        .unwrap();
-    let data_port = data.local_addrs()[0];
-    rt::block_on(async {
+/// The recommended shape: two data slots and a control one on CPUs of their
+/// own (on Linux, when the test may use three), joined by a bridge. A
+/// control call on the data port runs on the control slot; a data call stays
+/// on the data slots; both stop cleanly, data end first.
+#[test]
+fn two_sets_on_their_own_cpus_joined_by_a_bridge() {
+    rt::test(|| async {
+        #[cfg(target_os = "linux")]
+        let allowed = super::slots_serving::allowed_cpus();
+        #[cfg(not(target_os = "linux"))]
+        let allowed: Vec<usize> = Vec::new();
+        let (data_cpus, control_cpus) = match allowed[..] {
+            [a, b, c, ..] => (Cpus::List(vec![a, b]), Cpus::List(vec![c])),
+            _ => (Cpus::Any, Cpus::Any),
+        };
+        let link = ServerBridge::new().label("data-to-control");
+        let control_link = link.clone();
+        let control = Slots::new("control", 1)
+            .cpus(control_cpus)
+            .add_server(move |slot| {
+                Server::builder()
+                    .bridge(&control_link)
+                    .fallback(Labeled(format!("{}/control", slot.id())))
+            })
+            .serve();
+        let data = Slots::new("data", 2)
+            .cpus(data_cpus)
+            .add_server(move |slot| {
+                Server::builder()
+                    .listen(any())
+                    .route_by(HashPlacement::new(slot.count()), data_router)
+                    .bridge(&link)
+                    .fallback(Labeled(format!("{}/data", slot.id())))
+            })
+            .serve();
+        control.ready().await.unwrap();
+        data.ready().await.unwrap();
+        let data_port = data.local_addrs()[0];
         let key = HashPlacement::new(2).key_on(1);
         for at in [0, 1] {
             let answer = ask(data_port, at, "/test.Control/Do", Some(key)).await;
-            assert_eq!(
-                answer.status().message(),
-                "0/control",
-                "{:?}",
-                answer.status()
-            );
+            assert_eq!(answer.status().message(), "0/control");
             let answer = ask(data_port, at, "/test.Data/Get", Some(key)).await;
-            assert_eq!(answer.status().message(), "1/data", "{:?}", answer.status());
+            assert_eq!(answer.status().message(), "1/data");
         }
+        stop_slots(data).await;
+        stop_slots(control).await;
     });
-    data.shutdown();
-    data.join().unwrap();
-    control.shutdown();
-    control.join().unwrap();
 }
 
 /// The control slot's placement: key 1 is here, key 2 needs resolving
@@ -519,20 +463,22 @@ fn the_far_end_routes_a_call_that_crossed() {
     rt::test(|| async {
         let link = ServerBridge::new();
         let mut ends = Ends::data_only(&link).await;
-        let slot = Slot::group(1).next().unwrap();
-        let router = control_server(&slot)
-            .route_by(ControlPlacement, |req: &RouteRequest| {
-                match req.path().rsplit('/').next() {
-                    Some("Here") => Route::Here,
-                    Some("Reject") => Route::Reject(Status::permission_denied("no")),
-                    Some("Known") => Route::Key(RouteKey::from(1)),
-                    Some("Resolved") => Route::Key(RouteKey::from(2)),
-                    _ => Route::Key(RouteKey::from(3)),
-                }
-            })
-            .bridge(&link)
-            .fallback(Labeled("0/control".to_owned()));
-        ends.control = Some(Running::start(router, shared(any()).await).await);
+        let far = link.clone();
+        ends.start_control_with(move |server| {
+            server
+                .route_by(ControlPlacement, |req: &RouteRequest| {
+                    match req.path().rsplit('/').next() {
+                        Some("Here") => Route::Here,
+                        Some("Reject") => Route::Reject(Status::permission_denied("no")),
+                        Some("Known") => Route::Key(RouteKey::from(1)),
+                        Some("Resolved") => Route::Key(RouteKey::from(2)),
+                        _ => Route::Key(RouteKey::from(3)),
+                    }
+                })
+                .bridge(&far)
+                .fallback(Labeled("0/control".to_owned()))
+        })
+        .await;
         for method in ["Here", "Known", "Resolved", "Other"] {
             let answer = ask(ends.data_port, 0, &format!("/test.Control/{method}"), None).await;
             assert_eq!(answer.status().message(), "0/control", "{method}");

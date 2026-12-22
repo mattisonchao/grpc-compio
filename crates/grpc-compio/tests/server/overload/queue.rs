@@ -4,7 +4,7 @@ use super::*;
 
 /// How many calls the observer saw queued.
 fn queued(events: &Events) -> usize {
-    let seen = events.0.borrow();
+    let seen = events.0.lock().unwrap();
     seen.iter()
         .filter(|event| matches!(event, OverloadEvent::CallQueued { .. }))
         .count()
@@ -199,7 +199,8 @@ fn waiting_calls_still_run_during_a_graceful_shutdown() {
             started.get() == 1
                 && events
                     .0
-                    .borrow()
+                    .lock()
+                    .unwrap()
                     .iter()
                     .any(|event| matches!(event, OverloadEvent::CallQueued { .. }))
         })
@@ -255,24 +256,22 @@ fn keepalive_keeps_a_connection_with_waiting_calls() {
 fn routed_calls_count_on_the_connection_they_arrived_on() {
     rt::test(|| async {
         // Every call is routed to slot 1, so slot 0 runs none itself.
-        let slots: Vec<Slot> = Slot::group(2).collect();
         let key = RouteKey::from(HashPlacement::new(2).key_on(1));
-        let route = |server: Server, me: usize| {
-            server
-                .slot(&slots[me])
+        let (started_zero, started_one) = (Started::default(), Started::default());
+        let started = [started_zero.clone(), started_one.clone()];
+        let events = Events::default();
+        let of_slots = events.clone();
+        let (handle, addrs) = common::on_own_ports(2, move |slot| {
+            Server::builder()
+                .observer(of_slots.clone())
+                .concurrency_limit_per_connection(1)
                 .route_by(HashPlacement::new(2), move |_req: &RouteRequest| {
                     Route::Key(key)
                 })
-        };
-        let (zero, started_zero) = counted_echo();
-        let (one, started_one) = counted_echo();
-        let events = Events::default();
-        let limited = Server::builder()
-            .observer(events.clone())
-            .concurrency_limit_per_connection(1);
-        let slot0 = common::start(zero, route(limited, 0)).await;
-        let slot1 = common::start(one, route(Server::builder(), 1)).await;
-        let h2 = connect(slot0.addr).await;
+                .add_service(echo_counting(&started[slot.id().index()]))
+        })
+        .await;
+        let h2 = connect(addrs[0]).await;
         let a = held(&h2).await;
         let b = held(&h2).await;
         // A runs on slot 1 and B waits on slot 0's connection.
@@ -282,7 +281,6 @@ fn routed_calls_count_on_the_connection_they_arrived_on() {
         assert_eq!(a.release(b"a").await.code(), Code::Ok);
         assert_eq!(b.release(b"b").await.code(), Code::Ok);
         assert_eq!((started_zero.get(), started_one.get()), (0, 2));
-        slot0.shutdown().await;
-        slot1.shutdown().await;
+        common::stop_slots(handle).await;
     });
 }

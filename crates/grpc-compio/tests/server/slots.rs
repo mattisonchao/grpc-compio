@@ -40,7 +40,7 @@ pub(super) fn any() -> SocketAddr {
 }
 
 /// An address on a port nothing holds now.
-fn free_addr() -> SocketAddr {
+pub(super) fn free_addr() -> SocketAddr {
     let probe = std::net::TcpListener::bind(any()).unwrap();
     probe.local_addr().unwrap()
 }
@@ -476,43 +476,6 @@ fn a_failure_stops_every_server_at_once() {
         let _ = ask_at(b, 0, None).await;
         let ended = end_within(handle, Duration::from_secs(2)).await;
         assert_eq!(ended.unwrap_err().to_string(), "slot api-0 panicked");
-    });
-}
-
-/// Slot 1's server is done, as its stream of connections has ended: a call
-/// for it fails at once, and doesn't wait in the slot's inbox.
-#[test]
-fn a_call_for_a_slot_with_no_server_fails_at_once() {
-    rt::block_on(async {
-        let (sender, addr) = std::sync::mpsc::channel();
-        let handle = Slots::new("api", 2)
-            .add_server(move |slot| {
-                let sender = sender.clone();
-                async move {
-                    let listener = if slot.id().get() == 0 {
-                        let listener = Listener::bind(any(), Default::default()).await?;
-                        sender.send(listener.local_addr()?)?;
-                        listener
-                    } else {
-                        let none = futures_util::stream::empty::<std::io::Result<rt::TcpStream>>();
-                        Listener::from_incoming(none)
-                    };
-                    Ok(Server::builder()
-                        .listener(listener)
-                        .route_by(HashPlacement::new(2), shard_router)
-                        .fallback(Labeled("0".into())))
-                }
-            })
-            .serve();
-        handle.ready().await.unwrap();
-        rt::sleep(Duration::from_millis(50)).await;
-        let mut h2 = crate::common::connect(addr.recv().unwrap()).await;
-        let key = HashPlacement::new(2).key_on(1);
-        let started = Instant::now();
-        let status = super::slot_lanes::ask(&mut h2, Some(key)).await;
-        assert_eq!(status.code(), Code::Unavailable);
-        assert!(started.elapsed() < Duration::from_millis(500), "at once");
-        stop(handle).await;
     });
 }
 

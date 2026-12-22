@@ -227,13 +227,13 @@ fn a_server_without_routing_does_not_steer() {
 }
 
 /// A connection steered to a slot whose server has stopped: the accepting
-/// slot answers, then finds the slot's inbox closed and closes the socket,
-/// which never reaches HTTP/2.
+/// slot answers, then hands the socket over, and it is closed there: it
+/// never reaches HTTP/2.
 #[test]
 fn steering_to_a_stopped_slot_closes_the_connection() {
     rt::test(|| async {
-        let mut cluster = Cluster::hashed(3, plain).await;
-        cluster.stop_slot(2).await;
+        let cluster = Cluster::hashed_with(3, 2).await;
+        cluster.stop_alone(2).await;
         let (stream, reply) = steer(cluster.addrs[0], 2).await;
         assert_eq!(reply, accepted(2));
         closed_after(stream).await;

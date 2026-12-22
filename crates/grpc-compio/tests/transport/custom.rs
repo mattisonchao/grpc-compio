@@ -14,7 +14,7 @@ use grpc_compio::client::{Channel, DialTarget, Endpoint, Grpc as Client, TcpConn
 use grpc_compio::codec::ProstCodec;
 use grpc_compio::rt;
 use grpc_compio::server::{Accepted, ExternalAcceptor, Listener, Server};
-use grpc_compio::server::{Call, Grpc, NamedService, Service};
+use grpc_compio::server::{Call, Grpc, NamedService, Service, Slot, Slots};
 use grpc_compio::transport::Error;
 use grpc_compio::{Code, Request, Response, Status};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, DuplexStream};
@@ -505,37 +505,35 @@ fn http3_does_not_run_over_a_connector() {
 /// thread; one given to `connector` stays on its own.
 #[test]
 fn connectors_made_per_slot_work_on_any_thread() {
-    rt::test(|| {
-        common::with_another_slot(async {
-            let (listener, addr) = bind().await;
-            let server = serve(listener, Server::builder(), Svc::default());
-            let shared = Endpoint::from_shared(format!("http://{addr}"))
-                .unwrap()
-                .connector_with(TcpConnector::new);
-            let local = Endpoint::from_shared(format!("http://{addr}"))
-                .unwrap()
-                .connector(TcpConnector::new());
-            let elsewhere = local.clone();
-            // This slot serves meanwhile.
-            let (on_thread, off_thread) = common::on_another_slot(move || async move {
-                let ok = echo(&shared.connect_lazy(), 4).await;
-                let err = echo(&elsewhere.connect_lazy(), 4).await;
-                (ok, err)
-            })
-            .await;
-            assert_eq!(on_thread.unwrap(), 4);
-            let err = off_thread.unwrap_err();
-            assert_eq!(err.code(), Code::Unavailable);
-            assert!(
-                err.message().contains("another thread"),
-                "{}",
-                err.message()
-            );
-            // On its own slot, the local connector dials.
-            assert_eq!(echo(&local.connect_lazy(), 4).await.unwrap(), 4);
-            server.stop.fire();
-            server.serving.await.unwrap().unwrap();
+    rt::test(|| async {
+        let (listener, addr) = bind().await;
+        let server = serve(listener, Server::builder(), Svc::default());
+        let shared = Endpoint::from_shared(format!("http://{addr}"))
+            .unwrap()
+            .connector_with(TcpConnector::new);
+        let local = Endpoint::from_shared(format!("http://{addr}"))
+            .unwrap()
+            .connector(TcpConnector::new());
+        let elsewhere = local.clone();
+        // This slot serves meanwhile.
+        let (on_thread, off_thread) = common::on_another_thread(move || async move {
+            let ok = echo(&shared.connect_lazy(), 4).await;
+            let err = echo(&elsewhere.connect_lazy(), 4).await;
+            (ok, err)
         })
+        .await;
+        assert_eq!(on_thread.unwrap(), 4);
+        let err = off_thread.unwrap_err();
+        assert_eq!(err.code(), Code::Unavailable);
+        assert!(
+            err.message().contains("another thread"),
+            "{}",
+            err.message()
+        );
+        // On its own slot, the local connector dials.
+        assert_eq!(echo(&local.connect_lazy(), 4).await.unwrap(), 4);
+        server.stop.fire();
+        server.serving.await.unwrap().unwrap();
     });
 }
 
@@ -575,65 +573,49 @@ fn std_sockets_and_compio_streams_carry_calls() {
     });
 }
 
-/// Per-slot serving on listeners the application makes: a Unix socket per
-/// slot, each serving its own connections.
+/// Slots on listeners the application makes: a Unix socket per slot, each
+/// serving its own connections.
 #[cfg(unix)]
 #[test]
-fn serve_per_slot_with_serves_each_slots_listener() {
-    use grpc_compio::server::PerSlot;
-    rt::test(|| {
-        common::with_slots(2, async {
-            let dir =
-                std::env::temp_dir().join(format!("grpc-compio-per-slot-{}", std::process::id()));
-            std::fs::create_dir_all(&dir).unwrap();
-            let base = dir.clone();
-            let server = PerSlot::new(2)
-                .serve_with(move |slot| {
-                    let router = Server::builder().add_service(Svc::default());
-                    let path = base.join(format!("slot-{}.sock", slot.id()));
-                    async move { Ok((router, Listener::bind_unix(path).await?)) }
-                })
-                .unwrap();
-            for slot in 0..2 {
-                let path = dir.join(format!("slot-{slot}.sock"));
-                let endpoint = Endpoint::from_shared(format!("unix:{}", path.display())).unwrap();
-                // The socket file appears at bind(), before the slot listens,
-                // so the first dials may fail: retry on a fresh channel (no
-                // reconnect backoff) until the slot serves, for up to about
-                // 10 s.
-                let mut tries = 0;
-                let value = loop {
-                    match echo(&endpoint.connect_lazy(), slot).await {
-                        Ok(value) => break value,
-                        Err(status) if status.code() == Code::Unavailable && tries < 1000 => {
-                            tries += 1;
-                            rt::sleep(std::time::Duration::from_millis(10)).await;
-                        }
-                        Err(status) => panic!("slot {slot} never served: {status:?}"),
-                    }
-                };
-                assert_eq!(value, slot);
-            }
-            server.shutdown();
-            server.wait().await.unwrap();
-            let _ = std::fs::remove_dir_all(&dir);
-        })
+fn each_slot_serves_a_unix_socket_of_its_own() {
+    rt::test(|| async {
+        let dir = std::env::temp_dir().join(format!("grpc-compio-per-slot-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let base = dir.clone();
+        let handle = Slots::new("unix", 2)
+            .add_server(move |slot| {
+                let path = base.join(format!("slot-{}.sock", slot.id()));
+                async move {
+                    let listener = Listener::bind_unix(path).await?;
+                    Ok(Server::builder()
+                        .listener(listener)
+                        .add_service(Svc::default()))
+                }
+            })
+            .serve();
+        handle.ready().await.unwrap();
+        for slot in 0..2 {
+            let path = dir.join(format!("slot-{slot}.sock"));
+            let endpoint = Endpoint::from_shared(format!("unix:{}", path.display())).unwrap();
+            let value = echo(&endpoint.connect_lazy(), slot).await.unwrap();
+            assert_eq!(value, slot);
+        }
+        common::stop_slots(handle).await;
+        let _ = std::fs::remove_dir_all(&dir);
     });
 }
 
-/// A slot's wake of `PerSlotServer::wait` ends before the waiting runtime is
+/// A slot's wake of the task awaiting its `SlotsHandle` ends before the waiting runtime is
 /// dropped. The wake here has a 50 ms tail after it schedules the task, as
 /// compio's remote wake has a short one (its notify): without the runtime's
 /// wake gate, the runtime ended within that tail, while the slot still read
 /// state the runtime's drop frees (compio's half: #211).
 #[cfg(not(compio_sim))]
 #[test]
-fn per_slot_runtime_outlives_the_slots_wake() {
+fn a_runtime_outlives_the_wakes_of_the_slots_it_awaits() {
     use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::task::{Context, Wake, Waker};
-
-    use grpc_compio::server::PerSlot;
 
     /// Wakes `inner`, then takes 50 ms more before it returns.
     struct SlowTail {
@@ -654,9 +636,9 @@ fn per_slot_runtime_outlives_the_slots_wake() {
     }
 
     // The wake to wait out is the slot's "stopped" wake, which comes only
-    // when `wait` was polled while the slot still ran. A slot can stop
+    // when the handle was polled while the slot still ran. A slot can stop
     // between `shutdown` and that first poll (often, on a loaded machine):
-    // `wait` is then ready at once, no wake comes, and the run shows
+    // it is then ready at once, no wake comes, and the run shows
     // nothing. Such a run is made again, with a new server.
     for _ in 0..20 {
         let returned = Arc::new(AtomicBool::new(false));
@@ -666,15 +648,15 @@ fn per_slot_runtime_outlives_the_slots_wake() {
             // A task, as under `rt::test`: its wakes from the slot go
             // through the executor's queue of remote wakes.
             rt::spawn(async move {
-                let server = PerSlot::new(1)
-                    .serve(|_| {
-                        [Server::builder()
+                let handle = Slot::new("api")
+                    .add_server(|_slot| {
+                        Server::builder()
                             .listen("127.0.0.1:0".parse().unwrap())
-                            .add_service(Svc::default())]
+                            .add_service(Svc::default())
                     })
-                    .unwrap();
-                server.shutdown();
-                let mut wait = std::pin::pin!(server.wait());
+                    .serve();
+                handle.shutdown();
+                let mut wait = std::pin::pin!(handle);
                 let mut first = true;
                 std::future::poll_fn(|cx| {
                     let waker = Waker::from(Arc::new(SlowTail {

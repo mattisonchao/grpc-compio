@@ -3,7 +3,7 @@
 use super::*;
 
 /// Opened by the test: until then, `Slow` calls take nothing.
-type Gate = Rc<Cell<bool>>;
+type Gate = std::rc::Rc<std::cell::Cell<bool>>;
 
 /// Echoes the request; `Slow` first waits for `gate` to open (for at most
 /// 10 s), leaving what arrived buffered however slow the machine.
@@ -58,7 +58,7 @@ async fn echo_until(h2: &mut h2::client::SendRequest<Bytes>, code: Code) -> comm
 
 /// Each overload event is a memory-budget one.
 fn all_over_budget(events: &Events) -> usize {
-    let seen = events.0.borrow();
+    let seen = events.0.lock().unwrap();
     for event in seen.iter() {
         let OverloadEvent::CallOverMemoryBudget { peer } = event else {
             panic!("expected only memory-budget events, got {event:?}");
@@ -181,7 +181,8 @@ fn a_call_cancelled_while_waiting_frees_its_connection_queue_slot() {
         rt::sleep(10 * MS).await;
         let shed = events
             .0
-            .borrow()
+            .lock()
+            .unwrap()
             .iter()
             .filter(|e| matches!(e, OverloadEvent::CallShed { .. }))
             .count();
@@ -191,7 +192,8 @@ fn a_call_cancelled_while_waiting_frees_its_connection_queue_slot() {
         );
         let cancelled = events
             .0
-            .borrow()
+            .lock()
+            .unwrap()
             .iter()
             .filter(|e| matches!(e, OverloadEvent::QueuedCallCancelled { .. }))
             .count();

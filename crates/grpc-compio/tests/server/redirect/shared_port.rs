@@ -1,22 +1,12 @@
-//! PerSlot routing to owners, and layers that run once on the slot a call is handed to.
+//! Routing to owners behind one port, and layers that run once on the slot a call is handed to.
 
 use super::*;
 
-/// With every slot on one shared port, the kernel picks the accepting slot;
-/// every call still runs on its owner, through `PerSlot::serve` and its
-/// threads.
+/// With every slot on one port, the kernel picks the accepting slot; every
+/// call still runs on its owner, and is counted there.
 #[test]
-fn serve_per_slot_routes_to_the_owner() {
+fn slots_on_one_port_route_to_the_owner() {
     const N: u32 = 4;
-
-    fn per_slot(slot: Slot) -> [grpc_compio::server::Router; 1] {
-        [Server::builder()
-            .listen("127.0.0.1:0".parse().unwrap())
-            .route_by(HashPlacement::new(slot.count()), shard_router)
-            .add_service(Shard {
-                slot: slot.id().get(),
-            })]
-    }
 
     /// Calls over many connections, each answered by its key's owner.
     async fn calls_run_on_their_owner(addr: SocketAddr) {
@@ -29,20 +19,24 @@ fn serve_per_slot_routes_to_the_owner() {
                 let (slot, ran_on) = text.split_once('/').unwrap();
                 let owner = placement.owner(key).get();
                 assert_eq!(slot, owner.to_string());
-                assert_eq!(ran_on, format!("grpc-compio-slot-{owner}"));
+                assert_eq!(ran_on, format!("slot-{owner}"));
                 assert_eq!(hinted, Some(owner));
             }
             c.inner().close();
         }
     }
 
-    {
-        let server = grpc_compio::server::PerSlot::new(N as usize)
-            .serve(per_slot)
-            .unwrap();
-        let addr = server.local_addr().unwrap();
-        let stats = server.stats();
-        rt::block_on(calls_run_on_their_owner(addr));
+    rt::test(|| async {
+        let (handle, addr) = common::on_slots(N as usize, |slot, server| {
+            server
+                .route_by(HashPlacement::new(slot.count()), shard_router)
+                .add_service(Shard {
+                    slot: slot.id().get(),
+                })
+        })
+        .await;
+        let stats = handle.stats();
+        calls_run_on_their_owner(addr).await;
         // Every slot counts what it handed on and what it was handed.
         let slots: Vec<_> = stats.slots().collect();
         assert_eq!(slots.len(), N as usize);
@@ -53,23 +47,19 @@ fn serve_per_slot_routes_to_the_owner() {
             out > 0,
             "some calls were accepted away from their owner: {slots:?}"
         );
-        assert!(slots.iter().all(|slot| slot.cpu.is_none()));
         // A connection is counted on its slot while it is served.
-        rt::block_on(async {
-            let endpoint = Endpoint::from_shared(format!("http://{addr}")).unwrap();
-            let c = Client::new(endpoint.connect_lazy());
-            where_is(&c, Some(0)).await.unwrap();
-            let open: u64 = stats.slots().map(|slot| slot.connections).sum();
-            assert!(open >= 1, "{stats:?}");
-            c.inner().close();
-        });
-        server.shutdown();
-        server.join().unwrap();
-        // Readable after the server is gone: nothing open any more.
+        let endpoint = Endpoint::from_shared(format!("http://{addr}")).unwrap();
+        let c = Client::new(endpoint.connect_lazy());
+        where_is(&c, Some(0)).await.unwrap();
+        let open: u64 = stats.slots().map(|slot| slot.connections).sum();
+        assert!(open >= 1, "{stats:?}");
+        c.inner().close();
+        common::stop_slots(handle).await;
+        // Readable after the slots are gone: nothing open any more.
         for slot in stats.slots() {
             assert_eq!((slot.connections, slot.calls_in_flight), (0, 0), "{slot:?}");
         }
-    }
+    });
 }
 
 /// What the layered cluster's hooks saw, on every slot.

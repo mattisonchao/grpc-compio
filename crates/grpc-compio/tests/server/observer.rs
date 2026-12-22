@@ -325,6 +325,24 @@ fn deadline_ends_with_deadline_exceeded() {
     });
 }
 
+/// Sends how long each call it sees took.
+#[derive(Clone)]
+struct Elapsed(std::sync::mpsc::Sender<Duration>);
+
+impl CallObserver for Elapsed {
+    type Span = Elapsed;
+
+    fn on_start(&self, _call: &CallInfo<'_>) -> Elapsed {
+        self.clone()
+    }
+}
+
+impl CallSpan for Elapsed {
+    fn on_end(self, _status: &Status, elapsed: Duration) {
+        let _ = self.0.send(elapsed);
+    }
+}
+
 /// The observed duration counts from when the request head arrived, as the
 /// deadline does: a slow route key (run between the two) can't make a call
 /// that ran to its deadline look shorter than its timeout. The key blocks
@@ -332,32 +350,31 @@ fn deadline_ends_with_deadline_exceeded() {
 #[test]
 fn deadline_duration_counts_from_the_request_head() {
     use crate::common::placements::HashPlacement;
-    use grpc_compio::routing::{Route, RouteKey, RouteRequest, Slot};
+    use grpc_compio::routing::{Route, RouteKey, RouteRequest};
     rt::test(|| async {
-        let slot = Slot::group(1).next().unwrap();
-        let server = Server::builder()
-            .timeout(Duration::from_millis(50))
-            .slot(&slot)
-            .route_by(HashPlacement::new(1), |_req: &RouteRequest| {
-                // A wall-clock delay.
-                std::thread::sleep(Duration::from_millis(20));
-                Route::Key(RouteKey::from(0))
-            });
-        let (server, rec) = observed(Svc, server).await;
-        let c = client(server.addr);
+        let (seen, ended) = std::sync::mpsc::channel();
+        let (handle, addr) = crate::common::on_slots(1, move |_slot, server| {
+            server
+                .timeout(Duration::from_millis(50))
+                .route_by(HashPlacement::new(1), |_req: &RouteRequest| {
+                    // A wall-clock delay.
+                    std::thread::sleep(Duration::from_millis(20));
+                    Route::Key(RouteKey::from(0))
+                })
+                .observer(Elapsed(seen.clone()))
+                .add_service(Svc)
+        })
+        .await;
+        let c = client(addr);
         let err = c
             .unary(Request::new(num(0)), "/test.Svc/Sleep", Codec::default())
             .await
             .unwrap_err();
         assert_eq!(err.code(), Code::DeadlineExceeded);
-        let seen = rec.one("/test.Svc/Sleep").await;
-        assert!(
-            seen.elapsed >= Duration::from_millis(50),
-            "{:?}",
-            seen.elapsed
-        );
+        let elapsed = ended.recv_timeout(Duration::from_secs(10)).unwrap();
+        assert!(elapsed >= Duration::from_millis(50), "{elapsed:?}");
         c.inner().close();
-        server.shutdown().await;
+        crate::common::stop_slots(handle).await;
     });
 }
 
@@ -629,55 +646,25 @@ impl CallObserver for HandOffs {
 
 /// `CallInfo::is_handed_off` is true on the owner slot for a call another
 /// slot accepted, and false for a call served on the slot it arrived on.
-/// Each slot serves on its own address (on compio, its own thread), so the
-/// test picks the accepting slot by the address it connects to.
+/// Each slot serves on its own address, so the test picks the accepting slot by the address it connects to.
 #[test]
 fn handed_off_calls_are_reported_on_their_owner_slot() {
     use crate::common::placements::{HashPlacement, shard_router};
-    use grpc_compio::routing::Slot;
-    use grpc_compio::server::{Listener, ListenerOptions};
-    use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::{Arc, Mutex};
     rt::test(|| async {
         let n = 2;
         let log = Arc::new(Mutex::new(Vec::new()));
-        let stop = Arc::new(AtomicBool::new(false));
-        let mut addrs = Vec::new();
-        let mut runners = Vec::new();
-        for slot in Slot::group(n) {
-            let addr_cell = Arc::new(Mutex::new(None));
-            let (log, stop, cell2) = (log.clone(), stop.clone(), addr_cell.clone());
-            let serve = move || async move {
-                let listener =
-                    Listener::bind("127.0.0.1:0".parse().unwrap(), ListenerOptions::new())
-                        .await
-                        .unwrap();
-                *cell2.lock().unwrap() = Some(listener.local_addr().unwrap());
-                let me = slot.id().get();
-                let stopped = async move {
-                    while !stop.load(Ordering::Acquire) {
-                        rt::sleep(Duration::from_millis(5)).await;
-                    }
-                };
-                Server::builder()
-                    .listener(listener)
-                    .observer(HandOffs { slot: me, log })
-                    .slot(&slot)
-                    .route_by(HashPlacement::new(slot.count()), shard_router)
-                    .add_service(Svc)
-                    .serve_with_shutdown(stopped)
-                    .await
-                    .unwrap();
-            };
-            runners.push(std::thread::spawn(move || rt::block_on(serve())));
-            loop {
-                if let Some(addr) = *addr_cell.lock().unwrap() {
-                    addrs.push(addr);
-                    break;
-                }
-                rt::sleep(Duration::from_millis(1)).await;
-            }
-        }
+        let of_slots = log.clone();
+        let (handle, addrs) = crate::common::on_own_ports(n as usize, move |slot| {
+            Server::builder()
+                .observer(HandOffs {
+                    slot: slot.id().get(),
+                    log: of_slots.clone(),
+                })
+                .route_by(HashPlacement::new(slot.count()), shard_router)
+                .add_service(Svc)
+        })
+        .await;
         let placement = HashPlacement::new(n);
         let c = client(addrs[0]);
         for (owner, handed_off) in [(0, false), (1, true)] {
@@ -692,15 +679,7 @@ fn handed_off_calls_are_reported_on_their_owner_slot() {
             assert_eq!(*log.lock().unwrap(), [(owner, handed_off)], "owner {owner}");
         }
         c.inner().close();
-        stop.store(true, Ordering::Release);
-        for runner in runners {
-            {
-                while !runner.is_finished() {
-                    rt::sleep(Duration::from_millis(1)).await;
-                }
-                runner.join().unwrap();
-            }
-        }
+        crate::common::stop_slots(handle).await;
     });
 }
 

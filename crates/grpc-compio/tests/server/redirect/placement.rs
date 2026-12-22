@@ -1,4 +1,4 @@
-//! Placement changes: stale owners, moving placements, owners not serving, a second server on a slot, and slot-aware channels.
+//! Placement changes: stale owners, moving placements, owners not serving, and slot-aware channels.
 
 use super::*;
 
@@ -115,8 +115,8 @@ fn moving_placement_under_load() {
 #[test]
 fn owner_not_serving_fails_with_unavailable() {
     rt::test(|| async {
-        let mut cluster = Cluster::hashed(2, plain).await;
-        cluster.stop_slot(1).await;
+        let cluster = Cluster::hashed_with(2, 1).await;
+        cluster.stop_alone(1).await;
         let c = cluster.client(0);
         let placement = HashPlacement::new(2);
         let err = where_is(&c, Some(placement.key_on(1))).await.unwrap_err();
@@ -129,49 +129,6 @@ fn owner_not_serving_fails_with_unavailable() {
     });
 }
 
-/// A second server given a slot that already has one on the same port
-/// fails with `Error::Config`, and the slot's own server keeps taking its
-/// hand-offs: the second never replaced it as the slot's receiver.
-#[test]
-fn a_second_server_on_a_served_slot_fails_and_the_first_keeps_its_hops() {
-    rt::test(|| async {
-        let n = 2;
-        let cluster = Cluster::hashed(n, plain).await;
-        let placement = HashPlacement::new(n);
-        // Bounded: a second server that does claim the slot serves until
-        // dropped, and the test would hang instead of failing (#196).
-        let second = rt::timeout(
-            Duration::from_secs(10),
-            Server::builder()
-                .listen(cluster.addrs[1])
-                .slot(&cluster.slots[1])
-                .route_by(placement, shard_router)
-                .add_service(Shard { slot: 1 })
-                .serve(),
-        )
-        .await
-        .expect("the second server claimed slot 1 and served");
-        match second {
-            Err(grpc_compio::transport::Error::Config(message)) => {
-                assert!(message.contains("slot 1"), "{message}")
-            }
-            other => panic!("expected Error::Config, got {other:?}"),
-        }
-        // Calls slot 1 owns, accepted on slot 0, still hop to the first
-        // server, on slot 1's own thread or slot.
-        let c = cluster.client(0);
-        for _ in 0..3 {
-            let (text, hinted) = where_is(&c, Some(placement.key_on(1))).await.unwrap();
-            assert_from(&text, 1);
-            assert_eq!(hinted, Some(1));
-        }
-        c.inner().close();
-        cluster.stop().await;
-    });
-}
-
-/// A `SlotAwareChannel` running the server's router learns each key's owner
-/// from the hints, whichever slot its connection reached.
 #[test]
 fn a_slot_aware_channel_learns_the_owner_slots() {
     rt::test(|| async {

@@ -216,15 +216,3 @@ fn runtime_errors_display() {
     assert_eq!(JoinError::Panicked.to_string(), "task panicked");
     assert_eq!(Elapsed.to_string(), "deadline has elapsed");
 }
-
-/// A slot names its id, the size of its group and its CPU (none for a
-/// group made by hand).
-#[cfg(feature = "server")]
-#[test]
-fn a_slot_debugs_its_id_and_count() {
-    let slots: Vec<_> = grpc_compio::routing::Slot::group(2).collect();
-    let debug = format!("{:?}", slots[1]);
-    assert!(debug.starts_with("Slot { id: "), "{debug}");
-    assert!(debug.ends_with("count: 2, cpu: None }"), "{debug}");
-    assert_eq!(slots[1].cpu(), None);
-}

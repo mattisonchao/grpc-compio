@@ -13,7 +13,7 @@ use crate::common::placements::{HashPlacement, shard_router};
 use bytes::Bytes;
 use common::script::{path, script};
 use common::{call, connect, framed, read_answer, request, start};
-use grpc_compio::routing::{Route, RouteRequest, Slot};
+use grpc_compio::routing::{Route, RouteRequest};
 use grpc_compio::server::Server;
 use grpc_compio::server::{Admission, Call, CallFilter, IncomingCall, IncomingConnection};
 use grpc_compio::service::{CallInfo, CallObserver, CallSpan};
@@ -146,22 +146,24 @@ fn refused_before_the_body_is_read() {
 fn refused_before_the_hand_off() {
     rt::test(|| async {
         let counts = Counts::default();
-        // Two slots, but only slot 0 serves: a call owned by slot 1 would
-        // wait in its inbox. The filter refuses it on slot 0 instead.
-        let slot = Slot::group(2).next().unwrap();
         let placement = HashPlacement::new(2);
         let owned_by_1 = placement.key_on(1);
-        let key = counts.key.clone();
-        let server = Server::builder()
-            .observer(Observer(counts.clone()))
-            .slot(&slot)
-            .route_by(placement, move |req: &RouteRequest| {
-                key.fetch_add(1, Ordering::SeqCst);
-                shard_router(req)
-            })
-            .call_filter(tenant_filter(&counts));
-        let server = start(echo(&counts), server).await;
-        let mut h2 = connect(server.addr).await;
+        let seen = counts.clone();
+        // Accepted on slot 0, owned by slot 1: the filter refuses it on
+        // slot 0.
+        let (handle, addrs) = common::on_own_ports(2, move |_slot| {
+            let key = seen.key.clone();
+            Server::builder()
+                .observer(Observer(seen.clone()))
+                .route_by(placement, move |req: &RouteRequest| {
+                    key.fetch_add(1, Ordering::SeqCst);
+                    shard_router(req)
+                })
+                .call_filter(tenant_filter(&seen))
+                .add_service(echo(&seen))
+        })
+        .await;
+        let mut h2 = connect(addrs[0]).await;
 
         let shard = owned_by_1.to_string();
         let refused = rt::timeout(
@@ -173,13 +175,13 @@ fn refused_before_the_hand_off() {
             ),
         )
         .await
-        .expect("refused without waiting for slot 1");
+        .expect("refused at once");
         assert_eq!(refused.code(), Code::PermissionDenied);
         // Neither routed nor run: the observer saw it on slot 0, and the
         // answer names no owner slot.
         assert!(refused.headers.get("compio-owner-slot").is_none());
         assert_eq!(counts.get(), [1, 0, 1, 0]);
-        server.shutdown().await;
+        common::stop_slots(handle).await;
     });
 }
 
@@ -190,18 +192,20 @@ fn refused_before_the_hand_off() {
 fn refused_calls_cost_one_filter_call_each() {
     rt::test(|| async {
         let counts = Counts::default();
-        let slot = Slot::group(1).next().unwrap();
-        let key = counts.key.clone();
-        let server = Server::builder()
-            .observer(Observer(counts.clone()))
-            .slot(&slot)
-            .route_by(HashPlacement::new(1), move |_req: &RouteRequest| {
-                key.fetch_add(1, Ordering::SeqCst);
-                Route::Here
-            })
-            .call_filter(tenant_filter(&counts));
-        let server = start(echo(&counts), server).await;
-        let h2 = connect(server.addr).await;
+        let seen = counts.clone();
+        let (handle, addr) = common::on_slots(1, move |_slot, server| {
+            let key = seen.key.clone();
+            server
+                .observer(Observer(seen.clone()))
+                .route_by(HashPlacement::new(1), move |_req: &RouteRequest| {
+                    key.fetch_add(1, Ordering::SeqCst);
+                    Route::Here
+                })
+                .call_filter(tenant_filter(&seen))
+                .add_service(echo(&seen))
+        })
+        .await;
+        let h2 = connect(addr).await;
 
         const CALLS: usize = 200;
         let mut answers = Vec::new();
@@ -226,7 +230,7 @@ fn refused_calls_cost_one_filter_call_each() {
         .await;
         assert_eq!(accepted.code(), Code::Ok);
         assert_eq!(counts.get(), [CALLS + 1, 1, CALLS + 1, 1]);
-        server.shutdown().await;
+        common::stop_slots(handle).await;
     });
 }
 
