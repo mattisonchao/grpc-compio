@@ -192,7 +192,7 @@ impl Server {
     /// ```
     /// use grpc_compio::metadata::MetadataMap;
     /// use grpc_compio::routing::{Lookup, Placement, Route, RouteKey, RouteRequest, Slot, SlotId};
-    /// use grpc_compio::server::{Bridge, Server};
+    /// use grpc_compio::server::{ServerBridge, Server};
     /// use grpc_compio::{Request, Status};
     ///
     /// # #[derive(Clone)]
@@ -207,7 +207,7 @@ impl Server {
     ///     RouteKey::from(shard.unwrap_or(0u64))
     /// }
     ///
-    /// let link = Bridge::new().label("data-to-control");
+    /// let link = ServerBridge::new().label("data-to-control");
     /// // The data port, on every data slot: control calls cross the bridge.
     /// for slot in Slot::group(4) {
     ///     let data = Server::builder()
@@ -262,7 +262,7 @@ impl Server {
     /// anything for a server given two bridges, a bridge without
     /// [`slot`](Self::slot) (or `PerSlot`), or a bridge that has two other
     /// ends already.
-    pub fn bridge(mut self, bridge: &crate::server::Bridge) -> Self {
+    pub fn bridge(mut self, bridge: &crate::server::ServerBridge) -> Self {
         self.slot.set_bridge(bridge);
         self
     }

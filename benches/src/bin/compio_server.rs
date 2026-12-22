@@ -15,7 +15,7 @@
 use futures_util::stream::{self, LocalBoxStream, StreamExt};
 use grpc_compio::codec::Streaming;
 use grpc_compio::routing::{Route, RouteRequest, Slot};
-use grpc_compio::server::{Bridge, PerSlot, PerSlotServer, Router, Server, SlotPlacement};
+use grpc_compio::server::{PerSlot, PerSlotServer, Router, Server, ServerBridge, SlotPlacement};
 use grpc_compio::transport::{Identity, ServerTlsConfig};
 use grpc_compio::{Request, Response, Status};
 
@@ -71,7 +71,12 @@ fn certificate(options: &Options) -> Result<ServerTlsConfig, Box<dyn std::error:
 }
 
 /// The router of one slot.
-fn router(slot: Slot, options: &Options, tls: Option<&ServerTlsConfig>, bridge: &Bridge) -> Router {
+fn router(
+    slot: Slot,
+    options: &Options,
+    tls: Option<&ServerTlsConfig>,
+    bridge: &ServerBridge,
+) -> Router {
     let mut server = Server::builder()
         .listen(options.addr)
         .http2_adaptive_window(benches::adaptive_window())
@@ -126,7 +131,7 @@ fn slot_placement() -> Result<SlotPlacement, Box<dyn std::error::Error>> {
 /// `--addr`'s, serving the same service.
 fn bridged_end(
     options: &Options,
-    bridge: &Bridge,
+    bridge: &ServerBridge,
 ) -> Result<PerSlotServer, Box<dyn std::error::Error>> {
     if options.transport != Transport::H2 {
         return Err("--routing bridge runs on h2 only: an HTTP/3 call can't cross a bridge".into());
@@ -144,7 +149,7 @@ fn bridged_end(
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let options = Options::from_args()?;
-    let bridge = Bridge::new().label("bench");
+    let bridge = ServerBridge::new().label("bench");
     let far_end = match options.routing {
         Routing::Bridge => Some(bridged_end(&options, &bridge)?),
         _ => None,

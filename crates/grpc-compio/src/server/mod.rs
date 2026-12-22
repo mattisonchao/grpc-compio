@@ -59,7 +59,7 @@ use bytes::Bytes;
 use http::HeaderMap;
 
 pub use self::adapter::{Adapt, BodyTranslator, HttpAdapter};
-pub use self::bridge::Bridge;
+pub use self::bridge::ServerBridge;
 pub use self::builder::{HandlerPanics, Router, Server};
 pub(crate) use self::call::{CallState, Outcome, drive, trailers_only};
 pub use self::gate::{

@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use bytes::Bytes;
 use grpc_compio::routing::{Lookup, Placement, Route, RouteKey, RouteRequest, Slot, SlotId};
-use grpc_compio::server::{Bridge, Call, Listener, ListenerOptions, Router, Server, Service};
+use grpc_compio::server::{Call, Listener, ListenerOptions, Router, Server, ServerBridge, Service};
 use grpc_compio::service::InterceptedService;
 use grpc_compio::transport::Error;
 use grpc_compio::{Code, Request, Status, rt};
@@ -97,13 +97,13 @@ struct Ends {
 }
 
 impl Ends {
-    async fn start(link: &Bridge) -> Ends {
+    async fn start(link: &ServerBridge) -> Ends {
         let mut ends = Ends::data_only(link).await;
         ends.start_control(link).await;
         ends
     }
 
-    async fn data_only(link: &Bridge) -> Ends {
+    async fn data_only(link: &ServerBridge) -> Ends {
         let first = shared(any()).await;
         let data_port = first.local_addr().unwrap();
         let mut data = Vec::new();
@@ -121,7 +121,7 @@ impl Ends {
         }
     }
 
-    async fn start_control(&mut self, link: &Bridge) {
+    async fn start_control(&mut self, link: &ServerBridge) {
         let slot = Slot::group(1).next().unwrap();
         let listener = shared(any()).await;
         self.control_port = listener.local_addr().unwrap();
@@ -170,7 +170,7 @@ async fn ask_from(port: SocketAddr, at: u32, path: &str, key: Option<u64>) -> (A
 #[test]
 fn control_calls_on_the_data_port_run_at_the_control_end() {
     rt::test(|| async {
-        let link = Bridge::new().label("data-to-control");
+        let link = ServerBridge::new().label("data-to-control");
         let ends = Ends::start(&link).await;
         let key = HashPlacement::new(2).key_on(1);
         let mut expected = Vec::new();
@@ -222,7 +222,7 @@ fn route_bridge_without_a_bridge_is_unavailable() {
 #[test]
 fn a_call_that_crossed_cannot_cross_again() {
     rt::test(|| async {
-        let link = Bridge::new();
+        let link = ServerBridge::new();
         let mut ends = Ends::data_only(&link).await;
         // The control end's router sends everything across too: a mistake.
         let slot = Slot::group(1).next().unwrap();
@@ -245,7 +245,7 @@ fn a_call_that_crossed_cannot_cross_again() {
 #[test]
 fn a_call_waits_at_most_a_second_for_the_far_end() {
     rt::test(|| async {
-        let link = Bridge::new();
+        let link = ServerBridge::new();
         let mut ends = Ends::data_only(&link).await;
         // No control end yet: the call waits, then fails.
         let started = rt::now();
@@ -279,7 +279,7 @@ fn a_call_waits_at_most_a_second_for_the_far_end() {
 #[test]
 fn a_short_deadline_ends_the_wait_for_the_far_end() {
     rt::test(|| async {
-        let link = Bridge::new();
+        let link = ServerBridge::new();
         let ends = Ends::data_only(&link).await;
         let started = rt::now();
         let answer = ask_with_timeout(ends.data_port, "100m").await;
@@ -300,7 +300,7 @@ async fn ask_with_timeout(port: SocketAddr, timeout: &str) -> Answer {
 #[test]
 fn the_control_end_stopping_mid_call_ends_the_call() {
     rt::test(|| async {
-        let link = Bridge::new();
+        let link = ServerBridge::new();
         let mut ends = Ends::start(&link).await;
         let (send, _) = steer(ends.data_port, 0).await.expect("steered");
         let send = h2_on(send).await;
@@ -353,7 +353,7 @@ impl Placement for PingPong {
 #[test]
 fn the_bridge_counts_as_a_hand_off() {
     rt::test(|| async {
-        let link = Bridge::new();
+        let link = ServerBridge::new();
         let ends = Ends::data_only(&link).await;
         let lookups = Rc::new(Cell::new(0));
         let first = shared(any()).await;
@@ -392,7 +392,7 @@ fn bridge_misuse_is_a_config_error() {
             Err(Error::Config(message)) => assert!(message.contains(says), "{message}"),
             other => panic!("expected Error::Config, got {other:?}"),
         };
-        let (a, b) = (Bridge::new(), Bridge::new());
+        let (a, b) = (ServerBridge::new(), ServerBridge::new());
         let slot = Slot::group(1).next().unwrap();
         let twice = control_server(&slot)
             .bridge(&a)
@@ -439,7 +439,7 @@ fn two_per_slot_groups_joined_by_a_bridge() {
         ),
         None => (PerSlot::new(2), PerSlot::new(1)),
     };
-    let link = Bridge::new().label("data-to-control");
+    let link = ServerBridge::new().label("data-to-control");
     let control_link = link.clone();
     let control = control_group
         .serve(move |slot| {
@@ -507,7 +507,7 @@ impl Placement for ControlPlacement {
 #[test]
 fn the_far_end_routes_a_call_that_crossed() {
     rt::test(|| async {
-        let link = Bridge::new();
+        let link = ServerBridge::new();
         let mut ends = Ends::data_only(&link).await;
         let slot = Slot::group(1).next().unwrap();
         let router = control_server(&slot)

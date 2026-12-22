@@ -41,7 +41,7 @@ use crate::routing::{
     Gauge, Lane, Lookup, OWNER_SLOT, Open, Placement, Route, RouteKey, RouteRequest, Router, Slot,
     SlotClaim, SlotGroup, SlotId,
 };
-use crate::server::bridge::Bridge;
+use crate::server::bridge::ServerBridge;
 use crate::server::stream::{ServerStream, StreamGone};
 use crate::server::trailers_only;
 use crate::transport::Error;
@@ -87,7 +87,7 @@ pub(crate) struct SlotRouting {
     lane: Option<Lane>,
     /// The bridge this server joined (`Server::bridge`), and how many times
     /// it was given one (more than once is a mistake, found at serve).
-    bridge: Option<Bridge>,
+    bridge: Option<ServerBridge>,
     bridges: u8,
     /// What this server has warned about once already.
     warned: Rc<Warned>,

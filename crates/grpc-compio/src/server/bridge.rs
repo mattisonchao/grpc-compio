@@ -40,15 +40,15 @@ pub(crate) const ATTACH_WAIT: Duration = Duration::from_secs(1);
 /// [`Slot`](crate::routing::Slot) you run yourself.
 ///
 /// ```
-/// use grpc_compio::server::Bridge;
+/// use grpc_compio::server::ServerBridge;
 ///
-/// let link = Bridge::new().label("data-to-control");
+/// let link = ServerBridge::new().label("data-to-control");
 /// // Server::builder().listen(data_addr).route_by(..).bridge(&link) on each data slot,
 /// // Server::builder().listen(control_addr).bridge(&link) on the control slot.
 /// # drop(link);
 /// ```
 #[derive(Clone, Default)]
-pub struct Bridge {
+pub struct ServerBridge {
     inner: Arc<Inner>,
     /// For logs and error messages only: plain data, copied with the handle.
     label: Option<Arc<str>>,
@@ -101,10 +101,10 @@ pub(crate) enum Peer {
     Gone,
 }
 
-impl Bridge {
+impl ServerBridge {
     /// A bridge without ends.
     pub fn new() -> Self {
-        Bridge::default()
+        ServerBridge::default()
     }
 
     /// Names the bridge in the log lines and error messages about it. It is
@@ -193,10 +193,10 @@ impl Bridge {
     }
 }
 
-impl fmt::Debug for Bridge {
+impl fmt::Debug for ServerBridge {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let ends = lock(&self.inner.ends);
-        f.debug_struct("Bridge")
+        f.debug_struct("ServerBridge")
             .field("label", &self.label)
             .field("ends", &ends.ends.len())
             .finish()
@@ -205,7 +205,7 @@ impl fmt::Debug for Bridge {
 
 /// A slot attached to its end of a bridge, until dropped.
 pub(crate) struct Attached {
-    bridge: Bridge,
+    bridge: ServerBridge,
     id: EndId,
     slot: SlotId,
 }

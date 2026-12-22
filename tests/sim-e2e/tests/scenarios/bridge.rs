@@ -15,7 +15,7 @@ use grpc_compio::codec::ProstCodec;
 use grpc_compio::routing::{Route, RouteRequest};
 use grpc_compio::rt;
 use grpc_compio::server::{
-    Bridge, Call, Grpc, NamedService, Server, Service, Slot, SlotHandle, Slots, SlotsHandle,
+    Call, Grpc, NamedService, Server, ServerBridge, Service, Slot, SlotHandle, Slots, SlotsHandle,
 };
 use grpc_compio::{Code, Request, Response, Status};
 
@@ -95,7 +95,7 @@ fn start(running: &Rc<RefCell<Ends>>) -> std::net::IpAddr {
         .spawn(move || {
             let running = running.clone();
             async move {
-                let link = Bridge::new().label("data-to-control");
+                let link = ServerBridge::new().label("data-to-control");
                 let control_link = link.clone();
                 let control = Slot::new("control")
                     .add_server(move |slot| {

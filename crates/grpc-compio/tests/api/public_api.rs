@@ -138,8 +138,6 @@ use grpc_compio::routing::SlotId as _;
 #[cfg(feature = "server")]
 use grpc_compio::server::Admission as _;
 #[cfg(feature = "server")]
-use grpc_compio::server::Bridge as _;
-#[cfg(feature = "server")]
 use grpc_compio::server::Call as _;
 #[cfg(feature = "server")]
 use grpc_compio::server::CallFilter as _;
@@ -175,6 +173,8 @@ use grpc_compio::server::Responses as _;
 use grpc_compio::server::Router as _;
 #[cfg(feature = "server")]
 use grpc_compio::server::Server as _;
+#[cfg(feature = "server")]
+use grpc_compio::server::ServerBridge as _;
 #[cfg(feature = "server")]
 use grpc_compio::server::Service as _;
 #[cfg(all(feature = "server", feature = "http3"))]

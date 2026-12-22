@@ -7,7 +7,7 @@ fn slot(n: u32) -> SlotId {
 #[test]
 fn a_bridge_has_two_ends() {
     let (data, control, other) = (SlotGroup::new(2), SlotGroup::new(1), SlotGroup::new(1));
-    let link = Bridge::new().label("data-to-control");
+    let link = ServerBridge::new().label("data-to-control");
     assert_eq!(link.name(), "bridge (data-to-control)");
     let me = (data.id(), Lane::Port(1));
     assert!(matches!(link.peer(me, 0), Peer::NotYet));
@@ -45,14 +45,14 @@ fn a_bridge_has_two_ends() {
     assert!(matches!(link.peer(me, 0), Peer::Gone));
     assert_eq!(
         format!("{link:?}"),
-        r#"Bridge { label: Some("data-to-control"), ends: 2 }"#
+        r#"ServerBridge { label: Some("data-to-control"), ends: 2 }"#
     );
 }
 
 #[test]
 fn a_waiting_call_wakes_when_the_far_end_attaches() {
     let (data, control) = (SlotGroup::new(1), SlotGroup::new(1));
-    let link = Bridge::new();
+    let link = ServerBridge::new();
     assert_eq!(link.name(), "bridge");
     let _data = link.attach(&data, Lane::Portless, slot(0)).unwrap();
     let me = (data.id(), Lane::Portless);

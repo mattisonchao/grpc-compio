@@ -44,7 +44,7 @@ pub trait Bridged: Mailbox {
 /// keeps neither side running.
 ///
 /// It carries messages. For gRPC calls between two servers, see
-/// [`Bridge`](crate::server::Bridge).
+/// [`ServerBridge`](crate::server::ServerBridge).
 pub struct SlotBridge<A: Bridged<Peer = B>, B: Bridged<Peer = A>> {
     link: Arc<Link>,
     sides: PhantomData<fn() -> (A, B)>,

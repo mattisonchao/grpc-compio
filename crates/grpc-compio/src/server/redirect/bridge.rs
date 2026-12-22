@@ -1,4 +1,4 @@
-//! Calls crossing a [`Bridge`]: sent from the slot that accepted them to a
+//! Calls crossing a [`ServerBridge`]: sent from the slot that accepted them to a
 //! slot at the bridge's far end, whose server routes them as its own.
 
 use std::cell::Cell;
@@ -37,7 +37,7 @@ impl Warned {
 
 impl SlotRouting {
     /// Joins the server to `bridge` (`Server::bridge`).
-    pub(crate) fn set_bridge(&mut self, bridge: &Bridge) {
+    pub(crate) fn set_bridge(&mut self, bridge: &ServerBridge) {
         self.bridge = Some(bridge.clone());
         self.bridges = self.bridges.saturating_add(1);
     }
@@ -164,7 +164,11 @@ impl SlotRouting {
             }
             Route::Bridge => {
                 // A call crosses only to a server with a bridge.
-                let bridge = self.bridge.as_ref().map(Bridge::name).unwrap_or_default();
+                let bridge = self
+                    .bridge
+                    .as_ref()
+                    .map(ServerBridge::name)
+                    .unwrap_or_default();
                 if Warned::first(&self.warned.again) {
                     // coverage: unreachable (tracing arg: evaluated only when a subscriber takes the level)
                     tracing::warn!(
@@ -200,7 +204,7 @@ impl SlotRouting {
 
 /// Sends `parcel` across to `peer`, or answers it `Unavailable` when the far
 /// end has no server.
-fn cross(bridge: &Bridge, peer: Peer, mut parcel: Parcel) {
+fn cross(bridge: &ServerBridge, peer: Peer, mut parcel: Parcel) {
     let Peer::Ready { group, slot, lane } = peer else {
         return not_serving(bridge, parcel);
     };
@@ -214,7 +218,7 @@ fn cross(bridge: &Bridge, peer: Peer, mut parcel: Parcel) {
 }
 
 /// Answers a call whose bridge has no server at its far end.
-fn not_serving(bridge: &Bridge, mut parcel: Parcel) {
+fn not_serving(bridge: &ServerBridge, mut parcel: Parcel) {
     parcel.refuse(Status::unavailable(format!(
         "no server serves at the other end of the {}",
         bridge.name()
