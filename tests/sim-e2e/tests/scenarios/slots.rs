@@ -341,6 +341,61 @@ fn a_bridge_loses_nothing_whichever_side_starts_first() {
     });
 }
 
+/// Counts the slots whose `on_shutdown` is done, which takes a while.
+struct Counted(Arc<AtomicU32>);
+
+impl Mailbox for Counted {
+    type Message = ();
+
+    async fn on_message(&self, _slot: &SlotContext<Self>, (): ()) {}
+
+    async fn on_shutdown(&self, _slot: &SlotContext<Self>) {
+        rt::sleep(Duration::from_millis(rand::range(0..300u64))).await;
+        self.0.fetch_add(1, Ordering::AcqRel);
+    }
+}
+
+/// Every slot is told of a shutdown, and takes its time, before any server
+/// of any slot stops accepting.
+#[test]
+fn no_server_stops_before_every_slot_was_told() {
+    rt::test(|| async {
+        let host = machine::add("told", machine::add_datacenter());
+        let told = Arc::new(AtomicU32::new(0));
+        let done = Rc::new(RefCell::new(false));
+        let of_process = (told.clone(), done.clone());
+        process::Builder::new("told")
+            .machine(host)
+            .cores(SLOTS as usize)
+            .spawn(move || {
+                let (told, done) = of_process.clone();
+                async move {
+                    let handle = Slots::new("api", SLOTS as usize)
+                        .mailbox(move |_slot| Counted(told.clone()))
+                        .add_server(|slot| {
+                            Server::builder()
+                                .listen(SocketAddr::from(([0, 0, 0, 0], PORTS[0])))
+                                .add_service(Where(format!("{}", slot.id())))
+                        })
+                        .serve();
+                    handle.ready().await.unwrap();
+                    rt::sleep(Duration::from_secs(1)).await;
+                    handle.shutdown();
+                    handle.await.unwrap();
+                    *done.borrow_mut() = true;
+                }
+            });
+        rt::sleep(Duration::from_millis(900)).await;
+        let addr = SocketAddr::new(host.ip(), PORTS[0]);
+        while rt::TcpStream::connect(addr).await.is_ok() {
+            rt::sleep(Duration::from_millis(1)).await;
+        }
+        assert_eq!(told.load(Ordering::Acquire), SLOTS);
+        rt::sleep(Duration::from_secs(5)).await;
+        assert!(*done.borrow(), "the slots stop");
+    });
+}
+
 /// Told to start (`true`), floods the other slot of two.
 struct Floods;
 

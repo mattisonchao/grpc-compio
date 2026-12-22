@@ -1,6 +1,7 @@
 //! What a slot's thread runs, from its start to its end: its mailbox, its
 //! servers, and their stop.
 
+use std::cell::Cell;
 use std::future::{Future, poll_fn};
 use std::io;
 use std::pin::{Pin, pin};
@@ -111,9 +112,12 @@ async fn whole<M: 'static>(set: &Arc<Set>, plan: SlotPlan<M>) {
         None => return,
     };
     let count = plan.servers.len();
+    let grace = Cell::new(None);
+    let hook = mailbox.as_mut().and_then(|m| m.on_shutdown.take());
+    let mut telling: Telling<'_> = hook.map(|hook| Box::pin(tell(set, slot, hook, &grace)) as _);
     let served = {
-        let serving = serve(set, &context, plan.servers);
-        beside(set, &context, &mut mailbox, serving).await
+        let serving = serve(set, &context, plan.servers, &grace);
+        beside(set, &context, &mut mailbox, &mut telling, serving).await
     };
     if let Err(error) = served {
         set.fail(slot, error);
@@ -124,14 +128,14 @@ async fn whole<M: 'static>(set: &Arc<Set>, plan: SlotPlan<M>) {
     // is all there is: until the set stops.
     let stopped = set.until(|state| match state.stop {
         Some(Stop::Failed) => Some(()),
-        Some(Stop::Graceful(_)) => state.stopped().then_some(()),
+        Some(Stop::Graceful(_)) => (state.all_told() && state.stopped()).then_some(()),
         None => (count > 0 && state.stopped()).then_some(()),
     });
     let stopped = async {
         stopped.await;
         Ok(())
     };
-    if let Err(error) = beside(set, &context, &mut mailbox, stopped).await {
+    if let Err(error) = beside(set, &context, &mut mailbox, &mut telling, stopped).await {
         set.fail(slot, error);
     }
     if let Some(mailbox) = mailbox {
@@ -139,11 +143,60 @@ async fn whole<M: 'static>(set: &Arc<Set>, plan: SlotPlan<M>) {
     }
 }
 
-/// `work`, unless the slot's mailbox panics first.
+/// [`tell`], until it is done.
+type Telling<'a> = Option<Pin<Box<dyn Future<Output = Result<(), Error>> + 'a>>>;
+
+/// Runs slot `slot`'s `on_shutdown` once a graceful shutdown starts, if the
+/// servers accept by then; for as long as the shutdown's grace or the slot's
+/// first server's, `own`, or until a slot fails. Fails if it panics.
+async fn tell(
+    set: &Arc<Set>,
+    slot: usize,
+    on_shutdown: Pin<Box<dyn Future<Output = ()>>>,
+    own: &Cell<Option<Duration>>,
+) -> Result<(), Error> {
+    let asked = set.until(|state| match state.stop {
+        Some(Stop::Graceful(grace)) if state.open => Some(grace),
+        _ => None,
+    });
+    let grace = asked.await.or(own.get());
+    // A task of its own: the slot's mailbox and servers go on beside it.
+    let mut running = rt::spawn(on_shutdown);
+    let limit = async {
+        match grace {
+            Some(grace) => rt::sleep(grace).await,
+            None => std::future::pending().await,
+        }
+    };
+    let failed = set.until(|state| (state.stop == Some(Stop::Failed)).then_some(()));
+    let (mut limit, mut failed) = (pin!(limit), pin!(failed));
+    let ended = poll_fn(|cx| {
+        if let Poll::Ready(ended) = Pin::new(&mut running).poll(cx) {
+            return Poll::Ready(Some(ended));
+        }
+        if limit.as_mut().poll(cx).is_ready() {
+            tracing::warn!(
+                slot = set.name(slot),
+                "on_shutdown didn't return within the grace: dropped"
+            );
+            return Poll::Ready(None);
+        }
+        failed.as_mut().poll(cx).map(|()| None)
+    });
+    if let Some(Err(_)) = ended.await {
+        return Err(panicked(set, SlotId::new(slot as u32)));
+    }
+    set.change(|state| state.told[slot] = true);
+    Ok(())
+}
+
+/// `work`, unless the slot's mailbox panics first, in a message or in
+/// `on_shutdown`.
 async fn beside<M>(
     set: &Set,
     context: &SlotContext<M>,
     mailbox: &mut Option<Running>,
+    telling: &mut Telling<'_>,
     work: impl Future<Output = Result<(), Error>>,
 ) -> Result<(), Error> {
     let mut work = pin!(work);
@@ -151,6 +204,14 @@ async fn beside<M>(
         if poll_ended(mailbox, cx).is_ready() {
             // It ends by itself only once closed.
             return Poll::Ready(Err(panicked(set, context.id())));
+        }
+        if let Some(tell) = telling
+            && let Poll::Ready(told) = tell.as_mut().poll(cx)
+        {
+            *telling = None;
+            if told.is_err() {
+                return Poll::Ready(told);
+            }
         }
         work.as_mut().poll(cx)
     });
@@ -222,6 +283,7 @@ async fn serve<M: 'static>(
     set: &Arc<Set>,
     context: &SlotContext<M>,
     makers: Vec<ServerMaker<M>>,
+    grace: &Cell<Option<Duration>>,
 ) -> Result<(), Error> {
     let slot = context.id().index();
     let making = async {
@@ -236,6 +298,7 @@ async fn serve<M: 'static>(
         return Ok(());
     };
     let servers = servers?;
+    grace.set(servers.first().and_then(Prepared::shutdown_grace));
     let shapes = servers.iter().map(Prepared::shape).collect();
     let Some(sockets) = set.sockets(slot, shapes).await? else {
         return Ok(());

@@ -191,7 +191,7 @@ slots.mailbox(2).mail(Command::Open(7)).await?;
 - **One at a time, in one order.** A slot handles one message at a time, in the order they went in, whoever sent them. Spawn a task for work the others shouldn't wait for.
 - **Bounded:** a mailbox holds 1,024 messages. `mail` waits for room, `try_mail` doesn't. Both give the message back when the slot has stopped. Two slots that `mail` each other from `on_message`, both full, wait for ever: use `try_mail` there, or a task.
 - **There is no reply.** Put a oneshot sender in the message, as `List` does, and await it in a handler or a task, never in `on_message`. A slot that stops drops the messages it didn't handle, so the wait ends with an error.
-- A mailbox starts before its slot's servers and stops after the servers of every slot; `Mailbox::stop` runs last.
+- A mailbox starts before its slot's servers and stops after the servers of every slot; `Mailbox::stop` runs last. `Mailbox::on_shutdown` runs first when a graceful shutdown starts ([shutdown](#shutdown)).
 
 ### Two sets of slots
 
@@ -287,7 +287,9 @@ When the signal completes (or on slots, `SlotsHandle::shutdown` is called, or th
 3. a connection still in its handshake is closed,
 4. the serve call returns once every connection has ended.
 
-On slots, the servers stop in `add_server` order: each one on every slot before the next begins, then the mailboxes. So add the server the others depend on last. After a failure, all stop at once.
+On slots, `Mailbox::on_shutdown` runs first, on every slot. End your long streams there: they don't end by themselves, and would hold their server up until its grace. The servers wait for it (for at most the shutdown's grace, or the first server's), and mail is still handled meanwhile. A panic in it is a slot's failure; after a failure it doesn't run.
+
+Then the servers stop in `add_server` order: each one on every slot before the next begins, then the mailboxes. So add the server the others depend on last. After a failure, all stop at once.
 
 By default shutdown has no deadline of its own: calls in flight get as long as they need. `Server::shutdown_grace(Duration)` bounds it, as gRPC C++'s `Server::Shutdown(deadline)`: once the grace has passed, the calls still running are cancelled (their handlers are dropped, observers see `Cancelled`, the streams are reset with HTTP/2 `RST_STREAM` CANCEL or `H3_REQUEST_CANCELLED`, so clients get `Cancelled`), then the connections close. A connection whose client stopped reading is closed outright 1 s later. `SlotsHandle::shutdown_with_grace(grace)` overrides every server's grace for one shutdown (each gets it in its turn); only the first shutdown counts.
 

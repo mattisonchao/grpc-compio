@@ -3,7 +3,7 @@
 
 use std::fmt;
 use std::future::{Future, poll_fn};
-use std::pin::pin;
+use std::pin::{Pin, pin};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
@@ -73,6 +73,26 @@ pub trait Mailbox: Sized + 'static {
         slot: &SlotContext<Self>,
         message: Self::Message,
     ) -> impl Future<Output = ()>;
+
+    /// Runs once on every slot when a graceful shutdown starts, before the
+    /// first server begins to stop: to end calls that don't end by
+    /// themselves, such as long streams, which would hold their server up.
+    /// Does nothing by default.
+    ///
+    /// The servers wait until it has returned on every slot, for at most the
+    /// shutdown's grace, or the first server's
+    /// ([`shutdown_grace`](crate::server::Server::shutdown_grace)); without
+    /// one, for as long as it takes. Until then they take new calls, and the
+    /// mailbox handles its messages, so note here that the slot stops if
+    /// calls that start now should end too.
+    ///
+    /// It doesn't run when a slot failed, since all stop at once then, nor
+    /// when the slots stop before they all served. A panic in it is a
+    /// slot's failure.
+    fn on_shutdown(&self, slot: &SlotContext<Self>) -> impl Future<Output = ()> {
+        let _ = slot;
+        async {}
+    }
 
     /// Runs last, once the servers have stopped and the messages are
     /// handled: to flush and close. Does nothing by default.
@@ -374,7 +394,11 @@ fn starter<M: Mailbox>(
                 Boxes::default(),
             ));
             let context = SlotContext::new(slot, name, Rc::new(making.await?), boxes);
+            let told = context.clone();
             let running = Running {
+                on_shutdown: Some(Box::pin(async move {
+                    told.local().on_shutdown(&told).await;
+                })),
                 task: Some(rt::spawn(handle_messages(context.clone(), post))),
                 closing,
             };
@@ -429,6 +453,8 @@ impl Drop for Closing {
 /// A mailbox handling its messages on this slot. Dropped, it ends where it
 /// is.
 pub(super) struct Running {
+    /// [`Mailbox::on_shutdown`], until it is taken to run.
+    pub(super) on_shutdown: Option<Pin<Box<dyn Future<Output = ()>>>>,
     /// `None` once it ended.
     pub(super) task: Option<rt::JoinHandle<()>>,
     closing: Closing,

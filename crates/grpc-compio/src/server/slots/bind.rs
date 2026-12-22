@@ -115,3 +115,35 @@ fn bind_with_udp(shape: Shape, count: usize) -> Result<(SocketAddr, Vec<Sockets>
         .collect();
     Ok((local, sockets))
 }
+
+/// What a server listens on, for messages.
+pub(super) fn serves(shape: &Option<Shape>) -> String {
+    match shape {
+        None => "a listener of its own".to_owned(),
+        Some(shape) => match (shape.tcp, shape.udp) {
+            (true, false) => shape.addr.to_string(),
+            (true, true) => format!("{} with HTTP/3", shape.addr),
+            _ => format!("{} with HTTP/3 only", shape.addr),
+        },
+    }
+}
+
+/// Fails if two servers of a slot want one port.
+pub(super) fn check_ports(shapes: &[Option<Shape>]) -> Result<(), Error> {
+    let ports: Vec<u16> = shapes
+        .iter()
+        .flatten()
+        .map(|shape| shape.addr.port())
+        .filter(|&port| port != 0)
+        .collect();
+    let twice = ports
+        .iter()
+        .enumerate()
+        .find(|(at, port)| ports[..*at].contains(port));
+    match twice {
+        Some((_, port)) => Err(Error::Config(format!(
+            "two servers listen on port {port}; give each add_server its own"
+        ))),
+        None => Ok(()),
+    }
+}

@@ -25,19 +25,19 @@ const SOON: Duration = Duration::from_secs(5);
 
 /// What happened, in order.
 #[derive(Clone, Default)]
-struct Log(Arc<Mutex<Vec<String>>>);
+pub(super) struct Log(Arc<Mutex<Vec<String>>>);
 
 impl Log {
-    fn add(&self, line: impl Into<String>) {
+    pub(super) fn add(&self, line: impl Into<String>) {
         self.0.lock().unwrap().push(line.into());
     }
 
-    fn lines(&self) -> Vec<String> {
+    pub(super) fn lines(&self) -> Vec<String> {
         self.0.lock().unwrap().clone()
     }
 
     /// Waits until `count` things happened.
-    async fn reach(&self, count: usize) {
+    pub(super) async fn reach(&self, count: usize) {
         let there = async {
             while self.0.lock().unwrap().len() < count {
                 rt::sleep(Duration::from_millis(1)).await;

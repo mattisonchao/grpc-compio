@@ -348,7 +348,7 @@ fn start<M: 'static, N>(
             return SlotsHandle::failed(error, mail.boxes);
         }
     };
-    let set = Arc::new(Set::new(names, per_slot));
+    let set = Arc::new(Set::new(names, per_slot, mail.boxes.posts.is_some()));
     let handle = SlotsHandle::new(set.clone(), stats, mail.boxes.clone());
     let parts = slots
         .into_iter()

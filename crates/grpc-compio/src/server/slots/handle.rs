@@ -68,7 +68,7 @@ impl<M, N> SlotsHandle<M, N> {
 
     /// Slots that couldn't start.
     pub(super) fn failed(error: Error, boxes: Boxes) -> Self {
-        let set = Arc::new(Set::new(Vec::new(), 0));
+        let set = Arc::new(Set::new(Vec::new(), 0, false));
         set.not_started(0, error);
         SlotsHandle::new(set, SlotsStats::new(&[]), boxes)
     }
@@ -119,7 +119,8 @@ impl<M, N> SlotsHandle<M, N> {
     /// Starts a graceful shutdown. Returns at once; await the handle for the
     /// end.
     ///
-    /// The servers stop in `add_server` order: each takes no more
+    /// First [`Mailbox::on_shutdown`] runs on every slot. Then the servers
+    /// stop in `add_server` order: each takes no more
     /// connections and finishes its calls, on every slot, before the next
     /// begins to. So add the server others depend on last. Then the
     /// mailboxes stop. A call that never ends holds up those after it, unless
@@ -134,7 +135,7 @@ impl<M, N> SlotsHandle<M, N> {
     /// As [`shutdown`](Self::shutdown), cancelling the calls still running
     /// after `grace`, whatever each server's
     /// [`shutdown_grace`](crate::server::Server::shutdown_grace) says. Each
-    /// server gets it in its turn, and so do the mailboxes.
+    /// server gets it in its turn, and so do `on_shutdown` and the mailboxes.
     pub fn shutdown_with_grace(&self, grace: Duration) {
         self.set.shutdown(Some(grace));
     }

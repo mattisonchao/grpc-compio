@@ -70,6 +70,9 @@ pub(super) struct State {
     addrs: Vec<Option<SocketAddr>>,
     /// Which servers have stopped, by slot, then by server.
     done: Vec<Vec<bool>>,
+    /// The slots whose `on_shutdown` is done; those without a mailbox have
+    /// none.
+    pub(super) told: Vec<bool>,
     /// Every slot's servers took hand-offs: they accept.
     pub(super) open: bool,
     pub(super) stop: Option<Stop>,
@@ -94,6 +97,13 @@ impl State {
     fn server_stopped(&self, server: usize) -> bool {
         let mut slots = self.phases.iter().zip(&self.done);
         slots.all(|(phase, done)| done[server] || matches!(phase, Phase::Stopped | Phase::Ended))
+    }
+
+    /// Whether a graceful shutdown may stop servers: `on_shutdown` is done
+    /// on every slot, or none runs, as no server accepted yet.
+    pub(super) fn all_told(&self) -> bool {
+        let mut slots = self.phases.iter().zip(&self.told);
+        !self.open || slots.all(|(phase, told)| *told || matches!(phase, Phase::Ended))
     }
 
     fn registered(&self) -> bool {
@@ -131,9 +141,9 @@ impl State {
                     return Err(Error::Config(format!(
                         "server {server} (in add_server order) serves {} on slot {}, but {} on \
                          slot {}: it must be the same on every slot",
-                        serves(mine),
+                        bind::serves(mine),
                         names[slot],
-                        serves(theirs),
+                        bind::serves(theirs),
                         names[other],
                     )));
                 }
@@ -143,41 +153,10 @@ impl State {
     }
 }
 
-/// What a server listens on, for messages.
-fn serves(shape: &Option<Shape>) -> String {
-    match shape {
-        None => "a listener of its own".to_owned(),
-        Some(shape) => match (shape.tcp, shape.udp) {
-            (true, false) => shape.addr.to_string(),
-            (true, true) => format!("{} with HTTP/3", shape.addr),
-            _ => format!("{} with HTTP/3 only", shape.addr),
-        },
-    }
-}
-
-/// Fails if two servers of a slot want one port.
-fn check_ports(shapes: &[Option<Shape>]) -> Result<(), Error> {
-    let ports: Vec<u16> = shapes
-        .iter()
-        .flatten()
-        .map(|shape| shape.addr.port())
-        .filter(|&port| port != 0)
-        .collect();
-    let twice = ports
-        .iter()
-        .enumerate()
-        .find(|(at, port)| ports[..*at].contains(port));
-    match twice {
-        Some((_, port)) => Err(Error::Config(format!(
-            "two servers listen on port {port}; give each add_server its own"
-        ))),
-        None => Ok(()),
-    }
-}
-
 impl Set {
-    /// A set of the slots `names`, with `servers` servers each.
-    pub(super) fn new(names: Vec<String>, servers: usize) -> Self {
+    /// A set of the slots `names`, with `servers` servers each, and a
+    /// mailbox if `mailboxes`.
+    pub(super) fn new(names: Vec<String>, servers: usize, mailboxes: bool) -> Self {
         Set {
             version: AtomicU64::new(0),
             state: Mutex::new(State {
@@ -185,6 +164,7 @@ impl Set {
                 noticed: vec![false; names.len()],
                 addrs: vec![None; servers],
                 done: vec![vec![false; servers]; names.len()],
+                told: vec![!mailboxes; names.len()],
                 open: false,
                 stop: None,
                 error: None,
@@ -289,7 +269,7 @@ impl Set {
         slot: usize,
         shapes: Vec<Option<Shape>>,
     ) -> Result<Option<Vec<Option<Sockets>>>, Error> {
-        check_ports(&shapes)?;
+        bind::check_ports(&shapes)?;
         let binds = self.change(|state| {
             state.check_shapes(slot, &shapes, &self.names)?;
             state.phases[slot] = Phase::Made(shapes.clone());
@@ -355,8 +335,9 @@ impl Set {
     }
 
     /// Completes when server `server` is to stop, with the grace that
-    /// overrides its own, `own`. In a graceful stop that is once the servers
-    /// before it have stopped on every slot; unless no server accepted yet.
+    /// overrides its own, `own`. In a graceful stop that is once
+    /// `on_shutdown` is done and the servers before it have stopped on every
+    /// slot; unless no server accepted yet.
     pub(super) async fn stopping(
         self: Arc<Self>,
         server: usize,
@@ -364,7 +345,8 @@ impl Set {
     ) -> Option<Duration> {
         self.until(|state| match state.stop {
             Some(Stop::Graceful(grace)) => {
-                let next = !state.open || (0..server).all(|before| state.server_stopped(before));
+                let next = !state.open
+                    || state.all_told() && (0..server).all(|before| state.server_stopped(before));
                 next.then_some(grace)
             }
             Some(Stop::Failed) => Some(Some(own.unwrap_or(FAILURE_GRACE))),
