@@ -100,6 +100,9 @@ pub struct SlotAwareChannel {
     shared: Rc<Shared>,
     /// Finds each call's key; none routes nothing.
     router: Option<Rc<RouteFn>>,
+    /// The slot every call goes to, from [`to_slot`](Self::to_slot); none
+    /// sends each call to its key's owner, as far as the hints say.
+    slot: Option<SlotId>,
     /// The layers every call goes through, outermost first.
     layers: ClientLayers,
     /// The endpoint's observers: they see each call once, before the
@@ -155,6 +158,7 @@ impl fmt::Debug for SlotAwareChannel {
         f.debug_struct("SlotAwareChannel")
             .field("uri", self.shared.endpoint.uri())
             .field("route_by", &self.router.is_some())
+            .field("to_slot", &self.slot)
             .field("hints", &hints.len())
             .field("hint_capacity", &hints.capacity())
             .field("steered_slots", &self.shared.steered.borrow().len())
@@ -191,6 +195,7 @@ impl SlotAwareChannel {
                 steered_idle: Cell::new(STEERED_IDLE),
             }),
             router: None,
+            slot: None,
             layers: ClientLayers::default(),
             observers,
         }
@@ -263,6 +268,31 @@ impl SlotAwareChannel {
         shared.hints.borrow().peek(key)
     }
 
+    /// A cheap handle that sends every call on the connection steered to
+    /// server slot `slot`, whatever its key: for an application that knows
+    /// which slot owns what from an assignment table of its own. Use it as
+    /// any channel (`MyClient::new(channel.to_slot(slot))`).
+    ///
+    /// The handle shares this channel's connections, hints, layers and
+    /// limits, and its calls behave as calls the hints sent to `slot`: the
+    /// steered connection is dialed lazily, closes when idle, and is backed
+    /// off after a failed dial, and until it is ready (or when the server
+    /// says it has no slot `slot`) calls take the ordinary connection.
+    ///
+    /// A server steers connections only when it routes by key
+    /// (`Server::route_by` with `Server::slot`), and that routing is also
+    /// what takes a call that came on the ordinary connection to its owner;
+    /// so give the server the same table as its [`Placement`](crate::routing::Placement).
+    /// A call with a key still teaches the channel its owner when the
+    /// channel has a [`route_by`](Self::route_by). Without a table, use
+    /// `route_by` and the hints instead.
+    pub fn to_slot(&self, slot: SlotId) -> Self {
+        SlotAwareChannel {
+            slot: Some(slot),
+            ..self.clone()
+        }
+    }
+
     /// Shuts the channel (and its clones) down for good, as
     /// [`Channel::shutdown`]: calls in flight and every later call end with
     /// `Cancelled`, on the ordinary and the steered connections alike (the
@@ -310,7 +340,7 @@ impl SlotAwareChannel {
             },
             None => None,
         };
-        let slot = key.and_then(|key| shared.hinted(key));
+        let slot = self.slot.or_else(|| key.and_then(|key| shared.hinted(key)));
         let mut steered = None;
         let stream = match shared.connection(slot) {
             Some((slot, channel)) => {
