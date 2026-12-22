@@ -28,6 +28,8 @@ The notable changes of each release, from 0.8.0 on; older releases are on [GitHu
 
 - **`SlotAwareChannel` matches tonic's `Channel`, plus what slots need.** `ready`, `state` and `wait_for_state_change` are removed: the first call connects, and they only ever reported the ordinary connection. Use `Channel` if you need connectivity state. `hint_capacity(n)` becomes `hint_memory(bytes)`: each remembered key counts as 128 bytes, so `hint_capacity(n)` is about `hint_memory(n * 128)`, and the default stays 65,536 keys (8 MiB). `cached_slot` is no longer public API.
 
+- **`Router::route(&self, path, metadata)` is now `Router::route(&self, req: &RouteRequest)`** (#222), on both the server and `SlotAwareChannel::route_by`. Write closures as `|req: &RouteRequest|`, reading `req.service()`, `req.path()`, `req.authority()` and `req.metadata()`. `service()` is `""` when the path isn't `/service/method`. `RouteRequest` is non-exhaustive, so later versions can add inputs without breaking routers.
+
 ### Added
 
 - `SlotAwareChannel::to_slot(SlotId)`: a copy of the channel whose calls all go to one slot, so generated clients can target a slot.
