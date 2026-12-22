@@ -170,4 +170,80 @@ impl Server {
         self.config.routing.route_by = true;
         self
     }
+
+    /// Joins the server to `bridge`: calls its router sends to
+    /// [`Route::Bridge`](crate::routing::Route::Bridge) cross, unread, to
+    /// the server at the bridge's other end, and calls from there arrive
+    /// here. A call that arrives across a bridge is routed by this server's
+    /// own [`route_by`](Self::route_by) (or runs on this slot, without
+    /// one), carries a [`BridgePeer`](crate::server::BridgePeer) request
+    /// extension, and its response names no owner slot.
+    ///
+    /// It's a migration aid: clients that still call a service on the port
+    /// that served it before keep working, with no network hop, while they
+    /// move to its new port. Give every per-slot server of one port the
+    /// same bridge (they are one end), and the server at the other end a
+    /// clone of it:
+    ///
+    /// ```
+    /// use grpc_compio::metadata::MetadataMap;
+    /// use grpc_compio::routing::{Lookup, Placement, Route, RouteKey, RouteRequest, Slot, SlotId};
+    /// use grpc_compio::server::{Bridge, Server};
+    ///
+    /// # #[derive(Clone)]
+    /// # struct Modulo(u32);
+    /// # impl Placement for Modulo {
+    /// #     fn lookup(&self, key: RouteKey) -> Lookup {
+    /// #         Lookup::Slot(SlotId::new((key.get() % u64::from(self.0)) as u32))
+    /// #     }
+    /// # }
+    /// fn shard_of(metadata: &MetadataMap) -> RouteKey {
+    ///     let shard = metadata.get("shard-id").and_then(|v| v.to_str().ok()?.parse().ok());
+    ///     RouteKey::from(shard.unwrap_or(0u64))
+    /// }
+    ///
+    /// let link = Bridge::new().label("data-to-control");
+    /// // The data port, on every data slot: control calls cross the bridge.
+    /// for slot in Slot::group(4) {
+    ///     let data = Server::builder()
+    ///         .slot(&slot)
+    ///         .route_by(Modulo(slot.count()), |req: &RouteRequest| match req.service() {
+    ///             "acme.control.v1.Admin" => Route::Bridge,
+    ///             _ => Route::Key(shard_of(req.metadata())),
+    ///         })
+    ///         .bridge(&link);
+    ///     // ... add the data services and serve, on that slot's thread.
+    /// #   drop(data);
+    /// }
+    /// // The control port, on a slot of its own group.
+    /// let control_slot = Slot::group(1).next().expect("a group of one slot");
+    /// let control = Server::builder().slot(&control_slot).bridge(&link);
+    /// // ... add the control services and serve.
+    /// # drop(control);
+    /// ```
+    ///
+    /// - A bridge has exactly two ends: one group of slots on one port at
+    ///   each. Give the two groups disjoint CPUs
+    ///   ([`SlotPlacement::Explicit`](crate::server::SlotPlacement::Explicit)).
+    /// - Until the other end's first server starts, a call waits for it at
+    ///   most 1 second, never past its deadline, and not past this
+    ///   server's shutdown; then it fails `Unavailable`. Once the other end
+    ///   has stopped, calls fail `Unavailable` at once. Nothing waits on the
+    ///   other end while holding a slot or a shutdown.
+    /// - The crossing counts as one of the call's hand-offs between slots.
+    ///   A call that crossed and is routed to `Route::Bridge` again fails
+    ///   `Unavailable`. HTTP/3 calls can't cross: `Unavailable`.
+    /// - Stop the end whose calls cross (the data port) before the other,
+    ///   so the calls that crossed finish first.
+    ///
+    /// # Errors
+    ///
+    /// Every `serve*` method returns [`Error::Config`] before it accepts
+    /// anything for a server given two bridges, a bridge without
+    /// [`slot`](Self::slot) (or `PerSlot`), or a bridge that has two other
+    /// ends already.
+    pub fn bridge(mut self, bridge: &crate::server::Bridge) -> Self {
+        self.slot.set_bridge(bridge);
+        self
+    }
 }

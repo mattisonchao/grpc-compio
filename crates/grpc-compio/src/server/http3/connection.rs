@@ -297,6 +297,12 @@ pub(super) async fn start_request(
             routes.slot.reject(&mut stream, &content_type, &status);
             return;
         }
+        Routed::Bridge => {
+            // An HTTP/3 stream can't leave this thread, so it can't cross.
+            let status = crate::Status::unavailable("an HTTP/3 call can't cross a bridge");
+            routes.slot.reject(&mut stream, &content_type, &status);
+            return;
+        }
         Routed::Resolve(resolve) => routes.slot.resolve(resolve, deadline).await,
     };
     let hint = match placed {

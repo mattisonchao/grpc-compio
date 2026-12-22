@@ -7,6 +7,7 @@
 //! binary is empty.
 #![cfg(compio_sim)]
 
+mod bridge;
 mod certs;
 mod chaos;
 mod cluster;

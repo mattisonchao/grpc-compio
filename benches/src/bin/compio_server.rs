@@ -9,12 +9,13 @@
 //! with a new self-signed certificate written to `--tls-dir` for the client.
 //! `--routing hop` or `steer` routes each call by its `bench-key` header to
 //! the key's owner slot (key `k` on slot `k % threads`); the two differ only
-//! in the client.
+//! in the client. `--routing bridge` sends every call across a bridge
+//! (`Server::bridge`) to a second server, of one slot, on the next port.
 
 use futures_util::stream::{self, LocalBoxStream, StreamExt};
 use grpc_compio::codec::Streaming;
-use grpc_compio::routing::Slot;
-use grpc_compio::server::{PerSlot, Router, Server, SlotPlacement};
+use grpc_compio::routing::{Route, RouteRequest, Slot};
+use grpc_compio::server::{Bridge, PerSlot, PerSlotServer, Router, Server, SlotPlacement};
 use grpc_compio::transport::{Identity, ServerTlsConfig};
 use grpc_compio::{Request, Response, Status};
 
@@ -70,15 +71,26 @@ fn certificate(options: &Options) -> Result<ServerTlsConfig, Box<dyn std::error:
 }
 
 /// The router of one slot.
-fn router(slot: Slot, options: &Options, tls: Option<&ServerTlsConfig>) -> Router {
+fn router(slot: Slot, options: &Options, tls: Option<&ServerTlsConfig>, bridge: &Bridge) -> Router {
     let mut server = Server::builder()
         .listen(options.addr)
         .http2_adaptive_window(benches::adaptive_window())
         .tcp_tx_zerocopy(benches::tx_zerocopy());
-    if options.routing != Routing::None {
-        server = server
-            .slot(&slot)
-            .route_by(ModuloPlacement(slot.count()), benches::key_router);
+    match options.routing {
+        Routing::None => {}
+        Routing::Hop | Routing::Steer => {
+            server = server
+                .slot(&slot)
+                .route_by(ModuloPlacement(slot.count()), benches::key_router);
+        }
+        Routing::Bridge => {
+            server = server
+                .slot(&slot)
+                .route_by(ModuloPlacement(slot.count()), |_: &RouteRequest| {
+                    Route::Bridge
+                })
+                .bridge(bridge);
+        }
     }
     if let Some(tls) = tls {
         server = server
@@ -110,18 +122,43 @@ fn slot_placement() -> Result<SlotPlacement, Box<dyn std::error::Error>> {
     })
 }
 
+/// The far end of `--routing bridge`'s bridge: one slot on the port after
+/// `--addr`'s, serving the same service.
+fn bridged_end(
+    options: &Options,
+    bridge: &Bridge,
+) -> Result<PerSlotServer, Box<dyn std::error::Error>> {
+    if options.transport != Transport::H2 {
+        return Err("--routing bridge runs on h2 only: an HTTP/3 call can't cross a bridge".into());
+    }
+    let mut addr = options.addr;
+    addr.set_port(addr.port() + 1);
+    let bridge = bridge.clone();
+    Ok(PerSlot::new(1).serve(move |_slot| {
+        [Server::builder()
+            .listen(addr)
+            .bridge(&bridge)
+            .add_service(BenchServer::new(BenchService))]
+    })?)
+}
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let options = Options::from_args()?;
+    let bridge = Bridge::new().label("bench");
+    let far_end = match options.routing {
+        Routing::Bridge => Some(bridged_end(&options, &bridge)?),
+        _ => None,
+    };
     let per_slot = PerSlot::new(options.threads).slot_placement(slot_placement()?);
     let server = match options.transport {
         Transport::H2 => {
             let o = options.clone();
-            per_slot.serve(move |slot| [router(slot, &o, None)])?
+            per_slot.serve(move |slot| [router(slot, &o, None, &bridge)])?
         }
         Transport::H3 => {
             let tls = certificate(&options)?;
             let o = options.clone();
-            per_slot.serve(move |slot| [router(slot, &o, Some(&tls))])?
+            per_slot.serve(move |slot| [router(slot, &o, Some(&tls), &bridge)])?
         }
     };
     eprintln!(
@@ -133,5 +170,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         server.cpus()
     );
     server.join()?;
+    if let Some(far_end) = far_end {
+        far_end.shutdown();
+        far_end.join()?;
+    }
     Ok(())
 }

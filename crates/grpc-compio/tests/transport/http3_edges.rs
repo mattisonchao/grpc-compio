@@ -401,7 +401,9 @@ impl Placement for Unknown {
 }
 
 /// Slot routing over HTTP/3: a call the router rejects is answered with
-/// its status; one whose key the placement must resolve runs once it has.
+/// its status; one whose key the placement must resolve runs once it has;
+/// one it sends across a bridge fails `Unavailable`, since an HTTP/3 stream
+/// can't cross.
 #[test]
 fn routing_rejects_and_resolves_http3_calls() {
     let pki = Arc::new(certs::Pki::new());
@@ -415,7 +417,9 @@ fn routing_rejects_and_resolves_http3_calls() {
                 .unwrap()
                 .slot(&slot)
                 .route_by(Unknown, |req: &RouteRequest| {
-                    if req.metadata().contains_key("x-reject") {
+                    if req.metadata().contains_key("x-bridge") {
+                        Route::Bridge
+                    } else if req.metadata().contains_key("x-reject") {
                         Route::Reject(Status::invalid_argument("rejected"))
                     } else {
                         Route::Key(RouteKey::from(7u64))
@@ -430,6 +434,13 @@ fn routing_rejects_and_resolves_http3_calls() {
             )
             .await;
             assert_eq!(rejected.code(), Code::InvalidArgument, "{rejected:?}");
+            let bridged = unary(
+                &mut send,
+                request(server.addr, "Say", &[("x-bridge", "1")]),
+                say("x"),
+            )
+            .await;
+            assert_eq!(bridged.code(), Code::Unavailable, "{bridged:?}");
             let resolved = unary(&mut send, request(server.addr, "Say", &[]), say("x")).await;
             assert_eq!(resolved.code(), Code::Ok, "{resolved:?}");
             drop(send);

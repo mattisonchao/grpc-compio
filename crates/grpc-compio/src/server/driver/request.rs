@@ -98,6 +98,23 @@ pub(super) fn serve_request<G: 'static>(
             routes.slot.reject(&mut stream, &content_type, &status);
             return;
         }
+        Routed::Bridge => {
+            // The call runs at the bridge's other end, but its stream is
+            // open on this connection until it ends there.
+            let stop = routes.stop.watch();
+            if let Some(ended) = routes
+                .slot
+                .bridge_off(head, stream, &content_type, deadline, stop)
+            {
+                let open = open();
+                rt::spawn(async move {
+                    ended.await;
+                    drop(open);
+                })
+                .detach();
+            }
+            return;
+        }
         Routed::Resolve(resolve) => {
             // The call is open on its connection while the placement
             // answers, then runs as any other.

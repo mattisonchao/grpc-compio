@@ -101,7 +101,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
-- `Route::Here` runs the call on the accepting slot without asking the placement. `Route::Reject(status)` answers with `status` there, and the handler doesn't run.
+- `Route::Here` runs the call on the accepting slot without asking the placement. `Route::Reject(status)` answers with `status` there, and the handler doesn't run. `Route::Bridge` sends it to another server in the process ([below](#a-bridge-to-another-server)).
 - `RouteKey` is a `u64`: `RouteKey::from(7)`, or `RouteKey::from_bytes(b"tenant-a")` for strings (XXH3-64, seed 0).
 - `PerSlot` gives every server it runs its slot. To run the slots yourself (your own threads, or a compio-sim test), make them with `Slot::group(n)` and give each server one with `.slot(&slot)`; `route_by` without a slot is a setup mistake that every `serve*` method returns as `transport::Error::Config` before it binds anything.
 - One slot has one server per port: it takes that port's hand-offs and steered connections. A second server on a `Slot` and port that another server serves fails with `transport::Error::Config` ("slot N of this group already has a server on port P"), before it binds anything, and the first keeps serving. Once a server stops, a new server can serve as its slot (a restart works, hand-offs included). Several ports on one slot: [below](#several-ports-on-one-slot).
@@ -183,7 +183,7 @@ let reply = client.get(request).await?;
 - **Proxies.** Steered connections follow the endpoint's settings, its proxy included: `CONNECT slot-K` goes inside the tunnel.
 - **Fallbacks.** These calls go on the ordinary connection, and the server hops them if needed:
   - the channel has no `route_by`;
-  - the router said `Here` or `Reject`;
+  - the router said `Here`, `Reject` or `Bridge`;
   - no hint is cached for the key yet;
   - the steered connection is still opening;
   - its slot is backed off: a steered connection that failed backs its slot off, as any connection is;
@@ -344,6 +344,41 @@ let [public, internal] = server.local_addrs() else { unreachable!() };
 - **Stopping:** each server of a slot is its own task. One that fails leaves the others serving, and the slot takes hand-offs while any of its servers runs.
 
 The example crate's [`tests/several_ports.rs`](tests/several_ports.rs) runs this end to end: two ports, one counter per slot, calls from both ports.
+
+## A bridge to another server
+
+Cluster-wide work (membership, assignment, admin) is best served by a control group of its own: a second `PerSlot` with its own port and its own CPUs, apart from the data group that owns the shards. Give the two groups **disjoint** `SlotPlacement::Explicit` CPU lists: `Pack` and `Spread` can't leave another group's CPUs out, and grpc-compio doesn't check two groups for overlap. A control slot inside the data group isn't recommended.
+
+When control methods move to the control port, clients that still call them on the data port can keep working through a **bridge**: the data port's router sends those calls across, unread, to the control server, with no network hop.
+
+```rust
+let link = Bridge::new().label("data-to-control");
+
+// The data port, on every data slot: control calls cross the bridge.
+let data = PerSlot::new(n).slot_placement(SlotPlacement::Explicit(data_cpus)).serve({
+    let link = link.clone();
+    move |slot| [Server::builder().listen(data_addr)
+        .route_by(placement.clone(), |req: &RouteRequest| match req.service() {
+            "acme.control.v1.Admin" => Route::Bridge,
+            _ => Route::Key(shard_of(req.metadata())),
+        })
+        .bridge(&link)
+        .add_service(DataServer::new(Data::new(&slot)))]
+})?;
+
+// The control port, on its own slot.
+let control = PerSlot::new(1).slot_placement(SlotPlacement::Explicit(control_cpus)).serve(
+    move |slot| [Server::builder().listen(control_addr)
+        .bridge(&link)
+        .add_service(AdminServer::new(Admin::new(&slot)))],
+)?;
+```
+
+- **Two ends.** A bridge joins exactly two ends: every slot's server of one port is one end (give each the same `Bridge`), and the other server is the other. A third, `.bridge()` twice on one server, or a bridge on a server without a slot is `transport::Error::Config` before it serves.
+- **The far end routes.** A call that crosses is routed by the other server's own `route_by` (or runs on its slot, without one), with the same deadline and flow control. It carries a `BridgePeer` request extension (with the bridge's `label()`), so interceptors and authorization policies can tell it from a call on their own port. Its response names no owner slot, and the crossing counts as one of its few hand-offs.
+- **Never stuck.** Until the other end's first server starts, a call waits for it at most 1 second (never past its deadline or the server's shutdown), then fails `Unavailable`. Once the other end has stopped, calls fail `Unavailable` at once, and so do calls that were crossing. `Route::Bridge` on a server without a bridge, over HTTP/3 (its streams can't leave their thread), or for a call that crossed already fails `Unavailable` too.
+- **Stopping:** stop the data end first, then the control end, so the calls that crossed finish.
+- **A migration aid.** It costs a hand-off to another thread per call, like a hop between slots; clients should move to the control port.
 
 ## Moving a key between slots
 

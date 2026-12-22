@@ -41,6 +41,7 @@ use crate::routing::{
     Gauge, Lane, Lookup, OWNER_SLOT, Open, Placement, Route, RouteKey, RouteRequest, Router, Slot,
     SlotClaim, SlotGroup, SlotId,
 };
+use crate::server::bridge::Bridge;
 use crate::server::stream::{ServerStream, StreamGone};
 use crate::server::trailers_only;
 use crate::transport::Error;
@@ -84,11 +85,34 @@ pub(crate) struct SlotRouting {
     route: Option<Rc<RouteBy>>,
     /// The lane this server serves on, once its listener is known.
     lane: Option<Lane>,
+    /// The bridge this server joined (`Server::bridge`), and how many times
+    /// it was given one (more than once is a mistake, found at serve).
+    bridge: Option<Bridge>,
+    bridges: u8,
+    /// What this server has warned about once already.
+    warned: Rc<Warned>,
 }
 
 struct RouteBy {
     router: Box<RouteFn>,
     placement: Box<dyn DynPlacement>,
+}
+
+impl RouteBy {
+    /// What the router says of the call with `head`, which keeps its
+    /// headers.
+    fn route(&self, head: &mut Parts) -> Route {
+        let metadata = MetadataMap::from_headers(std::mem::take(&mut head.headers));
+        // The authority as host-scoped services match it: `:authority`, else
+        // the `Host` header.
+        let authority = match head.uri.authority() {
+            Some(authority) => Some(authority.as_str()),
+            None => metadata.get("host").and_then(|host| host.to_str().ok()),
+        };
+        let routed = (self.router)(&RouteRequest::new(authority, head.uri.path(), &metadata));
+        head.headers = metadata.into_headers();
+        routed
+    }
 }
 
 impl fmt::Debug for SlotRouting {
@@ -114,6 +138,8 @@ pub(crate) struct Owner {
 pub(crate) enum Routed {
     /// It runs here or goes to its owner.
     Placed(Placed),
+    /// The router sends it across the server's bridge.
+    Bridge,
     /// The router refused it with this status.
     Reject(Status),
     /// The placement must be asked first.
@@ -257,19 +283,11 @@ impl SlotRouting {
         let (Some(route), Some(slot)) = (&self.route, &self.slot) else {
             return Routed::Placed(Placed::Run { hint: None });
         };
-        let metadata = MetadataMap::from_headers(std::mem::take(&mut head.headers));
-        // The authority as host-scoped services match it: `:authority`, else
-        // the `Host` header.
-        let authority = match head.uri.authority() {
-            Some(authority) => Some(authority.as_str()),
-            None => metadata.get("host").and_then(|host| host.to_str().ok()),
-        };
-        let routed = (route.router)(&RouteRequest::new(authority, head.uri.path(), &metadata));
-        head.headers = metadata.into_headers();
-        let key = match routed {
+        let key = match route.route(head) {
             Route::Key(key) => key,
             Route::Here => return Routed::Placed(Placed::Run { hint: None }),
             Route::Reject(status) => return Routed::Reject(status),
+            Route::Bridge => return Routed::Bridge,
         };
         match route.placement.lookup(key) {
             Lookup::Slot(owner) => Routed::Placed(place(slot.id(), key, owner, steered)),
@@ -364,6 +382,8 @@ pub(crate) struct Moving {
     /// (`SlotGroup::single_lane`): then a slot with one server runs the
     /// call whatever its lane, as before slots had lanes.
     alone: bool,
+    /// Whether, and how far, the call has crossed a bridge.
+    crossing: Crossing,
     /// How many times the call was handed to an owner.
     handoffs: u32,
     /// Tells the accepting slot when the call ends.
@@ -400,9 +420,11 @@ impl Drop for Parcel {
     }
 }
 
+mod bridge;
 mod hand_off;
 mod stream;
 
+use self::bridge::{Crossing, Warned};
 pub(crate) use self::stream::*;
 
 #[cfg(test)]

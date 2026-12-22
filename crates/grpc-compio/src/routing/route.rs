@@ -61,6 +61,13 @@ pub enum Route {
     /// The call is refused with this status, on the slot that accepted it.
     /// Its handler doesn't run.
     Reject(Status),
+    /// The call crosses the server's bridge (`Server::bridge`), unread, to
+    /// the server at the bridge's other end, whose own router routes it.
+    /// It fails `Unavailable` on a server without a bridge, over HTTP/3,
+    /// and when it already crossed a bridge. A
+    /// [`SlotAwareChannel`](crate::client::SlotAwareChannel) reads it as
+    /// no key: the call goes on its ordinary connection.
+    Bridge,
 }
 
 /// What a [`Router`] sees of a call: its headers, before any of its body.

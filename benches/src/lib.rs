@@ -100,6 +100,11 @@ pub enum Routing {
     /// slot, and a plain client sends it wherever its connection landed, so
     /// most calls hop between server slots.
     Hop,
+    /// Every call crosses a bridge (`Server::bridge`) from the slot that
+    /// accepted it to a second server, of one slot, in the same process:
+    /// the cost of a bridged call, next to `Hop`'s hand-off between slots.
+    /// The client is a plain one, as for `Hop`.
+    Bridge,
     /// The same server, with a `SlotAwareChannel` client that steers each
     /// key's calls to its owner slot: no hops once the channel has learned
     /// where each key lives.
@@ -114,7 +119,10 @@ impl FromStr for Routing {
             "none" => Ok(Routing::None),
             "hop" => Ok(Routing::Hop),
             "steer" => Ok(Routing::Steer),
-            _ => Err(format!("unknown routing {s:?} (none, hop or steer)")),
+            "bridge" => Ok(Routing::Bridge),
+            _ => Err(format!(
+                "unknown routing {s:?} (none, hop, steer or bridge)"
+            )),
         }
     }
 }
@@ -125,6 +133,7 @@ impl fmt::Display for Routing {
             Routing::None => "none",
             Routing::Hop => "hop",
             Routing::Steer => "steer",
+            Routing::Bridge => "bridge",
         })
     }
 }

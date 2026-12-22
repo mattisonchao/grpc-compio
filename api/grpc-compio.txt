@@ -2497,6 +2497,7 @@ pub fn grpc_compio::routing::Lookup::fmt(&self, &mut core::fmt::Formatter<'_>) -
 impl core::marker::Copy for grpc_compio::routing::Lookup
 impl core::marker::StructuralPartialEq for grpc_compio::routing::Lookup
 #[non_exhaustive] pub enum grpc_compio::routing::Route
+pub grpc_compio::routing::Route::Bridge
 pub grpc_compio::routing::Route::Here
 pub grpc_compio::routing::Route::Key(grpc_compio::routing::RouteKey)
 pub grpc_compio::routing::Route::Reject(grpc_compio::Status)
@@ -2642,6 +2643,23 @@ impl core::default::Default for grpc_compio::server::Admission
 pub fn grpc_compio::server::Admission::default() -> Self
 impl core::fmt::Debug for grpc_compio::server::Admission
 pub fn grpc_compio::server::Admission::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub struct grpc_compio::server::Bridge
+impl grpc_compio::server::Bridge
+pub fn grpc_compio::server::Bridge::label(self, impl core::convert::Into<alloc::string::String>) -> Self
+pub fn grpc_compio::server::Bridge::new() -> Self
+impl core::clone::Clone for grpc_compio::server::Bridge
+pub fn grpc_compio::server::Bridge::clone(&self) -> Self
+impl core::default::Default for grpc_compio::server::Bridge
+pub fn grpc_compio::server::Bridge::default() -> Self
+impl core::fmt::Debug for grpc_compio::server::Bridge
+pub fn grpc_compio::server::Bridge::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+#[non_exhaustive] pub struct grpc_compio::server::BridgePeer
+impl grpc_compio::server::BridgePeer
+pub fn grpc_compio::server::BridgePeer::label(&self) -> core::option::Option<&str>
+impl core::clone::Clone for grpc_compio::server::BridgePeer
+pub fn grpc_compio::server::BridgePeer::clone(&self) -> Self
+impl core::fmt::Debug for grpc_compio::server::BridgePeer
+pub fn grpc_compio::server::BridgePeer::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub struct grpc_compio::server::Call
 pub grpc_compio::server::Call::requests: grpc_compio::server::Requests
 pub grpc_compio::server::Call::responses: grpc_compio::server::Responses
@@ -2908,6 +2926,10 @@ pub fn grpc_compio::server::Server::add_service_for_host<S: grpc_compio::server:
 pub fn grpc_compio::server::Server::add_service_named(&mut self, &'static str, impl grpc_compio::server::Service) -> grpc_compio::server::Router
 pub fn grpc_compio::server::Server::fallback(&mut self, impl grpc_compio::server::Service) -> grpc_compio::server::Router
 impl grpc_compio::server::Server
+pub fn grpc_compio::server::Server::bridge(self, &grpc_compio::server::Bridge) -> Self
+pub fn grpc_compio::server::Server::route_by(self, impl grpc_compio::routing::Placement, impl grpc_compio::routing::Router) -> Self
+pub fn grpc_compio::server::Server::slot(self, &grpc_compio::routing::Slot) -> Self
+impl grpc_compio::server::Server
 pub fn grpc_compio::server::Server::builder() -> Self
 impl grpc_compio::server::Server
 pub fn grpc_compio::server::Server::handshake_timeout(self, impl core::convert::Into<core::option::Option<core::time::Duration>>) -> Self
@@ -2943,9 +2965,6 @@ pub fn grpc_compio::server::Server::tcp_nodelay(self, bool) -> Self
 pub fn grpc_compio::server::Server::tcp_tx_zerocopy(self, impl core::convert::Into<core::option::Option<usize>>) -> Self
 pub fn grpc_compio::server::Server::tcp_user_timeout(self, impl core::convert::Into<core::option::Option<core::time::Duration>>) -> Self
 pub fn grpc_compio::server::Server::timeout(self, impl core::convert::Into<core::option::Option<core::time::Duration>>) -> Self
-impl grpc_compio::server::Server
-pub fn grpc_compio::server::Server::route_by(self, impl grpc_compio::routing::Placement, impl grpc_compio::routing::Router) -> Self
-pub fn grpc_compio::server::Server::slot(self, &grpc_compio::routing::Slot) -> Self
 impl core::clone::Clone for grpc_compio::server::Server
 pub fn grpc_compio::server::Server::clone(&self) -> Self
 impl core::default::Default for grpc_compio::server::Server
@@ -3217,6 +3236,23 @@ impl core::default::Default for grpc_compio::server::Admission
 pub fn grpc_compio::server::Admission::default() -> Self
 impl core::fmt::Debug for grpc_compio::server::Admission
 pub fn grpc_compio::server::Admission::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub struct grpc_compio::transport::server::Bridge
+impl grpc_compio::server::Bridge
+pub fn grpc_compio::server::Bridge::label(self, impl core::convert::Into<alloc::string::String>) -> Self
+pub fn grpc_compio::server::Bridge::new() -> Self
+impl core::clone::Clone for grpc_compio::server::Bridge
+pub fn grpc_compio::server::Bridge::clone(&self) -> Self
+impl core::default::Default for grpc_compio::server::Bridge
+pub fn grpc_compio::server::Bridge::default() -> Self
+impl core::fmt::Debug for grpc_compio::server::Bridge
+pub fn grpc_compio::server::Bridge::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+#[non_exhaustive] pub struct grpc_compio::transport::server::BridgePeer
+impl grpc_compio::server::BridgePeer
+pub fn grpc_compio::server::BridgePeer::label(&self) -> core::option::Option<&str>
+impl core::clone::Clone for grpc_compio::server::BridgePeer
+pub fn grpc_compio::server::BridgePeer::clone(&self) -> Self
+impl core::fmt::Debug for grpc_compio::server::BridgePeer
+pub fn grpc_compio::server::BridgePeer::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub struct grpc_compio::transport::server::Call
 pub grpc_compio::transport::server::Call::requests: grpc_compio::server::Requests
 pub grpc_compio::transport::server::Call::responses: grpc_compio::server::Responses
@@ -3483,6 +3519,10 @@ pub fn grpc_compio::server::Server::add_service_for_host<S: grpc_compio::server:
 pub fn grpc_compio::server::Server::add_service_named(&mut self, &'static str, impl grpc_compio::server::Service) -> grpc_compio::server::Router
 pub fn grpc_compio::server::Server::fallback(&mut self, impl grpc_compio::server::Service) -> grpc_compio::server::Router
 impl grpc_compio::server::Server
+pub fn grpc_compio::server::Server::bridge(self, &grpc_compio::server::Bridge) -> Self
+pub fn grpc_compio::server::Server::route_by(self, impl grpc_compio::routing::Placement, impl grpc_compio::routing::Router) -> Self
+pub fn grpc_compio::server::Server::slot(self, &grpc_compio::routing::Slot) -> Self
+impl grpc_compio::server::Server
 pub fn grpc_compio::server::Server::builder() -> Self
 impl grpc_compio::server::Server
 pub fn grpc_compio::server::Server::handshake_timeout(self, impl core::convert::Into<core::option::Option<core::time::Duration>>) -> Self
@@ -3518,9 +3558,6 @@ pub fn grpc_compio::server::Server::tcp_nodelay(self, bool) -> Self
 pub fn grpc_compio::server::Server::tcp_tx_zerocopy(self, impl core::convert::Into<core::option::Option<usize>>) -> Self
 pub fn grpc_compio::server::Server::tcp_user_timeout(self, impl core::convert::Into<core::option::Option<core::time::Duration>>) -> Self
 pub fn grpc_compio::server::Server::timeout(self, impl core::convert::Into<core::option::Option<core::time::Duration>>) -> Self
-impl grpc_compio::server::Server
-pub fn grpc_compio::server::Server::route_by(self, impl grpc_compio::routing::Placement, impl grpc_compio::routing::Router) -> Self
-pub fn grpc_compio::server::Server::slot(self, &grpc_compio::routing::Slot) -> Self
 impl core::clone::Clone for grpc_compio::server::Server
 pub fn grpc_compio::server::Server::clone(&self) -> Self
 impl core::default::Default for grpc_compio::server::Server
@@ -3916,6 +3953,10 @@ pub fn grpc_compio::server::Server::add_service_for_host<S: grpc_compio::server:
 pub fn grpc_compio::server::Server::add_service_named(&mut self, &'static str, impl grpc_compio::server::Service) -> grpc_compio::server::Router
 pub fn grpc_compio::server::Server::fallback(&mut self, impl grpc_compio::server::Service) -> grpc_compio::server::Router
 impl grpc_compio::server::Server
+pub fn grpc_compio::server::Server::bridge(self, &grpc_compio::server::Bridge) -> Self
+pub fn grpc_compio::server::Server::route_by(self, impl grpc_compio::routing::Placement, impl grpc_compio::routing::Router) -> Self
+pub fn grpc_compio::server::Server::slot(self, &grpc_compio::routing::Slot) -> Self
+impl grpc_compio::server::Server
 pub fn grpc_compio::server::Server::builder() -> Self
 impl grpc_compio::server::Server
 pub fn grpc_compio::server::Server::handshake_timeout(self, impl core::convert::Into<core::option::Option<core::time::Duration>>) -> Self
@@ -3951,9 +3992,6 @@ pub fn grpc_compio::server::Server::tcp_nodelay(self, bool) -> Self
 pub fn grpc_compio::server::Server::tcp_tx_zerocopy(self, impl core::convert::Into<core::option::Option<usize>>) -> Self
 pub fn grpc_compio::server::Server::tcp_user_timeout(self, impl core::convert::Into<core::option::Option<core::time::Duration>>) -> Self
 pub fn grpc_compio::server::Server::timeout(self, impl core::convert::Into<core::option::Option<core::time::Duration>>) -> Self
-impl grpc_compio::server::Server
-pub fn grpc_compio::server::Server::route_by(self, impl grpc_compio::routing::Placement, impl grpc_compio::routing::Router) -> Self
-pub fn grpc_compio::server::Server::slot(self, &grpc_compio::routing::Slot) -> Self
 impl core::clone::Clone for grpc_compio::server::Server
 pub fn grpc_compio::server::Server::clone(&self) -> Self
 impl core::default::Default for grpc_compio::server::Server

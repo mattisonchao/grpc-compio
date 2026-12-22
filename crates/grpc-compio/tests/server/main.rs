@@ -6,6 +6,7 @@
 //! was a test file of its own.
 
 mod authz;
+mod bridge;
 mod builder_debug;
 mod call_filter;
 mod call_head;

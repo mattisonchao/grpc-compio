@@ -1,4 +1,5 @@
 use super::*;
+use crate::server::bridge::Attached;
 use crate::server::lanes::{Key, Receivers};
 
 impl SlotRouting {
@@ -28,6 +29,7 @@ impl SlotRouting {
             lane: self.lane(),
             alone: slot.slot_group().single_lane(),
             handoffs: 0,
+            crossing: Crossing::No,
             ended: call_ended,
             span: tracing::Span::current(),
         }));
@@ -43,12 +45,16 @@ impl SlotRouting {
         let Some(moving) = parcel.0.as_ref() else {
             return Arrival::Gone;
         };
+        // A call that just crossed a bridge is routed here as a new one.
+        if moving.crossing == Crossing::Arriving {
+            return self.arrive_across(parcel);
+        }
         // coverage: unreachable (the servers on one lane of a group share one config, so a handed call never meets a slot without `route_by`)
         let Some(route) = &self.route else {
             // Nothing here says who owns the key: run it.
             let hint = self.slot.as_ref().map(Slot::id);
             return match parcel.0.take() {
-                Some(moving) => Arrival::Run(moving, hint),
+                Some(moving) => run(moving, hint),
                 None => Arrival::Gone,
             };
         };
@@ -111,7 +117,7 @@ impl SlotRouting {
             None => None, // coverage: unreachable (the servers on one lane of a group share one config, so their lookups agree)
         };
         match parcel.0.take() {
-            Some(moving) => Arrival::Run(moving, hint),
+            Some(moving) => run(moving, hint),
             None => Arrival::Gone, // coverage: unreachable (the servers on one lane of a group share one config, so their lookups agree)
         }
     }
@@ -125,6 +131,7 @@ impl SlotRouting {
         &self,
         receiver: impl Fn(Parcel) + 'static,
     ) -> Result<Option<Serving>, Error> {
+        self.check_bridge()?;
         let Some(slot) = self.slot.as_ref() else {
             return Ok(None);
         };
@@ -150,13 +157,21 @@ impl SlotRouting {
             });
             drain.servers += 1;
         });
-        Ok(Some(Serving {
+        let mut serving = Serving {
             group: group.clone(),
             key,
             lane,
             receiver,
+            bridge: None,
             _claim: claim,
-        }))
+        };
+        // Calls cross the bridge to this slot once it takes them; a bridge
+        // with two other ends fails the server, undoing the rest as
+        // `serving` drops.
+        if let Some(bridge) = &self.bridge {
+            serving.bridge = Some(bridge.attach(group, lane, slot.id())?);
+        }
+        Ok(Some(serving))
     }
 }
 
@@ -187,6 +202,9 @@ pub(crate) struct Serving {
     pub(super) key: Key,
     pub(super) lane: Lane,
     pub(super) receiver: Receiver,
+    /// This slot attached to its end of the server's bridge, if it has one:
+    /// detached first, so no call crosses to a slot that is stopping.
+    pub(super) bridge: Option<Attached>,
     /// Keeps other servers off the slot's lane; dropped last, after the
     /// receiver is gone.
     pub(super) _claim: SlotClaim,
@@ -194,6 +212,7 @@ pub(crate) struct Serving {
 
 impl Drop for Serving {
     fn drop(&mut self) {
+        drop(self.bridge.take());
         let _ = RECEIVERS.try_with(|r| {
             r.remove(self.key, self.lane, |current| {
                 Rc::ptr_eq(current, &self.receiver)
@@ -272,4 +291,12 @@ pub(super) fn arrive(group: usize, slot: SlotId, parcel: Parcel) {
         // parcel answers `Unavailable`.
         None => drop(parcel),
     }
+}
+
+/// Runs `moving` here, its response naming `hint` as the owner slot, unless
+/// it crossed a bridge: such a call names no slot, since none of the slots
+/// at this end is one the client can reach on the port it called.
+pub(super) fn run(moving: Moving, hint: Option<SlotId>) -> Arrival {
+    let hint = hint.filter(|_| moving.crossing == Crossing::No);
+    Arrival::Run(moving, hint)
 }
