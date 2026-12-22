@@ -42,28 +42,9 @@ impl SlotRouting {
         self.bridges = self.bridges.saturating_add(1);
     }
 
-    /// The lane of a server that only takes the calls that cross its bridge,
-    /// if it has one.
-    pub(crate) fn bridge_lane(&self) -> Option<Lane> {
-        self.bridge.as_ref().map(|bridge| Lane::Bridge(bridge.id()))
-    }
-
-    /// Fails a server given two bridges, or a bridge without a slot to
-    /// take the calls that cross.
-    pub(crate) fn check_bridge(&self) -> Result<(), Error> {
-        if self.bridges > 1 {
-            return Err(Error::Config(
-                "Server::bridge was called twice on one server; a server joins one bridge"
-                    .to_owned(),
-            ));
-        }
-        if self.bridge.is_some() && self.slot.is_none() {
-            return Err(Error::Config(
-                "Server::bridge needs a server on slots (Slots::add_server): calls cross to a slot"
-                    .to_owned(),
-            ));
-        }
-        Ok(())
+    /// Whether the server joined a bridge.
+    pub(crate) fn has_bridge(&self) -> bool {
+        self.bridge.is_some()
     }
 
     /// Sends a call this server's router sent to `Route::Bridge` to the
@@ -104,14 +85,13 @@ impl SlotRouting {
             steered: None,
             origin: slot.id(),
             lane: self.lane(),
-            alone: false,
             // The bridge is one hop of the call's few.
             handoffs: 1,
             crossing: Crossing::Arriving,
             ended: call_ended,
             span: tracing::Span::current(),
         }));
-        let me = (slot.slot_group().id(), self.lane());
+        let me = (slot.set_id(), self.lane());
         let spread = slot.id().index();
         match bridge.peer(me, spread) {
             Peer::NotYet => {
@@ -148,9 +128,8 @@ impl SlotRouting {
                 None => Arrival::Gone,
             };
         };
-        // From here, this slot drives the call's hand-offs in its group.
+        // From here, this slot drives the call's hand-offs in its set.
         moving.origin = slot.id();
-        moving.alone = slot.slot_group().single_lane();
         let Some(route) = &self.route else {
             return match parcel.0.take() {
                 Some(moving) => run(moving, None),
@@ -212,7 +191,7 @@ impl SlotRouting {
 /// Sends `parcel` across to `peer`, or answers it `Unavailable` when the far
 /// end has no server.
 fn cross(bridge: &ServerBridge, peer: Peer, mut parcel: Parcel) {
-    let Peer::Ready { group, slot, lane } = peer else {
+    let Peer::Ready { slot, lane } = peer else {
         return not_serving(bridge, parcel);
     };
     if let Some(moving) = parcel.0.as_mut() {
@@ -220,8 +199,8 @@ fn cross(bridge: &ServerBridge, peer: Peer, mut parcel: Parcel) {
     } // coverage: unreachable (the parcel has not left yet)
     // A closed inbox (the slot stopped meanwhile) drops the job, and so the
     // parcel, which answers `Unavailable`.
-    let id = group.id();
-    let _ = group.handle(slot).send(move || arrive(id, slot, parcel));
+    let key = (slot.set_id(), slot.id());
+    let _ = slot.send(move || arrive(key, parcel));
 }
 
 /// Answers a call whose bridge has no server at its far end.

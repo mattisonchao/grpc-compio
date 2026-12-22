@@ -226,9 +226,9 @@ async fn serve<M: 'static>(
     let slot = context.id().index();
     let making = async {
         let mut servers = Vec::with_capacity(makers.len());
-        for make in makers {
+        for (index, make) in makers.into_iter().enumerate() {
             let router = make(context.clone()).await.map_err(into_error)?;
-            servers.push(router.prepare(context.routing())?);
+            servers.push(router.prepare(context.routing(), index)?);
         }
         Ok::<Vec<Prepared>, Error>(servers)
     };

@@ -162,20 +162,17 @@ async fn hand_over(stream: rt::TcpStream, rest: Bytes, slot: &Slot, lane: Lane, 
             return;
         }
     };
-    let group = slot.slot_group();
-    let id = group.id();
+    let Some(slot) = slot.sibling(to) else {
+        return; // coverage: unreachable (the caller checked `to` against the slot count)
+    };
     let moving = Moving {
         socket,
         rest,
         tx_zerocopy,
         lane,
-        alone: group.single_lane(),
     };
-    if group
-        .handle(to)
-        .send(move || arrive(id, to, moving))
-        .is_err()
-    {
+    let key = (slot.set_id(), to);
+    if slot.send(move || arrive(key, moving)).is_err() {
         // The job, and the socket in it, are dropped: closed.
         tracing::debug!(slot = %to, "connection closed: the slot takes no more work");
     }
@@ -191,31 +188,21 @@ struct Moving {
     /// The lane it arrived on: the receiving slot's server on that lane
     /// serves it.
     lane: Lane,
-    /// No slot of the group had had several servers when it left (see
-    /// [`Receivers::pick`]).
-    alone: bool,
 }
 
 /// Takes the connections steered to one slot on one lane.
 type Receiver = Rc<dyn Fn(Accepted)>;
 
 thread_local! {
-    /// The servers on this thread that take steered connections, by group,
+    /// The servers on this thread that take steered connections, by set,
     /// slot and lane.
     static RECEIVERS: Receivers<Receiver> = Receivers::new();
 }
 
-/// Runs on slot `slot`: gives the connection to the slot's server on the
-/// lane it arrived on (see [`Receivers::pick`]), or closes it.
-fn arrive(group: usize, slot: SlotId, moving: Moving) {
-    let picked = RECEIVERS.with(|r| {
-        r.pick(
-            (group, slot),
-            moving.lane,
-            moving.alone,
-            "a steered connection",
-        )
-    });
+/// Runs on the slot of `key`: gives the connection to its server on the lane
+/// it arrived on, or closes it.
+fn arrive(key: Key, moving: Moving) {
+    let picked = RECEIVERS.with(|r| r.pick(key, moving.lane, "a steered connection"));
     let Some(receiver) = picked else {
         // Dropped with `moving`, the socket closes.
         return;
@@ -232,7 +219,7 @@ fn arrive(group: usize, slot: SlotId, moving: Moving) {
 /// Starts taking the connections steered to `slot` on `lane`, until the
 /// returned value is dropped.
 pub(super) fn serve(slot: &Slot, lane: Lane, receiver: impl Fn(Accepted) + 'static) -> Serving {
-    let key = (slot.slot_group().id(), slot.id());
+    let key = (slot.set_id(), slot.id());
     let receiver: Receiver = Rc::new(receiver);
     RECEIVERS.with(|r| r.insert(key, lane, receiver.clone()));
     Serving {
@@ -245,7 +232,7 @@ pub(super) fn serve(slot: &Slot, lane: Lane, receiver: impl Fn(Accepted) + 'stat
 
 /// A server taking steered connections for its slot, until dropped.
 pub(super) struct Serving {
-    /// Keeps the group, and so its id, alive while registered.
+    /// Keeps the set, and so its id, alive while registered.
     _slot: Slot,
     key: Key,
     lane: Lane,

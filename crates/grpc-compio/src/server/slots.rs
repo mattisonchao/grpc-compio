@@ -189,9 +189,7 @@ impl<M: 'static> Slots<M> {
         let names: Vec<String> = (0..self.count)
             .map(|index| names::slot(&self.name, index))
             .collect();
-        let threads = (0..self.count)
-            .map(|index| names::thread(&self.name, index))
-            .collect();
+        let threads = (0..self.count).map(|index| names::thread(&self.name, index));
         let servers = (0..self.count).map(|_| {
             let of_slot = self.servers.iter().map(|make| {
                 let make = make.clone();
@@ -201,14 +199,13 @@ impl<M: 'static> Slots<M> {
         });
         let (end, joined) = join(self.joins);
         let mail = (self.mailbox)(&names, end);
+        let slots = names.into_iter().zip(threads).collect();
         start(
             &self.name,
             &self.cpus,
-            names,
-            threads,
-            mail,
+            slots,
+            (mail, joined),
             servers.collect(),
-            joined,
         )
     }
 }
@@ -305,19 +302,10 @@ impl<M: 'static> Slot<M> {
     /// Starts the slot; see [`Slots::serve`].
     pub fn serve(self) -> SlotHandle<M> {
         let cpus = self.cpu.map_or(Cpus::Any, |cpu| Cpus::List(vec![cpu]));
-        let names = vec![self.name.clone()];
         let (end, joined) = join(self.joins);
-        let mail = (self.mailbox)(&names, end);
-        let servers = vec![self.servers];
-        start(
-            &self.name,
-            &cpus,
-            names.clone(),
-            names,
-            mail,
-            servers,
-            joined,
-        )
+        let mail = (self.mailbox)(std::slice::from_ref(&self.name), end);
+        let slots = vec![(self.name.clone(), self.name.clone())];
+        start(&self.name, &cpus, slots, (mail, joined), vec![self.servers])
     }
 }
 
@@ -331,19 +319,18 @@ fn join(joins: Option<Joins>) -> (Option<bridge::End>, Result<(), Error>) {
     }
 }
 
-/// Starts the set `name`: a slot for each of `names`, on a thread named as
-/// `threads` says, with its part of `mail` and `servers`.
-#[allow(clippy::too_many_arguments)]
+/// Starts the set `name`: a slot for each of `slots` (its name, and its
+/// thread's), with its part of `mail` and `servers`; or fails, if it didn't
+/// join its bridge.
 fn start<M: 'static, N>(
     name: &str,
     cpus: &Cpus,
-    names: Vec<String>,
-    threads: Vec<String>,
-    mail: Mail<M>,
+    slots: Vec<(String, String)>,
+    (mail, joined): (Mail<M>, Result<(), Error>),
     servers: Vec<Vec<ServerMaker<M>>>,
-    joined: Result<(), Error>,
 ) -> SlotsHandle<M, N> {
-    let count = names.len();
+    let count = slots.len();
+    let (names, threads): (Vec<String>, Vec<String>) = slots.into_iter().unzip();
     let per_slot = servers.first().map_or(0, Vec::len);
     let planned = joined.and_then(|()| names::check(name)).and_then(|()| {
         if count > 0 && per_slot == 0 && mail.boxes.posts.is_none() {
@@ -397,6 +384,6 @@ fn plan(count: usize, cpus: &Cpus) -> Result<(Vec<RoutingSlot>, SlotsStats), Err
     rt::check_slots(count)?;
     let cpus = cpus::plan(cpus, count)?;
     let slots = RoutingSlot::set(&cpus);
-    let stats = SlotsStats::new(slots[0].slot_group().clone(), cpus.into());
+    let stats = SlotsStats::new(&slots);
     Ok((slots, stats))
 }

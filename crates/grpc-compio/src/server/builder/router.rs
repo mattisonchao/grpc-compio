@@ -1,5 +1,4 @@
 use super::*;
-use crate::routing::Lane;
 use crate::server::slots::Gate;
 
 impl fmt::Debug for Router {
@@ -187,13 +186,11 @@ impl Router {
     /// Serves on `listener` once `gate` opens, until `signal`, which may give
     /// the shutdown a grace of its own, overriding [`Server::shutdown_grace`].
     pub(in crate::server) async fn serve_listener(
-        mut self,
+        self,
         listener: Listener,
         signal: impl Future<Output = Option<Duration>>,
         gate: Gate,
     ) -> Result<(), Error> {
-        self.routes.slot.set_lane(Lane::of(&listener));
-        self.check_settings()?;
         // gRFC A18: an unset TCP_USER_TIMEOUT is the keep-alive timeout
         // while keep-alive PINGs are on.
         let listener = listener.with_keepalive_user_timeout(self.config.keepalive_user_timeout());
@@ -208,22 +205,6 @@ impl Router {
         ListenerOptions::new().tcp(self.config.tcp)
     }
 
-    /// Fails on settings the server can't serve with. Checked first,
-    /// before anything is bound.
-    pub(in crate::server) fn check_settings(&self) -> Result<(), Error> {
-        let routing = self.config.routing;
-        if routing.route_by && !routing.slot {
-            return Err(Error::Config(
-                "Server::route_by needs a server on slots: add it with Slots::add_server"
-                    .to_owned(),
-            ));
-        }
-        // Serving claims the slot, until it stops, when it starts taking hand-offs
-        // (`SlotRouting::serve`), which fails the same way if a server took
-        // the slot in the meantime.
-        self.routes.slot.check_free()
-    }
-
     /// The routes and settings to serve with on `listener`'s slot; `None` for
     /// a server that listens nowhere.
     pub(in crate::server) fn ready(
@@ -231,7 +212,6 @@ impl Router {
         listener: Option<&Listener>,
     ) -> (Rc<SlotRoutes>, Rc<Config>) {
         let mut routes = self.routes;
-        routes.slot.check();
         let local = listener.and_then(|listener| listener.local_addr().ok());
         routes.observer.serve(local);
         routes.authz.serve();

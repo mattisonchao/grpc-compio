@@ -32,7 +32,7 @@ use self::stream::H3ServerStream;
 use crate::channelz::SocketNode;
 use crate::codec::Chunk;
 use crate::request::ConnectInfo;
-use crate::routing::{Lane, SlotId};
+use crate::routing::SlotId;
 use crate::rt;
 use crate::server::adapter::{Adapted, adapt};
 use crate::server::builder::{
@@ -55,20 +55,13 @@ impl Router {
     /// then it stops accepting connections, tells every client to open no
     /// more calls (GOAWAY), and returns once the calls in flight have ended.
     pub(in crate::server) async fn serve_h3(
-        mut self,
+        self,
         socket: compio::net::UdpSocket,
         signal: impl Future<Output = Option<Duration>>,
         gate: Gate,
     ) -> Result<(), Error> {
-        // An HTTP/3-only server's lane is its UDP port.
-        let lane = socket
-            .local_addr()
-            .map_or(Lane::Portless, |addr| Lane::Port(addr.port()));
-        self.routes.slot.set_lane(lane);
-        self.check_settings()?;
         let quic = quic_config(&self.config)?;
         let mut routes = self.routes;
-        routes.slot.check();
         routes.observer.serve(socket.local_addr().ok());
         routes.authz.serve();
         routes.load = Rc::new(SlotLoad::new(self.config.load_shed));
@@ -104,8 +97,6 @@ impl Router {
         signal: impl Future<Output = Option<Duration>>,
         gate: Gate,
     ) -> Result<(), Error> {
-        self.routes.slot.set_lane(Lane::of(&listener));
-        self.check_settings()?;
         let quic = quic_config(&self.config)?;
         // h2 responses point clients at HTTP/3 on this port, for a day.
         let port = socket.local_addr()?.port();

@@ -168,11 +168,11 @@ fn servers_and_routers_print_their_settings() {
             Status::ok("")
         }
     }
-    let slot = crate::routing::Slot::group(2).nth(1).unwrap();
     let mut server = Server::builder()
         .connection_gate(|_: &super::super::IncomingConnection| super::super::Admission::serve())
-        .call_filter(|_: &super::super::IncomingCall<'_>| Ok(()))
-        .slot(&slot);
+        .call_filter(|_: &super::super::IncomingCall<'_>| Ok(()));
+    let slot = crate::routing::Slot::set(&[None, None]).remove(1);
+    server.slot.set_slot(&slot, crate::routing::Lane::default());
     let printed = format!("{server:?}");
     assert!(printed.contains("ConnectionGate"), "{printed}");
     assert!(printed.contains("CallFilter"), "{printed}");

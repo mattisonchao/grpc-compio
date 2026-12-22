@@ -41,9 +41,9 @@ fn a_connection_closed_before_its_first_byte_is_gone() {
         let client = rt::TcpStream::connect(addr).await.expect("connected");
         let (server, _) = listener.accept().await.expect("accepted");
         drop(client);
-        let slot = Slot::group(2).next().expect("a slot");
+        let slot = Slot::set(&[None, None]).remove(0);
         let shutdown = super::super::shutdown::Shutdown::default();
-        let steered = steer(server, &slot, Lane::Portless, &shutdown.watch()).await;
+        let steered = steer(server, &slot, Lane::default(), &shutdown.watch()).await;
         assert!(matches!(steered, Steered::Gone));
     });
 }
@@ -52,10 +52,10 @@ fn a_connection_closed_before_its_first_byte_is_gone() {
 /// own receiver, not one registered after it.
 #[test]
 fn a_replaced_receiver_stays_registered() {
-    let slot = Slot::group(1).next().expect("a slot");
-    let key = (slot.slot_group().id(), slot.id());
-    let lane = Lane::Port(1);
-    let registered = || RECEIVERS.with(|r| r.pick(key, lane, false, "a test").is_some());
+    let slot = Slot::set(&[None]).remove(0);
+    let key = (slot.set_id(), slot.id());
+    let lane = Lane::new(1);
+    let registered = || RECEIVERS.with(|r| r.pick(key, lane, "a test").is_some());
     let first = serve(&slot, lane, |_| {});
     let second = serve(&slot, lane, |_| {});
     drop(first);
@@ -73,15 +73,14 @@ fn a_connection_steered_to_an_unserved_slot_is_closed() {
     let mut client = std::net::TcpStream::connect(listener.local_addr().expect("an address"))
         .expect("connected");
     let (socket, _) = listener.accept().expect("accepted");
-    let slot = Slot::group(2).nth(1).expect("a slot");
+    let slot = Slot::set(&[None, None]).remove(1);
     let moving = Moving {
         socket,
         rest: Bytes::new(),
         tx_zerocopy: None,
-        lane: Lane::Portless,
-        alone: true,
+        lane: Lane::default(),
     };
-    arrive(slot.slot_group().id(), slot.id(), moving);
+    arrive((slot.set_id(), slot.id()), moving);
     let mut buf = [0; 1];
     assert_eq!(client.read(&mut buf).expect("closed"), 0);
 }

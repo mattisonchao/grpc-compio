@@ -1,19 +1,16 @@
 //! The receivers of one kind of slot work on this thread (handed-off calls,
-//! steered connections), by group, slot and lane.
+//! steered connections), by set, slot and lane.
 //!
-//! Work that arrived on lane L (a listening port) goes to the receiving
-//! slot's server on lane L. When that slot has no server on L, it goes to
-//! the slot's one server only while no slot of the group has had more than
-//! one server (`SlotGroup::single_lane`): an application with one server
-//! per slot, whatever their ports, hands off as it did before slots had
-//! lanes. Otherwise nothing takes it.
+//! Work that arrived on lane L (a server of the accepting slot) goes to the
+//! receiving slot's server on lane L. When that one has stopped, nothing
+//! takes it.
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 
 use crate::routing::{Lane, SlotId};
 
-/// A group (by its id) and one of its slots.
+/// A set of slots (by its id) and one of its slots.
 pub(super) type Key = (usize, SlotId);
 
 /// The receivers on this thread, `R` each.
@@ -52,25 +49,19 @@ impl<R: Clone> Receivers<R> {
         }
     }
 
-    /// The receiver for work that arrived on `lane` for `key`'s slot; `alone`:
-    /// no slot of the group has had several servers. `None` logs the miss,
-    /// once per slot and lane.
-    pub(super) fn pick(&self, key: Key, lane: Lane, alone: bool, what: &str) -> Option<R> {
+    /// The receiver for work that arrived on `lane` for `key`'s slot. `None`
+    /// logs the miss, once per slot and lane.
+    pub(super) fn pick(&self, key: Key, lane: Lane, what: &str) -> Option<R> {
         let picked = self.by_slot.borrow().get(&key).and_then(|lanes| {
-            match lanes.iter().find(|(other, _)| *other == lane) {
-                Some((_, receiver)) => Some(receiver.clone()),
-                None => match lanes.as_slice() {
-                    [(_, only)] if alone => Some(only.clone()),
-                    _ => None,
-                },
-            }
+            let found = lanes.iter().find(|(other, _)| *other == lane);
+            found.map(|(_, receiver)| receiver.clone())
         });
         if picked.is_none() && self.missed.borrow_mut().insert((key, lane)) {
             // coverage: unreachable (tracing arg: evaluated only when a subscriber takes the level)
             tracing::warn!(
                 slot = %key.1,
                 %lane,
-                "{what} for a slot with no server on its lane: dropped"
+                "{what} for a slot where that server has stopped: dropped"
             );
         }
         picked

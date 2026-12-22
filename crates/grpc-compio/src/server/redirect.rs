@@ -21,8 +21,6 @@
 //! slot in its first header block ([`Hinted`]), so clients learn where the
 //! key lives, unless the call came on a connection steered to that slot.
 
-use std::cell::RefCell;
-use std::collections::HashMap;
 use std::fmt;
 use std::future::Future;
 use std::pin::Pin;
@@ -39,7 +37,7 @@ use crate::codec::Chunk;
 use crate::metadata::MetadataMap;
 use crate::routing::{
     Gauge, Lane, Lookup, OWNER_SLOT, Open, Placement, Route, RouteKey, RouteRequest, Router, Slot,
-    SlotClaim, SlotGroup, SlotId,
+    SlotId,
 };
 use crate::server::bridge::ServerBridge;
 use crate::server::stream::{ServerStream, StreamGone};
@@ -80,8 +78,8 @@ impl<P: Placement> DynPlacement for P {
 pub(crate) struct SlotRouting {
     slot: Option<Slot>,
     route: Option<Rc<RouteBy>>,
-    /// The lane this server serves on, once its listener is known.
-    lane: Option<Lane>,
+    /// Which of the slot's servers this is.
+    lane: Lane,
     /// The bridge this server joined (`Server::bridge`), and how many times
     /// it was given one (more than once is a mistake, found at serve).
     bridge: Option<ServerBridge>,
@@ -191,25 +189,22 @@ fn hint(owner: SlotId, steered: Option<SlotId>) -> Option<SlotId> {
 }
 
 impl SlotRouting {
-    pub(crate) fn set_slot(&mut self, slot: &Slot) {
+    /// Serves as `slot`'s server on `lane`.
+    pub(crate) fn set_slot(&mut self, slot: &Slot, lane: Lane) {
         self.slot = Some(slot.clone());
+        self.lane = lane;
     }
 
-    /// Sets the lane this server serves on: its listening port.
-    pub(crate) fn set_lane(&mut self, lane: Lane) {
-        self.lane = Some(lane);
-    }
-
-    /// The lane this server serves on (portless until it is known).
+    /// Which of its slot's servers this is.
     pub(crate) fn lane(&self) -> Lane {
-        self.lane.unwrap_or(Lane::Portless)
+        self.lane
     }
 
     /// Counts one more `gauge` on this server's slot while the returned
     /// value lives; nothing for a server without a slot.
     pub(crate) fn open(&self, gauge: Gauge) -> Option<Open> {
         let slot = self.slot.as_ref()?;
-        Some(Open::new(slot.slot_group(), slot.id(), gauge))
+        Some(Open::new(slot, gauge))
     }
 
     /// The slot this server serves as, if it was given one. Read by HTTP/3.
@@ -232,34 +227,19 @@ impl SlotRouting {
         self.route.as_ref().and(self.slot.as_ref())
     }
 
-    /// Checks the settings before serving.
-    ///
-    /// # Panics
-    ///
-    /// If the server routes calls but serves as no slot.
-    pub(crate) fn check(&self) {
-        assert!(
-            self.route.is_none() || self.slot.is_some(),
-            "Server::route_by needs Server::slot: give the server the Slot it serves as"
-        );
-    }
-
-    /// Fails if another server serves as this server's slot on its lane
-    /// now: one slot has one server per lane (listening port), which takes
-    /// that lane's hand-offs and steered connections. Nothing to check
-    /// before the lane is known (a port the system has yet to pick).
-    pub(crate) fn check_free(&self) -> Result<(), Error> {
-        if let Some(slot) = &self.slot
-            && slot.slot_group().served_elsewhere(slot.id())
-        {
-            return Err(served_elsewhere(slot));
-        }
-        match (&self.slot, self.lane) {
-            (Some(slot), Some(lane)) if slot.slot_group().is_claimed(slot.id(), lane) => {
-                Err(slot_taken(slot, lane))
-            }
-            _ => Ok(()),
-        }
+    /// Fails on settings that need the server to be on slots, for one that
+    /// isn't, and on a second bridge.
+    pub(crate) fn check(&self) -> Result<(), Error> {
+        let wrong = if self.route.is_some() && self.slot.is_none() {
+            "Server::route_by needs a server on slots: add it with Slots::add_server"
+        } else if self.bridge.is_some() && self.slot.is_none() {
+            "Server::bridge needs a server on slots (Slots::add_server): calls cross to a slot"
+        } else if self.bridges > 1 {
+            "Server::bridge was called twice on one server; a server joins one bridge"
+        } else {
+            return Ok(());
+        };
+        Err(Error::Config(wrong.to_owned()))
     }
 
     /// Routes a new call, on the slot that accepted it. `steered`: the slot
@@ -307,25 +287,6 @@ impl SlotRouting {
     }
 }
 
-/// The error for a server given a slot that servers on another thread
-/// serve.
-fn served_elsewhere(slot: &Slot) -> Error {
-    Error::Config(format!(
-        "slot {} of this group is served on another thread; every server of a slot runs on \
-         that slot's thread, which takes its hand-offs",
-        slot.id()
-    ))
-}
-
-/// The error for a second server given a slot that already has one on
-/// its lane.
-fn slot_taken(slot: &Slot, lane: Lane) -> Error {
-    Error::Config(format!(
-        "slot {} of this group already has a server on {lane}; give each server of a slot its own port",
-        slot.id()
-    ))
-}
-
 /// Where a call for `key`, whose owner is `owner`, goes from slot `me`.
 fn place(me: SlotId, key: RouteKey, owner: SlotId, steered: Option<SlotId>) -> Placed {
     if owner == me {
@@ -364,10 +325,6 @@ pub(crate) struct Moving {
     /// The lane of the server that accepted it: the owner's server on the
     /// same lane runs it.
     lane: Lane,
-    /// No slot of the group had had several servers when the call left
-    /// (`SlotGroup::single_lane`): then a slot with one server runs the
-    /// call whatever its lane, as before slots had lanes.
-    alone: bool,
     /// Whether, and how far, the call has crossed a bridge.
     crossing: Crossing,
     /// How many times the call was handed to an owner.

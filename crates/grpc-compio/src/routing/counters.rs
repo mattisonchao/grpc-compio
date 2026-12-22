@@ -1,11 +1,10 @@
-//! What each slot of a [`SlotGroup`] counts for per-slot metrics: its
+//! What each slot counts for per-slot metrics: its
 //! open connections and calls, and the calls handed between slots. Each
 //! slot writes its own counters; a scrape reads them from any thread.
 
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use super::group::SlotGroup;
-use super::slots::SlotId;
+use super::slot::Slot;
 
 /// One slot's counters. Atomics because a scrape reads them from another
 /// thread; each is written by its own slot only, and nothing orders by
@@ -67,21 +66,17 @@ impl SlotCounters {
 
 /// Counts one connection or call open on a slot, until dropped.
 pub(crate) struct Open {
-    group: SlotGroup,
-    id: SlotId,
+    slot: Slot,
     gauge: Gauge,
 }
 
 impl Open {
-    /// Counts one more `gauge` on slot `id` of `group`.
-    pub(crate) fn new(group: &SlotGroup, id: SlotId, gauge: Gauge) -> Self {
-        group
-            .counters(id)
-            .gauge(gauge)
-            .fetch_add(1, Ordering::Relaxed);
+    /// Counts one more `gauge` on `slot`.
+    pub(crate) fn new(slot: &Slot, gauge: Gauge) -> Self {
+        let count = slot.counters().gauge(gauge);
+        count.fetch_add(1, Ordering::Relaxed);
         Open {
-            group: group.clone(),
-            id,
+            slot: slot.clone(),
             gauge,
         }
     }
@@ -89,9 +84,7 @@ impl Open {
 
 impl Drop for Open {
     fn drop(&mut self) {
-        self.group
-            .counters(self.id)
-            .gauge(self.gauge)
-            .fetch_sub(1, Ordering::Relaxed);
+        let count = self.slot.counters().gauge(self.gauge);
+        count.fetch_sub(1, Ordering::Relaxed);
     }
 }

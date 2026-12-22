@@ -3,7 +3,7 @@
 use std::fmt;
 use std::sync::Arc;
 
-use crate::routing::{SlotGroup, SlotId};
+use crate::routing::{Slot, SlotId};
 
 /// A live view of the slots, from
 /// [`SlotsHandle::stats`](super::SlotsHandle::stats): each slot's
@@ -16,28 +16,23 @@ use crate::routing::{SlotGroup, SlotId};
 /// counts the slots left.
 #[derive(Clone)]
 pub struct SlotsStats {
-    group: SlotGroup,
-    cpus: Arc<[Option<usize>]>,
+    slots: Arc<[Slot]>,
 }
 
 impl SlotsStats {
-    pub(super) fn new(group: SlotGroup, cpus: Arc<[Option<usize>]>) -> Self {
-        SlotsStats { group, cpus }
-    }
-
-    /// Of no slots.
-    pub(super) fn none() -> Self {
-        SlotsStats::new(SlotGroup::new(1), Arc::from([]))
+    pub(super) fn new(slots: &[Slot]) -> Self {
+        SlotsStats {
+            slots: Arc::from(slots),
+        }
     }
 
     /// Each slot's counts now, in slot order.
     pub fn slots(&self) -> impl Iterator<Item = SlotStats> + '_ {
-        self.cpus.iter().enumerate().map(|(index, &cpu)| {
-            let slot = SlotId::new(u32::try_from(index).expect("fewer than 2^32 slots"));
-            let counts = self.group.counters(slot).read();
+        self.slots.iter().map(|slot| {
+            let counts = slot.counters().read();
             SlotStats {
-                slot,
-                cpu,
+                slot: slot.id(),
+                cpu: slot.cpu(),
                 connections: counts.connections,
                 calls_in_flight: counts.calls,
                 routed_in: counts.routed_in,

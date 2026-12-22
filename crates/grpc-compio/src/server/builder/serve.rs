@@ -122,7 +122,7 @@ impl Router {
         Box::pin(self.serve_until(signal)).await
     }
 
-    async fn serve_until(mut self, signal: impl Future<Output = ()>) -> Result<(), Error> {
+    async fn serve_until(self, signal: impl Future<Output = ()>) -> Result<(), Error> {
         if !rt::in_runtime() {
             return Err(Error::Config(
                 "a server serves on a compio runtime, and there is none on this thread: run it in \
@@ -137,10 +137,14 @@ impl Router {
         self.run(bound, no_override(signal), Gate::default()).await
     }
 
-    /// This server, checked, to serve as `slot` with the sockets it needs.
-    pub(in crate::server) fn prepare(mut self, slot: &Slot) -> Result<Prepared, Error> {
-        self.routes.slot.set_slot(slot);
-        self.config.routing.slot = true;
+    /// This server, checked, to serve as `slot`'s `index`th with the sockets
+    /// it needs.
+    pub(in crate::server) fn prepare(
+        mut self,
+        slot: &Slot,
+        index: usize,
+    ) -> Result<Prepared, Error> {
+        self.routes.slot.set_slot(slot, Lane::new(index));
         let (bound, shape) = self.prepare_sockets()?;
         Ok(Prepared {
             router: self,
@@ -150,16 +154,11 @@ impl Router {
     }
 
     /// The application's own sockets, and what is left to bind; checks the
-    /// settings.
-    fn prepare_sockets(&mut self) -> Result<(Bound, Option<Shape>), Error> {
+    /// settings first.
+    fn prepare_sockets(&self) -> Result<(Bound, Option<Shape>), Error> {
+        self.routes.slot.check()?;
         let bound = self.own_sockets()?;
         let shape = self.shape(&bound)?;
-        if let Some(shape) = shape
-            && shape.addr.port() != 0
-        {
-            self.routes.slot.set_lane(Lane::Port(shape.addr.port()));
-        }
-        self.check_settings()?;
         Ok((bound, shape))
     }
 
@@ -188,13 +187,10 @@ impl Router {
     /// Serves only the calls that cross the server's bridge: it listens
     /// nowhere ([`shape`](Self::shape) let it).
     async fn serve_crossing(
-        mut self,
+        self,
         signal: impl Future<Output = Option<Duration>>,
         gate: Gate,
     ) -> Result<(), Error> {
-        let lane = self.routes.slot.bridge_lane();
-        self.routes.slot.set_lane(lane.unwrap_or(Lane::Portless));
-        self.check_settings()?;
         let (routes, config) = self.ready(None);
         crate::server::driver::run_slot(None, signal, routes, config, gate).await
     }
@@ -256,7 +252,7 @@ impl Router {
             #[cfg(feature = "http3")]
             _ if own.udp.is_some() => Ok(None),
             // It takes the calls that cross to it.
-            _ if self.routes.slot.bridge_lane().is_some() => Ok(None),
+            _ if self.routes.slot.has_bridge() => Ok(None),
             _ => Err(nothing_to_serve_on()),
         }
     }

@@ -27,7 +27,6 @@ impl SlotRouting {
             steered: owner.steered,
             origin: slot.id(),
             lane: self.lane(),
-            alone: slot.slot_group().single_lane(),
             handoffs: 0,
             crossing: Crossing::No,
             ended: call_ended,
@@ -122,45 +121,28 @@ impl SlotRouting {
         }
     }
 
-    /// Starts taking calls handed to this slot on this server's lane:
-    /// claims the slot's lane, registers `receiver` for it, and drains the
-    /// slot's inbox while any server serves the slot. Stops, and frees the
-    /// lane for another server, when the returned value is dropped. Fails if
-    /// another server serves as the slot on the same lane.
+    /// Starts taking the calls handed to this slot on this server's lane, by
+    /// `receiver`, until the returned value is dropped; `None` for a server
+    /// without a slot. Fails if its bridge has two other ends.
     pub(crate) fn serve(
         &self,
         receiver: impl Fn(Parcel) + 'static,
     ) -> Result<Option<Serving>, Error> {
-        self.check_bridge()?;
-        let Some(slot) = self.slot.as_ref() else {
+        let Some(slot) = &self.slot else {
             return Ok(None);
         };
-        let lane = self.lane();
-        let group = slot.slot_group();
-        let claim = group.claim(slot.id(), lane).ok_or_else(|| {
-            if group.served_elsewhere(slot.id()) {
-                served_elsewhere(slot) // coverage: unreachable (race: check_settings refuses it first, unless another thread claims the slot in between)
-            } else {
-                slot_taken(slot, lane)
-            }
-        })?;
-        let key = (group.id(), slot.id());
+        let key = (slot.set_id(), slot.id());
         let receiver: Receiver = Rc::new(receiver);
-        RECEIVERS.with(|r| r.insert(key, lane, receiver.clone()));
-        let inbox = InboxHold::new(slot);
+        RECEIVERS.with(|r| r.insert(key, self.lane, receiver.clone()));
         let mut serving = Serving {
-            key,
-            lane,
+            slot: slot.clone(),
+            lane: self.lane,
             receiver,
             bridge: None,
-            _inbox: Some(inbox),
-            _claim: claim,
         };
-        // Calls cross the bridge to this slot once it takes them; a bridge
-        // with two other ends fails the server, undoing the rest as
-        // `serving` drops.
+        // Calls cross the bridge to this slot once it takes them.
         if let Some(bridge) = &self.bridge {
-            serving.bridge = Some(bridge.attach(group, lane, slot.id())?);
+            serving.bridge = Some(bridge.attach(slot, self.lane)?);
         }
         Ok(Some(serving))
     }
@@ -169,113 +151,67 @@ impl SlotRouting {
 /// Takes the calls handed to one slot on one lane.
 pub(super) type Receiver = Rc<dyn Fn(Parcel)>;
 
-/// A slot's inbox drain on this thread, shared by its holders.
-struct Drain {
-    /// The [`InboxHold`]s alive.
-    holders: usize,
-    /// The task draining the inbox, if a server took it.
-    task: Option<rt::JoinHandle<()>>,
-}
-
 thread_local! {
-    /// The servers on this thread that take handed-off calls, by group,
-    /// slot and lane. On compio-sim every slot lives on one thread.
+    /// The servers on this thread that take handed-off calls, by set, slot
+    /// and lane. On compio-sim every slot lives on one thread.
     static RECEIVERS: Receivers<Receiver> = Receivers::new();
-    /// The slots served on this thread, by group and slot, with their
-    /// inbox drains.
-    static DRAINS: RefCell<HashMap<Key, Drain>> = RefCell::new(HashMap::new());
 }
 
 /// A server taking handed-off calls for its slot and lane, until dropped.
 pub(crate) struct Serving {
-    pub(super) key: Key,
-    pub(super) lane: Lane,
-    pub(super) receiver: Receiver,
+    slot: Slot,
+    lane: Lane,
+    receiver: Receiver,
     /// This slot attached to its end of the server's bridge, if it has one:
     /// detached first, so no call crosses to a slot that is stopping.
-    pub(super) bridge: Option<Attached>,
-    /// Keeps the slot's inbox drained; and the group, and so its id, alive.
-    pub(super) _inbox: Option<InboxHold>,
-    /// Keeps other servers off the slot's lane; dropped last, after the
-    /// receiver is gone.
-    pub(super) _claim: SlotClaim,
+    bridge: Option<Attached>,
 }
 
 impl Drop for Serving {
     fn drop(&mut self) {
         drop(self.bridge.take());
+        let key = (self.slot.set_id(), self.slot.id());
         let _ = RECEIVERS.try_with(|r| {
-            r.remove(self.key, self.lane, |current| {
+            r.remove(key, self.lane, |current| {
                 Rc::ptr_eq(current, &self.receiver)
             });
         });
     }
 }
 
-/// Keeps a slot's inbox drained on this thread, until dropped: a server
-/// holds it while it serves, and a slot of `Slots` from its start to its
-/// end, so work for the slot runs whether or not a server is up.
+/// Drains a slot's inbox on this thread, from the slot's start to its end,
+/// whether or not a server is up. Dropped, it closes the inbox at once, so
+/// work sent to the slot then fails at once.
 pub(crate) struct InboxHold {
-    group: SlotGroup,
-    key: Key,
+    slot: Slot,
+    _task: rt::JoinHandle<()>,
 }
 
 impl InboxHold {
     pub(crate) fn new(slot: &Slot) -> Self {
-        let group = slot.slot_group();
-        let key = (group.id(), slot.id());
-        DRAINS.with(|drains| {
-            let mut drains = drains.borrow_mut();
-            // The first holder here opens the inbox (again, after its last
-            // holder left and closed it) and drains it.
-            let drain = drains.entry(key).or_insert_with(|| Drain {
-                holders: 0,
-                task: Some(rt::spawn(group.open_inbox(slot.id()).run())),
-            });
-            drain.holders += 1;
-        });
         InboxHold {
-            group: group.clone(),
-            key,
+            slot: slot.clone(),
+            _task: rt::spawn(slot.clone().run_inbox()),
         }
     }
 }
 
 impl Drop for InboxHold {
     fn drop(&mut self) {
-        // The last holder here stops the drain and closes the inbox at
-        // once, so a call handed to the slot then fails at once, rather than
-        // waiting in the inbox until the cancelled task is dropped (which
-        // compio-sim does later).
-        let drained = DRAINS
-            .try_with(|drains| {
-                let mut drains = drains.borrow_mut();
-                let drain = drains.get_mut(&self.key)?;
-                drain.holders -= 1;
-                if drain.holders > 0 {
-                    return None;
-                }
-                drains.remove(&self.key).map(|drain| drain.task.is_some())
-            })
-            .ok()
-            .flatten();
-        if drained == Some(true) {
-            self.group.close_inbox(self.key.1);
-        }
+        self.slot.close_inbox();
     }
 }
 
 /// Hands `parcel`, on the slot that accepted it, to its owner `to`, unless
 /// it was handed on too often already.
 pub(super) fn forward(slot: &Slot, to: SlotId, mut parcel: Parcel) {
-    let group = slot.slot_group();
     let Some(moving) = parcel.0.as_mut() else {
         return;
     };
-    if to.get() >= group.len() {
+    if to.get() >= slot.count() {
         parcel.refuse(Status::internal(format!(
             "the placement named slot {to}, but there are {} slots",
-            group.len()
+            slot.count()
         )));
         return;
     }
@@ -289,27 +225,28 @@ pub(super) fn forward(slot: &Slot, to: SlotId, mut parcel: Parcel) {
     send(slot, to, parcel);
 }
 
-/// Hands `parcel` from `slot` to slot `to`, counting it out of one and into
-/// the other. If that slot's inbox is closed, the job (and so the parcel)
-/// is dropped, which answers the call with `Unavailable`.
+/// Hands `parcel` from `slot` to slot `to` of its set, counting it out of
+/// one and into the other. If that slot has ended, the job (and so the
+/// parcel) is dropped, which answers the call with `Unavailable`.
 pub(super) fn send(slot: &Slot, to: SlotId, parcel: Parcel) {
-    let group = slot.slot_group();
-    group.counters(slot.id()).routed_out();
-    let (id, there) = (group.id(), group.clone());
-    let _ = group.handle(to).send(move || {
-        there.counters(to).routed_in();
-        arrive(id, to, parcel);
+    let Some(to) = slot.sibling(to) else {
+        return; // coverage: unreachable (`forward` checked it, and an accepting slot is one of the set)
+    };
+    slot.counters().routed_out();
+    let there = to.clone();
+    let _ = to.send(move || {
+        there.counters().routed_in();
+        arrive((there.set_id(), there.id()), parcel);
     });
 }
 
-/// Runs on slot `slot`: gives `parcel` to the slot's server on the lane it
-/// arrived on (see [`Receivers::pick`]).
-pub(super) fn arrive(group: usize, slot: SlotId, parcel: Parcel) {
+/// Runs on the slot of `key`: gives `parcel` to its server on the lane it
+/// arrived on.
+pub(super) fn arrive(key: Key, parcel: Parcel) {
     let Some(moving) = parcel.0.as_ref() else {
         return;
     };
-    let (lane, alone) = (moving.lane, moving.alone);
-    let receiver = RECEIVERS.with(|r| r.pick((group, slot), lane, alone, "a handed-off call"));
+    let receiver = RECEIVERS.with(|r| r.pick(key, moving.lane, "a handed-off call"));
     match receiver {
         Some(receiver) => receiver(parcel),
         // No server takes calls for this slot and lane here: dropping the

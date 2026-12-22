@@ -80,7 +80,6 @@ impl Default for Config {
             http3_quic: Default::default(),
             #[cfg(feature = "http3")]
             http3_early_data: false,
-            routing: RoutingSettings::default(),
             metrics_recorder: None,
             metrics: crate::metrics::MetricsScope::disabled(),
         }

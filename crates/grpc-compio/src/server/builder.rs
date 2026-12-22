@@ -23,7 +23,7 @@ use super::stream::ServerStream;
 use crate::channelz::SocketNode;
 use crate::codec::DEFAULT_MAX_RECV_MESSAGE_SIZE;
 use crate::request::{CallArrived, ConnectInfo, ParentCall};
-use crate::routing::{Gauge, Placement, Router as RouteRouter, Slot};
+use crate::routing::{Gauge, Placement, Router as RouteRouter};
 #[cfg(compio_sim)]
 use crate::rt::sim::fault::Act;
 use crate::server::redirect::SlotRouting;
@@ -137,8 +137,6 @@ pub(super) struct Config {
     /// Whether plaintext connections may speak HTTP/1.1.
     #[cfg(feature = "http1")]
     pub(super) accept_http1: bool,
-    /// Which slot-routing settings were given, checked before serving.
-    pub(super) routing: RoutingSettings,
     /// The recorder [`Server::metrics_recorder`] names.
     pub(super) metrics_recorder: Option<Recorder>,
     /// Where connections record their metrics (gRFC A118): set when the
@@ -154,13 +152,6 @@ impl fmt::Debug for Recorder {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str("MetricsRecorder")
     }
-}
-
-/// Which of [`Server::slot`] and [`Server::route_by`] a server was given.
-#[derive(Debug, Clone, Copy, Default)]
-pub(super) struct RoutingSettings {
-    slot: bool,
-    route_by: bool,
 }
 
 /// A connection gate, in a config that is `Debug` and `Clone`.
