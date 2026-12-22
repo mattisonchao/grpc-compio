@@ -124,8 +124,10 @@ impl BenchServer {
             .parse()
             .map_err(|e| Status::invalid_argument(format!("{e}")))?;
         let server = PerSlot::new(n)
-            .serve(addr, |_slot: Slot| {
-                Server::builder().add_service(BenchmarkServiceServer::new(Bench))
+            .serve(move |_slot: Slot| {
+                [Server::builder()
+                    .listen(addr)
+                    .add_service(BenchmarkServiceServer::new(Bench))]
             })
             .map_err(|e| Status::unavailable(format!("can't serve: {e}")))?;
         Ok(BenchServer {

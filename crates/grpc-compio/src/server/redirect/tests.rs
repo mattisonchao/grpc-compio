@@ -171,3 +171,22 @@ fn the_router_sees_the_authority_and_service() {
         ]
     );
 }
+
+/// A slot whose last server stopped, and so closed its inbox, takes
+/// hand-offs again once a server serves it again.
+#[test]
+fn a_slot_served_again_opens_its_inbox_again() {
+    let slot = Slot::group(2).nth(1).unwrap();
+    let mut routing = SlotRouting::default();
+    routing.set_slot(&slot);
+    routing.set_lane(Lane::Port(7));
+    crate::rt::block_on(async move {
+        let handle = slot.slot_group().handle(slot.id());
+        let first = routing.serve(|_| {}).unwrap().expect("a slot to serve");
+        drop(first);
+        assert!(handle.send(|| {}).is_err(), "closed while nothing serves");
+        let again = routing.serve(|_| {}).unwrap().expect("a slot to serve");
+        assert!(handle.send(|| {}).is_ok(), "open again");
+        drop(again);
+    });
+}

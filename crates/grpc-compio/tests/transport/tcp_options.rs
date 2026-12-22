@@ -337,14 +337,15 @@ fn dialed_connections_take_the_user_timeout() {
 #[test]
 fn a_server_binding_its_own_listeners_takes_the_builder_options() {
     let server = grpc_compio::server::PerSlot::new(1)
-        .serve("127.0.0.1:0".parse().unwrap(), |_| {
-            Server::builder()
+        .serve(|_| {
+            [Server::builder()
+                .listen("127.0.0.1:0".parse().unwrap())
                 .tcp_keepalive(Some(Duration::from_secs(21)))
                 .tcp_keepalive_interval(Duration::from_secs(7))
                 .tcp_keepalive_retries(5)
                 .tcp_nodelay(false)
                 .tcp_user_timeout(Duration::from_secs(5))
-                .add_service(Okay)
+                .add_service(Okay)]
         })
         .unwrap();
     let addr = server.local_addr().unwrap();

@@ -1,5 +1,5 @@
 use super::*;
-use crate::routing::Lane;
+use crate::routing::{Lane, Slot};
 
 impl fmt::Debug for Router {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -293,7 +293,6 @@ impl Router {
     }
 
     /// The address this server listens on, from [`Server::listen`].
-    #[allow(dead_code, reason = "PerSlot reads it")]
     pub(in crate::server) fn listen_addr(&self) -> Option<SocketAddr> {
         self.config.listen
     }
@@ -301,9 +300,33 @@ impl Router {
     /// Whether `PerSlot` also serves HTTP/3 on the `listen` port
     /// ([`Server::http3`]).
     #[cfg(feature = "http3")]
-    #[allow(dead_code, reason = "PerSlot reads it")]
     pub(in crate::server) fn http3_enabled(&self) -> bool {
         self.config.http3
+    }
+
+    /// Whether the server has a TLS config (HTTP/3 needs one).
+    #[cfg(feature = "http3")]
+    pub(in crate::server) fn has_tls(&self) -> bool {
+        self.config.tls.is_some()
+    }
+
+    /// Serves as `slot`, as [`Server::slot`] does, for `PerSlot`; counts
+    /// its connections and calls there. Fails for a server given another
+    /// slot already.
+    pub(in crate::server) fn serve_as_slot(&mut self, slot: &Slot) -> Result<(), Error> {
+        if let Some(given) = self.routes.slot.slot()
+            && (given.slot_group().id() != slot.slot_group().id() || given.id() != slot.id())
+        {
+            return Err(Error::Config(format!(
+                "a server PerSlot runs on slot {} was given another slot with Server::slot; \
+                 PerSlot gives each server its slot, so leave Server::slot out",
+                slot.id()
+            )));
+        }
+        self.routes.slot.set_slot(slot);
+        self.routes.slot.count_on(slot);
+        self.config.routing.slot = true;
+        Ok(())
     }
 
     /// The routes and settings to serve with on `listener`'s slot.

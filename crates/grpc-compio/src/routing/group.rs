@@ -59,6 +59,9 @@ struct MailState {
     parked: bool,
     /// No more jobs are accepted.
     closed: bool,
+    /// Bumped each time the inbox is opened again, so an [`Inbox`] of an
+    /// earlier opening, dropped late, leaves the current one alone.
+    generation: u64,
 }
 
 impl Mailbox {
@@ -135,16 +138,46 @@ impl SlotGroup {
     /// # Panics
     ///
     /// If `id` is not below [`len`](Self::len).
+    #[cfg(test)]
     pub(crate) fn take_inbox(&self, id: SlotId) -> Option<Inbox> {
         self.check(id);
         let mailbox = &self.inner.mailboxes[id.index()];
         if mailbox.taken.swap(true, Ordering::AcqRel) {
             return None;
         }
+        let generation = mailbox.lock().generation;
         Some(Inbox {
             inner: self.inner.clone(),
             id,
+            generation,
         })
+    }
+
+    /// Slot `id`'s inbox, opened (again) for a slot that starts serving:
+    /// sends are accepted from now on, whether or not the inbox was taken
+    /// or closed before. An [`Inbox`] of an earlier opening, still around,
+    /// no longer touches it.
+    ///
+    /// # Panics
+    ///
+    /// If `id` is not below [`len`](Self::len).
+    pub(crate) fn open_inbox(&self, id: SlotId) -> Inbox {
+        self.check(id);
+        let mailbox = &self.inner.mailboxes[id.index()];
+        mailbox.taken.store(true, Ordering::Release);
+        let generation = {
+            let mut state = mailbox.lock();
+            state.closed = false;
+            state.generation += 1;
+            state.waker = None;
+            state.parked = false;
+            state.generation
+        };
+        Inbox {
+            inner: self.inner.clone(),
+            id,
+            generation,
+        }
     }
 
     /// Slot `id`'s counters.
@@ -220,7 +253,11 @@ impl SlotGroup {
     /// If `id` is not below [`len`](Self::len).
     pub(crate) fn close_inbox(&self, id: SlotId) {
         self.check(id);
-        self.inner.mailboxes[id.index()].close();
+        let mailbox = &self.inner.mailboxes[id.index()];
+        mailbox.close();
+        // Nobody drains them now: dropped, they answer their callers.
+        let jobs = std::mem::take(&mut mailbox.lock().jobs);
+        drop(jobs);
     }
 
     /// Closes every inbox: sends fail from now on, and each inbox's
@@ -327,6 +364,8 @@ impl fmt::Debug for SlotHandle {
 pub(crate) struct Inbox {
     inner: Arc<Inner>,
     id: SlotId,
+    /// The opening this inbox belongs to.
+    generation: u64,
 }
 
 impl Inbox {
@@ -370,6 +409,10 @@ impl Drop for Inbox {
     fn drop(&mut self) {
         let jobs = {
             let mut state = self.mailbox().lock();
+            if state.generation != self.generation {
+                // The inbox was opened again since: it isn't ours.
+                return;
+            }
             state.closed = true;
             state.waker = None;
             std::mem::take(&mut state.jobs)

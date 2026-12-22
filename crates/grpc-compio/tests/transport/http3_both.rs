@@ -420,16 +420,18 @@ fn shutdown_with_grace_cancels_calls_on_per_slot_http3() {
     let svc = Svc::default();
     let sleeping = svc.sleeping.clone();
     let server = PerSlot::new(2)
-        .serve_http3("127.0.0.1:0".parse().unwrap(), move |_slot| {
+        .serve(move |_slot| {
             // Each slot has its own instance; they share the count of sleeps.
             let svc = Svc {
                 sleeping: sleeping.clone(),
                 ..Svc::default()
             };
-            Server::builder()
+            [Server::builder()
+                .listen("127.0.0.1:0".parse().unwrap())
+                .http3(true)
                 .tls_config(tls.clone())
                 .unwrap()
-                .add_service(svc)
+                .add_service(svc)]
         })
         .unwrap();
     let (addr, client_tls) = (server.local_addr().unwrap(), pki.client());

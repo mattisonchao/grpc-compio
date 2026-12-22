@@ -139,32 +139,29 @@ fn a_slot_is_free_again_once_its_server_stops() {
     });
 }
 
-/// The routers of `PerSlot::serve` serve through the same check: slots whose
-/// routers all name one slot that another server holds on the same port all
-/// fail.
+/// `PerSlot` gives every server its own slot: a server it runs that was
+/// given another slot (here, one another server holds) fails the start
+/// with `Error::Config` before anything binds, and the other server keeps
+/// serving.
 #[test]
-fn per_slot_servers_on_a_served_slot_fail_with_config_error() {
+fn per_slot_servers_given_another_slot_fail_with_config_error() {
     use grpc_compio::server::PerSlot;
 
     rt::test(|| async {
-        let body = async {
-            let held = Slot::group(1).next().unwrap();
-            let (addr, stop, first) = serving(on_slot(&held, false)).await;
-            let shared = held.clone();
-            // The held server's port: the same lane.
-            let per_slot = PerSlot::new(2)
-                .start(addr, move |_slot| on_slot(&shared, false))
-                .await
-                .unwrap();
-            let waited = rt::timeout(std::time::Duration::from_secs(10), per_slot.wait())
-                .await
-                .expect("every slot fails at once");
-            assert_slot_taken(waited, 0);
-            answers(addr).await;
-            stop.fire();
-            first.await.unwrap().unwrap();
-        };
-        body.await;
+        let held = Slot::group(1).next().unwrap();
+        let (addr, stop, first) = serving(on_slot(&held, false)).await;
+        let shared = held.clone();
+        let started = PerSlot::new(2)
+            .start(move |_slot| [Server::builder().slot(&shared).listen(addr).fallback(Okay)])
+            .await;
+        match started {
+            Err(Error::Config(message)) => assert!(message.contains("another slot"), "{message}"),
+            Err(other) => panic!("expected Error::Config, got {other:?}"),
+            Ok(_) => panic!("expected Error::Config, but it started"),
+        }
+        answers(addr).await;
+        stop.fire();
+        first.await.unwrap().unwrap();
     });
 }
 

@@ -66,15 +66,16 @@ fn http3_calls_hop_and_name_their_owner_even_when_trailers_only() {
             let pki = certs::Pki::new();
             let tls = pki.server();
             let server = server::PerSlot::new(n)
-                .serve_http3("127.0.0.1:0".parse().unwrap(), move |slot| {
-                    Server::builder()
+                .serve(move |slot| {
+                    [Server::builder()
+                        .listen("127.0.0.1:0".parse().unwrap())
+                        .http3(true)
                         .tls_config(tls.clone())
                         .unwrap()
-                        .slot(&slot)
                         .route_by(HashPlacement::new(n as u32), shard_router)
                         .add_service(Shard {
                             slot: slot.id().get(),
-                        })
+                        })]
                 })
                 .unwrap();
             let addr = server.local_addr().unwrap();

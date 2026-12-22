@@ -506,8 +506,11 @@ fn per_slot_servers_answer_across_slots() {
     let slots = 2;
     let factory_channelz = channelz.clone();
     let running = PerSlot::new(slots)
-        .serve("127.0.0.1:0".parse().unwrap(), move |_slot| {
-            add_admin_services(Server::builder(), &factory_channelz)
+        .serve(move |_slot| {
+            [add_admin_services(
+                Server::builder().listen("127.0.0.1:0".parse().unwrap()),
+                &factory_channelz,
+            )]
         })
         .unwrap();
     let target = format!("http://{}", running.local_addr().unwrap());

@@ -106,7 +106,7 @@ fn serving_per_slot_binds_a_port_that_still_has_connections() {
 
     let (addr, _connection) = rt::block_on(port_with_a_live_connection());
     let server = PerSlot::new(2)
-        .serve(addr, |_slot| Server::builder().add_service(Okay))
+        .serve(move |_slot| [Server::builder().listen(addr).add_service(Okay)])
         .expect("binding a port that still carries a connection, on every slot");
     server.shutdown();
     server.join().unwrap();
@@ -120,7 +120,7 @@ fn per_slot_servers_start_on_a_port_that_still_has_connections() {
         let started = async {
             let (addr, _connection) = port_with_a_live_connection().await;
             let server = PerSlot::new(2)
-                .start(addr, |_slot| Server::builder().add_service(Okay))
+                .start(move |_slot| [Server::builder().listen(addr).add_service(Okay)])
                 .await
                 .expect("binding a port that still carries a connection, on every slot");
             server.shutdown();

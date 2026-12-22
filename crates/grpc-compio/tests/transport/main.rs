@@ -39,6 +39,8 @@ mod http3_hop;
 #[cfg(feature = "http3")]
 mod http3_hop_calls;
 #[cfg(feature = "http3")]
+mod http3_lanes;
+#[cfg(feature = "http3")]
 mod http3_load_shed;
 #[cfg(feature = "http3")]
 mod http3_options;

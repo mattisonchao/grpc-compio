@@ -9,13 +9,13 @@ use super::*;
 fn serve_per_slot_routes_to_the_owner() {
     const N: u32 = 4;
 
-    fn per_slot(slot: Slot) -> grpc_compio::server::Router {
-        Server::builder()
-            .slot(&slot)
+    fn per_slot(slot: Slot) -> [grpc_compio::server::Router; 1] {
+        [Server::builder()
+            .listen("127.0.0.1:0".parse().unwrap())
             .route_by(HashPlacement::new(slot.count()), shard_router)
             .add_service(Shard {
                 slot: slot.id().get(),
-            })
+            })]
     }
 
     /// Calls over many connections, each answered by its key's owner.
@@ -38,7 +38,7 @@ fn serve_per_slot_routes_to_the_owner() {
 
     {
         let server = grpc_compio::server::PerSlot::new(N as usize)
-            .serve("127.0.0.1:0".parse().unwrap(), per_slot)
+            .serve(per_slot)
             .unwrap();
         let addr = server.local_addr().unwrap();
         let stats = server.stats();

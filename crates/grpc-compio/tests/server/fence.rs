@@ -99,13 +99,13 @@ impl Placement for Fences {
 fn serve(fences: &Fences) -> PerSlotServer {
     let fences = fences.clone();
     PerSlot::new(2)
-        .serve("127.0.0.1:0".parse().unwrap(), move |slot: Slot| {
-            Server::builder()
-                .slot(&slot)
+        .serve(move |slot: Slot| {
+            [Server::builder()
+                .listen("127.0.0.1:0".parse().unwrap())
                 .route_by(fences.clone(), shard_router)
                 .add_service(Where {
                     slot: slot.id().get(),
-                })
+                })]
         })
         .unwrap()
 }

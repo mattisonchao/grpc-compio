@@ -168,6 +168,11 @@ fn hint(owner: SlotId, steered: Option<SlotId>) -> Option<SlotId> {
 }
 
 impl SlotRouting {
+    /// The slot this server serves as, if it was given one.
+    pub(crate) fn slot(&self) -> Option<&Slot> {
+        self.slot.as_ref()
+    }
+
     pub(crate) fn set_slot(&mut self, slot: &Slot) {
         self.slot = Some(slot.clone());
     }

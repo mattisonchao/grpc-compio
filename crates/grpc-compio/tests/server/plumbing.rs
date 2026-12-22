@@ -503,12 +503,14 @@ fn per_slot_http3_serves_without_steering() {
     let tls = pki.server();
     let any = "127.0.0.1:0".parse().unwrap();
     let server = grpc_compio::server::PerSlot::new(2)
-        .serve_http3(any, move |_slot| {
-            Server::builder()
+        .serve(move |_slot| {
+            [Server::builder()
+                .listen(any)
+                .http3(true)
                 .tls_config(tls.clone())
                 .unwrap()
                 .http3_steering(false)
-                .add_service(echo())
+                .add_service(echo())]
         })
         .unwrap();
     let addr = server.local_addr().unwrap();

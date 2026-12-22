@@ -1,10 +1,18 @@
 use super::*;
 
 impl PerSlotServer {
-    /// The address every slot listens on; `None` for a server started
+    /// The address the first server listens on, on every slot: the first
+    /// of [`local_addrs`](Self::local_addrs). `None` for a server started
     /// with [`PerSlot::serve_with`], whose listeners the application made.
     pub fn local_addr(&self) -> Option<SocketAddr> {
-        self.local_addr
+        self.local_addrs.first().copied()
+    }
+
+    /// The address each server listens on, on every slot, in the order the
+    /// closure returned the servers: with port 0, the port it got. Empty
+    /// for a server started with [`PerSlot::serve_with`].
+    pub fn local_addrs(&self) -> &[SocketAddr] {
+        &self.local_addrs
     }
 
     /// The CPU each slot runs on, by slot index: `None` for a slot the

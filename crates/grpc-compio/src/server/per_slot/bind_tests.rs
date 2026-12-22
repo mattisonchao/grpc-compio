@@ -7,7 +7,6 @@ use std::cell::Cell;
 use std::collections::HashSet;
 
 use super::*;
-use crate::server::{Call, NamedService, Server, Service};
 
 const ANY: &str = "127.0.0.1:0";
 
@@ -76,38 +75,4 @@ fn port_0_never_joins_another_reuseport_group() {
         assert!(!held_ports.contains(&port), "port {port} has another group");
         servers.push(sockets);
     }
-}
-
-/// Answers every call OK.
-struct Okay;
-
-impl NamedService for Okay {
-    const NAME: &'static str = "test.Okay";
-}
-
-impl Service for Okay {
-    async fn call(&self, _call: Call) -> crate::Status {
-        crate::Status::ok("")
-    }
-}
-
-/// `PerSlot::start` tries another port when its slots lost the first,
-/// stopping the slots of the failed try, and serves on the new one.
-#[test]
-fn started_slots_retry_a_port_another_socket_took() {
-    crate::rt::test(|| async {
-        let (_held, lost) = taken();
-        let free = free_tcp_port(ANY.parse().unwrap()).unwrap();
-        let calls = Cell::new(0);
-        let mut probe = probe_of(vec![lost, free], &calls);
-        let factory = Arc::new(|_slot: Slot| Server::builder().add_service(Okay));
-        let server = PerSlot::new(2)
-            .start_probing(ANY.parse().unwrap(), factory, &mut probe)
-            .await
-            .unwrap();
-        assert_eq!(calls.get(), 2);
-        assert_eq!(server.local_addr().unwrap().port(), free);
-        server.shutdown();
-        server.wait().await.unwrap();
-    });
 }

@@ -95,10 +95,11 @@ fn round_trip(threshold: usize) {
     rt::test(|| async move {
         let run = async move {
             let server = PerSlot::new(1)
-                .start("127.0.0.1:0".parse().unwrap(), move |_slot| {
-                    Server::builder()
+                .start(move |_slot| {
+                    [Server::builder()
+                        .listen("127.0.0.1:0".parse().unwrap())
                         .tcp_tx_zerocopy(threshold)
-                        .add_service(Echo)
+                        .add_service(Echo)]
                 })
                 .await
                 .unwrap();

@@ -193,6 +193,10 @@ impl Placement for Modulo {
 /// What every slot serves.
 #[derive(Clone)]
 struct Settings {
+    /// The address every slot listens on.
+    addr: SocketAddr,
+    /// Serves HTTP/3 too.
+    http3: bool,
     name: String,
     tls: Option<ServerTlsConfig>,
     route: bool,
@@ -200,7 +204,10 @@ struct Settings {
 }
 
 fn router(settings: &Settings, slot: Slot) -> Router {
-    let mut server = Server::builder().observer(Count(settings.counters.clone()));
+    let mut server = Server::builder()
+        .listen(settings.addr)
+        .http3(settings.http3)
+        .observer(Count(settings.counters.clone()));
     if let Some(tls) = &settings.tls {
         server = server
             .tls_config(tls.clone())
@@ -233,20 +240,19 @@ fn start(flags: &Flags) -> Result<PerSlotServer, Box<dyn std::error::Error>> {
             Some(tls)
         }
     };
+    let http3 = flags.has("http3");
+    if http3 && flags.get("tls-dir").is_none() {
+        return Err("--http3 needs --tls-dir".into());
+    }
     let settings = Settings {
+        addr,
+        http3,
         name: flags.get("name").unwrap_or("e2e").to_owned(),
         route: flags.has("route"),
         tls,
         counters: Arc::default(),
     };
-    let factory = move |slot: Slot| router(&settings, slot);
-    if flags.has("http3") {
-        if flags.get("tls-dir").is_none() {
-            return Err("--http3 needs --tls-dir".into());
-        }
-        return Ok(PerSlot::new(slots).serve_http3(addr, factory)?);
-    }
-    Ok(PerSlot::new(slots).serve(addr, factory)?)
+    Ok(PerSlot::new(slots).serve(move |slot: Slot| [router(&settings, slot)])?)
 }
 
 fn main() {

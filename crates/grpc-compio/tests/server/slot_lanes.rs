@@ -121,7 +121,7 @@ fn any() -> SocketAddr {
 
 /// `CONNECT slot-<slot>` on a new connection to `addr`: the reply head and
 /// the stream, or `None` once the server closed it.
-async fn steer(addr: SocketAddr, slot: u32) -> Option<(rt::TcpStream, Vec<u8>)> {
+pub(super) async fn steer(addr: SocketAddr, slot: u32) -> Option<(rt::TcpStream, Vec<u8>)> {
     let mut stream = rt::TcpStream::connect(addr).await.unwrap();
     let target = format!("slot-{slot}:{}", addr.port());
     let head = format!("CONNECT {target} HTTP/1.1\r\nHost: {target}\r\n\r\n");
@@ -139,7 +139,7 @@ async fn steer(addr: SocketAddr, slot: u32) -> Option<(rt::TcpStream, Vec<u8>)> 
 }
 
 /// HTTP/2 on a steered connection.
-async fn h2_on(stream: rt::TcpStream) -> h2::client::SendRequest<Bytes> {
+pub(super) async fn h2_on(stream: rt::TcpStream) -> h2::client::SendRequest<Bytes> {
     let (send, conn) = h2::client::handshake(stream).await.unwrap();
     rt::spawn(async move {
         let _ = conn.await;
@@ -149,7 +149,7 @@ async fn h2_on(stream: rt::TcpStream) -> h2::client::SendRequest<Bytes> {
 }
 
 /// A call for `key` on `send`: its status.
-async fn ask(send: &mut h2::client::SendRequest<Bytes>, key: Option<u64>) -> Status {
+pub(super) async fn ask(send: &mut h2::client::SendRequest<Bytes>, key: Option<u64>) -> Status {
     let key = key.map(|key| key.to_string());
     let extra: Vec<(&str, &str)> = key.iter().map(|key| ("shard-id", key.as_str())).collect();
     call(send, request("/test.Any/Call", &extra), Bytes::new())
@@ -159,7 +159,7 @@ async fn ask(send: &mut h2::client::SendRequest<Bytes>, key: Option<u64>) -> Sta
 
 /// A call for `key` on a connection to `port` steered to slot `at`: its
 /// status.
-async fn ask_at(port: SocketAddr, at: u32, key: Option<u64>) -> Status {
+pub(super) async fn ask_at(port: SocketAddr, at: u32, key: Option<u64>) -> Status {
     let (stream, reply) = steer(port, at).await.expect("steered");
     assert!(
         reply.starts_with(b"HTTP/1.1 200"),

@@ -81,18 +81,28 @@ async fn with_slots<T: 'static>(_slots: usize, body: impl Future<Output = T> + '
     body.await
 }
 
-fn who_am_i(slot: Slot) -> Router {
-    Server::builder().add_service(WhoAmI { slot: slot.id() })
+/// Slot `slot`'s `WhoAmI` server, listening on `addr`.
+fn who_am_i_on(slot: Slot, addr: std::net::SocketAddr) -> Router {
+    Server::builder()
+        .listen(addr)
+        .add_service(WhoAmI { slot: slot.id() })
+}
+
+/// Each slot's `WhoAmI` server, on a port the system picks.
+fn who_am_i(slot: Slot) -> [Router; 1] {
+    [who_am_i_on(slot, "127.0.0.1:0".parse().unwrap())]
+}
+
+/// Each slot's `WhoAmI` server, on `addr`.
+fn who_am_i_at(addr: std::net::SocketAddr) -> impl Fn(Slot) -> [Router; 1] + Send + Sync + 'static {
+    move |slot| [who_am_i_on(slot, addr)]
 }
 
 #[test]
 fn started_slots_each_take_connections() {
     rt::test(|| {
         with_slots(4, async {
-            let server = PerSlot::new(4)
-                .start("127.0.0.1:0".parse().unwrap(), who_am_i)
-                .await
-                .unwrap();
+            let server = PerSlot::new(4).start(who_am_i).await.unwrap();
             let seen = ask(server.local_addr().expect("a shared address"), 64).await;
             if cfg!(target_os = "linux") {
                 assert!(
@@ -110,10 +120,7 @@ fn started_slots_each_take_connections() {
 fn started_slots_hold_the_port() {
     rt::test(|| {
         with_slots(2, async {
-            let server = PerSlot::new(2)
-                .start("127.0.0.1:0".parse().unwrap(), who_am_i)
-                .await
-                .unwrap();
+            let server = PerSlot::new(2).start(who_am_i).await.unwrap();
             // A plain listener (without SO_REUSEPORT) on the same port fails.
             assert!(
                 rt::TcpListener::bind(server.local_addr().expect("a shared address"))
@@ -134,7 +141,7 @@ fn start_on_a_port_in_use_fails() {
                 .await
                 .unwrap();
             let addr = taken.local_addr().unwrap();
-            let err = PerSlot::new(2).start(addr, who_am_i).await.unwrap_err();
+            let err = PerSlot::new(2).start(who_am_i_at(addr)).await.unwrap_err();
             assert!(matches!(err, Error::Bind { .. }), "{err:?}");
         })
     });
@@ -142,9 +149,7 @@ fn start_on_a_port_in_use_fails() {
 
 #[test]
 fn calls_spread_across_slots_and_stay_on_their_slot() {
-    let server = PerSlot::new(4)
-        .serve("127.0.0.1:0".parse().unwrap(), who_am_i)
-        .unwrap();
+    let server = PerSlot::new(4).serve(who_am_i).unwrap();
     let seen = rt::block_on(ask(server.local_addr().expect("a shared address"), 64));
     if cfg!(target_os = "linux") {
         assert!(
@@ -158,9 +163,7 @@ fn calls_spread_across_slots_and_stay_on_their_slot() {
 
 #[test]
 fn port_in_use_fails_at_once() {
-    let a = PerSlot::new(2)
-        .serve("127.0.0.1:0".parse().unwrap(), who_am_i)
-        .unwrap();
+    let a = PerSlot::new(2).serve(who_am_i).unwrap();
     // A plain listener (without SO_REUSEPORT) on the same port fails.
     assert!(std::net::TcpListener::bind(a.local_addr().unwrap()).is_err());
     a.shutdown();
@@ -169,9 +172,7 @@ fn port_in_use_fails_at_once() {
 
 #[test]
 fn wait_sees_threaded_slots_stop() {
-    let a = PerSlot::new(2)
-        .serve("127.0.0.1:0".parse().unwrap(), who_am_i)
-        .unwrap();
+    let a = PerSlot::new(2).serve(who_am_i).unwrap();
     a.shutdown();
     rt::block_on(a.wait()).unwrap();
 }
@@ -207,10 +208,14 @@ impl Service for Sleeper {
     }
 }
 
-/// A factory of routers serving `sleeper`.
-fn sleepers(sleeper: &Sleeper) -> impl Fn(Slot) -> Router + Send + Sync + Clone + 'static {
+/// Each slot's server serving `sleeper`, on a port the system picks.
+fn sleepers(sleeper: &Sleeper) -> impl Fn(Slot) -> [Router; 1] + Send + Sync + Clone + 'static {
     let sleeper = sleeper.clone();
-    move |_slot| Server::builder().add_service(sleeper.clone())
+    move |_slot| {
+        [Server::builder()
+            .listen("127.0.0.1:0".parse().unwrap())
+            .add_service(sleeper.clone())]
+    }
 }
 
 /// A call to the sleeper at `addr`, and how it ended.
@@ -246,10 +251,7 @@ fn shutdown_with_grace_cancels_calls_on_started_slots() {
     rt::test(|| {
         with_slots(2, async {
             let sleeper = Sleeper::default();
-            let server = PerSlot::new(2)
-                .start("127.0.0.1:0".parse().unwrap(), sleepers(&sleeper))
-                .await
-                .unwrap();
+            let server = PerSlot::new(2).start(sleepers(&sleeper)).await.unwrap();
             let call = rt::spawn(sleep_call(server.local_addr().unwrap()));
             sleeper.started().await;
             let start = rt::now();
@@ -273,10 +275,11 @@ fn shutdown_keeps_the_routers_grace() {
             let sleeper = Sleeper::default();
             let serving = sleeper.clone();
             let server = PerSlot::new(1)
-                .start("127.0.0.1:0".parse().unwrap(), move |_| {
-                    Server::builder()
+                .start(move |_| {
+                    [Server::builder()
+                        .listen("127.0.0.1:0".parse().unwrap())
                         .shutdown_grace(GRACE)
-                        .add_service(serving.clone())
+                        .add_service(serving.clone())]
                 })
                 .await
                 .unwrap();
@@ -294,9 +297,7 @@ fn shutdown_keeps_the_routers_grace() {
 #[test]
 fn shutdown_with_grace_cancels_calls_on_threaded_slots() {
     let sleeper = Sleeper::default();
-    let server = PerSlot::new(2)
-        .serve("127.0.0.1:0".parse().unwrap(), sleepers(&sleeper))
-        .unwrap();
+    let server = PerSlot::new(2).serve(sleepers(&sleeper)).unwrap();
     let addr = server.local_addr().unwrap();
     rt::block_on(async move {
         let call = rt::spawn(sleep_call(addr));
@@ -314,12 +315,12 @@ fn shutdown_with_grace_cancels_calls_on_threaded_slots() {
 fn shutdown_with_grace_cancels_calls_on_custom_listeners() {
     use grpc_compio::server::{Listener, ListenerOptions};
     let sleeper = Sleeper::default();
-    let factory = sleepers(&sleeper);
+    let serving = sleeper.clone();
     let (tx, rx) = std::sync::mpsc::channel();
     let tx = std::sync::Mutex::new(tx);
     let server = PerSlot::new(1)
-        .serve_with(move |slot| {
-            let router = factory(slot);
+        .serve_with(move |_slot| {
+            let router = Server::builder().add_service(serving.clone());
             let tx = tx.lock().unwrap().clone();
             async move {
                 let listener =
@@ -350,11 +351,11 @@ fn an_impossible_placement_fails_before_binding() {
         let probe = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         probe.local_addr().unwrap()
     };
-    let error = PerSlot::new(0).serve(addr, who_am_i).unwrap_err();
+    let error = PerSlot::new(0).serve(who_am_i_at(addr)).unwrap_err();
     assert!(matches!(error, Error::Config(_)), "{error:?}");
     let too_many = PerSlot::new(100_000)
         .slot_placement(SlotPlacement::Spread)
-        .serve(addr, who_am_i)
+        .serve(who_am_i_at(addr))
         .unwrap_err();
     assert!(matches!(too_many, Error::Config(_)), "{too_many:?}");
     let explicit = PerSlot::new(1)
@@ -370,7 +371,7 @@ fn an_impossible_placement_fails_before_binding() {
 #[test]
 fn unpinned_slots_have_no_cpu() {
     let server = PerSlot::new(2)
-        .serve("127.0.0.1:0".parse().unwrap(), |slot| {
+        .serve(|slot| {
             assert_eq!(slot.cpu(), None);
             who_am_i(slot)
         })
@@ -382,7 +383,7 @@ fn unpinned_slots_have_no_cpu() {
 
 /// The CPUs this process may run on, from `/proc`.
 #[cfg(target_os = "linux")]
-fn allowed_cpus() -> Vec<usize> {
+pub(super) fn allowed_cpus() -> Vec<usize> {
     let status = std::fs::read_to_string("/proc/self/status").unwrap();
     let list = status
         .lines()
@@ -447,10 +448,7 @@ fn pinned_slots_run_on_their_cpus() {
             }
         };
         let per_slot = PerSlot::new(slots).slot_placement(placement.clone());
-        let server = per_slot
-            .clone()
-            .serve("127.0.0.1:0".parse().unwrap(), record.clone())
-            .unwrap();
+        let server = per_slot.clone().serve(record.clone()).unwrap();
         // The factories run on the slots, after they are pinned.
         while seen.lock().unwrap().len() < slots {
             std::thread::yield_now();
@@ -471,8 +469,7 @@ fn pinned_slots_run_on_their_cpus() {
         server.join().unwrap();
 
         // The same through `start`, from a runtime.
-        let server =
-            rt::block_on(per_slot.start("127.0.0.1:0".parse().unwrap(), record.clone())).unwrap();
+        let server = rt::block_on(per_slot.start(record.clone())).unwrap();
         assert_eq!(server.cpus(), &cpus[..]);
         while seen.lock().unwrap().len() < slots {
             std::thread::yield_now();
@@ -491,9 +488,7 @@ fn pinned_slots_run_on_their_cpus() {
 #[test]
 fn stats_count_open_calls_and_connections() {
     let sleeper = Sleeper::default();
-    let server = PerSlot::new(2)
-        .serve("127.0.0.1:0".parse().unwrap(), sleepers(&sleeper))
-        .unwrap();
+    let server = PerSlot::new(2).serve(sleepers(&sleeper)).unwrap();
     let addr = server.local_addr().unwrap();
     let stats = server.stats();
     let seen = stats.clone();

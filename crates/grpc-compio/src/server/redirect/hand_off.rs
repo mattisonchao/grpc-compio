@@ -138,11 +138,11 @@ impl SlotRouting {
         RECEIVERS.with(|r| r.insert(key, lane, receiver.clone()));
         DRAINS.with(|drains| {
             let mut drains = drains.borrow_mut();
+            // The first server of the slot here opens the inbox (again,
+            // after its last server stopped and closed it) and drains it.
             let drain = drains.entry(key).or_insert_with(|| Drain {
                 servers: 0,
-                task: group
-                    .take_inbox(slot.id())
-                    .map(|inbox| rt::spawn(inbox.run())),
+                task: Some(rt::spawn(group.open_inbox(slot.id()).run())),
             });
             drain.servers += 1;
         });

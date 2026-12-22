@@ -115,14 +115,13 @@ fn per_slot_series_sum_to_the_totals() {
     let factory = {
         let meter = meter.clone();
         move |slot: Slot| {
-            Server::builder()
+            [Server::builder()
+                .listen("127.0.0.1:0".parse().unwrap())
                 .observer(OtelObserver::new(&meter).slot(&slot))
-                .add_service(Svc)
+                .add_service(Svc)]
         }
     };
-    let server = PerSlot::new(2)
-        .serve("127.0.0.1:0".parse().unwrap(), factory)
-        .unwrap();
+    let server = PerSlot::new(2).serve(factory).unwrap();
     let metrics = OtelMetrics::builder().build(&meter);
     metrics.per_slot(server.stats());
     let addr = server.local_addr().unwrap();
@@ -205,8 +204,10 @@ fn slot_info_names_the_pinned_cpu() {
         .build();
     let server = PerSlot::new(1)
         .slot_placement(SlotPlacement::Spread)
-        .serve("127.0.0.1:0".parse().unwrap(), |_slot| {
-            Server::builder().add_service(Svc)
+        .serve(|_slot| {
+            [Server::builder()
+                .listen("127.0.0.1:0".parse().unwrap())
+                .add_service(Svc)]
         })
         .unwrap();
     let cpu = server.cpus()[0].expect("pinned");

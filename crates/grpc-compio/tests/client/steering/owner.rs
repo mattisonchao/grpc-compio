@@ -38,13 +38,13 @@ fn a_routing_per_slot_server_serves_steered_calls_on_their_owner() {
     rt::test(|| {
         common::with_slots(n as usize, async move {
             let server = PerSlot::new(n as usize)
-                .serve("127.0.0.1:0".parse().unwrap(), |slot: Slot| {
-                    Server::builder()
-                        .slot(&slot)
+                .serve(|slot: Slot| {
+                    [Server::builder()
+                        .listen("127.0.0.1:0".parse().unwrap())
                         .route_by(HashPlacement::new(slot.count()), shard_router)
                         .add_service(Owner {
                             slot: slot.id().get(),
-                        })
+                        })]
                 })
                 .unwrap();
             let addr = server.local_addr().unwrap();
@@ -153,15 +153,16 @@ fn http3_calls_are_steered_to_their_owner_slot() {
             let pki = crate::certs::Pki::new();
             let tls = pki.server();
             let server = PerSlot::new(n as usize)
-                .serve_http3("127.0.0.1:0".parse().unwrap(), move |slot| {
-                    Server::builder()
+                .serve(move |slot| {
+                    [Server::builder()
+                        .listen("127.0.0.1:0".parse().unwrap())
+                        .http3(true)
                         .tls_config(tls.clone())
                         .unwrap()
-                        .slot(&slot)
                         .route_by(HashPlacement::new(slot.count()), shard_router)
                         .add_service(Owner {
                             slot: slot.id().get(),
-                        })
+                        })]
                 })
                 .unwrap();
             let addr = server.local_addr().unwrap();
@@ -206,13 +207,13 @@ fn to_slot_sends_every_call_on_the_slots_steered_connection() {
     rt::test(|| {
         common::with_slots(n as usize, async move {
             let server = PerSlot::new(n as usize)
-                .serve("127.0.0.1:0".parse().unwrap(), |slot: Slot| {
-                    Server::builder()
-                        .slot(&slot)
+                .serve(|slot: Slot| {
+                    [Server::builder()
+                        .listen("127.0.0.1:0".parse().unwrap())
                         .route_by(HashPlacement::new(slot.count()), shard_router)
                         .add_service(Owner {
                             slot: slot.id().get(),
-                        })
+                        })]
                 })
                 .unwrap();
             let addr = server.local_addr().unwrap();

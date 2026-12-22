@@ -651,8 +651,10 @@ fn per_slot_runtime_outlives_the_slots_wake() {
         // the executor's queue of remote wakes.
         rt::spawn(async move {
             let server = PerSlot::new(1)
-                .serve("127.0.0.1:0".parse().unwrap(), |_| {
-                    Server::builder().add_service(Svc::default())
+                .serve(|_| {
+                    [Server::builder()
+                        .listen("127.0.0.1:0".parse().unwrap())
+                        .add_service(Svc::default())]
                 })
                 .unwrap();
             server.shutdown();

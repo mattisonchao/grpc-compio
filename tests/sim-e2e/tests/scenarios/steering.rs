@@ -123,18 +123,20 @@ fn start_server(pki: &Pki, handshakes: &Arc<Handshakes>, steering: bool) -> Sock
             async move {
                 let addr = SocketAddr::from(([0, 0, 0, 0], PORT));
                 let server = PerSlot::new(SLOTS)
-                    .serve_http3(addr, move |slot: Slot| {
-                        Server::builder()
+                    .start(move |slot: Slot| {
+                        [Server::builder()
+                            .listen(addr)
+                            .http3(true)
                             .tls_config(tls.clone())
                             .unwrap()
                             .http3_steering(steering)
-                            .slot(&slot)
                             .route_by(HashPlacement::new(slot.count()), shard_router)
                             .add_service(Where {
                                 slot: slot.id().get(),
                             })
-                            .add_service(stress::service())
+                            .add_service(stress::service())]
                     })
+                    .await
                     .unwrap();
                 server.wait().await.unwrap();
             }

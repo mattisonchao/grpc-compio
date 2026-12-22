@@ -11,7 +11,7 @@
 //! | tonic | grpc-compio |
 //! |---|---|
 //! | `#[tokio::main] async fn main()` | `#[compio::main] async fn main()` for one slot; `PerSlot::serve` or `PerSlot::start` for all |
-//! | `Server::builder().add_service(svc).serve(addr)` | `PerSlot::new(slots).serve(addr, \|slot\| Server::builder().add_service(..))` |
+//! | `Server::builder().add_service(svc).serve(addr)` | `PerSlot::new(slots).serve(move \|slot\| [Server::builder().listen(addr).add_service(..)])` |
 //! | state in `Arc<Mutex<..>>` | per-slot state in `Cell`/`RefCell`; what every slot shares in an `Arc`, made outside the factory |
 //! | one `Channel`, cloned into every task | one `Channel` per slot (it is `!Send`), or `SlotAwareChannel` |
 
@@ -37,17 +37,19 @@ pub async fn run() -> crate::Result {
     let slots_started = Arc::new(AtomicUsize::new(0));
     let started = Arc::clone(&slots_started);
 
-    // The factory runs on each slot and builds that slot's services, so
+    // The factory runs on each slot and builds that slot's servers, so
     // `EchoService` (a `Cell` inside) never crosses threads.
+    let addr = "127.0.0.1:0".parse()?;
     let server = PerSlot::new(2)
-        .start("127.0.0.1:0".parse()?, move |_slot| {
+        .start(move |_slot| {
             started.fetch_add(1, Ordering::Relaxed);
-            Server::builder().add_service(EchoServer::new(EchoService::default()))
+            [Server::builder()
+                .listen(addr)
+                .add_service(EchoServer::new(EchoService::default()))]
         })
         .await?;
     let addr = server.local_addr().ok_or("the slots share one port")?;
-    // `start` returns once every slot listens; a slot may still be running
-    // its factory then, so don't count the slots here.
+    // `start` returns once every slot has run its factory and is ready.
 
     // Each `Endpoint::connect` makes its own connection, which the kernel
     // gives to one of the slots.

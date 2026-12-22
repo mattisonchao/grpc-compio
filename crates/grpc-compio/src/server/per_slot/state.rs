@@ -3,7 +3,6 @@
 
 use std::future::poll_fn;
 use std::io;
-use std::net::SocketAddr;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::task::{Poll, Waker};
@@ -11,32 +10,78 @@ use std::time::Duration;
 
 use crate::transport::Error;
 
-/// A slot's bind result (or why it stopped before binding), handed to the
-/// task waiting in [`PerSlot::start`](crate::server::PerSlot::start) on
-/// another thread or slot.
-#[derive(Debug, Default)]
-pub(super) struct Bound(Mutex<(Option<BindResult>, Option<Waker>)>);
+/// One value, or why there is none, handed once from one slot's thread to
+/// a task on another: a slot's servers, its sockets, whether it is ready,
+/// whether it may serve.
+#[derive(Debug)]
+pub(super) struct Report<T>(Mutex<Reported<T>>);
 
-/// The address a slot bound, or why it stopped.
-type BindResult = Result<SocketAddr, Error>;
+/// A [`Report`]'s value, once set, and who waits for it.
+#[derive(Debug)]
+struct Reported<T> {
+    result: Option<Result<T, Error>>,
+    waiter: Option<Waker>,
+}
 
-impl Bound {
-    pub(super) fn set(&self, result: Result<SocketAddr, Error>) {
+impl<T> Default for Report<T> {
+    fn default() -> Self {
+        Report(Mutex::new(Reported {
+            result: None,
+            waiter: None,
+        }))
+    }
+}
+
+impl<T> Report<T> {
+    pub(super) fn set(&self, result: Result<T, Error>) {
         let mut guard = self.0.lock().unwrap_or_else(|e| e.into_inner());
-        guard.0 = Some(result);
-        // coverage: unreachable (race: the bind result arrives before or after a waiter registers)
-        if let Some(waker) = guard.1.take() {
+        guard.result = Some(result);
+        // coverage: unreachable (race: the result arrives before or after a waiter registers)
+        if let Some(waker) = guard.waiter.take() {
             waker.wake();
         }
     }
 
-    pub(super) async fn wait(&self) -> Result<SocketAddr, Error> {
+    /// Drops the waker of a wait given up on, as when it timed out: a
+    /// slot that never reports must not hold on to the waiter's runtime,
+    /// which waits for such wakers before it ends.
+    pub(super) fn forget_waiter(&self) {
+        let mut guard = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        drop(guard.waiter.take());
+    }
+
+    /// The value, if it was set already; never waits.
+    pub(super) fn try_take(&self) -> Option<Result<T, Error>> {
+        let mut guard = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        guard.result.take()
+    }
+
+    /// The value, waiting until `deadline` at most: a value set already
+    /// counts even once the deadline has passed. `None` when it timed out
+    /// (and the waiter is forgotten).
+    pub(super) async fn wait_until(
+        &self,
+        deadline: std::time::Instant,
+    ) -> Option<Result<T, Error>> {
+        if let Some(result) = self.try_take() {
+            return Some(result);
+        }
+        match crate::rt::timeout_at(deadline, self.wait()).await {
+            Ok(result) => Some(result),
+            Err(_) => {
+                self.forget_waiter();
+                self.try_take()
+            }
+        }
+    }
+
+    pub(super) async fn wait(&self) -> Result<T, Error> {
         poll_fn(|cx| {
             let mut guard = self.0.lock().unwrap_or_else(|e| e.into_inner());
-            match guard.0.take() {
+            match guard.result.take() {
                 Some(result) => Poll::Ready(result),
                 None => {
-                    guard.1 = Some(crate::rt::remote_waker(cx.waker()));
+                    guard.waiter = Some(crate::rt::remote_waker(cx.waker()));
                     Poll::Pending
                 }
             }
@@ -98,6 +143,25 @@ impl Finished {
         match self.lock().error.take() {
             Some(error) => Err(error),
             None => Ok(()),
+        }
+    }
+}
+
+/// How one slot ended, recorded once: by the slot, or by the start when the
+/// slot didn't get ready in time (then the slot's own end is ignored).
+#[derive(Debug)]
+pub(super) struct SlotEnd(Mutex<Option<Done>>);
+
+impl SlotEnd {
+    pub(super) fn new(finished: &Arc<Finished>) -> Arc<Self> {
+        Arc::new(SlotEnd(Mutex::new(Some(Done::new(finished)))))
+    }
+
+    /// Records `result`, unless the slot's end was recorded already.
+    pub(super) fn record(&self, result: Result<(), Error>) {
+        let done = self.0.lock().unwrap_or_else(|e| e.into_inner()).take();
+        if let Some(done) = done {
+            done.record(result);
         }
     }
 }

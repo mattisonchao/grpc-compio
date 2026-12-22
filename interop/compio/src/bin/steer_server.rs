@@ -104,18 +104,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         None
     };
     let addr: SocketAddr = format!("[::]:{port}").parse()?;
-    let server = PerSlot::new(slots).serve(addr, move |slot: Slot| {
+    let server = PerSlot::new(slots).serve(move |slot: Slot| {
         let mut builder = Server::builder()
-            .slot(&slot)
+            .listen(addr)
             .route_by(Modulo(slot.count()), by_key);
         if let Some(tls) = &tls {
             builder = builder
                 .tls_config(tls.clone())
                 .expect("the interop test certificate is valid");
         }
-        builder.add_service(Steered {
+        [builder.add_service(Steered {
             slot: slot.id().get(),
-        })
+        })]
     })?;
     eprintln!(
         "grpc-compio steer server listening on {} ({slots} slots{})",

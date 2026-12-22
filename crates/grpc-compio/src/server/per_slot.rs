@@ -1,7 +1,7 @@
 //! Serving on every slot: one compio runtime per slot (a thread, or a core
-//! of the simulated process under compio-sim), each with its own listening
-//! socket on the same port (`SO_REUSEPORT`), optionally pinned to a CPU of
-//! its own.
+//! of the simulated process under compio-sim), each serving the same
+//! servers, every server with its own listening socket per slot on one port
+//! (`SO_REUSEPORT`), optionally pinned to a CPU of its own.
 
 use std::future::{Future, poll_fn};
 use std::io;
@@ -12,13 +12,14 @@ use std::time::Duration;
 
 use super::builder::Router;
 use super::listener::Listener;
-use super::listener::ListenerOptions;
 use crate::routing::Slot;
 use crate::rt::{self, check_slots};
 use crate::transport::Error;
 
 mod cpus;
+mod launch;
 mod server;
+mod slot_body;
 mod sockets;
 mod spawn;
 mod start;
@@ -30,33 +31,42 @@ use sockets::*;
 use spawn::*;
 #[cfg(feature = "http3")]
 use state::SteeringVotes;
-use state::{Bound, Done, Finished, Shutdown};
+use state::{Done, Finished, Report, Shutdown, SlotEnd};
 pub use stats::{PerSlotStats, SlotStats};
 
+/// How long every slot has to get ready by default
+/// ([`PerSlot::startup_timeout`]).
+const STARTUP_TIMEOUT: Duration = Duration::from_secs(30);
+
 /// Serving on several slots: one thread with its own compio runtime per
-/// slot, each serving the router a factory builds for its [`Slot`], and
+/// slot, each serving the servers a closure returns for its [`Slot`], and
 /// optionally pinned to a CPU of its own ([`slot_placement`](Self::slot_placement)).
 ///
-/// The factory gets each slot's [`Slot`], for
-/// [`Server::slot`](crate::server::Server::slot) when the server routes
-/// calls between its slots. Services are built on their slot and never
-/// cross threads: only the factory does.
+/// The closure runs on each slot's own thread and returns that slot's
+/// servers, each with its address ([`Server::listen`](crate::server::Server::listen)):
+/// one server, or several on different ports, such as a port for clients
+/// and one for the servers' own traffic. Services are built on their slot
+/// and never cross threads, so the servers of a slot can share its state
+/// in an `Rc` with no locks. `PerSlot` gives every server its slot
+/// ([`Server::slot`](crate::server::Server::slot)): a call routed with
+/// [`route_by`](crate::server::Server::route_by) to another slot goes to
+/// that slot's server on the same port.
 ///
 /// With `--cfg compio_sim`, the slots are the cores of the simulated
 /// process that starts the server, which must have at least as many
-/// (`compio_sim::process::Builder::cores`), instead of threads. Wait for
-/// them with [`PerSlotServer::wait`], since [`PerSlotServer::join`] would
-/// block the simulation.
+/// (`compio_sim::process::Builder::cores`), instead of threads. Start them
+/// with [`start`](Self::start) and wait for them with
+/// [`PerSlotServer::wait`], since [`serve`](Self::serve) and
+/// [`PerSlotServer::join`] would block the simulation.
 ///
 /// ```no_run
 /// # use grpc_compio::server::{SlotPlacement, PerSlot, Server};
 /// # fn run<S>(make: impl Fn() -> S + Send + Sync + 'static) -> Result<(), grpc_compio::transport::Error>
 /// # where S: grpc_compio::server::Service + grpc_compio::server::NamedService {
+/// let addr = "[::]:50051".parse().unwrap();
 /// let server = PerSlot::new(4)
 ///     .slot_placement(SlotPlacement::Spread)
-///     .serve("[::]:50051".parse().unwrap(), move |_slot| {
-///         Server::builder().add_service(make())
-///     })?;
+///     .serve(move |_slot| [Server::builder().listen(addr).add_service(make())])?;
 /// // ... later:
 /// server.shutdown();
 /// server.join()
@@ -66,6 +76,7 @@ pub use stats::{PerSlotStats, SlotStats};
 pub struct PerSlot {
     slots: usize,
     placement: SlotPlacement,
+    startup_timeout: Duration,
 }
 
 impl PerSlot {
@@ -75,6 +86,7 @@ impl PerSlot {
         PerSlot {
             slots,
             placement: SlotPlacement::default(),
+            startup_timeout: STARTUP_TIMEOUT,
         }
     }
 
@@ -90,145 +102,92 @@ impl PerSlot {
         PerSlot { placement, ..self }
     }
 
-    /// Starts the slots, each serving the router that `factory` builds for
-    /// it on `addr`, and returns at once.
-    ///
-    /// Every slot gets its own listening socket with `SO_REUSEPORT`, so the
-    /// kernel spreads connections across them (on Linux), and each
-    /// connection stays on the slot that accepted it. The async form, for a
-    /// caller already inside a compio runtime, is [`start`](Self::start).
-    ///
-    /// # Errors
-    ///
-    /// [`Error::Config`] for zero slots or a placement that can't be met,
-    /// [`Error::Bind`] when the sockets can't bind `addr`, and
-    /// [`Error::Io`] when a thread can't start. With `--cfg compio_sim`,
-    /// [`Error::Config`] when the caller's simulated process has fewer
-    /// cores, before anything binds.
-    pub fn serve<F>(self, addr: SocketAddr, factory: F) -> Result<PerSlotServer, Error>
-    where
-        F: Fn(Slot) -> Router + Send + Sync + 'static,
-    {
-        let (slots, stats) = self.slots()?;
-        // Bind every slot's socket here, so a port in use fails now and port
-        // 0 picks a free port every slot shares (#195).
-        let sockets =
-            reuse_port_sockets(addr, slots.len()).map_err(|source| Error::Bind { addr, source })?;
-        let local_addr = sockets[0].local_addr().map_err(Error::Io)?;
-        let factory = Arc::new(factory);
-        let shutdown = Arc::new(Shutdown::default());
-        let finished = Arc::new(Finished::new(slots.len()));
-        let mut threads = Vec::with_capacity(slots.len());
-        for (index, (slot, socket)) in slots.into_iter().zip(sockets).enumerate() {
-            let factory = factory.clone();
-            let shutdown = shutdown.clone();
-            threads.extend(spawn_slot(
-                index,
-                slot.cpu(),
-                Done::new(&finished),
-                move || async move {
-                    let router = counted(factory(slot.clone()), &slot);
-                    // The sockets are bound before the routers exist; the
-                    // router's TCP options apply to what they accept.
-                    let listener = Listener::from_std(socket)?.with_tcp(router.config.tcp);
-                    router.serve_listener(listener, shutdown.wait()).await
-                },
-            )?); // coverage: unreachable (os: a socket option fails after the first slot's bind succeeded on the same address)
+    /// How long each slot has to get ready, from the start: to run the
+    /// closure and check its servers (default 30 s). Slot 0 runs first and
+    /// names the ports: if it isn't ready in time, the start fails with
+    /// [`Error::Config`]. Another slot that isn't is given up on: the
+    /// start logs it, the others serve without it (it holds no socket, so
+    /// no connection lands on it, and a call handed to it ends
+    /// `Unavailable` at once), and [`join`](PerSlotServer::join) and
+    /// [`wait`](PerSlotServer::wait) return its [`Error::Config`] without
+    /// waiting for it. HTTP/3 steering stays off then: datagrams are spread
+    /// by the kernel's hash. A closure that never returns can't be stopped:
+    /// its thread stays blocked.
+    pub fn startup_timeout(self, timeout: Duration) -> Self {
+        PerSlot {
+            startup_timeout: timeout,
+            ..self
         }
-        Ok(PerSlotServer {
-            local_addr: Some(local_addr),
-            stats,
-            shutdown,
-            threads,
-            finished,
-        })
     }
 
-    /// [`serve`](Self::serve) with HTTP/3 too: every slot serves h2 on its
-    /// TCP socket and HTTP/3 on its UDP socket, both on `addr`'s port, with
-    /// the routers `factory` builds (they need a
-    /// [`tls_config`](crate::server::Server::tls_config)). h2 responses
-    /// advertise HTTP/3 with `alt-svc`.
+    /// Starts the slots, each serving the servers `servers` returns for it,
+    /// and returns once every slot is ready. The async form, for a caller
+    /// inside a compio runtime or under compio-sim, is
+    /// [`start`](Self::start).
     ///
-    /// On Linux, HTTP/3 connection IDs name the slot that issued them and
-    /// a classic BPF program on the UDP sockets sends each datagram to that
-    /// slot (see [`bind_http3_per_slot`](crate::server::bind_http3_per_slot)),
-    /// so an HTTP/3 connection survives its client's address changing, and
-    /// a steering client can pick its slot. Turn it off with
-    /// [`http3_steering(false)`](crate::server::Server::http3_steering) on
-    /// the routers; the program is attached only when every slot keeps it
-    /// on. Steering pays off most with pinned slots, where slot `i`'s
-    /// socket is read on slot `i`'s CPU.
+    /// `servers` runs on each slot's own thread, slot 0 first. Each server
+    /// it returns needs an address ([`Server::listen`](crate::server::Server::listen)),
+    /// and every slot must return the same set of addresses, in any order:
+    /// each address is one port, bound on every slot with `SO_REUSEPORT`,
+    /// so the kernel spreads its connections across the slots (on Linux),
+    /// and each connection stays on the slot that accepted it. Port 0
+    /// binds one free port per server, shared by the slots (several servers
+    /// on port 0 are told apart by their order, so every slot lists them in
+    /// the same order). A server with
+    /// [`Server::http3`](crate::server::Server::http3) also serves HTTP/3
+    /// on UDP on its port. Nothing serves until every slot is ready.
     ///
     /// # Errors
     ///
-    /// As [`serve`](Self::serve)'s.
-    #[cfg(feature = "http3")]
-    pub fn serve_http3<F>(self, addr: SocketAddr, factory: F) -> Result<PerSlotServer, Error>
+    /// [`Error::Config`] before anything serves for zero slots, a
+    /// placement that can't be met, a server without an address, two
+    /// servers of a slot on one address, slots returning different
+    /// addresses, a server given another slot with
+    /// [`Server::slot`](crate::server::Server::slot), HTTP/3 without TLS,
+    /// or slot 0 not ready within the [startup timeout](Self::startup_timeout);
+    /// [`Error::Bind`] when an address can't be bound; [`Error::Io`] when a
+    /// thread can't start. Under compio-sim, use [`start`](Self::start).
+    pub fn serve<F, S>(self, servers: F) -> Result<PerSlotServer, Error>
     where
-        F: Fn(Slot) -> Router + Send + Sync + 'static,
+        F: Fn(Slot) -> S + Send + Sync + 'static,
+        S: IntoIterator<Item = Router>,
     {
-        let (slots, stats) = self.slots()?;
-        let count = slots.len();
-        let first =
-            per_slot_http3_first_socket(addr).map_err(|source| Error::Bind { addr, source })?;
-        let local_addr = first.local_addr().map_err(Error::Io)?;
-        let mut listeners = vec![first];
-        for _ in 1..count {
-            // coverage: unreachable (os: a bind fails after the first slot's bind succeeded on the same address)
-            listeners.push(reuse_port_socket(local_addr).map_err(|source| Error::Bind {
-                addr: local_addr,
-                source,
-            })?);
-        }
-        // coverage: unreachable (os: a UDP bind fails after the first slot's bind succeeded on the same address)
-        let udp =
-            crate::transport::http3::reuseport::bind(local_addr, count).map_err(|source| {
-                Error::Bind {
-                    addr: local_addr,
-                    source,
-                }
-            })?;
-        let steering = Arc::new(SteeringVotes::new(
-            count,
-            udp[0].try_clone().map_err(Error::Io)?,
-        ));
-        let factory = Arc::new(factory);
-        let shutdown = Arc::new(Shutdown::default());
-        let finished = Arc::new(Finished::new(count));
-        let mut threads = Vec::with_capacity(count);
-        for (index, (slot, (listener, socket))) in slots
-            .into_iter()
-            .zip(listeners.into_iter().zip(udp))
-            .enumerate()
+        #[cfg(compio_sim)]
         {
-            let factory = factory.clone();
-            let shutdown = shutdown.clone();
-            let steering = steering.clone();
-            threads.extend(spawn_slot(
-                index,
-                slot.cpu(),
-                Done::new(&finished),
-                move || async move {
-                    let id = slot.id();
-                    let mut router = counted(factory(slot.clone()), &slot);
-                    router.config.http3_slot = Some(id);
-                    if router.config.http3_steering {
-                        steering.vote();
-                    }
-                    let listener = Listener::from_std(listener)?.with_tcp(router.config.tcp);
-                    let socket = super::http3::from_std(socket)?;
-                    router.serve_h2_h3(listener, socket, shutdown.wait()).await
-                },
-            )?); // coverage: unreachable (os: a slot fails to start after the first one's bind succeeded)
+            let _ = servers;
+            Err(Error::Config(
+                "under compio-sim, PerSlot::serve would block the simulation: use PerSlot::start"
+                    .to_owned(),
+            ))
         }
-        Ok(PerSlotServer {
-            local_addr: Some(local_addr),
-            stats,
-            shutdown,
-            threads,
-            finished,
-        })
+        #[cfg(not(compio_sim))]
+        {
+            // On a thread of its own, so it works from inside a runtime too.
+            thread::Builder::new()
+                .name("grpc-compio-per-slot-start".to_owned())
+                .spawn(move || rt::block_on(self.start_servers(servers)))
+                .map_err(Error::Io)?
+                .join()
+                .unwrap_or_else(|_| Err(Error::Io(io::Error::other("the start panicked")))) // coverage: unreachable (the start doesn't panic)
+        }
+    }
+
+    /// Starts the slots as [`serve`](Self::serve) does, from a caller inside
+    /// a compio runtime, which can't block: it returns once every slot is
+    /// ready. Under `--cfg compio_sim` it is the way to start simulated
+    /// cores.
+    ///
+    /// # Errors
+    ///
+    /// As [`serve`](Self::serve)'s. With `--cfg compio_sim`,
+    /// [`Error::Config`] when the caller's simulated process has fewer
+    /// cores, before anything binds.
+    pub async fn start<F, S>(self, servers: F) -> Result<PerSlotServer, Error>
+    where
+        F: Fn(Slot) -> S + Send + Sync + 'static,
+        S: IntoIterator<Item = Router>,
+    {
+        self.start_servers(servers).await
     }
 
     /// Starts the slots, each serving the router and listener that
@@ -244,8 +203,9 @@ impl PerSlot {
     /// listeners. Calls can still move to the slot that owns their route
     /// key with [`route_by`](crate::server::Server::route_by). A factory
     /// that fails stops its slot with [`Error::Io`]; the other slots serve
-    /// on until [`shutdown`](PerSlotServer::shutdown). The server's
-    /// [`local_addr`](PerSlotServer::local_addr) is `None`.
+    /// on until [`shutdown`](PerSlotServer::shutdown). A factory that is
+    /// still running at the shutdown is dropped, and its slot stops. The
+    /// server's [`local_addr`](PerSlotServer::local_addr) is `None`.
     ///
     /// # Errors
     ///
@@ -287,49 +247,50 @@ impl PerSlot {
                 slot.cpu(),
                 Done::new(&finished),
                 move || async move {
-                    let (router, listener) = factory(slot.clone()).await.map_err(Error::Io)?;
+                    // A factory that never finishes must not keep the slot,
+                    // and so `join`, from ending at the shutdown (#220).
+                    let made = std::pin::pin!(factory(slot.clone()));
+                    let stopped = std::pin::pin!(shutdown.clone().wait());
+                    let made = first_of(made, stopped).await;
+                    let Some(made) = made else {
+                        return Ok(());
+                    };
+                    let (router, listener) = made.map_err(Error::Io)?;
                     let router = counted(router, &slot);
                     router.serve_listener(listener, shutdown.wait()).await
                 },
             )?); // coverage: unreachable (os: a slot fails to start after the first one's bind succeeded)
         }
         Ok(PerSlotServer {
-            local_addr: None,
+            local_addrs: Vec::new(),
             stats,
             shutdown,
             threads,
             finished,
         })
     }
+}
 
-    /// Starts the slots as [`serve`](Self::serve) does, but binds each
-    /// slot's socket on that slot, with compio, and returns once every slot
-    /// is pinned (when placed) and listens. The first slot binds `addr`;
-    /// the others share its port. This one is for a caller already inside
-    /// a compio runtime, which can't block; under `--cfg compio_sim` it is
-    /// the only way to start simulated cores on an address.
-    ///
-    /// # Errors
-    ///
-    /// [`Error::Config`] for zero slots or a placement that can't be met,
-    /// [`Error::Bind`] when a slot can't bind its socket, and
-    /// [`Error::Io`] when a slot's thread can't start or be pinned. With
-    /// `--cfg compio_sim`, [`Error::Config`] when the caller's simulated
-    /// process has fewer slots, before anything binds.
-    pub async fn start<F>(self, addr: SocketAddr, factory: F) -> Result<PerSlotServer, Error>
-    where
-        F: Fn(Slot) -> Router + Send + Sync + 'static,
-    {
-        self.start_probing(addr, Arc::new(factory), &mut || free_tcp_port(addr))
-            .await
-    }
+/// `made`'s output, or `None` when `stopped` completes first.
+async fn first_of<T>(
+    mut made: std::pin::Pin<&mut impl Future<Output = T>>,
+    mut stopped: std::pin::Pin<&mut impl Future<Output = Option<Duration>>>,
+) -> Option<T> {
+    poll_fn(|cx| {
+        if let std::task::Poll::Ready(made) = made.as_mut().poll(cx) {
+            return std::task::Poll::Ready(Some(made));
+        }
+        stopped.as_mut().poll(cx).map(|_| None)
+    })
+    .await
 }
 
 /// Servers running on several slots, started by [`PerSlot`].
 #[derive(Debug)]
 pub struct PerSlotServer {
-    /// The shared address; none when the application made the listeners.
-    local_addr: Option<SocketAddr>,
+    /// Each server's bound address, in the closure's order; none when the
+    /// application made the listeners.
+    local_addrs: Vec<SocketAddr>,
     /// Each slot's CPU and counters.
     stats: PerSlotStats,
     shutdown: Arc<Shutdown>,

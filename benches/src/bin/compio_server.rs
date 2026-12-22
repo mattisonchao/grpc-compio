@@ -72,6 +72,7 @@ fn certificate(options: &Options) -> Result<ServerTlsConfig, Box<dyn std::error:
 /// The router of one slot.
 fn router(slot: Slot, options: &Options, tls: Option<&ServerTlsConfig>) -> Router {
     let mut server = Server::builder()
+        .listen(options.addr)
         .http2_adaptive_window(benches::adaptive_window())
         .tcp_tx_zerocopy(benches::tx_zerocopy());
     if options.routing != Routing::None {
@@ -80,7 +81,10 @@ fn router(slot: Slot, options: &Options, tls: Option<&ServerTlsConfig>) -> Route
             .route_by(ModuloPlacement(slot.count()), benches::key_router);
     }
     if let Some(tls) = tls {
-        server = server.tls_config(tls.clone()).expect("server TLS config");
+        server = server
+            .http3(true)
+            .tls_config(tls.clone())
+            .expect("server TLS config");
     }
     if let Some(layer) = benches::bench_layer() {
         server = server.layer(layer);
@@ -112,12 +116,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let server = match options.transport {
         Transport::H2 => {
             let o = options.clone();
-            per_slot.serve(options.addr, move |slot| router(slot, &o, None))?
+            per_slot.serve(move |slot| [router(slot, &o, None)])?
         }
         Transport::H3 => {
             let tls = certificate(&options)?;
             let o = options.clone();
-            per_slot.serve_http3(options.addr, move |slot| router(slot, &o, Some(&tls)))?
+            per_slot.serve(move |slot| [router(slot, &o, Some(&tls))])?
         }
     };
     eprintln!(
