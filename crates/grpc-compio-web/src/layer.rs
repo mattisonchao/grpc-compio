@@ -36,7 +36,7 @@ use crate::translator::WebTranslator;
 ///     .accept_http1(true)
 ///     .http_adapter(GrpcWebLayer::new().cors(Cors::new().allow_origins(["https://app.example.com"])))
 ///     .add_service(greeter)
-///     .serve("[::]:8080".parse().unwrap())
+///     .serve_at("[::]:8080".parse().unwrap())
 ///     .await
 /// # }
 /// ```

@@ -32,7 +32,7 @@ type AddService = Box<dyn FnOnce(Router) -> Router>;
 /// AdminServices::new(&channelz)
 ///     .add_service(Csds)
 ///     .add_to(Server::builder())
-///     .serve("[::1]:50051".parse().unwrap())
+///     .serve_at("[::1]:50051".parse().unwrap())
 ///     .await
 /// # }
 /// ```
@@ -99,7 +99,7 @@ impl AdminServices {
 ///
 /// # async fn serve_one_slot(channelz: Channelz) -> Result<(), grpc_compio::transport::Error> {
 /// add_admin_services(Server::builder(), &channelz)
-///     .serve("[::1]:50051".parse().unwrap())
+///     .serve_at("[::1]:50051".parse().unwrap())
 ///     .await
 /// # }
 /// ```

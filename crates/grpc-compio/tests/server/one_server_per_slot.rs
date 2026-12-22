@@ -86,10 +86,10 @@ fn a_second_server_on_a_served_slot_and_port_fails_with_config_error() {
             let (addr, stop, first) = serving(on_slot(&slots[1], routed)).await;
             // Before binding: an address in use still gives the
             // configuration error, not a bind error.
-            assert_slot_taken(on_slot(&slots[1], routed).serve(addr).await, 1);
+            assert_slot_taken(on_slot(&slots[1], routed).serve_at(addr).await, 1);
             assert_slot_taken(
                 on_slot(&slots[1].clone(), routed)
-                    .serve_with_shutdown(addr, std::future::ready(()))
+                    .serve_at_with_shutdown(addr, std::future::ready(()))
                     .await,
                 1,
             );

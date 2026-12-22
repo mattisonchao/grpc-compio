@@ -254,7 +254,7 @@ fn serving_on_an_address_ends_with_its_signal() {
         let any = "127.0.0.1:0".parse().unwrap();
         Server::builder()
             .add_service(echo())
-            .serve_with_shutdown(any, stop.wait())
+            .serve_at_with_shutdown(any, stop.wait())
             .await
             .expect("served until the signal");
     });
@@ -269,7 +269,7 @@ fn serving_on_an_address_in_use_fails_to_bind() {
         let held = holder.local_addr().unwrap();
         let served = Server::builder()
             .add_service(echo())
-            .serve_with_shutdown(held, std::future::pending())
+            .serve_at_with_shutdown(held, std::future::pending())
             .await;
         match served {
             Err(Error::Bind { addr, .. }) => assert_eq!(addr, held),

@@ -132,7 +132,7 @@ async fn control_plane(a: &BTreeMap<String, String>) -> Result<(), Box<dyn std::
     Server::builder()
         .add_service(AdsServer::new(store))
         .add_service(lrs)
-        .serve(addr)
+        .serve_at(addr)
         .await?;
     Ok(())
 }
@@ -142,7 +142,7 @@ async fn backend(a: &BTreeMap<String, String>) -> Result<(), Box<dyn std::error:
     let hostname = need(a, "hostname").to_owned();
     Server::builder()
         .add_service(TestServiceServer::new(Backend { hostname }))
-        .serve(addr)
+        .serve_at(addr)
         .await?;
     Ok(())
 }
@@ -186,7 +186,7 @@ async fn rls_server(a: &BTreeMap<String, String>) -> Result<(), Box<dyn std::err
     };
     Server::builder()
         .add_service(RouteLookupServiceServer::new(rls))
-        .serve(addr)
+        .serve_at(addr)
         .await?;
     Ok(())
 }

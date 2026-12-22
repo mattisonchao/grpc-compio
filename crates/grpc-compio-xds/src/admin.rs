@@ -15,7 +15,7 @@
 //! # async fn serve_one_slot(channelz: Channelz) -> Result<(), Box<dyn std::error::Error>> {
 //! let client = XdsClient::new(Bootstrap::from_env()?);
 //! add_admin_services(Server::builder(), &channelz, CsdsService::new([client]))
-//!     .serve("[::1]:50051".parse()?)
+//!     .serve_at("[::1]:50051".parse()?)
 //!     .await?;
 //! # Ok(())
 //! # }

@@ -354,7 +354,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
     let addr: SocketAddr = format!("[::]:{port}").parse()?;
     eprintln!("grpc-compio interop server listening on {addr}");
-    let h2 = router()?.serve(addr);
+    let h2 = router()?.serve_at(addr);
     if port_http3 == 0 {
         h2.await?;
         return Ok(());

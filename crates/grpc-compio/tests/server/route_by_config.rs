@@ -43,10 +43,10 @@ fn serve_fails_with_config_error_when_route_by_has_no_slot() {
             .await
             .unwrap();
         let addr = taken.local_addr().unwrap();
-        assert_config_error(routed_without_slot().serve(addr).await);
+        assert_config_error(routed_without_slot().serve_at(addr).await);
         assert_config_error(
             routed_without_slot()
-                .serve_with_shutdown(addr, std::future::pending())
+                .serve_at_with_shutdown(addr, std::future::pending())
                 .await,
         );
     });

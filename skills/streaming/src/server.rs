@@ -154,7 +154,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
     Server::builder()
         .add_service(RouteGuideServer::new(service))
-        .serve(addr)
+        .serve_at(addr)
         .await?;
     Ok(())
 }

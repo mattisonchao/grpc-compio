@@ -16,7 +16,7 @@
 //!     .accept_http1(true)
 //!     .http_adapter(GrpcWebLayer::new())
 //!     .add_service(greeter)
-//!     .serve("[::]:8080".parse().unwrap())
+//!     .serve_at("[::]:8080".parse().unwrap())
 //!     .await
 //! # }
 //! ```

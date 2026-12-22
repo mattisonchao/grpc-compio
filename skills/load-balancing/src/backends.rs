@@ -43,7 +43,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         serving.push(compio::runtime::spawn(async move {
             Server::builder()
                 .add_service(WhoServer::new(backend))
-                .serve(addr)
+                .serve_at(addr)
                 .await
         }));
     }

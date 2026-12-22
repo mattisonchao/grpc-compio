@@ -34,7 +34,7 @@ fn serve_on_the_listen_address_works() {
             Server::builder()
                 .listen(addr)
                 .fallback(Okay)
-                .serve_with_shutdown(addr, stop.clone().wait()),
+                .serve_at_with_shutdown(addr, stop.clone().wait()),
         );
         let mut h2 = loop {
             if rt::TcpStream::connect(addr).await.is_ok() {
@@ -56,7 +56,7 @@ fn serve_on_another_address_than_listen_is_config_error() {
         let served = Server::builder()
             .listen(listen)
             .fallback(Okay)
-            .serve(other)
+            .serve_at(other)
             .await;
         match served {
             Err(Error::Config(message)) => {

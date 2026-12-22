@@ -259,7 +259,7 @@ async fn main() {
             Server::builder()
                 .trace_propagator(propagator)
                 .add_service(Relay { next })
-                .serve(addr)
+                .serve_at(addr)
                 .await
                 .expect("serve");
         }

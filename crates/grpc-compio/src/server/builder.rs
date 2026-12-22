@@ -187,7 +187,7 @@ impl fmt::Debug for Filter {
 /// # where S: grpc_compio::server::Service + grpc_compio::server::NamedService {
 /// Server::builder()
 ///     .add_service(svc)
-///     .serve("[::1]:50051".parse().unwrap())
+///     .serve_at("[::1]:50051".parse().unwrap())
 ///     .await
 /// # }
 /// ```

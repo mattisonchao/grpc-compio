@@ -188,7 +188,7 @@ pub(crate) async fn run(a: &BTreeMap<String, String>) -> Result<(), Box<dyn std:
             .add_service(LoadBalancerStatsServiceServer::new(StatsService(
                 stats.clone(),
             )))
-            .serve(addr),
+            .serve_at(addr),
     );
 
     let period = Duration::from_micros(1_000_000 / qps.max(1));

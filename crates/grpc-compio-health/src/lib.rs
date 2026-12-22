@@ -16,7 +16,7 @@
 //!
 //! Server::builder()
 //!     .add_service(reporter.service().into_server())
-//!     .serve("[::1]:50051".parse().unwrap())
+//!     .serve_at("[::1]:50051".parse().unwrap())
 //!     .await
 //! # }
 //! ```

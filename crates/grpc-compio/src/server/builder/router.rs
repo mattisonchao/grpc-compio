@@ -171,13 +171,14 @@ impl Router {
     }
 
     /// Serves on `addr` on the current slot until the process ends.
-    pub async fn serve(self, addr: SocketAddr) -> Result<(), Error> {
-        self.serve_with_shutdown(addr, std::future::pending()).await
+    pub async fn serve_at(self, addr: SocketAddr) -> Result<(), Error> {
+        self.serve_at_with_shutdown(addr, std::future::pending())
+            .await
     }
 
     /// Serves on `addr` on the current slot until `signal` completes, then
     /// shuts down gracefully.
-    pub async fn serve_with_shutdown(
+    pub async fn serve_at_with_shutdown(
         mut self,
         addr: SocketAddr,
         signal: impl Future<Output = ()>,

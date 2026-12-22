@@ -45,7 +45,7 @@ pub const DEFAULT_MIN_REPORT_INTERVAL: Duration = Duration::from_secs(30);
 /// let orca = OrcaService::new(&recorder).min_report_interval(Duration::from_secs(5));
 /// Server::builder()
 ///     .add_service(orca.into_server())
-///     .serve("[::1]:50051".parse().unwrap())
+///     .serve_at("[::1]:50051".parse().unwrap())
 ///     .await
 /// # }
 /// ```

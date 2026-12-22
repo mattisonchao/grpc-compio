@@ -20,7 +20,7 @@
 //! Server::builder()
 //!     .add_service(reflection.v1())
 //!     .add_service(reflection.v1alpha())
-//!     .serve("[::1]:50051".parse()?)
+//!     .serve_at("[::1]:50051".parse()?)
 //!     .await?;
 //! # Ok(())
 //! # }

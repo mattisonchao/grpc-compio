@@ -140,7 +140,7 @@ fn a_fatal_accept_failure_ends_serve_with_the_error() {
             .unwrap();
         let served = Server::builder()
             .add_service(Counted(Rc::default()))
-            .serve("127.0.0.1:50051".parse().unwrap())
+            .serve_at("127.0.0.1:50051".parse().unwrap())
             .await;
         let error = format!("{:?}", served.unwrap_err());
         assert!(error.contains("injected"), "{error}");

@@ -12,7 +12,7 @@
 //! let client = XdsClient::new(Bootstrap::from_env()?);
 //! Server::builder()
 //!     .add_service(CsdsService::new([client]).into_server())
-//!     .serve("[::1]:50052".parse()?)
+//!     .serve_at("[::1]:50052".parse()?)
 //!     .await?;
 //! # Ok(())
 //! # }

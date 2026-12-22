@@ -58,7 +58,7 @@ async fn main() {
         .accept_http1(true)
         .http_adapter(GrpcWebLayer::new())
         .add_service(Echo)
-        .serve(addr)
+        .serve_at(addr)
         .await
         .expect("the server runs");
 }

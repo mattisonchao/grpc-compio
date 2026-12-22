@@ -49,7 +49,7 @@ mod real {
         });
         Server::builder()
             .add_service(WorkerServiceServer::new(worker))
-            .serve(addr)
+            .serve_at(addr)
             .await?;
         Ok(())
     }
