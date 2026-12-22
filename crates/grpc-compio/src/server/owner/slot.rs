@@ -14,11 +14,14 @@
 //!    once its connections have ended (or drains on a shutdown).
 //! 2. **Draining**: the shutdown was requested, or accepting failed for
 //!    good. Accepting stops, every connection is told to GOAWAY, and the
-//!    slot waits for them to end. A shutdown with a grace cancels the calls
-//!    still running once the grace has passed.
-//! 3. **Done**: every connection ended; the server returns.
+//!    slot waits for them, and for the calls other slots handed it, to end.
+//!    A shutdown with a grace cancels the calls still running once the
+//!    grace has passed.
+//! 3. **Done**: every connection and handed call ended; the server returns.
 //!
-//! Calls other slots hand over (inbox messages) are taken until the end.
+//! Calls other slots hand over (inbox messages) are taken until the end,
+//! and counted like connections until they end: a server never returns
+//! while a call it runs is open, wherever the call came from.
 
 use crate::util::later;
 use std::collections::HashSet;
@@ -49,8 +52,12 @@ pub(crate) enum Event {
     ShutdownGrace(Duration),
     /// A connection's task ended.
     ConnectionEnded(ConnId),
-    /// Another slot handed over a call (an inbox message).
+    /// Another slot handed over a call (an inbox message). It counts as
+    /// running here until [`HandedEnded`](Self::HandedEnded).
     Handed,
+    /// A handed-over call this slot started has ended (here, or wherever
+    /// it went on to).
+    HandedEnded,
     /// The deadline from [`SlotState::poll_timeout`] may have passed.
     Timer,
 }
@@ -73,7 +80,7 @@ pub(crate) enum Action {
     StartHanded,
     /// Answer the handed-over call as unavailable: this server is done.
     RefuseHanded,
-    /// Every connection ended: the server returns.
+    /// Every connection and handed call ended: the server returns.
     Finish,
 }
 
@@ -92,6 +99,8 @@ pub(crate) enum Phase {
 pub(crate) struct SlotState {
     phase: Phase,
     connections: HashSet<ConnId>,
+    /// The handed-over calls started and not ended yet.
+    handed: usize,
     /// The most connections served at once; `None` for no limit.
     max_connections: Option<usize>,
     next_id: u64,
@@ -116,6 +125,7 @@ impl SlotState {
         SlotState {
             phase: Phase::Accepting,
             connections: HashSet::new(),
+            handed: 0,
             max_connections: None,
             next_id: 0,
             delay: Duration::ZERO,
@@ -217,11 +227,19 @@ impl SlotState {
                 debug_assert!(known, "{id:?} ended twice or was never spawned");
                 self.finish_if_empty(out);
             }
-            Event::Handed => out.push(if self.phase == Phase::Done {
-                Action::RefuseHanded
-            } else {
-                Action::StartHanded
-            }),
+            Event::Handed => {
+                if self.phase == Phase::Done {
+                    out.push(Action::RefuseHanded);
+                } else {
+                    self.handed += 1;
+                    out.push(Action::StartHanded);
+                }
+            }
+            Event::HandedEnded => {
+                debug_assert!(self.handed > 0, "a handed call ended twice");
+                self.handed = self.handed.saturating_sub(1);
+                self.finish_if_empty(out);
+            }
             Event::Timer => {}
         }
         if let Some(until) = self.paused_until
@@ -248,7 +266,10 @@ impl SlotState {
     }
 
     fn finish_if_empty(&mut self, out: &mut Vec<Action>) {
-        if matches!(self.phase, Phase::Draining | Phase::Exhausted) && self.connections.is_empty() {
+        if matches!(self.phase, Phase::Draining | Phase::Exhausted)
+            && self.connections.is_empty()
+            && self.handed == 0
+        {
             self.phase = Phase::Done;
             self.cancel_at = None;
             out.push(Action::Finish);

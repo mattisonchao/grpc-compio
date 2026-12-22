@@ -100,10 +100,18 @@ pub(in crate::server) async fn run_slot(
                         }
                         SlotCommand::Handed(parcel) => {
                             state.handle(slot::Event::Handed, now, &mut actions);
-                            // The action is this parcel's.
-                            if let Some(slot::Action::StartHanded) = actions.pop() {
-                                start_handed(parcel, &routes);
+                            // The action is this parcel's; a `CancelCalls`
+                            // due now may follow it, and stays to be done.
+                            let start = actions
+                                .iter()
+                                .position(|action| *action == slot::Action::StartHanded);
+                            if let Some(at) = start {
+                                actions.remove(at);
+                                start_handed(parcel, &routes, HandedGuard(commands.sender()));
                             } // coverage: unreachable (race: a handed call meets a slot that has already finished)
+                        }
+                        SlotCommand::HandedEnded => {
+                            state.handle(slot::Event::HandedEnded, now, &mut actions);
                         }
                         SlotCommand::Steered(accepted) => {
                             // Counted and served as if this slot accepted it.

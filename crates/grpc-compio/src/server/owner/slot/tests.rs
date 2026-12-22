@@ -173,8 +173,25 @@ fn handed_calls_are_taken_until_done() {
     let a = h.accept();
     h.event(Event::ShutdownRequested);
     assert_eq!(h.event(Event::Handed), [Action::StartHanded]);
-    h.event(Event::ConnectionEnded(a));
+    // Two handed calls still run: the server isn't done.
+    assert_eq!(h.event(Event::ConnectionEnded(a)), []);
+    assert_eq!(h.event(Event::HandedEnded), []);
+    assert_eq!(h.event(Event::HandedEnded), [Action::Finish]);
     assert_eq!(h.event(Event::Handed), [Action::RefuseHanded]);
+}
+
+/// A slot with no connections of its own, running only calls other slots
+/// (or a bridge) handed it, drains them too: its grace cancels them, and it
+/// is done once they end.
+#[test]
+fn a_grace_cancels_the_handed_calls_too() {
+    let mut h = Harness::new();
+    assert_eq!(h.event(Event::Handed), [Action::StartHanded]);
+    assert_eq!(h.event(Event::ShutdownRequested), [Action::GoAwayAll]);
+    h.event(Event::ShutdownGrace(Duration::from_millis(100)));
+    h.now += Duration::from_millis(100);
+    assert_eq!(h.event(Event::Timer), [Action::CancelCalls]);
+    assert_eq!(h.event(Event::HandedEnded), [Action::Finish]);
 }
 
 #[test]
@@ -228,7 +245,8 @@ fn an_ended_incoming_serves_its_connections_until_they_end() {
     assert_eq!(h.timeout(), None);
     assert_eq!(h.event(Event::ConnectionEnded(a)), []);
     assert_eq!(h.event(Event::Handed), [Action::StartHanded]);
-    assert_eq!(h.event(Event::ConnectionEnded(b)), [Action::Finish]);
+    assert_eq!(h.event(Event::ConnectionEnded(b)), []);
+    assert_eq!(h.event(Event::HandedEnded), [Action::Finish]);
     assert_eq!(h.state.phase(), Phase::Done);
     assert!(!h.state.failed());
 }

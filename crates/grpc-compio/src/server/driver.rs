@@ -59,6 +59,8 @@ enum SlotCommand {
     Ended(ConnId),
     /// Another slot handed over a call.
     Handed(Parcel),
+    /// A handed call this slot started has ended.
+    HandedEnded,
     /// Another slot accepted a connection steered to this one.
     Steered(Accepted),
 }
@@ -147,10 +149,11 @@ fn is_temporary(error: &io::Error) -> bool {
     gone_before_taken || out_of_descriptors
 }
 
-/// Starts a call another slot handed over: here, or sends it on.
-pub(super) fn start_handed(parcel: Parcel, routes: &Rc<SlotRoutes>) {
+/// Starts a call another slot handed over: here, or sends it on. `running`
+/// is kept while the call runs here, and dropped once it ended or went on.
+pub(super) fn start_handed<G: 'static>(parcel: Parcel, routes: &Rc<SlotRoutes>, running: G) {
     match routes.slot.receive(parcel) {
-        Arrival::Run(call, hint) => run_handed(call, hint, routes),
+        Arrival::Run(call, hint) => run_handed(call, hint, routes, running),
         Arrival::Gone => {}
         Arrival::Resolve(parcel, resolve) => {
             let routes = routes.clone();
@@ -158,7 +161,7 @@ pub(super) fn start_handed(parcel: Parcel, routes: &Rc<SlotRoutes>) {
                 if let Arrival::Run(call, hint) =
                     routes.slot.receive_resolved(parcel, resolve).await
                 {
-                    run_handed(call, hint, &routes);
+                    run_handed(call, hint, &routes, running);
                 } // coverage: unreachable (race: an accept meets a slot that has taken the listener back)
             })
             .detach();
@@ -166,8 +169,13 @@ pub(super) fn start_handed(parcel: Parcel, routes: &Rc<SlotRoutes>) {
     }
 }
 
-/// Runs a handed call on this slot.
-fn run_handed(mut call: Moving, hint: Option<SlotId>, routes: &Rc<SlotRoutes>) {
+/// Runs a handed call on this slot, keeping `running` until it ends.
+fn run_handed<G: 'static>(
+    mut call: Moving,
+    hint: Option<SlotId>,
+    routes: &Rc<SlotRoutes>,
+    running: G,
+) {
     let ended = call.ended;
     call.head.extensions.insert(HandedOff);
     start_call(
@@ -180,8 +188,18 @@ fn run_handed(mut call: Moving, hint: Option<SlotId>, routes: &Rc<SlotRoutes>) {
             parent: Some(&call.span),
             socket: None,
         },
-        || ended,
+        || (ended, running),
     );
+}
+
+/// Tells the slot's state machine, when dropped, that a handed call it
+/// started has ended.
+struct HandedGuard(CommandSender<SlotCommand>);
+
+impl Drop for HandedGuard {
+    fn drop(&mut self) {
+        self.0.send(SlotCommand::HandedEnded);
+    }
 }
 
 /// What a connection gets from the server's [`ConnectionGate`]: a filter

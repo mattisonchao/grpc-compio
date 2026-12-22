@@ -116,7 +116,7 @@ impl Router {
             let weak = Rc::downgrade(&routes);
             routes.slot.serve(move |parcel| {
                 if let Some(routes) = weak.upgrade() {
-                    crate::server::driver::start_handed(parcel, &routes);
+                    crate::server::driver::start_handed(parcel, &routes, ());
                 } // coverage: unreachable (race: a handed parcel arrives after the server ended)
             })?
         };
