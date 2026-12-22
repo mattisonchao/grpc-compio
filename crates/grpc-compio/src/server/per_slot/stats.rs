@@ -21,8 +21,13 @@ pub struct PerSlotStats {
 }
 
 impl PerSlotStats {
-    pub(super) fn new(group: SlotGroup, cpus: Arc<[Option<usize>]>) -> Self {
+    pub(in crate::server) fn new(group: SlotGroup, cpus: Arc<[Option<usize>]>) -> Self {
         PerSlotStats { group, cpus }
+    }
+
+    /// Of no slots.
+    pub(in crate::server) fn none() -> Self {
+        PerSlotStats::new(SlotGroup::new(1), Arc::from([]))
     }
 
     /// Each slot's counts now, in slot order.

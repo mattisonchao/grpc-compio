@@ -1,0 +1,121 @@
+//! Binding one address for every slot at once, once every slot
+//! has made its servers: port 0 picks one port for all, and the UDP sockets join
+//! their reuseport group in slot order, which HTTP/3 steering needs.
+
+use std::net::SocketAddr;
+
+use crate::server::per_slot::sockets;
+#[cfg(feature = "http3")]
+use crate::server::per_slot::sockets::per_slot_http3_first_socket;
+use crate::transport::Error;
+
+/// What a server listens on: the same for the servers of one address on
+/// every slot.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(in crate::server) struct Shape {
+    pub(in crate::server) addr: SocketAddr,
+    pub(in crate::server) tcp: bool,
+    pub(in crate::server) udp: bool,
+}
+
+/// One slot's sockets of an address.
+#[derive(Debug)]
+pub(in crate::server) struct Sockets {
+    pub(in crate::server) tcp: Option<std::net::TcpListener>,
+    #[cfg_attr(not(feature = "http3"), allow(dead_code))]
+    pub(in crate::server) udp: Option<Udp>,
+}
+
+/// A slot's UDP socket, and the steering votes of its group.
+#[cfg(feature = "http3")]
+pub(in crate::server) type Udp = (
+    std::net::UdpSocket,
+    std::sync::Arc<crate::server::per_slot::SteeringVotes>,
+);
+
+/// No HTTP/3 without the feature.
+#[cfg(not(feature = "http3"))]
+pub(in crate::server) type Udp = std::convert::Infallible;
+
+/// Every address, bound for every slot.
+pub(super) struct Bound {
+    /// By server.
+    pub(super) addrs: Vec<Option<SocketAddr>>,
+    /// By slot, then by server.
+    pub(super) per_slot: Vec<Vec<Option<Sockets>>>,
+}
+
+/// Binds the servers' `shapes` (`None`: nothing to bind) for `count` slots.
+pub(super) fn bind_all(shapes: &[Option<Shape>], count: usize) -> Result<Bound, Error> {
+    let mut addrs = Vec::with_capacity(shapes.len());
+    let mut per_slot: Vec<Vec<Option<Sockets>>> = (0..count).map(|_| Vec::new()).collect();
+    for shape in shapes {
+        let Some(shape) = shape else {
+            addrs.push(None);
+            for sockets in &mut per_slot {
+                sockets.push(None);
+            }
+            continue;
+        };
+        let (addr, bound) = bind(*shape, count)?;
+        addrs.push(Some(addr));
+        for (sockets, bound) in per_slot.iter_mut().zip(bound) {
+            sockets.push(Some(bound));
+        }
+    }
+    Ok(Bound { addrs, per_slot })
+}
+
+/// Binds `shape` for `count` slots: the bound address, and each slot's
+/// sockets in slot order.
+fn bind(shape: Shape, count: usize) -> Result<(SocketAddr, Vec<Sockets>), Error> {
+    #[cfg(feature = "http3")]
+    if shape.udp {
+        return bind_with_udp(shape, count);
+    }
+    let addr = shape.addr;
+    let tcp =
+        sockets::reuse_port_sockets(addr, count).map_err(|source| Error::Bind { addr, source })?;
+    let local = tcp[0].local_addr()?;
+    let sockets = tcp
+        .into_iter()
+        .map(|tcp| Sockets {
+            tcp: Some(tcp),
+            udp: None,
+        })
+        .collect();
+    Ok((local, sockets))
+}
+
+#[cfg(feature = "http3")]
+fn bind_with_udp(shape: Shape, count: usize) -> Result<(SocketAddr, Vec<Sockets>), Error> {
+    use crate::server::per_slot::SteeringVotes;
+    use crate::transport::http3::reuseport;
+
+    let at = |addr: SocketAddr| move |source| Error::Bind { addr, source };
+    let mut local = shape.addr;
+    let mut tcp = Vec::new();
+    if shape.tcp {
+        let first = per_slot_http3_first_socket(local).map_err(at(local))?;
+        local = first.local_addr()?;
+        tcp.push(Some(first));
+        for _ in 1..count {
+            tcp.push(Some(sockets::reuse_port_socket(local).map_err(at(local))?));
+        }
+    } else {
+        tcp.resize_with(count, || None);
+    }
+    // In slot order: a socket's place in its group is its slot.
+    let udp = reuseport::bind(local, count).map_err(at(local))?;
+    local = udp[0].local_addr()?;
+    let votes = std::sync::Arc::new(SteeringVotes::new(count, udp[0].try_clone()?));
+    let sockets = tcp
+        .into_iter()
+        .zip(udp)
+        .map(|(tcp, udp)| Sockets {
+            tcp,
+            udp: Some((udp, votes.clone())),
+        })
+        .collect();
+    Ok((local, sockets))
+}

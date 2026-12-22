@@ -41,12 +41,37 @@ impl Server {
     /// single server does it go to the other slot's one server whatever its
     /// port, as before slots had several servers. Port 0 binds a port the
     /// system picks, the same one on every slot. A single server's
-    /// [`serve_at`](crate::server::Router::serve_at) and
-    /// [`serve_at_with_shutdown`](crate::server::Router::serve_at_with_shutdown)
+    /// [`serve`](crate::server::Router::serve) and
+    /// [`serve_with_shutdown`](crate::server::Router::serve_with_shutdown)
     /// must be given the same address, or they fail with
     /// [`Error::Config`](crate::transport::Error::Config) before binding.
     pub fn listen(mut self, addr: std::net::SocketAddr) -> Self {
         self.config.listen = Some(addr);
+        self
+    }
+
+    /// Serves the connections `listener` takes, instead of listening on an
+    /// address: a Unix socket's, an in-process one, or a stream of the
+    /// application's own ([`Listener::from_incoming`]). A listener serves
+    /// one server; on a slot, it waits for no other slot.
+    pub fn listener(mut self, listener: Listener) -> Self {
+        self.config.listener = Some(super::serve::Handover::new(listener));
+        self
+    }
+
+    /// Serves HTTP/3 alone, on UDP on the [`listen`](Self::listen) port,
+    /// and nothing on TCP. [`http3`](Self::http3) serves both.
+    #[cfg(feature = "http3")]
+    pub fn http3_only(mut self, enabled: bool) -> Self {
+        self.config.http3_only = enabled;
+        self
+    }
+
+    /// Serves HTTP/3 on `socket`, a UDP socket the application bound,
+    /// beside the server's TCP address or listener if it has one.
+    #[cfg(feature = "http3")]
+    pub fn http3_socket(mut self, socket: std::net::UdpSocket) -> Self {
+        self.config.http3_socket = Some(super::serve::Handover::new(socket));
         self
     }
 
@@ -241,7 +266,7 @@ impl Server {
     }
 
     /// Sets `TCP_NODELAY` on each connection (on by default), when the server
-    /// binds its listener itself ([`serve_at`](Router::serve_at),
+    /// binds its listener itself ([`serve`](Router::serve),
     /// [`PerSlot`](crate::server::PerSlot)). A listener
     /// passed to [`serve_with_listener`](Router::serve_with_listener) keeps
     /// its own [`ListenerOptions`].

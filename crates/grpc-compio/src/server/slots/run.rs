@@ -1,0 +1,306 @@
+//! What a slot's thread runs, from its start to its end: its mailbox, its
+//! servers, and their stop.
+
+use std::future::{Future, poll_fn};
+use std::io;
+use std::pin::{Pin, pin};
+use std::sync::Arc;
+use std::task::{Context, Poll};
+use std::time::Duration;
+
+use super::Sockets;
+use super::context::SlotContext;
+use super::gate::Gate;
+use super::into::Making;
+use super::mailbox::{Running, Starter};
+use super::set::{Phase, Set, Stop};
+use super::watching::Watching;
+use crate::BoxError;
+use crate::routing::{Slot as RoutingSlot, SlotId};
+use crate::rt;
+use crate::server::Router;
+use crate::server::builder::Prepared;
+use crate::server::redirect::InboxHold;
+use crate::transport::Error;
+
+/// How long a mailbox gets to finish once a slot failed.
+const CLEAN_UP: Duration = Duration::from_secs(5);
+
+/// An `add_server` closure, for one slot.
+pub(super) type ServerMaker<M> = Box<dyn FnOnce(SlotContext<M>) -> Making<Router> + Send>;
+
+/// What one slot is to run.
+pub(super) struct SlotPlan<M> {
+    pub(super) name: Arc<str>,
+    pub(super) slot: RoutingSlot,
+    pub(super) mailbox: Starter<M>,
+    pub(super) servers: Vec<ServerMaker<M>>,
+}
+
+/// Records that a slot ended, once dropped; and why, if it panicked.
+pub(super) struct End {
+    set: Arc<Set>,
+    slot: SlotId,
+    /// The slot's thread runs.
+    running: bool,
+}
+
+impl End {
+    pub(super) fn new(set: Arc<Set>, slot: SlotId) -> Self {
+        End {
+            set,
+            slot,
+            running: false,
+        }
+    }
+}
+
+impl Drop for End {
+    fn drop(&mut self) {
+        if std::thread::panicking() {
+            self.set
+                .fail(self.slot.index(), panicked(&self.set, self.slot));
+        }
+        self.set.end(self.slot.index(), self.running);
+    }
+}
+
+fn panicked(set: &Set, slot: SlotId) -> Error {
+    Error::Io(io::Error::other(format!(
+        "slot {} panicked",
+        set.name(slot.index())
+    )))
+}
+
+/// Runs a slot.
+pub(super) async fn run<M: 'static>(plan: SlotPlan<M>, mut end: End, pinned: io::Result<()>) {
+    end.running = true;
+    let (set, id) = (end.set.clone(), end.slot);
+    if let Err(error) = pinned {
+        return set.fail(id.index(), Error::Io(error)); // coverage: unreachable (os: pinning to a CPU the process may run on fails)
+    }
+    // The inbox is the slot's, not its servers': drained until its end.
+    let inbox = InboxHold::new(&plan.slot);
+    noticing(&set, id.index(), whole(&set, plan)).await;
+    drop(inbox);
+}
+
+/// `slot`'s work, noting when the slot has seen the set stop: its thread
+/// isn't blocked.
+async fn noticing(set: &Arc<Set>, slot: usize, work: impl Future<Output = ()>) {
+    let mut watching = Watching::new(set.clone());
+    let mut noticed = false;
+    let mut work = pin!(work);
+    poll_fn(|cx| {
+        if !noticed && watching.changed(cx) && set.lock().stop.is_some() {
+            noticed = true;
+            set.change(|state| state.noticed[slot] = true);
+        }
+        work.as_mut().poll(cx)
+    })
+    .await;
+}
+
+/// A slot's work: mailbox, servers, and the stop in the reverse order.
+async fn whole<M: 'static>(set: &Arc<Set>, plan: SlotPlan<M>) {
+    let slot = plan.slot.id().index();
+    let making = set.warning(slot, (plan.mailbox)(plan.slot, plan.name));
+    let (context, mut mailbox) = match set.unless_stopped(making).await {
+        Some(Ok(made)) => made,
+        Some(Err(error)) => return set.fail(slot, into_error(error)),
+        None => return,
+    };
+    let count = plan.servers.len();
+    let served = {
+        let serving = serve(set, &context, plan.servers);
+        beside(set, &context, &mut mailbox, serving).await
+    };
+    if let Err(error) = served {
+        set.fail(slot, error);
+    }
+    set.change(|state| state.phases[slot] = Phase::Stopped);
+    // Calls still running on other slots may message this one: its mailbox
+    // goes on until every slot's servers have stopped. Without servers, it
+    // is all there is: until the set stops.
+    let stopped = set.until(|state| match state.stop {
+        Some(Stop::Failed) => Some(()),
+        Some(Stop::Graceful(_)) => state.stopped().then_some(()),
+        None => (count > 0 && state.stopped()).then_some(()),
+    });
+    let stopped = async {
+        stopped.await;
+        Ok(())
+    };
+    if let Err(error) = beside(set, &context, &mut mailbox, stopped).await {
+        set.fail(slot, error);
+    }
+    if let Some(mailbox) = mailbox {
+        finish(set, slot, mailbox).await;
+    }
+}
+
+/// `work`, unless the slot's mailbox panics first.
+async fn beside<M>(
+    set: &Set,
+    context: &SlotContext<M>,
+    mailbox: &mut Option<Running>,
+    work: impl Future<Output = Result<(), Error>>,
+) -> Result<(), Error> {
+    let mut work = pin!(work);
+    let ended = poll_fn(|cx| {
+        if poll_ended(mailbox, cx).is_ready() {
+            // It ends by itself only once closed.
+            return Poll::Ready(Err(panicked(set, context.id())));
+        }
+        work.as_mut().poll(cx)
+    });
+    ended.await
+}
+
+/// Ready once the mailbox's task ended; it has none after that.
+fn poll_ended(
+    mailbox: &mut Option<Running>,
+    cx: &mut Context<'_>,
+) -> Poll<Result<(), rt::JoinError>> {
+    let Some(running) = mailbox else {
+        return Poll::Pending;
+    };
+    let Some(task) = &mut running.task else {
+        return Poll::Pending;
+    };
+    let ended = Pin::new(task).poll(cx);
+    if ended.is_ready() {
+        running.task = None;
+        *mailbox = None;
+    }
+    ended
+}
+
+/// Stops the mailbox: it handles the messages it has (not if a slot failed),
+/// then runs its `stop`. It takes as long as it needs, or the shutdown's
+/// grace, or [`CLEAN_UP`] once a slot failed.
+async fn finish(set: &Arc<Set>, slot: usize, mailbox: Running) {
+    let failed = set.lock().stop == Some(Stop::Failed);
+    mailbox.close(failed);
+    let mut watching = Watching::new(set.clone());
+    let mut limit = None;
+    let mut timer = None;
+    let mut mailbox = Some(mailbox);
+    let ended = poll_fn(|cx| {
+        if let Poll::Ready(ended) = poll_ended(&mut mailbox, cx) {
+            return Poll::Ready(Some(ended));
+        }
+        if watching.changed(cx) {
+            let wanted = match set.lock().stop {
+                Some(Stop::Failed) => Some(CLEAN_UP),
+                Some(Stop::Graceful(grace)) => grace,
+                None => None,
+            };
+            if wanted != limit {
+                limit = wanted;
+                timer = wanted.map(|limit| Box::pin(rt::sleep(limit)));
+            }
+        }
+        match &mut timer {
+            Some(timer) => timer.as_mut().poll(cx).map(|()| None),
+            None => Poll::Pending,
+        }
+    });
+    match ended.await {
+        Some(Ok(())) => {}
+        Some(Err(_)) => set.fail(slot, panicked(set, SlotId::new(slot as u32))),
+        None => tracing::warn!(
+            slot = set.name(slot),
+            "the mailbox didn't stop in time: dropped"
+        ),
+    }
+}
+
+/// Makes the slot's servers and serves them until each has stopped, or the
+/// first error.
+async fn serve<M: 'static>(
+    set: &Arc<Set>,
+    context: &SlotContext<M>,
+    makers: Vec<ServerMaker<M>>,
+) -> Result<(), Error> {
+    let slot = context.id().index();
+    let making = async {
+        let mut servers = Vec::with_capacity(makers.len());
+        for make in makers {
+            let router = make(context.clone()).await.map_err(into_error)?;
+            servers.push(router.prepare(context.routing())?);
+        }
+        Ok::<Vec<Prepared>, Error>(servers)
+    };
+    let Some(servers) = set.unless_stopped(set.warning(slot, making)).await else {
+        return Ok(());
+    };
+    let servers = servers?;
+    let shapes = servers.iter().map(Prepared::shape).collect();
+    let Some(sockets) = set.sockets(slot, shapes).await? else {
+        return Ok(());
+    };
+    let tasks = servers
+        .into_iter()
+        .zip(sockets)
+        .enumerate()
+        .map(|(index, (server, sockets))| {
+            let task = rt::spawn(serve_one(set, slot, index, server, sockets));
+            (index, task)
+        })
+        .collect();
+    all(set, context.id(), tasks).await
+}
+
+fn serve_one(
+    set: &Arc<Set>,
+    slot: usize,
+    index: usize,
+    server: Prepared,
+    sockets: Option<Sockets>,
+) -> impl Future<Output = Result<(), Error>> + use<> {
+    let signal = set.clone().stopping(index, server.shutdown_grace());
+    server.serve(sockets, signal, Gate::new(set, slot))
+}
+
+/// Waits for every server of slot `id` to stop. The first error stops the
+/// set, and so the others; a panic ends the slot where it is, since its
+/// state may be half updated.
+async fn all(
+    set: &Set,
+    id: SlotId,
+    mut tasks: Vec<(usize, rt::JoinHandle<Result<(), Error>>)>,
+) -> Result<(), Error> {
+    poll_fn(|cx| {
+        let mut at = 0;
+        while at < tasks.len() {
+            match Pin::new(&mut tasks[at].1).poll(cx) {
+                Poll::Pending => at += 1,
+                Poll::Ready(ended) => {
+                    let (server, _) = tasks.swap_remove(at);
+                    match ended {
+                        Ok(Ok(())) => {}
+                        Ok(Err(error)) => set.fail(id.index(), error),
+                        Err(_) => return Poll::Ready(Err(panicked(set, id))),
+                    }
+                    set.server_done(id.index(), server);
+                }
+            }
+        }
+        if tasks.is_empty() {
+            Poll::Ready(Ok(()))
+        } else {
+            Poll::Pending
+        }
+    })
+    .await
+}
+
+/// A closure's error as the handle returns it: a transport error as it is,
+/// any other as [`Error::Io`]'s source.
+fn into_error(error: BoxError) -> Error {
+    match error.downcast::<Error>() {
+        Ok(error) => *error,
+        Err(error) => Error::Io(io::Error::other(error)),
+    }
+}

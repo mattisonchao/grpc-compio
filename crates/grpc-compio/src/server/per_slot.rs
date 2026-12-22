@@ -20,17 +20,19 @@ mod cpus;
 mod launch;
 mod server;
 mod slot_body;
-mod sockets;
+pub(super) mod sockets;
 mod spawn;
 mod start;
 mod state;
 mod stats;
 
 pub use cpus::SlotPlacement;
+pub(super) use cpus::plan;
 use sockets::*;
 use spawn::*;
+pub(super) use start::new_slots;
 #[cfg(feature = "http3")]
-use state::SteeringVotes;
+pub(super) use state::SteeringVotes;
 use state::{Done, Finished, Report, Shutdown, SlotEnd};
 pub use stats::{PerSlotStats, SlotStats};
 
@@ -260,7 +262,9 @@ impl PerSlot {
                     };
                     let (router, listener) = made.map_err(Error::Io)?;
                     let router = counted(router, &slot);
-                    router.serve_listener(listener, shutdown.wait()).await
+                    router
+                        .serve_listener(listener, shutdown.wait(), super::slots::Gate::default())
+                        .await
                 },
             )?); // coverage: unreachable (os: a slot fails to start after the first one's bind succeeded)
         }

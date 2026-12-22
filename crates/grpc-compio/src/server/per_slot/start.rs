@@ -23,7 +23,7 @@ impl PerSlot {
 }
 
 /// A new group of slots, slot `i` on `cpus[i]`.
-pub(super) fn new_slots(cpus: &[Option<usize>]) -> Result<Vec<Slot>, Error> {
+pub(in crate::server) fn new_slots(cpus: &[Option<usize>]) -> Result<Vec<Slot>, Error> {
     let count = u32::try_from(cpus.len())
         // coverage: unreachable (a plan has a CPU per slot, and 2^32 slots can't be planned)
         .map_err(|_| Error::Config(format!("{} slots is too many", cpus.len())))?;

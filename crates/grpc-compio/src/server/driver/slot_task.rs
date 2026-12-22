@@ -8,6 +8,7 @@ pub(in crate::server) async fn run_slot(
     signal: impl Future<Output = Option<Duration>>,
     routes: Rc<SlotRoutes>,
     config: Rc<Config>,
+    gate: Gate,
 ) -> Result<(), Error> {
     let commands = Commands::new();
     // Takes calls other slots hand to this one, until serving ends.
@@ -24,6 +25,8 @@ pub(in crate::server) async fn run_slot(
             sender.send(SlotCommand::Steered(accepted));
         })
     });
+    // Hand-offs wait in `commands` until the other slots can take theirs.
+    gate.pass().await;
     let mut state = SlotState::new().with_max_connections(config.max_connections);
     // Tells every connection to GOAWAY.
     let goaway = Shutdown::default();

@@ -117,9 +117,17 @@ pub(super) struct Config {
     pub(super) http3_slot: Option<crate::routing::SlotId>,
     /// The address the server listens on, from [`Server::listen`].
     pub(super) listen: Option<std::net::SocketAddr>,
+    /// The application's own listener, from [`Server::listener`].
+    pub(super) listener: Option<serve::Handover<Listener>>,
     /// Whether `PerSlot` also serves HTTP/3 on the `listen` port.
     #[cfg(feature = "http3")]
     pub(super) http3: bool,
+    /// Whether the server serves HTTP/3 alone, no TCP.
+    #[cfg(feature = "http3")]
+    pub(super) http3_only: bool,
+    /// The application's own UDP socket, from [`Server::http3_socket`].
+    #[cfg(feature = "http3")]
+    pub(super) http3_socket: Option<serve::Handover<std::net::UdpSocket>>,
     /// The QUIC idle timeout and congestion controller.
     #[cfg(feature = "http3")]
     pub(super) http3_quic: crate::transport::http3::QuicTuning,
@@ -348,11 +356,13 @@ mod dispatch;
 mod policy;
 mod prepare;
 mod router;
+mod serve;
 mod services;
 mod transport;
 
 pub(super) use self::dispatch::*;
 pub(super) use self::prepare::*;
+pub(super) use self::serve::Prepared;
 
 #[cfg(test)]
 mod tests;

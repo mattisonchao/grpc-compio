@@ -54,6 +54,8 @@ mod server_unary;
 mod shutdown_grace;
 mod shutdown_handshaking;
 mod slot_lanes;
+mod slots;
+mod slots_mailbox;
 mod slow_reader;
 mod steering;
 mod steering_edge;

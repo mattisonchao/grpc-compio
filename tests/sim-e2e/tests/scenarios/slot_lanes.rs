@@ -1,4 +1,4 @@
-//! Slot lanes on compio-sim: a `PerSlot` server whose slots each serve two
+//! Slot lanes on compio-sim: slots that each serve two
 //! ports. Calls made while the server starts, for a key another slot owns,
 //! end within their deadline (OK, or `Unavailable` before it listens) and
 //! never hang; once it serves, each runs on its owner slot's server of the
@@ -13,9 +13,10 @@ use std::time::Duration;
 use compio_sim::{machine, process};
 use grpc_compio::client::{Channel, Endpoint, Grpc as Client};
 use grpc_compio::codec::ProstCodec;
-use grpc_compio::routing::Slot;
 use grpc_compio::rt;
-use grpc_compio::server::{Call, Grpc, NamedService, PerSlot, PerSlotServer, Server, Service};
+use grpc_compio::server::{
+    Call, Grpc, NamedService, Server, Service, SlotContext, Slots, SlotsHandle,
+};
 use grpc_compio::{Code, Request, Response, Status};
 
 use crate::placements::{HashPlacement, shard_router};
@@ -56,7 +57,7 @@ impl Service for Where {
 
 /// Starts the two-slot, two-port server on a machine of its own; the
 /// server, once started, goes to `running`.
-fn start(running: &Rc<RefCell<Option<PerSlotServer>>>) -> std::net::IpAddr {
+fn start(running: &Rc<RefCell<Option<SlotsHandle>>>) -> std::net::IpAddr {
     let dc = machine::add_datacenter();
     let host = machine::add("lanes", dc);
     let running = running.clone();
@@ -66,17 +67,19 @@ fn start(running: &Rc<RefCell<Option<PerSlotServer>>>) -> std::net::IpAddr {
         .spawn(move || {
             let running = running.clone();
             async move {
-                let server = PerSlot::new(2)
-                    .start(|slot: Slot| {
-                        PORTS.map(|port| {
-                            Server::builder()
-                                .listen(SocketAddr::from(([0, 0, 0, 0], port)))
-                                .route_by(HashPlacement::new(slot.count()), shard_router)
-                                .add_service(Where(format!("{}/{port}", slot.id())))
-                        })
-                    })
-                    .await
-                    .expect("the server starts");
+                let serve = |port: u16| {
+                    move |slot: SlotContext| {
+                        Server::builder()
+                            .listen(SocketAddr::from(([0, 0, 0, 0], port)))
+                            .route_by(HashPlacement::new(slot.count()), shard_router)
+                            .add_service(Where(format!("{}/{port}", slot.id())))
+                    }
+                };
+                let server = Slots::new("lanes", 2)
+                    .add_server(serve(PORTS[0]))
+                    .add_server(serve(PORTS[1]))
+                    .serve();
+                server.ready().await.expect("the slots serve");
                 *running.borrow_mut() = Some(server);
             }
         });
@@ -152,7 +155,7 @@ fn hand_offs_while_the_slots_start_end_in_time_then_stay_on_their_port() {
         }
         let server = running.borrow_mut().take().expect("started");
         server.shutdown();
-        rt::timeout(Duration::from_secs(30), server.wait())
+        rt::timeout(Duration::from_secs(30), server)
             .await
             .expect("the server stops")
             .unwrap();
@@ -180,7 +183,7 @@ fn a_shutdown_with_a_grace_ends_calls_on_every_port() {
         rt::sleep(Duration::from_millis(200)).await;
         let server = running.borrow_mut().take().expect("started");
         server.shutdown_with_grace(Duration::from_millis(100));
-        rt::timeout(Duration::from_secs(5), server.wait())
+        rt::timeout(Duration::from_secs(5), server)
             .await
             .expect("the shutdown ends at its grace")
             .unwrap();

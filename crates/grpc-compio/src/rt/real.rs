@@ -121,6 +121,12 @@ fn run<F: Future>(runtime: &compio::runtime::Runtime, future: F) -> F::Output {
     output
 }
 
+/// Whether a compio runtime runs on this thread.
+#[cfg(feature = "server")]
+pub(crate) fn in_runtime() -> bool {
+    compio::runtime::Runtime::try_current().is_some()
+}
+
 /// Runs `future` as a task on this slot.
 ///
 /// The task is cancelled when the handle is dropped, unless it was
@@ -273,6 +279,8 @@ impl Future for YieldOnce {
 mod tcp;
 mod wake_gate;
 pub use tcp::*;
+#[cfg(feature = "server")]
+pub(crate) use wake_gate::wake_all;
 pub(crate) use wake_gate::{RemoteWaker, remote_waker};
 
 /// A UDP socket on this slot; the simulated machine's on compio-sim.

@@ -1,5 +1,6 @@
 use super::*;
 use crate::routing::{Lane, Slot};
+use crate::server::slots::Gate;
 
 impl fmt::Debug for Router {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -203,7 +204,7 @@ impl Router {
         // Boxed: an async fn keeps its arguments beside the future it
         // awaits, so awaiting the serving future in place would double
         // this one, and debug builds copy it across the caller's stack.
-        Box::pin(self.serve_listener(listener, no_override(signal))).await
+        Box::pin(self.serve_listener(listener, no_override(signal), Gate::default())).await
     }
 
     /// [`serve_with_listener`](Self::serve_with_listener), with a signal
@@ -213,6 +214,7 @@ impl Router {
         mut self,
         listener: Listener,
         signal: impl Future<Output = Option<Duration>>,
+        gate: Gate,
     ) -> Result<(), Error> {
         self.routes.slot.set_lane(Lane::of(&listener));
         self.check_settings()?;
@@ -220,7 +222,7 @@ impl Router {
         // while keep-alive PINGs are on.
         let listener = listener.with_keepalive_user_timeout(self.config.keepalive_user_timeout());
         let (routes, config) = self.ready(&listener);
-        super::super::driver::run_slot(listener, signal, routes, config).await
+        super::super::driver::run_slot(listener, signal, routes, config, gate).await
     }
 
     /// Serves the connections `incoming` yields, as

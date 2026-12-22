@@ -12,10 +12,10 @@ use std::time::Duration;
 use compio_sim::{machine, process};
 use grpc_compio::client::{Channel, Endpoint, Grpc as Client};
 use grpc_compio::codec::ProstCodec;
-use grpc_compio::routing::{Route, RouteRequest, Slot};
+use grpc_compio::routing::{Route, RouteRequest};
 use grpc_compio::rt;
 use grpc_compio::server::{
-    Bridge, Call, Grpc, NamedService, PerSlot, PerSlotServer, Server, Service,
+    Bridge, Call, Grpc, NamedService, Server, Service, Slot, SlotHandle, Slots, SlotsHandle,
 };
 use grpc_compio::{Code, Request, Response, Status};
 
@@ -79,8 +79,8 @@ fn data_router(req: &RouteRequest<'_>) -> Route {
 /// The two ends, once started.
 #[derive(Default)]
 struct Ends {
-    data: Option<PerSlotServer>,
-    control: Option<PerSlotServer>,
+    data: Option<SlotsHandle>,
+    control: Option<SlotHandle>,
 }
 
 /// Starts both ends on a machine of their own; they go to `running` once
@@ -97,27 +97,27 @@ fn start(running: &Rc<RefCell<Ends>>) -> std::net::IpAddr {
             async move {
                 let link = Bridge::new().label("data-to-control");
                 let control_link = link.clone();
-                let control = PerSlot::new(1)
-                    .start(move |slot: Slot| {
-                        [Server::builder()
+                let control = Slot::new("control")
+                    .add_server(move |slot| {
+                        Server::builder()
                             .listen(SocketAddr::from(([0, 0, 0, 0], CONTROL_PORT)))
                             .shutdown_grace(Duration::from_millis(100))
                             .bridge(&control_link)
-                            .add_service(Control(Where(format!("control/{}", slot.id()))))]
+                            .add_service(Control(Where(format!("control/{}", slot.id()))))
                     })
-                    .await
-                    .expect("the control end starts");
-                let data = PerSlot::new(2)
-                    .start(move |slot: Slot| {
-                        [Server::builder()
+                    .serve();
+                control.ready().await.expect("the control end starts");
+                let data = Slots::new("data", 2)
+                    .add_server(move |slot| {
+                        Server::builder()
                             .listen(SocketAddr::from(([0, 0, 0, 0], DATA_PORT)))
                             .shutdown_grace(Duration::from_millis(100))
                             .route_by(HashPlacement::new(slot.count()), data_router)
                             .bridge(&link)
-                            .add_service(Where(format!("data/{}", slot.id())))]
+                            .add_service(Where(format!("data/{}", slot.id())))
                     })
-                    .await
-                    .expect("the data end starts");
+                    .serve();
+                data.ready().await.expect("the data end starts");
                 let mut ends = running.borrow_mut();
                 ends.control = Some(control);
                 ends.data = Some(data);
@@ -180,9 +180,9 @@ async fn all_end(calls: Vec<rt::JoinHandle<Result<String, Code>>>) {
 }
 
 /// Stops `server` with its grace, which must not take long.
-async fn stop(server: PerSlotServer) {
+async fn stop<N>(server: SlotsHandle<(), N>) {
     server.shutdown();
-    rt::timeout(Duration::from_secs(5), server.wait())
+    rt::timeout(Duration::from_secs(5), server)
         .await
         .expect("the end stops; no slot is stuck")
         .unwrap();

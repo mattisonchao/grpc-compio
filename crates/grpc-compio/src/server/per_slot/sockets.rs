@@ -5,7 +5,7 @@ use std::net::SocketAddr;
 
 /// A listening socket with `SO_REUSEADDR` (so it binds a port that still has
 /// connections from an earlier listener) and `SO_REUSEPORT`.
-pub(super) fn reuse_port_socket(addr: SocketAddr) -> io::Result<std::net::TcpListener> {
+pub(in crate::server) fn reuse_port_socket(addr: SocketAddr) -> io::Result<std::net::TcpListener> {
     let socket = socket2::Socket::new(
         socket2::Domain::for_address(addr),
         socket2::Type::STREAM,
@@ -28,7 +28,9 @@ pub(super) fn reuse_port_socket(addr: SocketAddr) -> io::Result<std::net::TcpLis
 /// candidate is checked that way for both protocols; a few tries cover
 /// the rare port the other protocol holds.
 #[cfg(feature = "http3")]
-pub(super) fn per_slot_http3_first_socket(addr: SocketAddr) -> io::Result<std::net::TcpListener> {
+pub(in crate::server) fn per_slot_http3_first_socket(
+    addr: SocketAddr,
+) -> io::Result<std::net::TcpListener> {
     if addr.port() != 0 {
         return reuse_port_socket(addr);
     }
@@ -60,7 +62,7 @@ pub(super) fn per_slot_http3_first_socket(addr: SocketAddr) -> io::Result<std::n
 /// or fail to share, and a later slot's bind can lose the port to another
 /// process. So a free port is found with a plain bind, the slots bind it,
 /// and a port lost on the way is tried again with another.
-pub(super) fn reuse_port_sockets(
+pub(in crate::server) fn reuse_port_sockets(
     addr: SocketAddr,
     slots: usize,
 ) -> io::Result<Vec<std::net::TcpListener>> {
@@ -69,7 +71,7 @@ pub(super) fn reuse_port_sockets(
 
 /// [`reuse_port_sockets`], with the free ports port 0 tries coming from
 /// `probe`.
-pub(super) fn reuse_port_sockets_probing(
+pub(in crate::server) fn reuse_port_sockets_probing(
     addr: SocketAddr,
     slots: usize,
     probe: &mut dyn FnMut() -> io::Result<u16>,
@@ -95,7 +97,7 @@ pub(super) const PORT_TRIES: usize = 16;
 /// A TCP port on `addr`'s IP that no socket holds now: a plain bind (no
 /// `SO_REUSEADDR`, no `SO_REUSEPORT`) gets only such a port. The socket is
 /// closed again; the slots bind the port next.
-pub(super) fn free_tcp_port(addr: SocketAddr) -> io::Result<u16> {
+pub(in crate::server) fn free_tcp_port(addr: SocketAddr) -> io::Result<u16> {
     let probe = socket2::Socket::new(
         socket2::Domain::for_address(addr),
         socket2::Type::STREAM,

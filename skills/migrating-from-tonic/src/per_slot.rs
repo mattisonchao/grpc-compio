@@ -11,7 +11,7 @@
 //! | tonic | grpc-compio |
 //! |---|---|
 //! | `#[tokio::main] async fn main()` | `#[compio::main] async fn main()` for one slot; `PerSlot::serve` or `PerSlot::start` for all |
-//! | `Server::builder().add_service(svc).serve(addr)` | `PerSlot::new(slots).serve(move \|slot\| [Server::builder().listen(addr).add_service(..)])` |
+//! | `Server::builder().add_service(svc).serve_at(addr)` | `PerSlot::new(slots).serve(move \|slot\| [Server::builder().listen(addr).add_service(..)])` |
 //! | state in `Arc<Mutex<..>>` | per-slot state in `Cell`/`RefCell`; what every slot shares in an `Arc`, made outside the factory |
 //! | one `Channel`, cloned into every task | one `Channel` per slot (it is `!Send`), or `SlotAwareChannel` |
 

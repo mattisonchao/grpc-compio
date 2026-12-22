@@ -147,22 +147,13 @@ impl SlotRouting {
         let key = (group.id(), slot.id());
         let receiver: Receiver = Rc::new(receiver);
         RECEIVERS.with(|r| r.insert(key, lane, receiver.clone()));
-        DRAINS.with(|drains| {
-            let mut drains = drains.borrow_mut();
-            // The first server of the slot here opens the inbox (again,
-            // after its last server stopped and closed it) and drains it.
-            let drain = drains.entry(key).or_insert_with(|| Drain {
-                servers: 0,
-                task: Some(rt::spawn(group.open_inbox(slot.id()).run())),
-            });
-            drain.servers += 1;
-        });
+        let inbox = InboxHold::new(slot);
         let mut serving = Serving {
-            group: group.clone(),
             key,
             lane,
             receiver,
             bridge: None,
+            _inbox: Some(inbox),
             _claim: claim,
         };
         // Calls cross the bridge to this slot once it takes them; a bridge
@@ -178,10 +169,10 @@ impl SlotRouting {
 /// Takes the calls handed to one slot on one lane.
 pub(super) type Receiver = Rc<dyn Fn(Parcel)>;
 
-/// A slot's inbox drain on this thread, shared by the slot's servers.
+/// A slot's inbox drain on this thread, shared by its holders.
 struct Drain {
-    /// The servers serving the slot here.
-    servers: usize,
+    /// The [`InboxHold`]s alive.
+    holders: usize,
     /// The task draining the inbox, if a server took it.
     task: Option<rt::JoinHandle<()>>,
 }
@@ -197,14 +188,14 @@ thread_local! {
 
 /// A server taking handed-off calls for its slot and lane, until dropped.
 pub(crate) struct Serving {
-    /// Keeps the group, and so its id, alive while registered.
-    pub(super) group: SlotGroup,
     pub(super) key: Key,
     pub(super) lane: Lane,
     pub(super) receiver: Receiver,
     /// This slot attached to its end of the server's bridge, if it has one:
     /// detached first, so no call crosses to a slot that is stopping.
     pub(super) bridge: Option<Attached>,
+    /// Keeps the slot's inbox drained; and the group, and so its id, alive.
+    pub(super) _inbox: Option<InboxHold>,
     /// Keeps other servers off the slot's lane; dropped last, after the
     /// receiver is gone.
     pub(super) _claim: SlotClaim,
@@ -218,16 +209,50 @@ impl Drop for Serving {
                 Rc::ptr_eq(current, &self.receiver)
             });
         });
-        // The last server of the slot here stops the drain and closes the
-        // inbox at once, so a call handed to the slot then fails at once,
-        // rather than waiting in the inbox until the cancelled task is
-        // dropped (which compio-sim does later).
+    }
+}
+
+/// Keeps a slot's inbox drained on this thread, until dropped: a server
+/// holds it while it serves, and a slot of `Slots` from its start to its
+/// end, so work for the slot runs whether or not a server is up.
+pub(crate) struct InboxHold {
+    group: SlotGroup,
+    key: Key,
+}
+
+impl InboxHold {
+    pub(crate) fn new(slot: &Slot) -> Self {
+        let group = slot.slot_group();
+        let key = (group.id(), slot.id());
+        DRAINS.with(|drains| {
+            let mut drains = drains.borrow_mut();
+            // The first holder here opens the inbox (again, after its last
+            // holder left and closed it) and drains it.
+            let drain = drains.entry(key).or_insert_with(|| Drain {
+                holders: 0,
+                task: Some(rt::spawn(group.open_inbox(slot.id()).run())),
+            });
+            drain.holders += 1;
+        });
+        InboxHold {
+            group: group.clone(),
+            key,
+        }
+    }
+}
+
+impl Drop for InboxHold {
+    fn drop(&mut self) {
+        // The last holder here stops the drain and closes the inbox at
+        // once, so a call handed to the slot then fails at once, rather than
+        // waiting in the inbox until the cancelled task is dropped (which
+        // compio-sim does later).
         let drained = DRAINS
             .try_with(|drains| {
                 let mut drains = drains.borrow_mut();
                 let drain = drains.get_mut(&self.key)?;
-                drain.servers -= 1;
-                if drain.servers > 0 {
+                drain.holders -= 1;
+                if drain.holders > 0 {
                     return None;
                 }
                 drains.remove(&self.key).map(|drain| drain.task.is_some())

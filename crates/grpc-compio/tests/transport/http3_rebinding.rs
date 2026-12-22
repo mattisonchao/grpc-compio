@@ -10,24 +10,18 @@
 #![cfg(target_os = "linux")]
 
 use crate::certs;
-use crate::common;
 
 use std::cell::{Cell, RefCell};
 use std::net::SocketAddr;
 use std::rc::Rc;
-use std::sync::{
-    Arc,
-    atomic::{AtomicBool, Ordering},
-};
 use std::time::Duration;
 
 use compio::net::UdpSocket;
 use grpc_compio::client::{Endpoint, Grpc as Client};
 use grpc_compio::codec::ProstCodec;
-use grpc_compio::routing::Slot;
 use grpc_compio::rt;
-use grpc_compio::server::{self, Server};
-use grpc_compio::server::{Call, Grpc, NamedService, Service};
+use grpc_compio::server::{Call, Grpc, NamedService, Server, Service, Slots, SlotsHandle};
+use grpc_compio::transport::Error;
 use grpc_compio::{Request, Response, Status};
 
 #[derive(Clone, PartialEq, prost::Message)]
@@ -63,63 +57,26 @@ impl Service for Where {
     }
 }
 
-/// `n` slots serving HTTP/3 on one UDP port, one `SO_REUSEPORT` socket each,
-/// each on its own thread.
-struct PerSlot {
-    addr: SocketAddr,
-    stop: Arc<AtomicBool>,
-    threads: Vec<std::thread::JoinHandle<()>>,
-}
-
-impl PerSlot {
-    fn start(n: u32, pki: &certs::Pki) -> PerSlot {
-        let sockets =
-            server::bind_http3_per_slot("127.0.0.1:0".parse().unwrap(), n as usize).unwrap();
-        let addr = sockets[0].local_addr().unwrap();
-        let stop = Arc::new(AtomicBool::new(false));
-        let threads = sockets
-            .into_iter()
-            .zip(Slot::group(n))
-            .map(|(socket, slot)| {
-                let stop = stop.clone();
-                let tls = pki.server();
-                std::thread::Builder::new()
-                    .name(format!("slot-{}", slot.id().get()))
-                    .spawn(move || {
-                        rt::block_on(async move {
-                            let stopped = async {
-                                while !stop.load(Ordering::Relaxed) {
-                                    rt::sleep(Duration::from_millis(5)).await;
-                                }
-                            };
-                            Server::builder()
-                                .tls_config(tls)
-                                .unwrap()
-                                .slot(&slot)
-                                .add_service(Where {
-                                    slot: slot.id().get(),
-                                })
-                                .serve_http3_with_socket(socket, stopped)
-                                .await
-                                .unwrap();
-                        });
-                    })
-                    .unwrap()
-            })
-            .collect();
-        PerSlot {
-            addr,
-            stop,
-            threads,
-        }
-    }
-
-    fn stop(self) {
-        self.stop.store(true, Ordering::Relaxed);
-        for thread in self.threads {
-            thread.join().unwrap();
-        }
-    }
+/// Four slots, each with a server that `settings` finishes, on one port 0:
+/// the running slots, and the port they got.
+async fn start(
+    pki: &certs::Pki,
+    settings: impl Fn(Server) -> Server + Send + Sync + 'static,
+) -> (SlotsHandle, SocketAddr) {
+    let tls = pki.server();
+    let handle = Slots::new("h3", 4)
+        .add_server(move |slot| {
+            let server = Server::builder()
+                .listen("127.0.0.1:0".parse().unwrap())
+                .tls_config(tls.clone())?;
+            Ok::<_, Error>(settings(server).add_service(Where {
+                slot: slot.id().get(),
+            }))
+        })
+        .serve();
+    handle.ready().await.unwrap();
+    let addr = handle.local_addrs()[0];
+    (handle, addr)
 }
 
 /// A NAT in front of the client, run by tasks on this slot: it forwards the
@@ -304,44 +261,29 @@ async fn calls_survive_rebinding(addr: SocketAddr, pki: &certs::Pki) {
     assert_eq!(nat.stop().await, 1, "one connection, never dialed again");
 }
 
-/// Sockets from `bind_http3_per_slot`, each served by hand on its slot: a
-/// client behind a NAT keeps its connection across 16 rebindings, and its
-/// calls keep running on the slot that accepted the connection. compio
-/// only: `PerSlot` starts threads.
+/// HTTP/3 alone on every slot: a client behind a NAT keeps its connection
+/// across 16 rebindings, and its calls keep running on the slot that
+/// accepted the connection.
 #[test]
-fn http3_survives_nat_rebinding_on_a_per_slot_server() {
+fn http3_only_slots_survive_nat_rebinding() {
     rt::test(|| async {
         let pki = certs::Pki::new();
-        let server = PerSlot::start(4, &pki);
-        calls_survive_rebinding(server.addr, &pki).await;
-        server.stop();
+        let (handle, addr) = start(&pki, |server| server.http3_only(true)).await;
+        calls_survive_rebinding(addr, &pki).await;
+        handle.shutdown();
+        handle.await.unwrap();
     });
 }
 
-/// The same through `PerSlot` with `Server::http3(true)`, which steers by default.
+/// The same with h2 on the port too.
 #[test]
-fn serve_per_slot_http3_survives_nat_rebinding() {
-    rt::test(|| {
-        common::with_slots(4, async {
-            // Made in the run: every run of a seed draws the same entropy.
-            let pki = certs::Pki::new();
-            let tls = pki.server();
-            let server = server::PerSlot::new(4)
-                .serve(move |slot| {
-                    [Server::builder()
-                        .listen("127.0.0.1:0".parse().unwrap())
-                        .http3(true)
-                        .tls_config(tls.clone())
-                        .unwrap()
-                        .add_service(Where {
-                            slot: slot.id().get(),
-                        })]
-                })
-                .unwrap();
-            calls_survive_rebinding(server.local_addr().unwrap(), &pki).await;
-            server.shutdown();
-            server.wait().await.unwrap();
-        })
+fn http3_slots_survive_nat_rebinding() {
+    rt::test(|| async {
+        let pki = certs::Pki::new();
+        let (handle, addr) = start(&pki, |server| server.http3(true)).await;
+        calls_survive_rebinding(addr, &pki).await;
+        handle.shutdown();
+        handle.await.unwrap();
     });
 }
 
@@ -362,13 +304,14 @@ fn a_single_socket_server_follows_a_migrating_client() {
                 }
             }
         };
+        let socket = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+        let addr = socket.local_addr().unwrap();
         let router = Server::builder()
             .tls_config(pki.server())
             .unwrap()
+            .http3_socket(socket)
             .add_service(Where { slot: 0 });
-        let socket = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
-        let addr = socket.local_addr().unwrap();
-        let serving = rt::spawn(router.serve_http3_with_socket(socket, stopped));
+        let serving = rt::spawn(router.serve_with_shutdown(stopped));
         calls_survive_rebinding(addr, &pki).await;
         stop.set(true);
         serving.await.unwrap().unwrap();

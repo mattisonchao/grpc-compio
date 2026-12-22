@@ -68,8 +68,13 @@ impl Default for Config {
             #[cfg(feature = "http3")]
             http3_slot: None,
             listen: None,
+            listener: None,
             #[cfg(feature = "http3")]
             http3: false,
+            #[cfg(feature = "http3")]
+            http3_only: false,
+            #[cfg(feature = "http3")]
+            http3_socket: None,
             adapter: None,
             #[cfg(feature = "http1")]
             accept_http1: false,

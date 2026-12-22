@@ -85,7 +85,10 @@ pub(super) struct Assignment {
 /// The CPU of each of `slots` slots under `placement`: `None` for every
 /// slot when it is unpinned (or simulated). Logs the plan, and warns when
 /// a CPU quota makes pinning moot.
-pub(super) fn plan(placement: &SlotPlacement, slots: usize) -> Result<Vec<Option<usize>>, Error> {
+pub(in crate::server) fn plan(
+    placement: &SlotPlacement,
+    slots: usize,
+) -> Result<Vec<Option<usize>>, Error> {
     if cfg!(compio_sim) || *placement == SlotPlacement::Unpinned {
         // coverage: unreachable (tracing arg: evaluated only when a subscriber takes the level)
         tracing::info!(

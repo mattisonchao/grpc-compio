@@ -87,6 +87,8 @@ pub(crate) use slot_local::{TryWithLocal, slot_local};
 #[cfg(feature = "server")]
 pub(crate) use slots::{check_slots, spawn_slot};
 mod real;
+#[cfg(feature = "server")]
+pub(crate) use real::wake_all;
 pub use real::*;
 // `remote_waker` is for the server's cross-thread waits.
 #[cfg_attr(not(feature = "server"), allow(unused_imports))]

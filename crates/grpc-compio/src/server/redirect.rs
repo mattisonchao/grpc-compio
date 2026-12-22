@@ -425,6 +425,7 @@ mod hand_off;
 mod stream;
 
 use self::bridge::{Crossing, Warned};
+pub(crate) use self::hand_off::InboxHold;
 pub(crate) use self::stream::*;
 
 #[cfg(test)]

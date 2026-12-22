@@ -4,6 +4,7 @@
 //! its own sockets.
 
 use super::*;
+use crate::server::slots::Gate;
 
 /// One server's sockets on one slot: its TCP listener, and for an HTTP/3
 /// server its UDP socket and the steering votes of its socket group.
@@ -294,7 +295,9 @@ async fn serve_one(
     match sockets.udp {
         None => {
             let _ = id;
-            router.serve_listener(listener, signal).await
+            router
+                .serve_listener(listener, signal, Gate::default())
+                .await
         }
         #[cfg(feature = "http3")]
         Some((udp, votes)) => {
@@ -304,7 +307,9 @@ async fn serve_one(
                 votes.vote();
             }
             let socket = super::super::http3::from_std(udp)?;
-            router.serve_h2_h3(listener, socket, signal).await
+            router
+                .serve_h2_h3(listener, socket, signal, Gate::default())
+                .await
         }
         #[cfg(not(feature = "http3"))]
         Some(never) => match never {},

@@ -251,7 +251,7 @@ impl Shutdown {
 /// slot's datagrams elsewhere.
 #[cfg(feature = "http3")]
 #[derive(Debug)]
-pub(super) struct SteeringVotes {
+pub(in crate::server) struct SteeringVotes {
     // Counted across the slots, once each at start.
     votes: std::sync::atomic::AtomicUsize,
     slots: usize,
@@ -264,7 +264,7 @@ pub(super) struct SteeringVotes {
 impl SteeringVotes {
     /// Votes for `slots` slots, attaching through `socket`, a duplicate of
     /// one of the group's sockets.
-    pub(super) fn new(slots: usize, socket: std::net::UdpSocket) -> Self {
+    pub(in crate::server) fn new(slots: usize, socket: std::net::UdpSocket) -> Self {
         SteeringVotes {
             votes: std::sync::atomic::AtomicUsize::new(0),
             slots,
@@ -273,7 +273,7 @@ impl SteeringVotes {
     }
 
     /// Counts one slot's vote; the last one attaches the program.
-    pub(super) fn vote(&self) {
+    pub(in crate::server) fn vote(&self) {
         if self.votes.fetch_add(1, Ordering::AcqRel) + 1 == self.slots {
             crate::transport::http3::reuseport::steer(&self.socket);
         }

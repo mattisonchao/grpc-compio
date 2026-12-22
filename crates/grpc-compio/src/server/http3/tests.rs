@@ -59,7 +59,9 @@ fn a_chosen_port_whose_udp_twin_is_taken_fails_to_bind() {
         let (tcp, _held) = tcp_port_with_its_udp_twin_taken();
         let addr = tcp.local_addr().unwrap();
         drop(tcp);
-        let err = bind_tcp_and_udp(addr).await.unwrap_err();
+        let err = bind_tcp_and_udp(addr, ListenerOptions::new)
+            .await
+            .unwrap_err();
         assert!(
             matches!(&err, Error::Bind { source, .. } if source.kind() == std::io::ErrorKind::AddrInUse),
             "{err:?}"

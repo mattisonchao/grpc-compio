@@ -34,6 +34,7 @@ use super::owner::queue::{CallQueue, Offer};
 use super::owner::slot::{self as slot, ConnId, SlotState};
 use super::ping_watch::PingWatch;
 use super::shutdown::{Shutdown, Watch};
+use super::slots::Gate;
 use super::steering::{self, Steered};
 use super::stream::ServerStream;
 use crate::channelz::{Security, SocketNode};

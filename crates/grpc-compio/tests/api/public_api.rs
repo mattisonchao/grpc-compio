@@ -230,15 +230,43 @@ use grpc_compio::client::TcpConnector as _;
 #[cfg(feature = "server")]
 use grpc_compio::server::Accepted as _;
 #[cfg(feature = "server")]
+use grpc_compio::server::Bridged as _;
+#[cfg(feature = "server")]
+use grpc_compio::server::Cpus as _;
+#[cfg(feature = "server")]
 use grpc_compio::server::ExternalAcceptor as _;
+#[cfg(feature = "server")]
+use grpc_compio::server::FarSlots as _;
 #[cfg(feature = "server")]
 use grpc_compio::server::HandOverError as _;
 #[cfg(feature = "server")]
+use grpc_compio::server::IntoMailbox as _;
+#[cfg(feature = "server")]
+use grpc_compio::server::IntoServer as _;
+#[cfg(feature = "server")]
+use grpc_compio::server::MailError as _;
+#[cfg(feature = "server")]
+use grpc_compio::server::Mailbox as _;
+#[cfg(feature = "server")]
+use grpc_compio::server::MailboxRef as _;
+#[cfg(feature = "server")]
 use grpc_compio::server::PerSlotStats as _;
+#[cfg(feature = "server")]
+use grpc_compio::server::Slot as _;
+#[cfg(feature = "server")]
+use grpc_compio::server::SlotBridge as _;
+#[cfg(feature = "server")]
+use grpc_compio::server::SlotContext as _;
+#[cfg(feature = "server")]
+use grpc_compio::server::SlotHandle as _;
 #[cfg(feature = "server")]
 use grpc_compio::server::SlotPlacement as _;
 #[cfg(feature = "server")]
 use grpc_compio::server::SlotStats as _;
+#[cfg(feature = "server")]
+use grpc_compio::server::Slots as _;
+#[cfg(feature = "server")]
+use grpc_compio::server::SlotsHandle as _;
 use grpc_compio::transport::AsyncRead as _;
 use grpc_compio::transport::AsyncWrite as _;
 use grpc_compio::transport::CompioIo as _;

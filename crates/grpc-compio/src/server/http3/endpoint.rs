@@ -9,7 +9,9 @@ pub(super) async fn run(
     signal: impl Future<Output = Option<Duration>>,
     routes: Rc<SlotRoutes>,
     config: Rc<Config>,
+    ready: impl Future<Output = ()>,
 ) -> Result<(), Error> {
+    ready.await;
     let endpoint = Endpoint::new(
         socket,
         endpoint_config(cid_slot(&config, &routes)),

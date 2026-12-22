@@ -85,6 +85,33 @@ pub(crate) fn remote_waker(waker: &Waker) -> Waker {
     })
 }
 
+/// Wakes tasks of other threads, from code that may run while this thread
+/// panics (a `Drop`).
+///
+/// compio-executor 0.1.4 aborts the process when a panicking thread wakes
+/// another thread's task. So then a thread of its own wakes them. Under
+/// compio-sim, which has no other threads, nothing does: the panic has failed
+/// the seed.
+#[cfg(feature = "server")]
+pub(crate) fn wake_all(wakers: impl IntoIterator<Item = Waker>) {
+    if !std::thread::panicking() {
+        for waker in wakers {
+            waker.wake();
+        }
+        return;
+    }
+    let wakers: Vec<Waker> = wakers.into_iter().collect();
+    if cfg!(compio_sim) || wakers.is_empty() {
+        return;
+    }
+    let waking = std::thread::Builder::new()
+        .name("grpc-compio-wake".to_owned())
+        .spawn(move || wakers.into_iter().map(Waker::wake).count());
+    if let Ok(waking) = waking {
+        let _ = waking.join();
+    } // coverage: unreachable (os: a thread fails to start)
+}
+
 /// A task's waker for another thread to wake ([`remote_waker`]), kept as
 /// long as the task's waker stays the same, so a task polled again and
 /// again doesn't make a new one each time.

@@ -1,4 +1,4 @@
-//! HTTP/3 steering on a per-slot server (#27): `PerSlot` with `Server::http3(true)` gives
+//! HTTP/3 steering on slots (#27): `Slots` with `Server::http3(true)` gives
 //! every slot its own UDP socket on one port, and the reuseport program
 //! sends each datagram to the slot named in its connection ID. When the
 //! client's NAT rebinds, its datagrams come from a new address, which the
@@ -18,10 +18,9 @@ use compio_sim::net::{Group, Rebinding, rebind_nat};
 use compio_sim::process;
 use grpc_compio::client::{Channel, Endpoint, Grpc as Client, SlotAwareChannel};
 use grpc_compio::codec::ProstCodec;
-use grpc_compio::routing::Slot;
 use grpc_compio::rt::sim::stress::{self, Kind, Stress};
 use grpc_compio::rt::{self};
-use grpc_compio::server::{Call, Grpc, NamedService, PerSlot, Server, Service};
+use grpc_compio::server::{Call, Grpc, NamedService, Server, Service, Slots};
 use grpc_compio::transport::{ClientTlsConfig, ServerTlsConfig};
 use grpc_compio::{Code, Request, Response, Status};
 
@@ -122,9 +121,9 @@ fn start_server(pki: &Pki, handshakes: &Arc<Handshakes>, steering: bool) -> Sock
             let tls = tls.clone();
             async move {
                 let addr = SocketAddr::from(([0, 0, 0, 0], PORT));
-                let server = PerSlot::new(SLOTS)
-                    .start(move |slot: Slot| {
-                        [Server::builder()
+                let slots = Slots::new("h3", SLOTS)
+                    .add_server(move |slot| {
+                        Server::builder()
                             .listen(addr)
                             .http3(true)
                             .tls_config(tls.clone())
@@ -134,11 +133,10 @@ fn start_server(pki: &Pki, handshakes: &Arc<Handshakes>, steering: bool) -> Sock
                             .add_service(Where {
                                 slot: slot.id().get(),
                             })
-                            .add_service(stress::service())]
+                            .add_service(stress::service())
                     })
-                    .await
-                    .unwrap();
-                server.wait().await.unwrap();
+                    .serve();
+                slots.await.unwrap();
             }
         });
     SocketAddr::new(host.ip(), PORT)

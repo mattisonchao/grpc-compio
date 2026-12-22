@@ -18,6 +18,7 @@ mod history;
 mod placements;
 mod sites;
 mod slot_lanes;
+mod slots;
 mod steering;
 mod stress;
 mod timing;

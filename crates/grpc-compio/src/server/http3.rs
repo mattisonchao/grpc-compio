@@ -43,6 +43,7 @@ use crate::server::load::SlotLoad;
 use crate::server::redirect::{Hinted, Placed, Routed};
 use crate::server::relay;
 use crate::server::shutdown::{Shutdown, Watch};
+use crate::server::slots::Gate;
 use crate::server::{Listener, ListenerOptions};
 use crate::transport::Error;
 use crate::transport::http3::{cid, reuseport};
@@ -72,7 +73,8 @@ impl Router {
         self.on_port(addr)?;
         self.check_settings()?;
         let socket = bind_udp(addr)?;
-        self.serve_http3_with_compio_socket(socket, signal).await
+        self.serve_h3(socket, no_override(signal), Gate::default())
+            .await
     }
 
     /// Serves over HTTP/3 on a UDP socket the application bound itself (for
@@ -86,17 +88,19 @@ impl Router {
         signal: impl Future<Output = ()>,
     ) -> Result<(), Error> {
         let socket = from_std(socket)?;
-        self.serve_http3_with_compio_socket(socket, signal).await
+        self.serve_h3(socket, no_override(signal), Gate::default())
+            .await
     }
 
     /// Serves over HTTP/3 on a compio UDP socket the application bound
     /// itself, until `signal` completes, as
     /// [`serve_http3_with_socket`](Self::serve_http3_with_socket) does. The
     /// socket belongs to the current slot's runtime.
-    async fn serve_http3_with_compio_socket(
+    pub(in crate::server) async fn serve_h3(
         mut self,
         socket: compio::net::UdpSocket,
-        signal: impl Future<Output = ()>,
+        signal: impl Future<Output = Option<Duration>>,
+        gate: Gate,
     ) -> Result<(), Error> {
         // An HTTP/3-only server's lane is its UDP port.
         let lane = socket
@@ -122,7 +126,7 @@ impl Router {
         };
         let mut config = self.config;
         config.start_metrics();
-        run(socket, quic, no_override(signal), routes, Rc::new(config)).await
+        run(socket, quic, signal, routes, Rc::new(config), gate.pass()).await
     }
 
     /// Serves h2 on TCP and HTTP/3 on UDP, both on `addr`'s port, with the
@@ -147,7 +151,7 @@ impl Router {
     ) -> Result<(), Error> {
         self.on_port(addr)?;
         self.check_settings()?;
-        let (listener, socket) = bind_tcp_and_udp(addr).await?;
+        let (listener, socket) = bind_tcp_and_udp(addr, ListenerOptions::new).await?;
         self.serve_with_http3_compio_listeners(listener, socket, signal)
             .await
     }
@@ -179,7 +183,7 @@ impl Router {
     ) -> Result<(), Error> {
         // Boxed, as in `serve_with_listener`: awaited in place, the serving
         // future would sit beside this one's arguments, doubling it.
-        Box::pin(self.serve_h2_h3(listener, socket, no_override(signal))).await
+        Box::pin(self.serve_h2_h3(listener, socket, no_override(signal), Gate::default())).await
     }
 
     /// Fails if this server's TLS config can't serve QUIC (no TLS 1.3, say):
@@ -197,6 +201,7 @@ impl Router {
         listener: Listener,
         socket: compio::net::UdpSocket,
         signal: impl Future<Output = Option<Duration>>,
+        gate: Gate,
     ) -> Result<(), Error> {
         self.routes.slot.set_lane(Lane::of(&listener));
         self.check_settings()?;
@@ -221,8 +226,17 @@ impl Router {
             fired(stop.watch()),
             routes.clone(),
             config.clone(),
+            gate.clone(),
         ));
-        let mut h3 = pin!(run(socket, quic, fired(stop.watch()), routes, config));
+        let opened = gate.opened();
+        let mut h3 = pin!(run(
+            socket,
+            quic,
+            fired(stop.watch()),
+            routes,
+            config,
+            opened
+        ));
         let mut signal = pin!(signal);
         let (mut h2_done, mut h3_done) = (None, None);
         let mut signalled = false;
@@ -260,8 +274,11 @@ impl Router {
 /// the port, which a UDP socket may already hold (TCP and UDP ports are
 /// separate; a QUIC client's socket, say): then both close and TCP picks
 /// again, up to [`reuseport::PORT_ZERO_ATTEMPTS`] times.
-async fn bind_tcp_and_udp(addr: SocketAddr) -> Result<(Listener, compio::net::UdpSocket), Error> {
-    bind_twins(addr, || Listener::bind(addr, ListenerOptions::new())).await
+pub(super) async fn bind_tcp_and_udp(
+    addr: SocketAddr,
+    options: impl Fn() -> ListenerOptions,
+) -> Result<(Listener, compio::net::UdpSocket), Error> {
+    bind_twins(addr, || Listener::bind(addr, options())).await
 }
 
 /// [`bind_tcp_and_udp`], with `listen` binding each TCP listener on
@@ -290,7 +307,7 @@ where
 }
 
 /// A UDP socket bound to `addr` for HTTP/3.
-fn bind_udp(addr: SocketAddr) -> Result<compio::net::UdpSocket, Error> {
+pub(super) fn bind_udp(addr: SocketAddr) -> Result<compio::net::UdpSocket, Error> {
     std::net::UdpSocket::bind(addr)
         .and_then(from_std)
         .map_err(|source| Error::Bind { addr, source })
