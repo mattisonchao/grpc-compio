@@ -25,7 +25,7 @@ Conflicts to expect, and how to resolve them:
 scripts/dev/layout-check.sh --api
 ```
 
-It lists what the rebase left in the old layout, one line each, and exits 1 until nothing is left. Fix each kind as below, then run it again.
+It lists what the rebase left in the old layout, one line each, and exits 1 until nothing is left. Fix each kind as below, then run it again. (Since #221 it no longer looks for the old `crate::transport::<server internal>` paths: the build fails on them, and they move to `crate::server::...` under the same names.)
 
 ## 3. Fix what rename detection can't
 
@@ -45,9 +45,7 @@ It lists what the rebase left in the old layout, one line each, and exits 1 unti
   git mv crates/grpc-compio/tests/end2end_cpp/tap.rs crates/grpc-compio/tests/server/tap.rs
   ```
 
-  Then add `mod tap;` to `tests/server/main.rs`, and in the file replace `mod common;` with `use crate::common;` (`mod certs;` with `use crate::certs;`); drop it if the file doesn't use it. A test that sets process-wide state (a global allocator or tracing subscriber) stays a binary of its own at `tests/<name>.rs`, with `[[test]] required-features = ["client", "server"]` in `crates/grpc-compio/Cargo.toml`.
-- **Old module path** (`crate::transport::stream`, `crate::transport::server::...`, `crate::routing::redirect`): rewrite to `crate::server::stream`, `crate::server::builder::...`, `crate::server::redirect`. The others (`driver`, `listener`, `shutdown`, `conn`, `owner`, `http2`, `unix`, `per_slot`, `commands`) keep their names under `crate::server::`.
-- **New file under `transport/`**: `transport/` holds only what clients and servers share (errors, TLS, I/O, the in-process pipe, HTTP/3's ALPN). Server-only code goes to `server/`; if it's public, re-export it from `transport/mod.rs` like `Server` and `Listener`.
+  Then add `mod tap;` to `tests/server/main.rs`, and in the file replace `mod common;` with `use crate::common;` (`mod certs;` with `use crate::certs;`); drop it if the file doesn't use it. A test that sets process-wide state (a global allocator or tracing subscriber) stays a binary of its own at `tests/<name>.rs`, with `[[test]] required-features = ["client", "server"]` in `crates/grpc-compio/Cargo.toml`, and is listed with that state in `layout-check.sh`.
 - **Dependency not inherited**: move the version (and default features) to `[workspace.dependencies]` in the root `Cargo.toml`, and write `foo = { workspace = true, features = [...] }` in the member. A member that depends on `grpc-compio` or `grpc-compio-health` names its features (`features = ["default"]` for all of them); a workspace crate newly depended on gets a `{ version, path }` entry in the root.
 - **Public item not named** (with `--api`): add it to `tests/api/public_api.rs`, under the features it needs, so a later move can't drop its path.
 

@@ -1,17 +1,19 @@
 #!/usr/bin/env bash
-# Finds what a branch rebased onto the 0.1.1 layout still has in the old
-# layout. Prints one line per problem and exits 1 if there is any.
-# See scripts/dev/rebase-onto-layout.md.
+# Checks the repository's layout. Prints one line per problem and exits 1 if
+# there is any. `just layout-check` runs it, and so do `just check` and CI.
+# It started as the check for rebasing a branch onto the 0.1.1 layout
+# (scripts/dev/rebase-onto-layout.md); what's left are the rules that still
+# hold for every change.
 #
-#   scripts/dev/layout-check.sh          # the checks below
+#   scripts/dev/layout-check.sh          # the checks below (no build)
 #   scripts/dev/layout-check.sh --api    # also: public items the path test doesn't name (builds docs)
 set -uo pipefail
 cd "$(git rev-parse --show-toplevel)"
 problems=0
 say() { echo "$*"; problems=$((problems + 1)); }
 
-# 1. Files left at the old crate paths, or new crates at the root (directory
-#    renames miss new directories).
+# 1. Crates live under crates/: nothing at the old grpc-compio*/ paths at
+#    the root.
 for crate in grpc-compio grpc-compio-*/; do
   crate=${crate%/}
   if [ -e "$crate" ]; then
@@ -20,10 +22,19 @@ for crate in grpc-compio grpc-compio-*/; do
   fi
 done
 
-# 2. Test files that aren't a module of an area binary.
+# 2. grpc-compio's integration tests are one binary per area (fewer binaries
+#    build and link faster). A test that sets process-wide state is a binary
+#    of its own at the top of tests/, and is listed here with that state.
 tests=crates/grpc-compio/tests
 for f in "$tests"/*.rs; do
-  case "$(basename "$f")" in tracing.rs | send_backpressure.rs) ;; *) say "test file at the top of tests/, make it a module of an area binary: $f" ;; esac
+  case "$(basename "$f")" in
+    tracing.rs) ;;            # the global tracing subscriber
+    send_backpressure.rs) ;;  # a counting global allocator
+    edge_paths.rs) ;;         # a process-wide subscriber taking every level
+    metrics_registry.rs) ;;   # gRFC A79's process-wide metric registries
+    wrr_custom_metrics.rs) ;; # an experiment environment variable
+    *) say "test file at the top of tests/, make it a module of an area binary: $f" ;;
+  esac
 done
 for dir in api client server transport end2end_cpp; do
   for f in "$tests/$dir"/*.rs; do
@@ -37,26 +48,20 @@ if git grep -nE '^(mod common|mod certs);' -- "$tests"/*/ | grep -v '/main.rs:' 
   problems=$((problems + 1))
 fi
 
-# 3. Server internals named at their old transport/ paths, or new files there.
-git grep -nE 'crate::transport::(server|driver|listener|stream|shutdown|conn|owner|http2|unix|per_slot|commands)\b|crate::routing::redirect|transport/(server|driver|listener|stream|shutdown|conn|owner|http2|unix|per_slot|commands)' -- crates skills \
-  | sed 's/^/old module path (now crate::server::...): /' | grep . && problems=$((problems + 1))
-for f in $(git ls-files crates/grpc-compio/src/transport); do
-  case "$f" in */transport/mod.rs | */transport/error.rs | */transport/http3.rs | */transport/in_process.rs | */transport/io.rs | */transport/tls.rs | */transport/tls/* | */transport/bdp.rs | */transport/tcp.rs \
-    | */transport/custom.rs | */transport/header_limits.rs | */transport/header_limits/* \
-    | */transport/peer_settings.rs | */transport/peer_settings/*) ;; # shared by client and server
-    *) say "new file under transport/ (server-only code belongs in server/): $f" ;; esac
-done
-
-# 4. Dependencies declared in a member instead of [workspace.dependencies].
-for f in $(git ls-files '*Cargo.toml' | grep -v '^Cargo.toml$' | grep -v '^interop/rust/'); do
+# 3. Every dependency is declared once, in the root [workspace.dependencies],
+#    and members inherit it. A package with a [workspace] of its own (fuzz/,
+#    which needs nightly and libFuzzer) can't inherit and is skipped.
+for f in $(git ls-files '*Cargo.toml' | grep -v '^Cargo.toml$'); do
+  grep -q '^\[workspace\]' "$f" && continue
   awk -v f="$f" '/^\[/{sec=$0} sec ~ /dependencies/ && /^[A-Za-z0-9_-]+ *=/ && !/workspace *= *true/ {print "dependency not inherited, move it to [workspace.dependencies]: " f ": " $0; bad=1} END{exit bad}' "$f" || problems=$((problems + 1))
 done
 
-# 5. Public items the path test doesn't name (optional: builds the docs).
+# 4. Public items the path test doesn't name (optional: builds the docs).
+#    `just public-api-names` runs the same check on the docs `just doc` built.
 if [ "${1:-}" = --api ]; then
   cargo doc -p grpc-compio --no-deps --all-features -q
   scripts/dev/public-api-names.sh || problems=$((problems + 1))
 fi
 
 if [ "$problems" -gt 0 ]; then exit 1; fi
-echo "layout-check: nothing left in the old layout"
+echo "layout-check: the layout is as expected"
