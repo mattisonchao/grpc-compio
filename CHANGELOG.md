@@ -26,6 +26,8 @@ The notable changes of each release, from 0.8.0 on; older releases are on [GitHu
 
 - **Pinning goes through compio** (`RuntimeBuilder::thread_affinity`). On Linux a slot that doesn't end up on exactly its CPU still fails to start; off Linux, `SlotPlacement` other than `Unpinned` is now best effort instead of `Error::Config`.
 
+- **`SlotAwareChannel` matches tonic's `Channel`, plus what slots need.** `ready`, `state` and `wait_for_state_change` are removed: the first call connects, and they only ever reported the ordinary connection. Use `Channel` if you need connectivity state. `hint_capacity(n)` becomes `hint_memory(bytes)`: each remembered key counts as 128 bytes, so `hint_capacity(n)` is about `hint_memory(n * 128)`, and the default stays 65,536 keys (8 MiB). `cached_slot` is no longer public API.
+
 ### Added
 
 - `SlotAwareChannel::to_slot(SlotId)`: a copy of the channel whose calls all go to one slot, so generated clients can target a slot.
