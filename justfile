@@ -240,6 +240,12 @@ grfc-watch mode="check":
 doc:
     RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --all-features
 
+# Fail when a public item of grpc-compio isn't named in the public API test
+# (tests/api/public_api.rs), which keeps every public path compiling (#218).
+# It reads the item list from the docs `doc` builds.
+public-api-names: doc
+    scripts/dev/public-api-names.sh
+
 # Build each published crate's docs the way docs.rs does: on nightly, with
 # every feature (`[package.metadata.docs.rs]`), DOCS_RS=1 and `--cfg docsrs`
 # for the crate itself (so the `doc_cfg` feature badges build), warnings as
@@ -354,16 +360,17 @@ advisories:
     cargo audit --deny warnings
 
 # Everything a change must pass before it lands.
-check: fmt-check module-files file-size no-downstream-names lint test features-check sim-lint sim-e2e doc
+check: fmt-check module-files file-size no-downstream-names lint test features-check sim-lint sim-e2e doc public-api-names
 
 # What CI builds, compiled and linted but not tested: run it before every push
 # (CONTRIBUTING.md, "Before you push"). Every configuration CI builds, with
 # the same flags: fmt and the no-build checks; clippy with default features and
 # with all of them; the client-only and server-only builds (`features-lint`);
 # the whole workspace under `--cfg compio_sim` (`sim-lint`, which also covers
-# the msrv job's `sim-check-default` configuration on stable); the docs; and
-# the polling-driver test build. Takes minutes; the tests run in CI.
-ci-lite: fmt-check module-files file-size no-downstream-names coverage-check-test lint-default lint features-lint sim-lint doc
+# the msrv job's `sim-check-default` configuration on stable); the docs and the
+# public API test's list of names (`public-api-names`); and the polling-driver
+# test build. Takes minutes; the tests run in CI.
+ci-lite: fmt-check module-files file-size no-downstream-names coverage-check-test lint-default lint features-lint sim-lint doc public-api-names
     RUSTFLAGS="-D warnings" just test-polling --no-run
 
 # Build every skill crate and run its examples (scripts/examples.sh).

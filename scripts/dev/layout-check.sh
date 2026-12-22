@@ -55,10 +55,7 @@ done
 # 5. Public items the path test doesn't name (optional: builds the docs).
 if [ "${1:-}" = --api ]; then
   cargo doc -p grpc-compio --no-deps --all-features -q
-  all=$(grep -o 'href="[^"]*"' target/doc/grpc_compio/all.html | sed 's/href="//; s/"$//' | grep -v '^\.\.\|^#\|^http' \
-    | sed -E 's#\.html$##; s#/#::#g; s#(^|::)(struct|enum|trait|fn|type|macro|constant|derive|attr|union|static|traitalias)\.([A-Za-z0-9_]+)$#\1\3#' | sort)
-  named=$(grep -o 'grpc_compio::[A-Za-z0-9_:]*' "$tests/api/public_api.rs" | sed 's/^grpc_compio:://' | sort)
-  comm -23 <(echo "$all") <(echo "$named") | sed 's|^|public item not named in tests/api/public_api.rs: |' | grep . && problems=$((problems + 1))
+  scripts/dev/public-api-names.sh || problems=$((problems + 1))
 fi
 
 if [ "$problems" -gt 0 ]; then exit 1; fi

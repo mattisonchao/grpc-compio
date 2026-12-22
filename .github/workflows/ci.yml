@@ -92,6 +92,9 @@ jobs:
         if: runner.os == 'Linux'
       - run: just lint-default
       - run: just doc
+      # Every public item is named in the public API test (#218). Reads the
+      # docs the step above built.
+      - run: just public-api-names
       - run: just test-default
       # TLS, mutual TLS, compression and HTTP/3 have suites of their own
       # behind features. On macOS too: HTTP/3 has code of its own there
