@@ -58,6 +58,11 @@ where
         end,
         shutdown,
     } = start;
+    let panics = Panics {
+        slot: slot.id(),
+        shapes: &shapes,
+        ready: &ready,
+    };
     let routers = match prepare(factory(slot.clone()), &slot) {
         Ok(routers) => {
             shapes.set(Ok(routers.iter().map(shape).collect()));
@@ -84,6 +89,8 @@ where
             return end.record(Ok(()));
         }
     };
+    // Ready: a panic from here on stops the slot as it serves.
+    drop(panics);
     match gate.wait().await {
         Ok(true) => {
             let served = serve_all(paired, slot.id(), &shutdown).await;
@@ -94,6 +101,29 @@ where
         }
         // The start failed, or gave up on this slot.
         _ => end.record(Ok(())),
+    }
+}
+
+/// Fails the start at once if slot `slot` panics before it is ready (its
+/// closure, say), instead of once the startup timeout is up.
+struct Panics<'a> {
+    slot: crate::routing::SlotId,
+    shapes: &'a Report<Vec<Shape>>,
+    ready: &'a Report<()>,
+}
+
+impl Drop for Panics<'_> {
+    fn drop(&mut self) {
+        if thread::panicking() {
+            let panicked = || {
+                Error::Io(io::Error::other(format!(
+                    "slot {} panicked as it started (in PerSlot's closure?)",
+                    self.slot
+                )))
+            };
+            self.shapes.set(Err(panicked()));
+            self.ready.set(Err(panicked()));
+        }
     }
 }
 

@@ -4,12 +4,10 @@
 
 use std::net::SocketAddr;
 use std::sync::{Arc, mpsc};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use grpc_compio::routing::Slot;
-use grpc_compio::server::{Call, Listener, ListenerOptions, Server, Service};
-#[cfg(feature = "http3")]
-use grpc_compio::server::{PerSlot, Router};
+use grpc_compio::server::{Call, Listener, ListenerOptions, PerSlot, Router, Server, Service};
 use grpc_compio::transport::Error;
 use grpc_compio::{Status, rt};
 
@@ -26,7 +24,6 @@ fn any() -> SocketAddr {
     "127.0.0.1:0".parse().unwrap()
 }
 
-#[cfg(feature = "http3")]
 fn okay(addr: SocketAddr) -> Router {
     Server::builder().listen(addr).fallback(Okay)
 }
@@ -79,6 +76,26 @@ fn an_error_found_after_the_bind_fails_the_start() {
             panic!("the start returned Ok with a server that can't serve");
         }
     }
+}
+
+/// A closure that panics fails the start at once, not after the startup
+/// timeout.
+#[test]
+fn a_closure_that_panics_fails_the_start_at_once() {
+    let started = Instant::now();
+    let error = PerSlot::new(2)
+        .startup_timeout(Duration::from_secs(60))
+        .serve(|slot| {
+            assert!(slot.id().get() != 1, "slot 1's closure panics");
+            [okay(any())]
+        })
+        .expect_err("slot 1 panicked");
+    assert!(error.to_string().contains("panicked"), "{error}");
+    assert!(
+        started.elapsed() < Duration::from_secs(10),
+        "{:?}",
+        started.elapsed()
+    );
 }
 
 /// Every server of a slot runs on one thread, which drains the slot's
