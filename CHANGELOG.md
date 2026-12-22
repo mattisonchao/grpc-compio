@@ -2,6 +2,12 @@
 
 The notable changes of each release, from 0.8.0 on; older releases are on [GitHub Releases](https://github.com/mattisonchao/grpc-compio/releases). Each entry is drafted by `just release-notes <milestone>`; its Highlights and Upgrading sections are written by hand.
 
+## [0.11.1] - Unreleased
+
+### Upgrading
+
+- **`server::BridgePeer` is removed** (#225). This is a deliberate break in a patch release: the bridge shipped in 0.11.0 the same day. A call that crosses a bridge keeps the connection it arrived on, so on the server at the other end `req.local_addr()` is the port it was called on, and `req.remote_addr()` is the client that called it. To tell bridged calls apart in authorization, check `local_addr()` against the server's own port. `Bridge::label` stays, and only names the bridge in log lines and error messages.
+
 ## [0.11.0] - 2026-12-22
 
 ### Highlights
