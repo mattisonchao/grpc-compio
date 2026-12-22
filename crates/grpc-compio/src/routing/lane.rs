@@ -8,7 +8,8 @@
 //! arrived on port P is handed to the owner slot's server on port P. A
 //! listener without a port (a Unix socket, an in-process listener, the
 //! application's own stream of connections) is on the portless lane, which
-//! a slot has at most one server on.
+//! a slot has at most one server on. A server that listens nowhere, and takes
+//! only the calls that cross its bridge, is on a lane of that bridge.
 
 use crate::server::Listener;
 
@@ -19,6 +20,9 @@ pub(crate) enum Lane {
     Port(u16),
     /// The server's listener has no port.
     Portless,
+    /// The server listens nowhere: it takes only the calls that cross the
+    /// bridge with this id.
+    Bridge(usize),
 }
 
 impl Lane {
@@ -35,6 +39,7 @@ impl std::fmt::Display for Lane {
         match self {
             Lane::Port(port) => write!(f, "port {port}"),
             Lane::Portless => f.write_str("a listener without a port"),
+            Lane::Bridge(_) => f.write_str("a bridge alone"),
         }
     }
 }

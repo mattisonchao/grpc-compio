@@ -173,13 +173,27 @@ impl Router {
             (Some(tcp), Some(udp)) => self.serve_h2_h3(tcp, udp, signal, gate).await,
             (Some(tcp), None) => self.serve_listener(tcp, signal, gate).await,
             (None, Some(udp)) => self.serve_h3(udp, signal, gate).await,
-            (None, None) => Err(nothing_to_serve_on()), // coverage: unreachable (`shape` refuses it)
+            (None, None) => self.serve_crossing(signal, gate).await,
         }
         #[cfg(not(feature = "http3"))]
         match bound.tcp {
             Some(tcp) => self.serve_listener(tcp, signal, gate).await,
-            None => Err(nothing_to_serve_on()), // coverage: unreachable (`shape` refuses it)
+            None => self.serve_crossing(signal, gate).await,
         }
+    }
+
+    /// Serves only the calls that cross the server's bridge: it listens
+    /// nowhere ([`shape`](Self::shape) let it).
+    async fn serve_crossing(
+        mut self,
+        signal: impl Future<Output = Option<Duration>>,
+        gate: Gate,
+    ) -> Result<(), Error> {
+        let lane = self.routes.slot.bridge_lane();
+        self.routes.slot.set_lane(lane.unwrap_or(Lane::Portless));
+        self.check_settings()?;
+        let (routes, config) = self.ready(None);
+        crate::server::driver::run_slot(None, signal, routes, config, gate).await
     }
 
     /// The listener and socket the application gave.
@@ -243,6 +257,8 @@ impl Router {
             _ if own.tcp.is_some() => Ok(None),
             #[cfg(feature = "http3")]
             _ if own.udp.is_some() => Ok(None),
+            // It takes the calls that cross to it.
+            _ if self.routes.slot.bridge_lane().is_some() => Ok(None),
             _ => Err(nothing_to_serve_on()),
         }
     }
@@ -275,7 +291,7 @@ impl Router {
 fn nothing_to_serve_on() -> Error {
     Error::Config(
         "the server has nothing to serve on: give it an address (Server::listen) or a listener \
-         (Server::listener)"
+         (Server::listener), or on slots, a bridge (Server::bridge)"
             .to_owned(),
     )
 }

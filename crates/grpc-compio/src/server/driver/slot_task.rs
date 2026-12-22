@@ -1,10 +1,11 @@
 use super::*;
 
-/// Serves the connections `listener` accepts until `signal` completes and
-/// they have all ended. The listener closes as the shutdown starts. The
+/// Serves the connections `listener` accepts, and the calls handed to the
+/// slot (only those, without a listener), until `signal` completes and they
+/// have all ended. The listener closes as the shutdown starts. The
 /// signal may give the shutdown a grace, overriding the server's.
 pub(in crate::server) async fn run_slot(
-    listener: Listener,
+    listener: Option<Listener>,
     signal: impl Future<Output = Option<Duration>>,
     routes: Rc<SlotRoutes>,
     config: Rc<Config>,
@@ -32,7 +33,7 @@ pub(in crate::server) async fn run_slot(
     let goaway = Shutdown::default();
     let mut signal = pin!(signal);
     let mut signalled = false;
-    let mut listener = Some(Rc::new(listener));
+    let mut listener = listener.map(Rc::new);
     let mut accept = pin!(accept_on(listener.as_ref()));
     let mut timer = pin!(timer_at(None));
     let mut armed = None;
@@ -203,7 +204,7 @@ pub(in crate::server) async fn run_slot(
                     | slot::Action::RefuseHanded => {} // coverage: unreachable (race: a handed call meets a slot that has already finished)
                 }
             }
-            if state.wants_accept() && accept.is_none() {
+            if state.wants_accept() && listener.is_some() && accept.is_none() {
                 accept.set(accept_on(listener.as_ref()));
                 progressed = true;
             }

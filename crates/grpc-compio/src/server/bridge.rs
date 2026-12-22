@@ -116,6 +116,11 @@ impl ServerBridge {
         self
     }
 
+    /// Identifies the bridge among those alive.
+    pub(crate) fn id(&self) -> usize {
+        Arc::as_ptr(&self.inner) as usize
+    }
+
     /// The bridge as log lines and error messages name it: `bridge (label)`,
     /// or `bridge` without a label.
     pub(crate) fn name(&self) -> String {

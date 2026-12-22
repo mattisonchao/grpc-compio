@@ -42,6 +42,12 @@ impl SlotRouting {
         self.bridges = self.bridges.saturating_add(1);
     }
 
+    /// The lane of a server that only takes the calls that cross its bridge,
+    /// if it has one.
+    pub(crate) fn bridge_lane(&self) -> Option<Lane> {
+        self.bridge.as_ref().map(|bridge| Lane::Bridge(bridge.id()))
+    }
+
     /// Fails a server given two bridges, or a bridge without a slot to
     /// take the calls that cross.
     pub(crate) fn check_bridge(&self) -> Result<(), Error> {

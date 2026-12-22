@@ -32,6 +32,9 @@ impl Server {
 
     /// The address this server listens on.
     ///
+    /// A server on slots with a [`bridge`](Self::bridge) may do without: it
+    /// then takes only the calls that cross to it.
+    ///
     /// [`PerSlot::serve`](crate::server::PerSlot::serve) binds it on every
     /// slot (with `SO_REUSEPORT`), and with several servers on each slot it
     /// tells them apart: each server is one port, its *lane*. A call that

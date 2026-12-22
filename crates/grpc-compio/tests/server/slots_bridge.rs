@@ -2,7 +2,9 @@
 
 use bytes::Bytes;
 use grpc_compio::routing::{Route, RouteKey, RouteRequest};
-use grpc_compio::server::{Call, Server, ServerBridge, Service, Slot, SlotHandle, Slots};
+use grpc_compio::server::{
+    Call, Server, ServerBridge, Service, Slot, SlotContext, SlotHandle, Slots,
+};
 use grpc_compio::service::InterceptedService;
 use grpc_compio::{Code, Request, Status, rt};
 
@@ -99,5 +101,53 @@ fn route_needs_no_placement() {
         let mut alone = Server::builder().listen(any()).route(by_method);
         let served = alone.fallback(labeled("alone")).serve().await;
         expect_config(served, "route_by");
+    });
+}
+
+/// A server with a bridge and no address takes the calls that cross to it,
+/// each with the port the client called; several do, on one slot, over a
+/// bridge each. Without slots, or a bridge, it has nothing to serve on.
+#[test]
+fn a_bridged_server_needs_no_address() {
+    rt::block_on(async {
+        let links = [ServerBridge::new(), ServerBridge::new()];
+        let [one, two] = links.clone();
+        let hidden = |link: ServerBridge, name: &'static str| {
+            move |_slot: SlotContext| Server::builder().bridge(&link).fallback(labeled(name))
+        };
+        let control = Slot::new("control")
+            .add_server(hidden(one, "one"))
+            .add_server(hidden(two, "two"))
+            .serve();
+        control.ready().await.unwrap();
+        assert!(control.local_addrs().is_empty());
+        let [one, two] = links;
+        let front = |link: ServerBridge| {
+            move |_slot: SlotContext| {
+                Server::builder()
+                    .listen(any())
+                    .route(by_method)
+                    .bridge(&link)
+                    .fallback(labeled("data"))
+            }
+        };
+        let data = Slots::new("data", 2)
+            .add_server(front(one.clone()))
+            .add_server(front(two))
+            .serve();
+        data.ready().await.unwrap();
+        for (addr, name) in data.local_addrs().into_iter().zip(["one", "two"]) {
+            let answer = ask(addr, "Cross").await;
+            assert_eq!(answer.message(), format!("{name} {}", addr.port()));
+        }
+        // The far end stops: calls to it fail, and it ends with no call to
+        // wait for.
+        stop(control).await;
+        let gone = ask(data.local_addrs()[0], "Cross").await;
+        assert_eq!(gone.code(), Code::Unavailable);
+        stop(data).await;
+
+        let alone = Server::builder().bridge(&one).fallback(labeled("alone"));
+        expect_config(alone.serve().await, "bridge");
     });
 }

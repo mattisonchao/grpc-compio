@@ -221,8 +221,8 @@ impl Router {
         // gRFC A18: an unset TCP_USER_TIMEOUT is the keep-alive timeout
         // while keep-alive PINGs are on.
         let listener = listener.with_keepalive_user_timeout(self.config.keepalive_user_timeout());
-        let (routes, config) = self.ready(&listener);
-        super::super::driver::run_slot(listener, signal, routes, config, gate).await
+        let (routes, config) = self.ready(Some(&listener));
+        super::super::driver::run_slot(Some(listener), signal, routes, config, gate).await
     }
 
     /// Serves the connections `incoming` yields, as
@@ -332,11 +332,16 @@ impl Router {
         Ok(())
     }
 
-    /// The routes and settings to serve with on `listener`'s slot.
-    pub(in crate::server) fn ready(self, listener: &Listener) -> (Rc<SlotRoutes>, Rc<Config>) {
+    /// The routes and settings to serve with on `listener`'s slot; `None` for
+    /// a server that listens nowhere.
+    pub(in crate::server) fn ready(
+        self,
+        listener: Option<&Listener>,
+    ) -> (Rc<SlotRoutes>, Rc<Config>) {
         let mut routes = self.routes;
         routes.slot.check();
-        routes.observer.serve(listener.local_addr().ok());
+        let local = listener.and_then(|listener| listener.local_addr().ok());
+        routes.observer.serve(local);
         routes.authz.serve();
         routes.load = Rc::new(SlotLoad::new(self.config.load_shed));
         routes.stop = Rc::default();

@@ -209,7 +209,7 @@ impl Router {
         // h2 responses point clients at HTTP/3 on this port, for a day.
         let port = socket.local_addr()?.port();
         self.config.alt_svc = HeaderValue::from_str(&format!("h3=\":{port}\"; ma=86400")).ok();
-        let (routes, config) = self.ready(&listener);
+        let (routes, config) = self.ready(Some(&listener));
         let stop = Shutdown::default();
         // The signal's grace, for both.
         let grace = Cell::new(None);
@@ -222,7 +222,7 @@ impl Router {
         };
         // h2's slot driver takes the calls other slots hand this one.
         let mut h2 = pin!(crate::server::driver::run_slot(
-            listener,
+            Some(listener),
             fired(stop.watch()),
             routes.clone(),
             config.clone(),
