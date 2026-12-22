@@ -10,8 +10,16 @@ use std::collections::{BTreeMap, HashMap};
 pub(crate) use crate::routing::OWNER_SLOT;
 use crate::routing::{RouteKey, SlotId};
 
-/// The default bound on a channel's hints.
-pub(crate) const DEFAULT_CAPACITY: usize = 65_536;
+/// What one remembered key counts as against a channel's hint memory
+/// budget: measured at 85 to 115 bytes live (the key's entry in the map and
+/// in the use order), rounded up.
+pub(crate) const BYTES_PER_HINT: usize = 128;
+
+/// The default hint memory budget: 8 MiB, 65,536 keys.
+pub(crate) const DEFAULT_MEMORY: usize = 8 << 20;
+
+/// The default bound on a channel's hints, in keys.
+pub(crate) const DEFAULT_CAPACITY: usize = DEFAULT_MEMORY / BYTES_PER_HINT;
 
 /// Reads a `compio-owner-slot` value: a decimal slot number. `None` for
 /// anything else.

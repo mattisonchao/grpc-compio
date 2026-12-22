@@ -163,7 +163,7 @@ use grpc_compio::client::{SlotAwareChannel, Endpoint};
 
 let channel = SlotAwareChannel::new(Endpoint::from_static("http://10.0.0.1:50051"))
     .route_by(by_shard)       // the same Router as the server's
-    .hint_capacity(65_536);   // optional: the LRU bound (default 65,536)
+    .hint_memory(8 << 20);    // optional: the hint cache's memory budget (default 8 MiB)
 let mut client = StoreClient::new(channel.clone());
 
 let mut request = Request::new(GetRequest { shard: 7 });
@@ -172,7 +172,7 @@ let reply = client.get(request).await?;
 ```
 
 - **The same router.** The channel runs your `Router` on each outgoing call's path and headers to find its key. It never sees the server's placement, and the server never trusts the client's choice.
-- **The hint cache.** `RouteKey → slot`, an LRU of `hint_capacity` entries, in memory. Written from `compio-owner-slot`, keyed by the key the channel found before sending; a newer hint overwrites an older one. `cached_slot(key)` shows an entry. A missing or stale entry costs one hop, whose hint corrects it.
+- **The hint cache.** `RouteKey → slot`, an LRU in memory, bounded by `hint_memory(bytes)`: each key counts as 128 bytes (measured at 85 to 115), so the default 8 MiB remembers 65,536 keys, per channel. Written from `compio-owner-slot`, keyed by the key the channel found before sending; a newer hint overwrites an older one. A missing or stale entry costs one hop, whose hint corrects it.
 - **Steered connections.** For a key whose slot `K` is cached, the call goes on a connection steered to `K`, which the server serves on slot `K`: over HTTP/2, a TCP connection to the server's port that starts with `CONNECT slot-K` before TLS and HTTP/2 ([wire.md](wire.md)); over HTTP/3, a QUIC connection whose connection ID names `K` ([HTTP/3](#http3)). If none is open yet, the channel opens one in the background and sends this call on the ordinary connection meanwhile.
 - **Idle close.** A steered connection closes after 30 s with no streams, and opens again when a call for its slot comes. The ordinary connection keeps the endpoint's `idle_timeout`.
 - **How many.** `Endpoint::max_connections_per_address` applies per address, and per slot for steered connections: each server slot is its own target, every extra connection to slot `K` also sends `CONNECT slot-K`, and an extra one opens only when every connection to that slot is at the server's stream limit.
@@ -336,7 +336,7 @@ Before 0.11 these were "core" names (`Core`, `CoreId`, `PerCore`, `CoreAwareChan
 | `Placement::core_of(key) -> Option<CoreId>` | `lookup(key) -> Lookup` and, on a miss, `resolve(key)` |
 | `route_by(placement, fn -> Option<u64>)` | `route_by(placement, router)`, the router answering `Route::Key`, `Here` or `Reject` |
 | `core_group(&group, CoreId)`, the public `CoreGroup` and its inboxes | `.slot(&slot)` with the `Slot` that `PerSlot::serve` passes (`Slot::group(n)` for slots you run yourself) |
-| `CoreAwareChannel::new(endpoint, key_fn)`, `.connections_per_core(n)`, `core_of(key)`, `ready()` fetching the placement | `SlotAwareChannel::new(endpoint).route_by(router)`, `Endpoint::max_connections_per_address` per slot, `cached_slot(key)` |
+| `CoreAwareChannel::new(endpoint, key_fn)`, `.connections_per_core(n)`, `core_of(key)`, `ready()` fetching the placement | `SlotAwareChannel::new(endpoint).route_by(router)`, `Endpoint::max_connections_per_address` per slot |
 
 ## See also
 

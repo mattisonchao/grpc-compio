@@ -61,7 +61,6 @@ pub use self::grpc::Grpc;
 pub use self::handle::Channel;
 pub use self::proxy::{Proxy, ProxyError};
 pub use self::slot_aware::SlotAwareChannel;
-use crate::ConnectivityState;
 use crate::{Request, Status};
 
 /// Something calls can be made on: a [`Channel`], or a channel wrapped by

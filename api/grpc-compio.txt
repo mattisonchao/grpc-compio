@@ -1490,16 +1490,12 @@ impl core::marker::Copy for grpc_compio::client::RetryStats
 impl core::marker::StructuralPartialEq for grpc_compio::client::RetryStats
 pub struct grpc_compio::client::SlotAwareChannel
 impl grpc_compio::client::SlotAwareChannel
-pub fn grpc_compio::client::SlotAwareChannel::cached_slot(&self, grpc_compio::routing::RouteKey) -> core::option::Option<grpc_compio::routing::SlotId>
-pub fn grpc_compio::client::SlotAwareChannel::hint_capacity(self, usize) -> Self
+pub fn grpc_compio::client::SlotAwareChannel::hint_memory(self, usize) -> Self
 pub fn grpc_compio::client::SlotAwareChannel::layer(self, impl grpc_compio::service::ClientLayer) -> Self
 pub fn grpc_compio::client::SlotAwareChannel::new(grpc_compio::client::Endpoint) -> Self
-pub async fn grpc_compio::client::SlotAwareChannel::ready(&self) -> core::result::Result<(), grpc_compio::Status>
 pub fn grpc_compio::client::SlotAwareChannel::route_by(self, impl grpc_compio::routing::Router) -> Self
 pub fn grpc_compio::client::SlotAwareChannel::shutdown(&self)
-pub fn grpc_compio::client::SlotAwareChannel::state(&self, bool) -> grpc_compio::ConnectivityState
 pub fn grpc_compio::client::SlotAwareChannel::to_slot(&self, grpc_compio::routing::SlotId) -> Self
-pub async fn grpc_compio::client::SlotAwareChannel::wait_for_state_change(&self, grpc_compio::ConnectivityState) -> grpc_compio::ConnectivityState
 impl core::clone::Clone for grpc_compio::client::SlotAwareChannel
 pub fn grpc_compio::client::SlotAwareChannel::clone(&self) -> Self
 impl core::fmt::Debug for grpc_compio::client::SlotAwareChannel

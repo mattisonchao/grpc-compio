@@ -252,7 +252,7 @@ fn a_slot_aware_channel_over_a_connector_never_steers() {
         let endpoint = Endpoint::from_shared(uri).unwrap().connector(connector);
         let channel = SlotAwareChannel::new(endpoint)
             .route_by(key_one)
-            .hint_capacity(8);
+            .hint_memory(8 * 128);
         hint_call(&channel).await;
         assert!(channel.cached_slot(RouteKey::from(1u64)).is_some());
         // Hinted now, and still on the one connection.
@@ -260,7 +260,7 @@ fn a_slot_aware_channel_over_a_connector_never_steers() {
         assert_eq!(dials.get(), 1);
         let debug = format!("{channel:?}");
         assert!(debug.starts_with("SlotAwareChannel { uri: "), "{debug}");
-        assert!(debug.contains("hint_capacity: 8"), "{debug}");
+        assert!(debug.contains("hint_memory: 1024"), "{debug}");
         assert!(debug.contains("steered_slots: 0"), "{debug}");
         channel.shutdown();
         channel.shutdown();

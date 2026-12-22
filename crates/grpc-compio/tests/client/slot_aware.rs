@@ -21,7 +21,7 @@ use grpc_compio::codec::ProstCodec;
 use grpc_compio::metadata::MetadataMap;
 use grpc_compio::routing::{Route, RouteKey, SlotId};
 use grpc_compio::server::{Call, Grpc, NamedService, Server, Service};
-use grpc_compio::{Code, ConnectivityState, Request, Response, Status, rt};
+use grpc_compio::{Code, Request, Response, Status, rt};
 
 #[derive(Clone, PartialEq, prost::Message)]
 struct Msg {
@@ -284,10 +284,11 @@ fn a_stream_is_learned_from_its_first_headers() {
 }
 
 #[test]
-fn hint_capacity_bounds_the_cache() {
+fn hint_memory_bounds_the_cache() {
     rt::test(|| async {
         let server = common::start(Hinter, Server::builder()).await;
-        let channel = channel(&server).hint_capacity(2);
+        // 128 bytes a key: room for two, not three.
+        let channel = channel(&server).hint_memory(2 * 128 + 127);
         let c = Client::new(channel.clone());
         unary(&c, Some(1), Some("1")).await;
         unary(&c, Some(2), Some("2")).await;
@@ -298,8 +299,8 @@ fn hint_capacity_bounds_the_cache() {
         assert_eq!(channel.cached_slot(key(1)), slot(1));
         assert_eq!(channel.cached_slot(key(2)), None);
         assert_eq!(channel.cached_slot(key(3)), slot(3));
-        // None at all.
-        let none = self::channel(&server).hint_capacity(0);
+        // Less than one key's worth: none at all.
+        let none = self::channel(&server).hint_memory(127);
         let n = Client::new(none.clone());
         unary(&n, Some(1), Some("1")).await;
         assert_eq!(none.cached_slot(key(1)), None);
@@ -349,7 +350,6 @@ fn layers_wrap_slot_aware_calls() {
         let counting = Counting::default();
         let (opened, read) = (counting.opened.clone(), counting.read.clone());
         let channel = channel(&server).layer(counting);
-        channel.ready().await.unwrap();
         let c = Client::new(channel.clone());
         for shard in 0..8 {
             unary(&c, Some(shard), Some(&(shard % 3).to_string())).await;
@@ -365,30 +365,21 @@ fn layers_wrap_slot_aware_calls() {
     });
 }
 
+/// `shutdown` ends the channel for good: calls through any clone fail
+/// `Cancelled` from then on.
 #[test]
-fn state_and_shutdown_follow_the_ordinary_connection() {
+fn shutdown_cancels_later_calls() {
     rt::test(|| async {
         let server = common::start(Hinter, Server::builder()).await;
         let channel = channel(&server);
-        assert_eq!(channel.state(false), ConnectivityState::Idle);
-        let mut state = channel.state(true);
-        rt::timeout(Duration::from_secs(10), async {
-            while state != ConnectivityState::Ready {
-                state = channel.wait_for_state_change(state).await;
-            }
-        })
-        .await
-        .expect("connects");
         let c = Client::new(channel.clone());
         unary(&c, Some(1), Some("1")).await;
         channel.shutdown();
-        assert_eq!(channel.state(true), ConnectivityState::Shutdown);
         let err = c
             .unary(ask(Some(1), None), "/test.Hint/Unary", Codec::default())
             .await
             .unwrap_err();
         assert_eq!(err.code(), Code::Cancelled);
-        assert!(channel.ready().await.is_err());
         // What it learned stays readable.
         assert_eq!(channel.cached_slot(key(1)), slot(1));
         drop(c);

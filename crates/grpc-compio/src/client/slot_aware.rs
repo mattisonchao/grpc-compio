@@ -11,14 +11,14 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use super::endpoint::Target;
-use super::hints::{HintCache, OWNER_SLOT, parse_owner_slot};
+use super::hints::{BYTES_PER_HINT, HintCache, OWNER_SLOT, parse_owner_slot};
 use super::limit::CallLimits;
 use super::observe::ClientObservers;
 use super::owner::channel::shut_down;
 use super::owner::queue::Queue;
 use super::steering::{STEERED_IDLE, SteerTo};
 use super::tap::Tap;
-use super::{Channel, ClientStream, ConnectivityState, Endpoint, GrpcService};
+use super::{Channel, ClientStream, Endpoint, GrpcService};
 use crate::metadata::MetadataMap;
 use crate::routing::{Route, RouteKey, Router, SlotId};
 use crate::service::{CallTarget, ClientLayers, ClientNext};
@@ -40,7 +40,7 @@ const MAX_STEERED_SLOTS: usize = 1024;
 /// to find the call's key. A server that routes calls names the slot that
 /// owns a call's key in the `compio-owner-slot` response header; the channel
 /// remembers it per key, in a bounded LRU cache
-/// ([`hint_capacity`](Self::hint_capacity)), newest hint first.
+/// ([`hint_memory`](Self::hint_memory)), newest hint first.
 ///
 /// A call whose key has a known owner slot goes on a connection steered to
 /// that slot: a TCP connection to `endpoint` that opens with
@@ -160,7 +160,7 @@ impl fmt::Debug for SlotAwareChannel {
             .field("route_by", &self.router.is_some())
             .field("to_slot", &self.slot)
             .field("hints", &hints.len())
-            .field("hint_capacity", &hints.capacity())
+            .field("hint_memory", &(hints.capacity() * BYTES_PER_HINT))
             .field("steered_slots", &self.shared.steered.borrow().len())
             .finish()
     }
@@ -211,12 +211,18 @@ impl SlotAwareChannel {
         self
     }
 
-    /// Remembers the owner slot of at most `n` keys (default 65,536),
-    /// forgetting the least recently used first; 0 remembers none. A
-    /// forgotten key costs a hand-off on the server once, then is learned
-    /// again. Clones share the cache, so set it before cloning.
-    pub fn hint_capacity(self, n: usize) -> Self {
-        self.shared.hints.borrow_mut().set_capacity(n);
+    /// Bounds the memory the hints take to about `bytes` (default 8 MiB):
+    /// each remembered key counts as 128 bytes, so the default remembers
+    /// 65,536 keys. Past the bound the least recently used key is forgotten
+    /// first; under 128 bytes remembers none. A forgotten key costs a
+    /// hand-off on the server once, then is learned again. The budget is per
+    /// channel (clones share it, so set it before cloning), and briefly up
+    /// to about half again while the cache's table grows.
+    pub fn hint_memory(self, bytes: usize) -> Self {
+        self.shared
+            .hints
+            .borrow_mut()
+            .set_capacity(bytes / BYTES_PER_HINT);
         self
     }
 
@@ -238,30 +244,10 @@ impl SlotAwareChannel {
         self
     }
 
-    /// Connects the ordinary connection now if it isn't yet, as
-    /// [`Channel::ready`].
-    pub async fn ready(&self) -> Result<(), Status> {
-        if self.shared.shut.get() {
-            return Err(shut_down());
-        }
-        self.shared.base.ready().await
-    }
-
-    /// The connectivity state of the ordinary connection, as
-    /// [`Channel::state`]; with `try_to_connect`, it connects if idle.
-    /// Steered connections don't change it.
-    pub fn state(&self, try_to_connect: bool) -> ConnectivityState {
-        self.shared.base.state(try_to_connect)
-    }
-
-    /// Waits until [`state`](Self::state) is no longer `from`, as
-    /// [`Channel::wait_for_state_change`].
-    pub async fn wait_for_state_change(&self, from: ConnectivityState) -> ConnectivityState {
-        self.shared.base.wait_for_state_change(from).await
-    }
-
-    /// The slot the server last said owns `key`, if the channel remembers
-    /// one.
+    /// A test knob, not stable API: the slot the server last said owns
+    /// `key`, if the channel remembers one. It may change or go away in any
+    /// release.
+    #[doc(hidden)]
     pub fn cached_slot(&self, key: RouteKey) -> Option<SlotId> {
         let shared = &self.shared;
         shared.learn();

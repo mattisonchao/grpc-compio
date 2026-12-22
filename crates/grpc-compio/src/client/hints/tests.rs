@@ -109,3 +109,11 @@ fn parses_decimal_slots_only() {
         assert_eq!(parse_owner_slot(bad), None, "{bad:?}");
     }
 }
+
+/// The default budget is 8 MiB at 128 bytes a key: 65,536 keys.
+#[test]
+fn the_default_memory_budget_is_65536_keys() {
+    assert_eq!(DEFAULT_MEMORY, 8 * 1024 * 1024);
+    assert_eq!(BYTES_PER_HINT, 128);
+    assert_eq!(DEFAULT_CAPACITY, 65_536);
+}
