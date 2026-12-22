@@ -4,13 +4,39 @@ The notable changes of each release, from 0.8.0 on; older releases are on [GitHu
 
 ## [0.11.0] - Unreleased
 
+### Upgrading
+
+- **Core is now slot.** A grpc-compio "core" was a numbered single-threaded owner in a group, and was a CPU core only when pinned, so every name for it now says slot. Rename these in your code, dashboards and alerts:
+
+  | Before | After |
+  |---|---|
+  | `routing::Core`, `CoreId`, `Core::group(n)` | `routing::Slot`, `SlotId`, `Slot::group(n)` |
+  | `routing::Lookup::Core` | `routing::Lookup::Slot` |
+  | `server::PerCore`, `PerCoreServer`, `PerCoreStats`, `CoreStats` | `server::PerSlot`, `PerSlotServer`, `PerSlotStats`, `SlotStats` |
+  | `PerCore::cpu_placement`, `CpuPlacement` | `PerSlot::slot_placement`, `SlotPlacement` (same variants) |
+  | `PerCoreStats::cores()`, `CoreStats::core` | `PerSlotStats::slots()`, `SlotStats::slot` |
+  | `Server::core(&core)` | `Server::slot(&slot)` |
+  | `bind_http3_per_core` | `bind_http3_per_slot` |
+  | `client::CoreAwareChannel`, `cached_core` | `client::SlotAwareChannel`, `cached_slot` |
+  | otel `OtelMetrics::per_core`, `MetricsQuery::per_core`, `OtelObserver::core` | `per_slot`, `per_slot`, `slot` |
+  | metrics `grpc_server_core_*`, `grpc_core_info{grpc_core, cpu}` | `grpc_server_slot_*`, `grpc_slot_info{grpc_slot, cpu}` |
+  | steering `CONNECT core-K`, `X-Core-Id` | `CONNECT slot-K`, `X-Slot-Id` |
+
+  Clients and servers on both sides of a steered connection must be on the same version.
+
+- **Pinning goes through compio** (`RuntimeBuilder::thread_affinity`). On Linux a slot that doesn't end up on exactly its CPU still fails to start; off Linux, `SlotPlacement` other than `Unpinned` is now best effort instead of `Error::Config`.
+
+### Added
+
+- `SlotAwareChannel::to_slot(SlotId)`: a copy of the channel whose calls all go to one slot, so generated clients can target a slot.
+
 ### Fixed
 
 - rt: a server core's wake can no longer race a runtime that's shutting down, for runtimes grpc-compio starts (`rt::block_on`, `rt::test` and the server's cores): the runtime waits for the wakes other threads are making before it goes (#217). Runtimes an application builds itself still have the race until compio's fix ships (#211).
 
 ### Dependencies
 
-- deps: compio-dst 0.19.2-dst.5 and compio-sim 0.4.6, for simulated builds (`--cfg compio_sim`) only. Real builds still use compio 0.19.2, so the executor and accept fixes in dst.5 (#211, #28) don't reach them yet. compio-sim 0.4.4 to 0.4.6 add about twelve simulator fixes. Paths now follow symlinks before `..` as Linux does, so a pinned seed that opens a path with `..` after a symlink may replay differently than on 0.4.3. Paths follow symlinks before `..` as Linux does, so a pinned seed that opens a path with `..` after a symlink may replay differently than on 0.4.3.
+- deps: compio-dst 0.19.2-dst.5 and compio-sim 0.4.6, for simulated builds (`--cfg compio_sim`) only. Real builds still use compio 0.19.2, so the executor and accept fixes in dst.5 (#211, #28) don't reach them yet. compio-sim 0.4.4 to 0.4.6 add about twelve simulator fixes. Paths now follow symlinks before `..` as Linux does, so a pinned seed that opens a path with `..` after a symlink may replay differently than on 0.4.3.
 
 ## [0.10.0] - 2026-12-21
 
