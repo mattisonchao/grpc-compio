@@ -1,6 +1,6 @@
 //! The machine's CPUs on Linux: the ones this process may run on, their
-//! physical cores and NUMA nodes (from sysfs), the cgroup CPU quota, and
-//! pinning a thread.
+//! physical cores and NUMA nodes (from sysfs), and the cgroup CPU quota.
+//! compio pins the threads (`rt::block_on_pinned`).
 
 use std::fs;
 use std::io;
@@ -96,21 +96,4 @@ pub(super) fn parse_cpu_max(text: &str) -> Option<f64> {
         .next()
         .map_or(Some(100_000.0), |period| period.parse::<f64>().ok())?;
     (period > 0.0).then(|| quota / period)
-}
-
-/// Pins the calling thread to `cpu`.
-pub(super) fn pin_current_thread(cpu: usize) -> io::Result<()> {
-    if cpu >= CpuSet::MAX_CPU {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            format!(
-                "CPU {cpu} is past the largest CPU set ({})",
-                CpuSet::MAX_CPU
-            ),
-        ));
-    }
-    let mut set = CpuSet::new();
-    set.set(cpu);
-    rustix::thread::sched_setaffinity(None, &set)?;
-    Ok(())
 }

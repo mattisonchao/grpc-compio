@@ -36,7 +36,8 @@ where
 }
 
 /// `rt::spawn_core` for core `index`, whose thread is pinned to `cpu` (when
-/// there is one) before its runtime starts; `start` gets the result.
+/// there is one) as its runtime is built; `start` gets whether the pin
+/// took.
 pub(super) fn start_pinned<S, Fut>(
     index: usize,
     cpu: Option<usize>,
@@ -46,21 +47,7 @@ where
     S: FnOnce(io::Result<()>) -> Fut + Send + 'static,
     Fut: Future<Output = ()> + 'static,
 {
-    rt::spawn_core(index, core_name(index), move || pin(cpu), start)
-}
-
-/// Pins the calling thread to `cpu`, if there is one.
-pub(super) fn pin(cpu: Option<usize>) -> io::Result<()> {
-    match cpu {
-        None => Ok(()),
-        #[cfg(all(target_os = "linux", not(compio_sim)))]
-        Some(cpu) => cpus::pin_current_thread(cpu),
-        #[cfg(not(all(target_os = "linux", not(compio_sim))))]
-        Some(cpu) => Err(io::Error::new(
-            io::ErrorKind::Unsupported,
-            format!("can't pin to CPU {cpu} here"),
-        )),
-    }
+    rt::spawn_core(index, core_name(index), cpu, start)
 }
 
 /// Starts core `index`, `core`, for [`PerCore::start`]: it is pinned (when

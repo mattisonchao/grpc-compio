@@ -127,8 +127,7 @@ mod linux {
     use std::fs;
 
     use super::super::topology::{
-        allowed_cpus, cpu_quota, describe, parse_cpu_list, parse_cpu_max, pin_current_thread,
-        quota_under,
+        allowed_cpus, cpu_quota, describe, parse_cpu_list, parse_cpu_max, quota_under,
     };
     use super::*;
 
@@ -233,23 +232,52 @@ mod linux {
         assert!(matches!(error, Error::Config(_)), "{error}");
     }
 
+    /// The pin is compio's (`thread_affinity`), checked afterwards: a CPU
+    /// the process may run on pins the thread to it alone; one it may not
+    /// run on leaves the thread unpinned, and the check says so.
     #[test]
-    fn pinning_a_thread_to_a_cpu_it_may_use_works() {
-        let cpu = allowed_cpus().expect("affinity")[0].id;
+    fn a_runtime_pinned_to_a_cpu_is_checked() {
+        let allowed = allowed_cpus().expect("affinity");
+        let cpu = allowed[0].id;
+        let outside = allowed.last().expect("one CPU").id + 1;
         std::thread::spawn(move || {
-            pin_current_thread(cpu).expect("pins");
-            assert_eq!(rustix::thread::sched_getcpu(), cpu);
+            crate::rt::block_on_pinned(Some(cpu), |pinned| async move {
+                pinned.expect("pins");
+                assert_eq!(rustix::thread::sched_getcpu(), cpu);
+            });
         })
         .join()
         .unwrap();
-        let error = pin_current_thread(usize::MAX).expect_err("no such CPU");
-        assert_eq!(error.kind(), std::io::ErrorKind::InvalidInput);
+        std::thread::spawn(move || {
+            crate::rt::block_on_pinned(Some(outside), |pinned| async move {
+                let error = pinned.expect_err("not a CPU it may run on");
+                assert_eq!(error.kind(), std::io::ErrorKind::InvalidInput);
+                assert!(
+                    error.to_string().contains(&format!("CPU {outside}")),
+                    "{error}"
+                );
+            });
+        })
+        .join()
+        .unwrap();
+        crate::rt::block_on_pinned(None, |pinned| async move {
+            pinned.expect("nothing to pin");
+        });
     }
 }
 
+/// Off Linux a pinned placement plans CPUs `0..n` and doesn't fail; compio
+/// pins as well as the platform allows (a hint on macOS).
 #[cfg(not(any(target_os = "linux", compio_sim)))]
 #[test]
-fn pinning_is_linux_only() {
-    let error = plan(&CpuPlacement::Spread, 1).expect_err("not Linux");
-    assert!(matches!(error, Error::Config(_)), "{error}");
+fn pinning_off_linux_is_best_effort() {
+    let cpus = plan(&CpuPlacement::Spread, 1).expect("best effort");
+    assert_eq!(cpus, vec![Some(0)]);
+    std::thread::spawn(|| {
+        crate::rt::block_on_pinned(Some(0), |pinned| async move {
+            pinned.expect("best effort never fails");
+        });
+    })
+    .join()
+    .unwrap();
 }

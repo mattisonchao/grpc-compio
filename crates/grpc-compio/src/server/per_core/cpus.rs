@@ -1,5 +1,6 @@
 //! Which CPU each core of a per-core server runs on: [`CpuPlacement`], the
-//! plan that maps cores to CPUs, and pinning a core's thread to its CPU.
+//! plan that maps cores to CPUs. compio pins each core's thread as its
+//! runtime is built (`rt::block_on_pinned`).
 
 use std::collections::BTreeMap;
 use std::collections::BTreeSet;
@@ -16,9 +17,16 @@ mod topology;
 /// The pinned placements choose from the CPUs the process may run on (its
 /// affinity mask, so a container's cpuset is respected), give every core a
 /// CPU of its own, and fail with [`Error::Config`] before anything binds
-/// when there aren't enough. They are Linux-only: elsewhere they fail with
-/// [`Error::Config`]. Under `--cfg compio_sim` the cores are simulated and
-/// placement does nothing.
+/// when there aren't enough. Each core's runtime is built with compio's
+/// `thread_affinity` set to its CPU, so the thread is pinned before the
+/// io_uring driver exists, and the driver's kernel workers share the core's
+/// CPU on purpose: the work they do is that core's. On Linux the pin is
+/// checked once the runtime is built, and a core whose thread may run
+/// anywhere else fails to start ([`PerCore::start`](crate::server::PerCore::start)
+/// returns the error; the core never binds). Elsewhere pinning is best
+/// effort: the plan assumes CPUs `0..n` with no topology, macOS takes the
+/// CPU as an affinity hint, and nothing fails. Under `--cfg compio_sim` the
+/// cores are simulated and placement does nothing.
 ///
 /// Pinning keeps each core's caches and NUMA memory local, and makes the
 /// kernel's connection steering (reuseport, the HTTP/3 steering program)
@@ -50,13 +58,6 @@ pub enum CpuPlacement {
 }
 
 /// One CPU the process may run on.
-#[cfg_attr(
-    not(all(target_os = "linux", not(compio_sim))),
-    allow(
-        dead_code,
-        reason = "only Linux pins cores; the mapping is unit-tested everywhere"
-    )
-)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct Cpu {
     /// Its number.
@@ -68,13 +69,6 @@ pub(super) struct Cpu {
 }
 
 /// The CPUs of the cores, from [`assign`].
-#[cfg_attr(
-    not(all(target_os = "linux", not(compio_sim))),
-    allow(
-        dead_code,
-        reason = "only Linux pins cores; the mapping is unit-tested everywhere"
-    )
-)]
 #[derive(Debug, PartialEq, Eq)]
 pub(super) struct Assignment {
     pub(super) cpus: Vec<usize>,
@@ -97,62 +91,68 @@ pub(super) fn plan(placement: &CpuPlacement, cores: usize) -> Result<Vec<Option<
         );
         return Ok(vec![None; cores]);
     }
+    let allowed = allowed_cpus()?;
+    let assignment = assign(placement, cores, &allowed).map_err(Error::Config)?;
+    if assignment.siblings {
+        // coverage: unreachable (platform: needs fewer physical cores than the cores asked for)
+        tracing::warn!(
+            cores,
+            ?placement,
+            "per-core server: more cores than physical cores, some share one as hyperthread siblings"
+        );
+    }
+    #[cfg(all(target_os = "linux", not(compio_sim)))]
+    if let Some(quota) = topology::cpu_quota() {
+        // coverage: unreachable (platform: needs a cgroup CPU quota smaller than the cpuset)
+        if quota < allowed.len() as f64 {
+            tracing::warn!(
+                quota,
+                allowed = allowed.len(),
+                "per-core server: the cgroup CPU quota (cpu.max) is smaller than the CPUs it may use; \
+                 pinned cores get throttled, and pinning helps little"
+            );
+        }
+    }
+    // coverage: unreachable (tracing arg: evaluated only when a subscriber takes the level)
+    tracing::info!(
+        cores,
+        pinned = assignment.cpus.len(),
+        cpus = ?assignment.cpus,
+        ?placement,
+        "per-core server: cores pinned"
+    );
+    Ok(assignment.cpus.into_iter().map(Some).collect())
+}
+
+/// The CPUs this process may run on: on Linux its affinity mask, with each
+/// CPU's topology from sysfs; elsewhere CPUs `0..n` for the `n` the standard
+/// library reports, each its own physical core on node 0 (the pin there is
+/// best effort anyway).
+fn allowed_cpus() -> Result<Vec<Cpu>, Error> {
     #[cfg(all(target_os = "linux", not(compio_sim)))]
     {
         // coverage: unreachable (os: sched_getaffinity on the calling thread fails)
-        let allowed = topology::allowed_cpus().map_err(|error| {
+        topology::allowed_cpus().map_err(|error| {
             Error::Config(format!(
                 "can't read the CPUs this process may run on: {error}"
             ))
-        })?;
-        let assignment = assign(placement, cores, &allowed).map_err(Error::Config)?;
-        if assignment.siblings {
-            // coverage: unreachable (platform: needs fewer physical cores than the cores asked for)
-            tracing::warn!(
-                cores,
-                ?placement,
-                "per-core server: more cores than physical cores, some share one as hyperthread siblings"
-            );
-        }
-        if let Some(quota) = topology::cpu_quota() {
-            // coverage: unreachable (platform: needs a cgroup CPU quota smaller than the cpuset)
-            if quota < allowed.len() as f64 {
-                tracing::warn!(
-                    quota,
-                    allowed = allowed.len(),
-                    "per-core server: the cgroup CPU quota (cpu.max) is smaller than the CPUs it may use; \
-                     pinned cores get throttled, and pinning helps little"
-                );
-            }
-        }
-        // coverage: unreachable (tracing arg: evaluated only when a subscriber takes the level)
-        tracing::info!(
-            cores,
-            pinned = assignment.cpus.len(),
-            cpus = ?assignment.cpus,
-            ?placement,
-            "per-core server: cores pinned"
-        );
-        Ok(assignment.cpus.into_iter().map(Some).collect())
+        })
     }
     #[cfg(not(all(target_os = "linux", not(compio_sim))))]
     {
-        let _ = cores;
-        Err(Error::Config(format!(
-            "CPU placement {placement:?} is Linux-only; use CpuPlacement::Unpinned"
-        )))
+        let count = std::thread::available_parallelism().map_or(1, std::num::NonZero::get);
+        Ok((0..count)
+            .map(|id| Cpu {
+                id,
+                physical: id,
+                node: 0,
+            })
+            .collect())
     }
 }
 
 /// The CPUs of `cores` cores under a pinned `placement`, chosen from
 /// `allowed`, or why it can't be done.
-#[cfg_attr(
-    not(all(target_os = "linux", not(compio_sim))),
-    allow(
-        dead_code,
-        reason = "only Linux pins cores; the mapping is unit-tested everywhere"
-    )
-)]
 pub(super) fn assign(
     placement: &CpuPlacement,
     cores: usize,
@@ -183,13 +183,6 @@ pub(super) fn assign(
 }
 
 /// [`CpuPlacement::Explicit`]'s list, checked.
-#[cfg_attr(
-    not(all(target_os = "linux", not(compio_sim))),
-    allow(
-        dead_code,
-        reason = "only Linux pins cores; the mapping is unit-tested everywhere"
-    )
-)]
 fn explicit(cpus: &[usize], cores: usize, allowed: &[Cpu]) -> Result<Assignment, String> {
     if cpus.len() != cores {
         return Err(format!(
@@ -222,13 +215,6 @@ fn explicit(cpus: &[usize], cores: usize, allowed: &[Cpu]) -> Result<Assignment,
 /// [`CpuPlacement::Spread`] (`spread`) or [`CpuPlacement::Pack`]: the first
 /// CPU of each physical core, then the siblings, with the NUMA nodes in
 /// turn (spread) or one after another, largest first (pack).
-#[cfg_attr(
-    not(all(target_os = "linux", not(compio_sim))),
-    allow(
-        dead_code,
-        reason = "only Linux pins cores; the mapping is unit-tested everywhere"
-    )
-)]
 fn by_topology(spread: bool, cores: usize, allowed: &[Cpu]) -> Assignment {
     // node -> physical core -> its CPUs, all in order.
     let mut nodes: BTreeMap<usize, BTreeMap<usize, Vec<usize>>> = BTreeMap::new();
@@ -293,23 +279,10 @@ fn by_topology(spread: bool, cores: usize, allowed: &[Cpu]) -> Assignment {
 }
 
 /// CPU numbers as a comma-separated list.
-#[cfg_attr(
-    not(all(target_os = "linux", not(compio_sim))),
-    allow(
-        dead_code,
-        reason = "only Linux pins cores; the mapping is unit-tested everywhere"
-    )
-)]
 fn list(cpus: impl Iterator<Item = usize>) -> String {
     cpus.map(|cpu| cpu.to_string())
         .collect::<Vec<_>>()
         .join(",")
-}
-
-/// Pins the calling thread to `cpu`.
-#[cfg(all(target_os = "linux", not(compio_sim)))]
-pub(crate) fn pin_current_thread(cpu: usize) -> std::io::Result<()> {
-    topology::pin_current_thread(cpu)
 }
 
 #[cfg(test)]

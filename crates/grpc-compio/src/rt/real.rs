@@ -17,23 +17,91 @@ use super::{Elapsed, JoinError};
 /// If the runtime can't start (for example, no io_uring and no polling
 /// driver).
 pub fn block_on<F: Future>(future: F) -> F::Output {
+    run(&build(&builder()), future)
+}
+
+/// Runs the future `start` makes on a fresh compio runtime on this thread,
+/// with the thread pinned to `cpu` when there is one.
+///
+/// compio's `RuntimeBuilder::thread_affinity` pins the thread while the
+/// runtime is built, before its io_uring driver exists, so the driver's
+/// kernel workers inherit the CPU. compio only logs a pin that fails, so on
+/// Linux the thread's affinity is read back afterwards and must be exactly
+/// `{cpu}`; `start` gets the result. Elsewhere compio does what the platform
+/// allows (on macOS, an affinity hint) and `start` gets `Ok`.
+///
+/// # Panics
+///
+/// If the runtime can't start (for example, no io_uring and no polling
+/// driver).
+#[cfg(all(feature = "server", not(compio_sim)))]
+pub(crate) fn block_on_pinned<S, Fut>(cpu: Option<usize>, start: S)
+where
+    S: FnOnce(io::Result<()>) -> Fut,
+    Fut: Future<Output = ()>,
+{
+    let mut builder = builder();
+    if let Some(cpu) = cpu {
+        builder.thread_affinity(std::collections::HashSet::from([cpu]));
+    }
+    let runtime = build(&builder);
+    let pinned = cpu.map_or(Ok(()), check_pinned);
+    run(&runtime, start(pinned));
+}
+
+/// Whether the calling thread may run on `cpu` alone, as
+/// [`block_on_pinned`] asked compio for. Only Linux can tell; elsewhere a
+/// pin is best effort and always `Ok`.
+#[cfg(all(feature = "server", not(compio_sim)))]
+pub(crate) fn check_pinned(cpu: usize) -> io::Result<()> {
+    #[cfg(target_os = "linux")]
+    {
+        let set = rustix::thread::sched_getaffinity(None)?;
+        let on: Vec<usize> = (0..rustix::thread::CpuSet::MAX_CPU)
+            .filter(|&id| set.is_set(id))
+            .collect();
+        if on != [cpu] {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!("the thread could not be pinned to CPU {cpu}; it may run on CPUs {on:?}"),
+            ));
+        }
+    }
+    #[cfg(not(target_os = "linux"))]
+    let _ = cpu;
+    Ok(())
+}
+
+/// A compio runtime builder with grpc-compio's buffer pool.
+fn builder() -> compio::runtime::RuntimeBuilder {
     let mut proactor = compio::driver::ProactorBuilder::new();
     proactor
         .buffer_pool_size(std::num::NonZero::new(super::io::POOL_BUFFERS).expect("not zero"))
         .buffer_pool_buffer_len(super::io::POOL_BUFFER_LEN);
-    match compio::runtime::Runtime::builder()
-        .with_proactor(proactor)
-        .build()
-    {
-        Ok(runtime) => {
-            // Wakes from other threads end before the runtime is dropped.
-            let gate = wake_gate::open();
-            let output = runtime.block_on(future);
-            runtime.block_on(gate.drain());
-            output
-        }
+    let mut builder = compio::runtime::Runtime::builder();
+    builder.with_proactor(proactor);
+    builder
+}
+
+/// The runtime `builder` builds.
+///
+/// # Panics
+///
+/// If the runtime can't start.
+fn build(builder: &compio::runtime::RuntimeBuilder) -> compio::runtime::Runtime {
+    match builder.build() {
+        Ok(runtime) => runtime,
         Err(error) => panic!("cannot start a compio runtime: {error}"), // coverage: unreachable (the compio runtime fails to start)
     }
+}
+
+/// Runs `future` on `runtime` until it ends. Wakes from other threads end
+/// before the runtime is dropped.
+fn run<F: Future>(runtime: &compio::runtime::Runtime, future: F) -> F::Output {
+    let gate = wake_gate::open();
+    let output = runtime.block_on(future);
+    runtime.block_on(gate.drain());
+    output
 }
 
 /// Runs `future` as a task on this core.

@@ -136,7 +136,7 @@ Other listeners: `Listener::bind_unix(path)` for Unix sockets, `Listener::in_pro
 
 ### Pinning cores to CPUs
 
-By default the kernel schedules each core's thread on any CPU, and moves it when it likes. `cpu_placement` pins every core to a CPU of its own (Linux only):
+By default the kernel schedules each core's thread on any CPU, and moves it when it likes. `cpu_placement` pins every core to a CPU of its own (checked on Linux, best effort elsewhere):
 
 ```rust
 use grpc_compio::server::{CpuPlacement, PerCore, Server};
@@ -158,8 +158,10 @@ println!("{:?}", server.cpus()); // [Some(0), Some(16), Some(1), ...]
 | `Explicit(vec![..])` | core `i` on `cpus[i]` |
 
 - CPUs come from the process's allowed set (`sched_getaffinity`), so a container's cpuset is respected. `Spread` and `Pack` read the topology from `/sys/devices/system/cpu` and use hyperthread siblings only once every physical core is taken, with a warning.
-- More cores than allowed CPUs, an `Explicit` CPU outside the allowed set, a duplicate, or a list whose length isn't the core count fail with `Error::Config` before anything binds. Other systems fail any placement but `Unpinned` the same way. Under compio-sim placement does nothing and `cpus()` is all `None`.
-- Each thread is pinned before its runtime starts. A thread that can't be pinned stops its core with `Error::Io`; it never runs unpinned. The server logs one `info` line with the cores it pinned, and a `warn` when the cgroup CPU quota (`cpu.max`) is smaller than the allowed CPUs.
+- More cores than allowed CPUs, an `Explicit` CPU outside the allowed set, a duplicate, or a list whose length isn't the core count fail with `Error::Config` before anything binds. Under compio-sim placement does nothing and `cpus()` is all `None`.
+- Each core's runtime is built with compio's `RuntimeBuilder::thread_affinity`, which pins the thread before the io_uring driver exists, so the driver's kernel workers share the core's CPU on purpose. compio only logs a failed pin, so on Linux grpc-compio reads the affinity back: a thread that may run anywhere but its CPU stops its core with `Error::Io` (`start` returns it, and the core never binds); it never runs unpinned.
+- Off Linux the plan takes CPUs `0..n` with no topology and nothing fails: compio pins as well as the platform allows (on macOS, an affinity hint).
+- The server logs one `info` line with the cores it pinned, and a `warn` when the cgroup CPU quota (`cpu.max`) is smaller than the allowed CPUs.
 
 When to pin: dedicated CPUs or a cpuset, machines with several NUMA nodes, and HTTP/3 or reuseport steering, which assume core `i` serves on its own CPU. When not to: a container with only a CPU quota, or a shared or overloaded machine, where a pinned core waits for its one CPU instead of moving to an idle one. Pinning doesn't reserve a CPU: other processes still run there unless the CPUs are isolated (`isolcpus`, a cpuset). Leave a few CPUs to network interrupts with an `Explicit` list, and give the cores that `route_by` sends control work to CPUs of their own the same way.
 
