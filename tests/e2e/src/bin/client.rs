@@ -47,6 +47,7 @@ use grpc_compio::client::SlotAwareChannel;
 use grpc_compio::metadata::MetadataMap;
 use grpc_compio::routing::Route;
 use grpc_compio::routing::RouteKey;
+use grpc_compio::routing::RouteRequest;
 use grpc_compio::transport::Certificate;
 use grpc_compio::transport::ClientTlsConfig;
 use grpc_compio::{Request, Status};
@@ -87,7 +88,8 @@ fn endpoint(flags: &Flags) -> Result<Endpoint, Error> {
 }
 
 /// The same router as the server's: the key is the `shard-id` header.
-fn by_shard(_path: &str, metadata: &MetadataMap) -> Route {
+fn by_shard(req: &RouteRequest<'_>) -> Route {
+    let metadata = req.metadata();
     match metadata
         .get("shard-id")
         .and_then(|v| v.to_str().ok())

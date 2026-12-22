@@ -130,6 +130,7 @@ use grpc_compio::routing::Lookup as _;
 use grpc_compio::routing::Placement as _;
 use grpc_compio::routing::Route as _;
 use grpc_compio::routing::RouteKey as _;
+use grpc_compio::routing::RouteRequest as _;
 use grpc_compio::routing::Router as _;
 #[cfg(feature = "server")]
 use grpc_compio::routing::Slot as _;

@@ -6,8 +6,7 @@ use std::future::Future;
 use std::pin::Pin;
 use std::rc::Rc;
 
-use grpc_compio::metadata::MetadataMap;
-use grpc_compio::routing::{Lookup, Placement, Route, RouteKey, Router, SlotId};
+use grpc_compio::routing::{Lookup, Placement, Route, RouteKey, RouteRequest, Router, SlotId};
 use grpc_compio::rt;
 
 /// `RouteKey::from_bytes` is XXH3-64 with seed 0, so clients in any
@@ -35,34 +34,22 @@ fn route_keys_from_numbers() {
     assert_eq!(key.to_string(), "7");
 }
 
-/// A router is any `Fn(&str, &MetadataMap) -> Route` that is `Clone`.
+/// A router is any `Fn(&RouteRequest) -> Route` that is `Clone`. Only the
+/// server and `SlotAwareChannel` make a `RouteRequest`, so what a router
+/// decides is tested through them (and the crate's own tests).
 #[test]
 fn closures_are_routers() {
-    fn route_of(router: impl Router, metadata: &MetadataMap) -> Route {
-        router.clone().route("/test.Svc/Get", metadata)
-    }
-    let by_tenant = |path: &str, metadata: &MetadataMap| {
-        assert_eq!(path, "/test.Svc/Get");
-        match metadata.get("tenant") {
-            Some(tenant) if tenant.to_str().ok() == Some("nobody") => {
-                Route::Reject(grpc_compio::Status::permission_denied("no"))
-            }
-            Some(tenant) => Route::Key(RouteKey::from_bytes(tenant.as_encoded_bytes())),
-            None => Route::Here,
+    fn router(_: impl Router) {}
+    let by_tenant = |req: &RouteRequest| match req.metadata().get("tenant") {
+        Some(tenant) if tenant.to_str().ok() == Some("nobody") => {
+            Route::Reject(grpc_compio::Status::permission_denied("no"))
         }
+        Some(tenant) => Route::Key(RouteKey::from_bytes(tenant.as_encoded_bytes())),
+        None if req.authority() == Some("admin.example") => Route::Here,
+        None => Route::Key(RouteKey::from_bytes(req.service().as_bytes())),
     };
-    let mut metadata = MetadataMap::new();
-    assert!(matches!(route_of(by_tenant, &metadata), Route::Here));
-    metadata.insert("tenant", "tenant-a".parse().unwrap());
-    let Route::Key(key) = route_of(by_tenant, &metadata) else {
-        panic!("a tenant is a key");
-    };
-    assert_eq!(key, RouteKey::from_bytes(b"tenant-a"));
-    metadata.insert("tenant", "nobody".parse().unwrap());
-    let Route::Reject(status) = route_of(by_tenant, &metadata) else {
-        panic!("rejected");
-    };
-    assert_eq!(status.code(), grpc_compio::Code::PermissionDenied);
+    router(by_tenant);
+    router(|req: &RouteRequest| Route::Key(RouteKey::from_bytes(req.path().as_bytes())));
 }
 
 /// A placement that never misses needs only `lookup`; the default

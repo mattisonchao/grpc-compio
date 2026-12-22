@@ -258,10 +258,11 @@ fn routed_calls_count_on_the_connection_they_arrived_on() {
         let slots: Vec<Slot> = Slot::group(2).collect();
         let key = RouteKey::from(HashPlacement::new(2).key_on(1));
         let route = |server: Server, me: usize| {
-            server.slot(&slots[me]).route_by(
-                HashPlacement::new(2),
-                move |_path: &str, _metadata: &MetadataMap| Route::Key(key),
-            )
+            server
+                .slot(&slots[me])
+                .route_by(HashPlacement::new(2), move |_req: &RouteRequest| {
+                    Route::Key(key)
+                })
         };
         let (zero, started_zero) = counted_echo();
         let (one, started_one) = counted_echo();

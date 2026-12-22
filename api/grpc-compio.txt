@@ -2529,6 +2529,17 @@ impl core::hash::Hash for grpc_compio::routing::RouteKey
 pub fn grpc_compio::routing::RouteKey::hash<__H: core::hash::Hasher>(&self, &mut __H)
 impl core::marker::Copy for grpc_compio::routing::RouteKey
 impl core::marker::StructuralPartialEq for grpc_compio::routing::RouteKey
+#[non_exhaustive] pub struct grpc_compio::routing::RouteRequest<'a>
+impl<'a> grpc_compio::routing::RouteRequest<'a>
+pub fn grpc_compio::routing::RouteRequest<'a>::authority(&self) -> core::option::Option<&'a str>
+pub fn grpc_compio::routing::RouteRequest<'a>::metadata(&self) -> &'a grpc_compio::metadata::MetadataMap
+pub fn grpc_compio::routing::RouteRequest<'a>::path(&self) -> &'a str
+pub fn grpc_compio::routing::RouteRequest<'a>::service(&self) -> &'a str
+impl<'a> core::clone::Clone for grpc_compio::routing::RouteRequest<'a>
+pub fn grpc_compio::routing::RouteRequest<'a>::clone(&self) -> Self
+impl<'a> core::fmt::Debug for grpc_compio::routing::RouteRequest<'a>
+pub fn grpc_compio::routing::RouteRequest<'a>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<'a> core::marker::Copy for grpc_compio::routing::RouteRequest<'a>
 pub struct grpc_compio::routing::Slot
 impl grpc_compio::routing::Slot
 pub fn grpc_compio::routing::Slot::count(&self) -> u32
@@ -2569,9 +2580,9 @@ pub trait grpc_compio::routing::Placement: core::clone::Clone + 'static
 pub fn grpc_compio::routing::Placement::lookup(&self, grpc_compio::routing::RouteKey) -> grpc_compio::routing::Lookup
 pub fn grpc_compio::routing::Placement::resolve(&self, grpc_compio::routing::RouteKey) -> core::pin::Pin<alloc::boxed::Box<dyn core::future::future::Future<Output = core::option::Option<grpc_compio::routing::SlotId>>>>
 pub trait grpc_compio::routing::Router: core::clone::Clone + 'static
-pub fn grpc_compio::routing::Router::route(&self, &str, &grpc_compio::metadata::MetadataMap) -> grpc_compio::routing::Route
-impl<F> grpc_compio::routing::Router for F where F: core::ops::function::Fn(&str, &grpc_compio::metadata::MetadataMap) -> grpc_compio::routing::Route + core::clone::Clone + 'static
-pub fn F::route(&self, &str, &grpc_compio::metadata::MetadataMap) -> grpc_compio::routing::Route
+pub fn grpc_compio::routing::Router::route(&self, &grpc_compio::routing::RouteRequest<'_>) -> grpc_compio::routing::Route
+impl<F> grpc_compio::routing::Router for F where F: core::ops::function::Fn(&grpc_compio::routing::RouteRequest<'_>) -> grpc_compio::routing::Route + core::clone::Clone + 'static
+pub fn F::route(&self, &grpc_compio::routing::RouteRequest<'_>) -> grpc_compio::routing::Route
 pub mod grpc_compio::server
 #[non_exhaustive] pub enum grpc_compio::server::Adapt
 pub grpc_compio::server::Adapt::Pass

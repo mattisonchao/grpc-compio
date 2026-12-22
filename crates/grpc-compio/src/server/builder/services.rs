@@ -89,7 +89,8 @@ impl Server {
     /// Runs each call on the slot that owns its key.
     ///
     /// For each new call, on the slot that accepted it, `router` gets the
-    /// call's path (`/package.Service/Method`) and request metadata and
+    /// call's [`RouteRequest`](crate::routing::RouteRequest) (its service,
+    /// path, authority and request metadata: headers only) and
     /// finds its key ([`Route::Key`](crate::routing::Route::Key)); the
     /// body isn't read yet. [`Route::Here`](crate::routing::Route::Here)
     /// runs the call where it arrived, and
@@ -116,8 +117,7 @@ impl Server {
     /// Without `route_by`, every call runs on the slot that accepted it.
     ///
     /// ```
-    /// use grpc_compio::metadata::MetadataMap;
-    /// use grpc_compio::routing::{Slot, SlotId, Lookup, Placement, Route, RouteKey};
+    /// use grpc_compio::routing::{Slot, SlotId, Lookup, Placement, Route, RouteKey, RouteRequest};
     /// use grpc_compio::server::Server;
     ///
     /// /// Key `k` lives on slot `k % count`.
@@ -133,8 +133,8 @@ impl Server {
     /// for slot in Slot::group(4) {
     ///     let server = Server::builder()
     ///         .slot(&slot)
-    ///         .route_by(Modulo(slot.count()), |_path: &str, metadata: &MetadataMap| {
-    ///             match metadata.get("shard-id").and_then(|v| v.to_str().ok()?.parse::<u64>().ok()) {
+    ///         .route_by(Modulo(slot.count()), |req: &RouteRequest| {
+    ///             match req.metadata().get("shard-id").and_then(|v| v.to_str().ok()?.parse::<u64>().ok()) {
     ///                 Some(shard) => Route::Key(RouteKey::from(shard)),
     ///                 None => Route::Here,
     ///             }

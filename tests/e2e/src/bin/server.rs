@@ -27,11 +27,11 @@ use std::time::Duration;
 use futures_util::stream::LocalBoxStream;
 use futures_util::stream::StreamExt;
 use grpc_compio::codec::Streaming;
-use grpc_compio::metadata::MetadataMap;
 use grpc_compio::routing::Lookup;
 use grpc_compio::routing::Placement;
 use grpc_compio::routing::Route;
 use grpc_compio::routing::RouteKey;
+use grpc_compio::routing::RouteRequest;
 use grpc_compio::routing::Slot;
 use grpc_compio::routing::SlotId;
 use grpc_compio::server::Router;
@@ -165,7 +165,8 @@ impl Echo for EchoService {
 
 /// The router: the key is the `shard-id` header; calls without one run
 /// where they arrive.
-fn by_shard(_path: &str, metadata: &MetadataMap) -> Route {
+fn by_shard(req: &RouteRequest<'_>) -> Route {
+    let metadata = req.metadata();
     match metadata.get("shard-id").map(|v| v.to_str()) {
         None => Route::Here,
         Some(Ok(id)) => match id.parse::<u64>() {

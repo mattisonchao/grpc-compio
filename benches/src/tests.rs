@@ -79,11 +79,11 @@ fn routes_by_the_key_header() {
     use grpc_compio::metadata::MetadataMap;
     use grpc_compio::routing::{Lookup, Placement, Route, RouteKey};
     let mut metadata = MetadataMap::new();
-    assert!(matches!(key_router("/p", &metadata), Route::Here));
+    assert!(matches!(route_of_key(&metadata), Route::Here));
     metadata.insert(KEY_HEADER, "7".parse().unwrap());
-    assert!(matches!(key_router("/p", &metadata), Route::Key(k) if k.get() == 7));
+    assert!(matches!(route_of_key(&metadata), Route::Key(k) if k.get() == 7));
     metadata.insert(KEY_HEADER, "x".parse().unwrap());
-    assert!(matches!(key_router("/p", &metadata), Route::Here));
+    assert!(matches!(route_of_key(&metadata), Route::Here));
     match ModuloPlacement(3).lookup(RouteKey::from(7)) {
         Lookup::Slot(slot) => assert_eq!(slot.get(), 1),
         _ => panic!("modulo placement always names a slot"),

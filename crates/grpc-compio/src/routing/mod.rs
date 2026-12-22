@@ -44,7 +44,7 @@ pub(crate) use self::group::SlotClaim;
 pub(crate) use self::group::SlotGroup;
 pub use self::placement::{Lookup, Placement};
 pub(crate) use self::route::OWNER_SLOT;
-pub use self::route::{Route, RouteKey, Router};
+pub use self::route::{Route, RouteKey, RouteRequest, Router};
 #[cfg(feature = "server")]
 pub use self::slots::Slot;
 pub use self::slots::SlotId;

@@ -31,7 +31,7 @@ use grpc_compio::client::{Endpoint, Grpc as Client, SlotAwareChannel};
 use grpc_compio::codec::ProstCodec;
 use grpc_compio::credentials::{CallCredentials, RequestInfo};
 use grpc_compio::metadata::MetadataMap;
-use grpc_compio::routing::{Route, RouteKey, SlotId};
+use grpc_compio::routing::{Route, RouteKey, RouteRequest, SlotId};
 use grpc_compio::server::{Call, Grpc, NamedService, Server, Service};
 use grpc_compio::{Request, Response, Status, rt};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, ReadBuf};
@@ -361,7 +361,8 @@ async fn front(
     let _ = tokio::io::copy_bidirectional(&mut client, &mut server).await;
 }
 
-pub(crate) fn by_shard(_path: &str, metadata: &MetadataMap) -> Route {
+pub(crate) fn by_shard(req: &RouteRequest<'_>) -> Route {
+    let metadata = req.metadata();
     match shard(metadata) {
         Some(shard) => Route::Key(RouteKey::from(shard)),
         None => Route::Here,

@@ -9,13 +9,13 @@ use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use grpc_compio::metadata::MetadataMap;
-use grpc_compio::routing::{Lookup, Placement, Route, RouteKey, SlotId};
+use grpc_compio::routing::{Lookup, Placement, Route, RouteKey, RouteRequest, SlotId};
 use grpc_compio::rt;
 
 /// The `shard-id` header is the key; a call without one has none, and a
 /// `shard-id` that isn't a number is rejected.
-pub fn shard_router(_path: &str, metadata: &MetadataMap) -> Route {
+pub fn shard_router(req: &RouteRequest<'_>) -> Route {
+    let metadata = req.metadata();
     let Some(value) = metadata.get("shard-id") else {
         return Route::Here;
     };

@@ -332,21 +332,17 @@ fn deadline_ends_with_deadline_exceeded() {
 #[test]
 fn deadline_duration_counts_from_the_request_head() {
     use crate::common::placements::HashPlacement;
-    use grpc_compio::metadata::MetadataMap;
-    use grpc_compio::routing::{Route, RouteKey, Slot};
+    use grpc_compio::routing::{Route, RouteKey, RouteRequest, Slot};
     rt::test(|| async {
         let slot = Slot::group(1).next().unwrap();
         let server = Server::builder()
             .timeout(Duration::from_millis(50))
             .slot(&slot)
-            .route_by(
-                HashPlacement::new(1),
-                |_path: &str, _metadata: &MetadataMap| {
-                    // A wall-clock delay.
-                    std::thread::sleep(Duration::from_millis(20));
-                    Route::Key(RouteKey::from(0))
-                },
-            );
+            .route_by(HashPlacement::new(1), |_req: &RouteRequest| {
+                // A wall-clock delay.
+                std::thread::sleep(Duration::from_millis(20));
+                Route::Key(RouteKey::from(0))
+            });
         let (server, rec) = observed(Svc, server).await;
         let c = client(server.addr);
         let err = c

@@ -18,8 +18,8 @@
 use std::net::SocketAddr;
 
 use grpc_compio::codec::ProstCodec;
-use grpc_compio::metadata::{MetadataMap, MetadataValue};
-use grpc_compio::routing::{Lookup, Placement, Route, RouteKey, Slot, SlotId};
+use grpc_compio::metadata::MetadataValue;
+use grpc_compio::routing::{Lookup, Placement, Route, RouteKey, RouteRequest, Slot, SlotId};
 use grpc_compio::server::{Call, Grpc, NamedService, Service};
 use grpc_compio::server::{PerSlot, Server};
 use grpc_compio::transport::{Identity, ServerTlsConfig};
@@ -45,7 +45,8 @@ impl Placement for Modulo {
 
 /// Routes by `x-route-key` (a decimal); a call without it runs where it
 /// arrives, and a bad key is refused.
-fn by_key(_path: &str, metadata: &MetadataMap) -> Route {
+fn by_key(req: &RouteRequest<'_>) -> Route {
+    let metadata = req.metadata();
     match metadata
         .get(KEY_HEADER)
         .map(|v| v.to_str().map(str::parse::<u64>))

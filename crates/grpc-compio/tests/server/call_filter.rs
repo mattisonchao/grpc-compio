@@ -13,8 +13,7 @@ use crate::common::placements::{HashPlacement, shard_router};
 use bytes::Bytes;
 use common::script::{path, script};
 use common::{call, connect, framed, read_answer, request, start};
-use grpc_compio::metadata::MetadataMap;
-use grpc_compio::routing::{Route, Slot};
+use grpc_compio::routing::{Route, RouteRequest, Slot};
 use grpc_compio::server::Server;
 use grpc_compio::server::{Admission, Call, CallFilter, IncomingCall, IncomingConnection};
 use grpc_compio::service::{CallInfo, CallObserver, CallSpan};
@@ -156,9 +155,9 @@ fn refused_before_the_hand_off() {
         let server = Server::builder()
             .observer(Observer(counts.clone()))
             .slot(&slot)
-            .route_by(placement, move |path: &str, metadata: &MetadataMap| {
+            .route_by(placement, move |req: &RouteRequest| {
                 key.fetch_add(1, Ordering::SeqCst);
-                shard_router(path, metadata)
+                shard_router(req)
             })
             .call_filter(tenant_filter(&counts));
         let server = start(echo(&counts), server).await;
@@ -196,13 +195,10 @@ fn refused_calls_cost_one_filter_call_each() {
         let server = Server::builder()
             .observer(Observer(counts.clone()))
             .slot(&slot)
-            .route_by(
-                HashPlacement::new(1),
-                move |_path: &str, _metadata: &MetadataMap| {
-                    key.fetch_add(1, Ordering::SeqCst);
-                    Route::Here
-                },
-            )
+            .route_by(HashPlacement::new(1), move |_req: &RouteRequest| {
+                key.fetch_add(1, Ordering::SeqCst);
+                Route::Here
+            })
             .call_filter(tenant_filter(&counts));
         let server = start(echo(&counts), server).await;
         let h2 = connect(server.addr).await;

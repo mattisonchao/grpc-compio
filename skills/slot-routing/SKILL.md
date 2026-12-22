@@ -23,7 +23,7 @@ Every server has a router. The default one keeps every call on the slot that acc
 
 `route_by(placement, router)` replaces the default with your own pair. You say **where**:
 
-- a **`Router`** finds the key a call is for, from its method path and request headers;
+- a **`Router`** finds the key a call is for, from its `RouteRequest`: the service (`req.service()`, `acme.v1.Admin` of `/acme.v1.Admin/AddNode`), the method path, the authority and the request metadata. It sees headers only, before any of the body is read: a key carried only in the request message can't be routed on, so clients send it as metadata too;
 - a **`Placement`** says which slot owns that key.
 
 grpc-compio does **how**. Once `route_by` is set:
@@ -42,8 +42,7 @@ Each slot builds its own server. `PerSlot::serve` passes each slot's closure its
 use std::cell::RefCell;
 use std::collections::HashMap;
 
-use grpc_compio::metadata::MetadataMap;
-use grpc_compio::routing::{Slot, SlotId, Lookup, Placement, Route, RouteKey};
+use grpc_compio::routing::{Slot, SlotId, Lookup, Placement, Route, RouteKey, RouteRequest};
 use grpc_compio::server::{PerSlot, Server};
 use grpc_compio::{Request, Response, Status};
 
@@ -67,7 +66,8 @@ impl Store for Shards {
 }
 
 /// The router: the key is the `shard-id` header. The client runs it too.
-fn by_shard(_path: &str, metadata: &MetadataMap) -> Route {
+fn by_shard(req: &RouteRequest<'_>) -> Route {
+    let metadata = req.metadata();
     match metadata.get("shard-id").and_then(|v| v.to_str().ok()) {
         None => Route::Here, // no key: run where it arrived
         Some(id) => match id.parse::<u64>() {
@@ -171,7 +171,7 @@ request.metadata_mut().insert("shard-id", "7".parse()?); // the key is written o
 let reply = client.get(request).await?;
 ```
 
-- **The same router.** The channel runs your `Router` on each outgoing call's path and headers to find its key. It never sees the server's placement, and the server never trusts the client's choice.
+- **The same router.** The channel runs your `Router` on each outgoing call's path and headers to find its key; there `req.authority()` is the endpoint's authority. It never sees the server's placement, and the server never trusts the client's choice.
 - **The hint cache.** `RouteKey → slot`, an LRU in memory, bounded by `hint_memory(bytes)`: each key counts as 128 bytes (measured at 85 to 115), so the default 8 MiB remembers 65,536 keys, per channel. Written from `compio-owner-slot`, keyed by the key the channel found before sending; a newer hint overwrites an older one. A missing or stale entry costs one hop, whose hint corrects it.
 - **Steered connections.** For a key whose slot `K` is cached, the call goes on a connection steered to `K`, which the server serves on slot `K`: over HTTP/2, a TCP connection to the server's port that starts with `CONNECT slot-K` before TLS and HTTP/2 ([wire.md](wire.md)); over HTTP/3, a QUIC connection whose connection ID names `K` ([HTTP/3](#http3)). If none is open yet, the channel opens one in the background and sends this call on the ordinary connection meanwhile.
 - **Idle close.** A steered connection closes after 30 s with no streams, and opens again when a call for its slot comes. The ordinary connection keeps the endpoint's `idle_timeout`.
@@ -335,6 +335,7 @@ Before 0.11 these were "core" names (`Core`, `CoreId`, `PerCore`, `CoreAwareChan
 | `HashPlacement`, `BucketPlacement` and their test vectors | Your own `Placement`; [`src/lib.rs`](src/lib.rs) has a hash and a table to copy |
 | `Placement::core_of(key) -> Option<CoreId>` | `lookup(key) -> Lookup` and, on a miss, `resolve(key)` |
 | `route_by(placement, fn -> Option<u64>)` | `route_by(placement, router)`, the router answering `Route::Key`, `Here` or `Reject` |
+| (0.10) `Router::route(&self, path: &str, metadata: &MetadataMap)` and closures over `(&str, &MetadataMap)` | `Router::route(&self, req: &RouteRequest)` and closures over `&RouteRequest`, reading `req.service()`, `req.path()`, `req.authority()` and `req.metadata()` |
 | `core_group(&group, CoreId)`, the public `CoreGroup` and its inboxes | `.slot(&slot)` with the `Slot` that `PerSlot::serve` passes (`Slot::group(n)` for slots you run yourself) |
 | `CoreAwareChannel::new(endpoint, key_fn)`, `.connections_per_core(n)`, `core_of(key)`, `ready()` fetching the placement | `SlotAwareChannel::new(endpoint).route_by(router)`, `Endpoint::max_connections_per_address` per slot |
 

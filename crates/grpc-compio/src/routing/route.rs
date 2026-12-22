@@ -63,22 +63,81 @@ pub enum Route {
     Reject(Status),
 }
 
-/// Finds the key a call is for, from its method path
-/// (`/package.Service/Method`) and its request metadata.
+/// What a [`Router`] sees of a call: its headers, before any of its body.
 ///
-/// It runs for every call, before any of the call's body is read, so the
-/// key must come from the headers. The server runs it on the slot that
-/// accepted the call; a [`SlotAwareChannel`](crate::client::SlotAwareChannel)
-/// runs the same router on each outgoing call, to learn which slot owns
-/// its key. A closure `Fn(&str, &MetadataMap) -> Route` is a router:
+/// Its fields are private, so later versions can tell routers more without
+/// breaking them.
+#[derive(Debug, Clone, Copy)]
+#[non_exhaustive]
+pub struct RouteRequest<'a> {
+    authority: Option<&'a str>,
+    path: &'a str,
+    metadata: &'a MetadataMap,
+}
+
+impl<'a> RouteRequest<'a> {
+    /// A call to `path` on `authority`, with `metadata`.
+    pub(crate) fn new(
+        authority: Option<&'a str>,
+        path: &'a str,
+        metadata: &'a MetadataMap,
+    ) -> Self {
+        RouteRequest {
+            authority,
+            path,
+            metadata,
+        }
+    }
+
+    /// The call's authority. On a server, its `:authority` (or its `Host`
+    /// header), as services added for one host match it; on a
+    /// [`SlotAwareChannel`](crate::client::SlotAwareChannel), the authority
+    /// its calls carry.
+    pub fn authority(&self) -> Option<&'a str> {
+        self.authority
+    }
+
+    /// The call's service, `package.Service` of `/package.Service/Method`;
+    /// empty when the path has no such shape.
+    pub fn service(&self) -> &'a str {
+        self.path
+            .strip_prefix('/')
+            .and_then(|rest| rest.rsplit_once('/'))
+            .map_or("", |(service, _)| service)
+    }
+
+    /// The call's whole method path, `/package.Service/Method`.
+    pub fn path(&self) -> &'a str {
+        self.path
+    }
+
+    /// The call's request metadata.
+    pub fn metadata(&self) -> &'a MetadataMap {
+        self.metadata
+    }
+}
+
+/// Finds the key a call is for, from its [`RouteRequest`]: its service and
+/// method path, its authority and its request metadata.
+///
+/// It runs for every call before any of the call's body is read, so it
+/// sees only headers: a key carried only in the request message can't be
+/// routed on. Clients send the key as metadata too. The server runs the
+/// router on the slot that accepted the call; a
+/// [`SlotAwareChannel`](crate::client::SlotAwareChannel) runs the same
+/// router on each outgoing call, to learn which slot owns its key. A
+/// closure `Fn(&RouteRequest) -> Route` is a router:
 ///
 /// ```
-/// use grpc_compio::metadata::MetadataMap;
-/// use grpc_compio::routing::{Route, RouteKey, Router};
+/// use grpc_compio::routing::{Route, RouteKey, RouteRequest, Router};
 ///
 /// fn by_shard() -> impl Router {
-///     |_path: &str, metadata: &MetadataMap| {
-///         match metadata.get("shard-id").and_then(|v| v.to_str().ok()) {
+///     |req: &RouteRequest| {
+///         if req.service() == "acme.v1.Admin" {
+///             // Admin calls are for no shard: they run where they arrive.
+///             return Route::Here;
+///         }
+///         match req.metadata().get("shard-id").and_then(|v| v.to_str().ok()) {
 ///             Some(id) => match id.parse::<u64>() {
 ///                 Ok(id) => Route::Key(RouteKey::from(id)),
 ///                 Err(_) => Route::Reject(grpc_compio::Status::invalid_argument("bad shard-id")),
@@ -89,16 +148,16 @@ pub enum Route {
 /// }
 /// ```
 pub trait Router: Clone + 'static {
-    /// The route of a call to `path` with `metadata`.
-    fn route(&self, path: &str, metadata: &MetadataMap) -> Route;
+    /// The route of the call `req`.
+    fn route(&self, req: &RouteRequest<'_>) -> Route;
 }
 
 impl<F> Router for F
 where
-    F: Fn(&str, &MetadataMap) -> Route + Clone + 'static,
+    F: Fn(&RouteRequest<'_>) -> Route + Clone + 'static,
 {
-    fn route(&self, path: &str, metadata: &MetadataMap) -> Route {
-        self(path, metadata)
+    fn route(&self, req: &RouteRequest<'_>) -> Route {
+        self(req)
     }
 }
 

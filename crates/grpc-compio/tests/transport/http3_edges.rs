@@ -15,8 +15,7 @@ use common::{Trigger, framed};
 use compio::quic::h3;
 use compio::quic::h3::error::Code as H3Code;
 use grpc_compio::codec::{ProstCodec, Streaming};
-use grpc_compio::metadata::MetadataMap;
-use grpc_compio::routing::{Lookup, Placement, Route, RouteKey, Slot};
+use grpc_compio::routing::{Lookup, Placement, Route, RouteKey, RouteRequest, Slot};
 use grpc_compio::rt;
 use grpc_compio::server::{Call, Grpc, IncomingCall, NamedService, Server, Service};
 use grpc_compio::transport::{Error, ServerTlsConfig};
@@ -415,8 +414,8 @@ fn routing_rejects_and_resolves_http3_calls() {
                 .tls_config(tls)
                 .unwrap()
                 .slot(&slot)
-                .route_by(Unknown, |_path: &str, metadata: &MetadataMap| {
-                    if metadata.contains_key("x-reject") {
+                .route_by(Unknown, |req: &RouteRequest| {
+                    if req.metadata().contains_key("x-reject") {
                         Route::Reject(Status::invalid_argument("rejected"))
                     } else {
                         Route::Key(RouteKey::from(7u64))

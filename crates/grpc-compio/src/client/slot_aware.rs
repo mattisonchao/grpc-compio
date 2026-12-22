@@ -10,6 +10,8 @@ use std::pin::Pin;
 use std::rc::Rc;
 use std::time::Duration;
 
+use http::uri::Authority;
+
 use super::endpoint::Target;
 use super::hints::{BYTES_PER_HINT, HintCache, OWNER_SLOT, parse_owner_slot};
 use super::limit::CallLimits;
@@ -20,12 +22,12 @@ use super::steering::{STEERED_IDLE, SteerTo};
 use super::tap::Tap;
 use super::{Channel, ClientStream, Endpoint, GrpcService};
 use crate::metadata::MetadataMap;
-use crate::routing::{Route, RouteKey, Router, SlotId};
+use crate::routing::{Route, RouteKey, RouteRequest, Router, SlotId};
 use crate::service::{CallTarget, ClientLayers, ClientNext};
 use crate::{Code, Request, Status};
 
 /// The channel's router, boxed.
-type RouteFn = dyn Fn(&str, &MetadataMap) -> Route;
+type RouteFn = dyn Fn(&RouteRequest<'_>) -> Route;
 
 /// The most server slots a channel keeps steered connections to: a bound
 /// on what hints can make it open.
@@ -83,12 +85,11 @@ const MAX_STEERED_SLOTS: usize = 1024;
 ///
 /// ```no_run
 /// use grpc_compio::client::{SlotAwareChannel, Endpoint};
-/// use grpc_compio::metadata::MetadataMap;
-/// use grpc_compio::routing::{Route, RouteKey};
+/// use grpc_compio::routing::{Route, RouteKey, RouteRequest};
 ///
 /// let channel = SlotAwareChannel::new(Endpoint::from_static("http://10.0.0.1:50051"))
-///     .route_by(|_path: &str, metadata: &MetadataMap| {
-///         match metadata.get("shard-id").and_then(|v| v.to_str().ok()?.parse::<u64>().ok()) {
+///     .route_by(|req: &RouteRequest| {
+///         match req.metadata().get("shard-id").and_then(|v| v.to_str().ok()?.parse::<u64>().ok()) {
 ///             Some(shard) => Route::Key(RouteKey::from(shard)),
 ///             None => Route::Here,
 ///         }
@@ -203,11 +204,11 @@ impl SlotAwareChannel {
 
     /// Finds each call's key with `router`: the same [`Router`] the server
     /// routes by. A call routed [`Route::Here`] or [`Route::Reject`] has no
-    /// key; it goes on the ordinary connection, and the server decides.
+    /// key; it goes on the ordinary connection, and the server decides. The
+    /// router reads the endpoint's authority as the call's
+    /// ([`RouteRequest::authority`]).
     pub fn route_by(mut self, router: impl Router) -> Self {
-        self.router = Some(Rc::new(move |path: &str, metadata: &MetadataMap| {
-            router.route(path, metadata)
-        }));
+        self.router = Some(Rc::new(move |req: &RouteRequest<'_>| router.route(req)));
         self
     }
 
@@ -319,7 +320,11 @@ impl SlotAwareChannel {
             return Err(shut_down());
         }
         let key = match &self.router {
-            Some(router) => match router(path, request.metadata()) {
+            Some(router) => match router(&RouteRequest::new(
+                shared.endpoint.authority_value().map(Authority::as_str),
+                path,
+                request.metadata(),
+            )) {
                 Route::Key(key) => Some(key),
                 // The server rejects or runs it where it arrives.
                 _ => None,

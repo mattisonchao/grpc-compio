@@ -116,3 +116,56 @@ fn a_slot_inbox_closes_when_its_server_stops() {
         assert!(handle.send(|| {}).is_err(), "closed once serving ends");
     });
 }
+
+/// The router reads the call's `:authority`, or its `Host` header when it
+/// has none, and its service.
+#[test]
+fn the_router_sees_the_authority_and_service() {
+    #[derive(Clone)]
+    struct Nowhere;
+    impl Placement for Nowhere {
+        fn lookup(&self, _key: RouteKey) -> Lookup {
+            Lookup::Here
+        }
+    }
+    let seen = Rc::new(RefCell::new(Vec::new()));
+    let mut routing = SlotRouting::default();
+    routing.set_slot(&Slot::group(1).next().expect("a group of one slot"));
+    let record = seen.clone();
+    routing.set_route(Nowhere, move |req: &RouteRequest<'_>| {
+        let authority = req.authority().map(str::to_owned);
+        record
+            .borrow_mut()
+            .push((authority, req.service().to_owned()));
+        Route::Here
+    });
+    for (uri, host) in [
+        ("http://a.example/pkg.Svc/M", None),
+        ("/pkg.Svc/M", Some("b.example")),
+        ("/pkg.Svc/M", None),
+    ] {
+        let mut request = http::Request::builder().uri(uri);
+        if let Some(host) = host {
+            request = request.header(http::header::HOST, host);
+        }
+        let (mut head, ()) = request.body(()).unwrap().into_parts();
+        assert!(matches!(
+            routing.route(&mut head, None),
+            Routed::Placed(Placed::Run { hint: None })
+        ));
+        // The headers are back on the call.
+        assert_eq!(
+            head.headers.contains_key(http::header::HOST),
+            host.is_some()
+        );
+    }
+    let service = || "pkg.Svc".to_owned();
+    assert_eq!(
+        *seen.borrow(),
+        vec![
+            (Some("a.example".to_owned()), service()),
+            (Some("b.example".to_owned()), service()),
+            (None, service()),
+        ]
+    );
+}

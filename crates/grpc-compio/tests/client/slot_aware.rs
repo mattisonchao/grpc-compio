@@ -19,7 +19,7 @@ use futures_util::StreamExt;
 use grpc_compio::client::{Endpoint, Grpc as Client, SlotAwareChannel};
 use grpc_compio::codec::ProstCodec;
 use grpc_compio::metadata::MetadataMap;
-use grpc_compio::routing::{Route, RouteKey, SlotId};
+use grpc_compio::routing::{Route, RouteKey, RouteRequest, SlotId};
 use grpc_compio::server::{Call, Grpc, NamedService, Server, Service};
 use grpc_compio::{Code, Request, Response, Status, rt};
 
@@ -99,7 +99,8 @@ impl Service for Hinter {
 }
 
 /// The client's router: the key is the `shard-id` header.
-fn by_shard(_path: &str, metadata: &MetadataMap) -> Route {
+fn by_shard(req: &RouteRequest<'_>) -> Route {
+    let metadata = req.metadata();
     match metadata
         .get("shard-id")
         .and_then(|v| v.to_str().ok()?.parse::<u64>().ok())

@@ -38,8 +38,8 @@ use http::{HeaderMap, HeaderValue, Response, StatusCode};
 use crate::codec::Chunk;
 use crate::metadata::MetadataMap;
 use crate::routing::{
-    Gauge, Lookup, OWNER_SLOT, Open, Placement, Route, RouteKey, Router, Slot, SlotClaim,
-    SlotGroup, SlotId,
+    Gauge, Lookup, OWNER_SLOT, Open, Placement, Route, RouteKey, RouteRequest, Router, Slot,
+    SlotClaim, SlotGroup, SlotId,
 };
 use crate::server::stream::{ServerStream, StreamGone};
 use crate::server::trailers_only;
@@ -51,7 +51,7 @@ use crate::{Status, rt};
 const MAX_HANDOFFS: u32 = 4;
 
 /// The server's router, boxed.
-type RouteFn = dyn Fn(&str, &MetadataMap) -> Route;
+type RouteFn = dyn Fn(&RouteRequest<'_>) -> Route;
 
 /// The placement's answer after a miss.
 type Answer = Pin<Box<dyn Future<Output = Option<SlotId>>>>;
@@ -191,9 +191,7 @@ impl SlotRouting {
 
     pub(crate) fn set_route(&mut self, placement: impl Placement, router: impl Router) {
         self.route = Some(Rc::new(RouteBy {
-            router: Box::new(move |path: &str, metadata: &MetadataMap| {
-                router.route(path, metadata)
-            }),
+            router: Box::new(move |req: &RouteRequest<'_>| router.route(req)),
             placement: Box::new(placement),
         }));
     }
@@ -234,7 +232,13 @@ impl SlotRouting {
             return Routed::Placed(Placed::Run { hint: None });
         };
         let metadata = MetadataMap::from_headers(std::mem::take(&mut head.headers));
-        let routed = (route.router)(head.uri.path(), &metadata);
+        // The authority as host-scoped services match it: `:authority`, else
+        // the `Host` header.
+        let authority = match head.uri.authority() {
+            Some(authority) => Some(authority.as_str()),
+            None => metadata.get("host").and_then(|host| host.to_str().ok()),
+        };
+        let routed = (route.router)(&RouteRequest::new(authority, head.uri.path(), &metadata));
         head.headers = metadata.into_headers();
         let key = match routed {
             Route::Key(key) => key,

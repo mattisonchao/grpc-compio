@@ -135,10 +135,12 @@ pub const KEY_HEADER: &str = "bench-key";
 /// The slot-routing router the benchmark server and the steering client
 /// share: the `bench-key` header's number is the key; a call without one
 /// runs where it arrived.
-pub fn key_router(
-    _path: &str,
-    metadata: &grpc_compio::metadata::MetadataMap,
-) -> grpc_compio::routing::Route {
+pub fn key_router(req: &grpc_compio::routing::RouteRequest<'_>) -> grpc_compio::routing::Route {
+    route_of_key(req.metadata())
+}
+
+/// [`key_router`]'s route for a call with `metadata`.
+fn route_of_key(metadata: &grpc_compio::metadata::MetadataMap) -> grpc_compio::routing::Route {
     use grpc_compio::routing::{Route, RouteKey};
     match metadata
         .get(KEY_HEADER)

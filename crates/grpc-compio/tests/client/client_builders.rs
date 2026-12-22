@@ -18,7 +18,7 @@ use grpc_compio::client::{
 };
 use grpc_compio::metadata::MetadataMap;
 use grpc_compio::metrics::{MetricDescriptor, MetricsRecorder};
-use grpc_compio::routing::{Route, RouteKey};
+use grpc_compio::routing::{Route, RouteKey, RouteRequest};
 use grpc_compio::server::{Call, Server};
 use grpc_compio::{Code, Request, Status, rt};
 
@@ -206,7 +206,7 @@ async fn hinting() -> Running {
 }
 
 /// Every call has key 1.
-fn key_one(_path: &str, _metadata: &MetadataMap) -> Route {
+fn key_one(_req: &RouteRequest<'_>) -> Route {
     Route::Key(RouteKey::from(1u64))
 }
 

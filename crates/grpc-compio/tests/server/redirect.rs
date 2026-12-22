@@ -33,6 +33,7 @@ mod hops;
 mod load;
 mod per_slot;
 mod placement;
+mod route_request;
 
 #[derive(Clone, PartialEq, prost::Message)]
 pub(super) struct Msg {

@@ -26,9 +26,13 @@ fn closures_are_routers() {
         if let Some(shard) = shard {
             metadata.insert("shard-id", shard.parse().unwrap());
         }
-        router.route("/test.Svc/Get", &metadata)
+        router.route(&RouteRequest::new(
+            Some("db.example"),
+            "/test.Svc/Get",
+            &metadata,
+        ))
     }
-    let router = |_path: &str, metadata: &MetadataMap| match metadata.get("shard-id") {
+    let router = |req: &RouteRequest| match req.metadata().get("shard-id") {
         Some(id) => Route::Key(RouteKey::from_bytes(id.as_encoded_bytes())),
         None => Route::Here,
     };
@@ -37,4 +41,17 @@ fn closures_are_routers() {
         panic!("a shard-id gives a key");
     };
     assert_eq!(key, RouteKey::from_bytes(b"7"));
+}
+
+#[test]
+fn a_route_request_names_the_service() {
+    let metadata = MetadataMap::new();
+    let req = RouteRequest::new(Some("db.example"), "/pkg.Echo/Say", &metadata);
+    assert_eq!(req.authority(), Some("db.example"));
+    assert_eq!(req.path(), "/pkg.Echo/Say");
+    assert_eq!(req.service(), "pkg.Echo");
+    let service = |path| RouteRequest::new(None, path, &metadata).service();
+    assert_eq!(service("/pkg.Echo/"), "pkg.Echo");
+    assert_eq!(service("pkg.Echo/Say"), "");
+    assert_eq!(service("/x"), "");
 }

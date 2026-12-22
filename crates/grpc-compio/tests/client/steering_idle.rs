@@ -25,7 +25,7 @@ use futures_util::StreamExt;
 use grpc_compio::client::{Endpoint, Grpc as Client, SlotAwareChannel};
 use grpc_compio::codec::ProstCodec;
 use grpc_compio::metadata::MetadataMap;
-use grpc_compio::routing::{Route, RouteKey};
+use grpc_compio::routing::{Route, RouteKey, RouteRequest};
 use grpc_compio::server::{Call, Grpc, NamedService, Server, Service};
 use grpc_compio::{Request, Response, Status, rt};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -304,7 +304,8 @@ async fn front(mut client: rt::TcpStream, backends: Rc<Vec<SocketAddr>>, seen: R
     let _ = tokio::io::copy_bidirectional(&mut client, &mut server).await;
 }
 
-fn by_shard(_path: &str, metadata: &MetadataMap) -> Route {
+fn by_shard(req: &RouteRequest<'_>) -> Route {
+    let metadata = req.metadata();
     match shard(metadata) {
         Some(shard) => Route::Key(RouteKey::from(shard)),
         None => Route::Here,

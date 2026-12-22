@@ -45,7 +45,7 @@ impl Placement for AllOnOne {
     }
 }
 
-fn key(_method: &str, _metadata: &MetadataMap) -> Route {
+fn key(_req: &RouteRequest<'_>) -> Route {
     Route::Key(RouteKey::from(0))
 }
 

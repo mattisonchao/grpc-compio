@@ -22,14 +22,13 @@ use std::pin::Pin;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 
-use grpc_compio::metadata::MetadataMap;
-use grpc_compio::routing::{Lookup, Placement, Route, RouteKey, Router, SlotId};
+use grpc_compio::routing::{Lookup, Placement, Route, RouteKey, RouteRequest, Router, SlotId};
 
 /// A router whose key is the request header `name`: a number as is, any
 /// other value hashed ([`RouteKey::from_bytes`]). A call without the header
 /// runs where it arrives.
 pub fn by_header(name: &'static str) -> impl Router {
-    move |_path: &str, metadata: &MetadataMap| match metadata.get(name) {
+    move |req: &RouteRequest| match req.metadata().get(name) {
         Some(value) => match value.to_str().ok().and_then(|v| v.parse::<u64>().ok()) {
             Some(number) => Route::Key(RouteKey::from(number)),
             None => Route::Key(RouteKey::from_bytes(value.as_encoded_bytes())),
