@@ -611,3 +611,67 @@ fn serve_per_core_with_serves_each_cores_listener() {
         })
     });
 }
+
+/// A core's wake of `PerCoreServer::wait` ends before the waiting runtime is
+/// dropped. The wake here has a 50 ms tail after it schedules the task, as
+/// compio's remote wake has a short one (its notify): without the runtime's
+/// wake gate, the runtime ended within that tail, while the core still read
+/// state the runtime's drop frees (compio's half: #211).
+#[cfg(not(compio_sim))]
+#[test]
+fn per_core_runtime_outlives_the_cores_wake() {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::task::{Context, Wake, Waker};
+
+    use grpc_compio::server::PerCore;
+
+    /// Wakes `inner`, then takes 50 ms more before it returns.
+    struct SlowTail {
+        inner: Waker,
+        returned: Arc<AtomicBool>,
+    }
+
+    impl Wake for SlowTail {
+        fn wake(self: Arc<Self>) {
+            self.wake_by_ref();
+        }
+
+        fn wake_by_ref(self: &Arc<Self>) {
+            self.inner.wake_by_ref();
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            self.returned.store(true, Ordering::SeqCst);
+        }
+    }
+
+    let returned = Arc::new(AtomicBool::new(false));
+    let flag = returned.clone();
+    rt::block_on(async move {
+        // A task, as under `rt::test`: its wakes from the core go through
+        // the executor's queue of remote wakes.
+        rt::spawn(async move {
+            let server = PerCore::new(1)
+                .serve("127.0.0.1:0".parse().unwrap(), |_| {
+                    Server::builder().add_service(Svc::default())
+                })
+                .unwrap();
+            server.shutdown();
+            let mut wait = std::pin::pin!(server.wait());
+            std::future::poll_fn(|cx| {
+                let waker = Waker::from(Arc::new(SlowTail {
+                    inner: cx.waker().clone(),
+                    returned: flag.clone(),
+                }));
+                wait.as_mut().poll(&mut Context::from_waker(&waker))
+            })
+            .await
+            .unwrap();
+        })
+        .await
+        .unwrap();
+    });
+    assert!(
+        returned.load(Ordering::SeqCst),
+        "the runtime was dropped while a core was still waking it"
+    );
+}

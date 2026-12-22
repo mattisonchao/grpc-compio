@@ -4,7 +4,7 @@ use std::collections::VecDeque;
 use std::fmt;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
-use std::task::{Poll, Waker};
+use std::task::Poll;
 
 use super::cores::CoreId;
 use super::counters::CoreCounters;
@@ -45,8 +45,12 @@ struct Mailbox {
 #[derive(Default)]
 struct MailState {
     jobs: VecDeque<Job>,
-    /// The inbox's task, waiting for a job.
-    waker: Option<Waker>,
+    /// The inbox's task, waiting for a job. Woken from other cores, so
+    /// through its runtime's wake gate; kept across wakes, so a busy
+    /// inbox doesn't make a new one for each job.
+    waker: Option<crate::rt::RemoteWaker>,
+    /// The inbox's task waits for `waker`: the next job wakes it.
+    parked: bool,
     /// No more jobs are accepted.
     closed: bool,
 }
@@ -66,7 +70,7 @@ impl Mailbox {
             state.waker.take()
         };
         if let Some(waker) = waker {
-            waker.wake();
+            waker.waker().wake_by_ref();
         }
     }
 }
@@ -247,7 +251,11 @@ impl CoreHandle {
                 return Err(job);
             }
             state.jobs.push_back(job);
-            state.waker.take()
+            if std::mem::take(&mut state.parked) {
+                state.waker.as_ref().map(|waker| waker.waker().clone())
+            } else {
+                None
+            }
         };
         if let Some(waker) = waker {
             waker.wake();
@@ -286,10 +294,8 @@ impl Inbox {
             if state.closed {
                 return Poll::Ready(None);
             }
-            match &mut state.waker {
-                Some(waker) => waker.clone_from(cx.waker()),
-                None => state.waker = Some(cx.waker().clone()),
-            }
+            crate::rt::RemoteWaker::store(&mut state.waker, cx.waker());
+            state.parked = true;
             Poll::Pending
         })
         .await
