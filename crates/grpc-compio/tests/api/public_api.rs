@@ -171,6 +171,8 @@ use grpc_compio::server::Router as _;
 use grpc_compio::server::Server as _;
 #[cfg(feature = "server")]
 use grpc_compio::server::Service as _;
+#[cfg(all(feature = "server", feature = "http3"))]
+use grpc_compio::server::bind_http3_per_slot as _;
 use grpc_compio::service::CallHook as _;
 use grpc_compio::service::CallInfo as _;
 use grpc_compio::service::CallObserver as _;
