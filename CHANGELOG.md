@@ -46,6 +46,12 @@ The notable changes of each release, from 0.8.0 on; older releases are on [GitHu
 - rt: a server core's wake can no longer race a runtime that's shutting down, for runtimes grpc-compio starts (`rt::block_on`, `rt::test` and the server's cores): the runtime waits for the wakes other threads are making before it goes (#217). Runtimes an application builds itself still have the race until compio's fix ships (#211).
 - server: a `PerSlot::serve_with` factory still running at shutdown no longer makes `join` hang (#220).
 - server: a slot stuck at start-up no longer makes `PerSlot::serve` hang. A slot whose servers have all stopped takes hand-offs again once it serves again. `HandlerPanics::Propagate` stops the whole slot, every server on it.
+- server: `PerSlot` start-up fails fast and never reports a dead server as started (#223).
+  - A server that fails as it would start serving, such as HTTP/3 with a TLS config QUIC refuses (no TLS 1.3), now fails the start. Before, the start returned `Ok` with that server dead.
+  - A slot that panics as it starts, in the closure for example, fails the start at once rather than after `startup_timeout`.
+  - The start waits on every slot at once, so one slot's config error fails it immediately rather than waiting behind a slot that is still starting.
+  - Serving one slot's servers on two threads is `Error::Config`, since every server of a slot runs on the slot's thread, which takes its hand-offs.
+  - When one of a slot's servers stops with an error, it's logged with its slot while the others serve on.
 
 ### Dependencies
 
