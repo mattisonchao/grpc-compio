@@ -1,4 +1,4 @@
-//! HTTP/3 steering on a per-slot server (#27): `PerSlot::serve_http3` gives
+//! HTTP/3 steering on a per-slot server (#27): `PerSlot` with `Server::http3(true)` gives
 //! every slot its own UDP socket on one port, and the reuseport program
 //! sends each datagram to the slot named in its connection ID. When the
 //! client's NAT rebinds, its datagrams come from a new address, which the

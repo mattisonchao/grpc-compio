@@ -2779,11 +2779,11 @@ impl core::marker::StructuralPartialEq for grpc_compio::server::LoadShed
 pub struct grpc_compio::server::PerSlot
 impl grpc_compio::server::PerSlot
 pub fn grpc_compio::server::PerSlot::new(usize) -> Self
-pub fn grpc_compio::server::PerSlot::serve<F>(self, core::net::socket_addr::SocketAddr, F) -> core::result::Result<grpc_compio::server::PerSlotServer, grpc_compio::transport::Error> where F: core::ops::function::Fn(grpc_compio::routing::Slot) -> grpc_compio::server::Router + core::marker::Send + core::marker::Sync + 'static
-pub fn grpc_compio::server::PerSlot::serve_http3<F>(self, core::net::socket_addr::SocketAddr, F) -> core::result::Result<grpc_compio::server::PerSlotServer, grpc_compio::transport::Error> where F: core::ops::function::Fn(grpc_compio::routing::Slot) -> grpc_compio::server::Router + core::marker::Send + core::marker::Sync + 'static
+pub fn grpc_compio::server::PerSlot::serve<F, S>(self, F) -> core::result::Result<grpc_compio::server::PerSlotServer, grpc_compio::transport::Error> where F: core::ops::function::Fn(grpc_compio::routing::Slot) -> S + core::marker::Send + core::marker::Sync + 'static, S: core::iter::traits::collect::IntoIterator<Item = grpc_compio::server::Router>
 pub fn grpc_compio::server::PerSlot::serve_with<F, Fut>(self, F) -> core::result::Result<grpc_compio::server::PerSlotServer, grpc_compio::transport::Error> where F: core::ops::function::Fn(grpc_compio::routing::Slot) -> Fut + core::marker::Send + core::marker::Sync + 'static, Fut: core::future::future::Future<Output = core::io::error::Result<(grpc_compio::server::Router, grpc_compio::server::Listener)>>
 pub fn grpc_compio::server::PerSlot::slot_placement(self, grpc_compio::server::SlotPlacement) -> Self
-pub async fn grpc_compio::server::PerSlot::start<F>(self, core::net::socket_addr::SocketAddr, F) -> core::result::Result<grpc_compio::server::PerSlotServer, grpc_compio::transport::Error> where F: core::ops::function::Fn(grpc_compio::routing::Slot) -> grpc_compio::server::Router + core::marker::Send + core::marker::Sync + 'static
+pub async fn grpc_compio::server::PerSlot::start<F, S>(self, F) -> core::result::Result<grpc_compio::server::PerSlotServer, grpc_compio::transport::Error> where F: core::ops::function::Fn(grpc_compio::routing::Slot) -> S + core::marker::Send + core::marker::Sync + 'static, S: core::iter::traits::collect::IntoIterator<Item = grpc_compio::server::Router>
+pub fn grpc_compio::server::PerSlot::startup_timeout(self, core::time::Duration) -> Self
 impl core::clone::Clone for grpc_compio::server::PerSlot
 pub fn grpc_compio::server::PerSlot::clone(&self) -> Self
 impl core::fmt::Debug for grpc_compio::server::PerSlot
@@ -2793,6 +2793,7 @@ impl grpc_compio::server::PerSlotServer
 pub fn grpc_compio::server::PerSlotServer::cpus(&self) -> &[core::option::Option<usize>]
 pub fn grpc_compio::server::PerSlotServer::join(self) -> core::result::Result<(), grpc_compio::transport::Error>
 pub fn grpc_compio::server::PerSlotServer::local_addr(&self) -> core::option::Option<core::net::socket_addr::SocketAddr>
+pub fn grpc_compio::server::PerSlotServer::local_addrs(&self) -> &[core::net::socket_addr::SocketAddr]
 pub fn grpc_compio::server::PerSlotServer::shutdown(&self)
 pub fn grpc_compio::server::PerSlotServer::shutdown_with_grace(&self, core::time::Duration)
 pub fn grpc_compio::server::PerSlotServer::stats(&self) -> grpc_compio::server::PerSlotStats
@@ -2921,12 +2922,14 @@ pub fn grpc_compio::server::Server::http2_max_header_list_size(self, impl core::
 pub fn grpc_compio::server::Server::http2_max_local_error_reset_streams(self, impl core::convert::Into<core::option::Option<usize>>) -> Self
 pub fn grpc_compio::server::Server::http2_max_pending_accept_reset_streams(self, impl core::convert::Into<core::option::Option<usize>>) -> Self
 pub fn grpc_compio::server::Server::http2_soft_max_header_list_size(self, impl core::convert::Into<core::option::Option<u32>>) -> Self
+pub fn grpc_compio::server::Server::http3(self, bool) -> Self
 pub fn grpc_compio::server::Server::http3_congestion_control(self, grpc_compio::transport::CongestionControl) -> Self
 pub fn grpc_compio::server::Server::http3_early_data(self, bool) -> Self
 pub fn grpc_compio::server::Server::http3_idle_timeout(self, impl core::convert::Into<core::option::Option<core::time::Duration>>) -> Self
 pub fn grpc_compio::server::Server::http3_steering(self, bool) -> Self
 pub fn grpc_compio::server::Server::initial_connection_window_size(self, impl core::convert::Into<core::option::Option<u32>>) -> Self
 pub fn grpc_compio::server::Server::initial_stream_window_size(self, impl core::convert::Into<core::option::Option<u32>>) -> Self
+pub fn grpc_compio::server::Server::listen(self, core::net::socket_addr::SocketAddr) -> Self
 pub fn grpc_compio::server::Server::max_concurrent_streams(self, impl core::convert::Into<core::option::Option<u32>>) -> Self
 pub fn grpc_compio::server::Server::max_connection_age(self, impl core::convert::Into<core::option::Option<core::time::Duration>>) -> Self
 pub fn grpc_compio::server::Server::max_connection_age_grace(self, impl core::convert::Into<core::option::Option<core::time::Duration>>) -> Self
@@ -3351,11 +3354,11 @@ impl core::marker::StructuralPartialEq for grpc_compio::server::LoadShed
 pub struct grpc_compio::transport::server::PerSlot
 impl grpc_compio::server::PerSlot
 pub fn grpc_compio::server::PerSlot::new(usize) -> Self
-pub fn grpc_compio::server::PerSlot::serve<F>(self, core::net::socket_addr::SocketAddr, F) -> core::result::Result<grpc_compio::server::PerSlotServer, grpc_compio::transport::Error> where F: core::ops::function::Fn(grpc_compio::routing::Slot) -> grpc_compio::server::Router + core::marker::Send + core::marker::Sync + 'static
-pub fn grpc_compio::server::PerSlot::serve_http3<F>(self, core::net::socket_addr::SocketAddr, F) -> core::result::Result<grpc_compio::server::PerSlotServer, grpc_compio::transport::Error> where F: core::ops::function::Fn(grpc_compio::routing::Slot) -> grpc_compio::server::Router + core::marker::Send + core::marker::Sync + 'static
+pub fn grpc_compio::server::PerSlot::serve<F, S>(self, F) -> core::result::Result<grpc_compio::server::PerSlotServer, grpc_compio::transport::Error> where F: core::ops::function::Fn(grpc_compio::routing::Slot) -> S + core::marker::Send + core::marker::Sync + 'static, S: core::iter::traits::collect::IntoIterator<Item = grpc_compio::server::Router>
 pub fn grpc_compio::server::PerSlot::serve_with<F, Fut>(self, F) -> core::result::Result<grpc_compio::server::PerSlotServer, grpc_compio::transport::Error> where F: core::ops::function::Fn(grpc_compio::routing::Slot) -> Fut + core::marker::Send + core::marker::Sync + 'static, Fut: core::future::future::Future<Output = core::io::error::Result<(grpc_compio::server::Router, grpc_compio::server::Listener)>>
 pub fn grpc_compio::server::PerSlot::slot_placement(self, grpc_compio::server::SlotPlacement) -> Self
-pub async fn grpc_compio::server::PerSlot::start<F>(self, core::net::socket_addr::SocketAddr, F) -> core::result::Result<grpc_compio::server::PerSlotServer, grpc_compio::transport::Error> where F: core::ops::function::Fn(grpc_compio::routing::Slot) -> grpc_compio::server::Router + core::marker::Send + core::marker::Sync + 'static
+pub async fn grpc_compio::server::PerSlot::start<F, S>(self, F) -> core::result::Result<grpc_compio::server::PerSlotServer, grpc_compio::transport::Error> where F: core::ops::function::Fn(grpc_compio::routing::Slot) -> S + core::marker::Send + core::marker::Sync + 'static, S: core::iter::traits::collect::IntoIterator<Item = grpc_compio::server::Router>
+pub fn grpc_compio::server::PerSlot::startup_timeout(self, core::time::Duration) -> Self
 impl core::clone::Clone for grpc_compio::server::PerSlot
 pub fn grpc_compio::server::PerSlot::clone(&self) -> Self
 impl core::fmt::Debug for grpc_compio::server::PerSlot
@@ -3365,6 +3368,7 @@ impl grpc_compio::server::PerSlotServer
 pub fn grpc_compio::server::PerSlotServer::cpus(&self) -> &[core::option::Option<usize>]
 pub fn grpc_compio::server::PerSlotServer::join(self) -> core::result::Result<(), grpc_compio::transport::Error>
 pub fn grpc_compio::server::PerSlotServer::local_addr(&self) -> core::option::Option<core::net::socket_addr::SocketAddr>
+pub fn grpc_compio::server::PerSlotServer::local_addrs(&self) -> &[core::net::socket_addr::SocketAddr]
 pub fn grpc_compio::server::PerSlotServer::shutdown(&self)
 pub fn grpc_compio::server::PerSlotServer::shutdown_with_grace(&self, core::time::Duration)
 pub fn grpc_compio::server::PerSlotServer::stats(&self) -> grpc_compio::server::PerSlotStats
@@ -3493,12 +3497,14 @@ pub fn grpc_compio::server::Server::http2_max_header_list_size(self, impl core::
 pub fn grpc_compio::server::Server::http2_max_local_error_reset_streams(self, impl core::convert::Into<core::option::Option<usize>>) -> Self
 pub fn grpc_compio::server::Server::http2_max_pending_accept_reset_streams(self, impl core::convert::Into<core::option::Option<usize>>) -> Self
 pub fn grpc_compio::server::Server::http2_soft_max_header_list_size(self, impl core::convert::Into<core::option::Option<u32>>) -> Self
+pub fn grpc_compio::server::Server::http3(self, bool) -> Self
 pub fn grpc_compio::server::Server::http3_congestion_control(self, grpc_compio::transport::CongestionControl) -> Self
 pub fn grpc_compio::server::Server::http3_early_data(self, bool) -> Self
 pub fn grpc_compio::server::Server::http3_idle_timeout(self, impl core::convert::Into<core::option::Option<core::time::Duration>>) -> Self
 pub fn grpc_compio::server::Server::http3_steering(self, bool) -> Self
 pub fn grpc_compio::server::Server::initial_connection_window_size(self, impl core::convert::Into<core::option::Option<u32>>) -> Self
 pub fn grpc_compio::server::Server::initial_stream_window_size(self, impl core::convert::Into<core::option::Option<u32>>) -> Self
+pub fn grpc_compio::server::Server::listen(self, core::net::socket_addr::SocketAddr) -> Self
 pub fn grpc_compio::server::Server::max_concurrent_streams(self, impl core::convert::Into<core::option::Option<u32>>) -> Self
 pub fn grpc_compio::server::Server::max_connection_age(self, impl core::convert::Into<core::option::Option<core::time::Duration>>) -> Self
 pub fn grpc_compio::server::Server::max_connection_age_grace(self, impl core::convert::Into<core::option::Option<core::time::Duration>>) -> Self
@@ -3924,12 +3930,14 @@ pub fn grpc_compio::server::Server::http2_max_header_list_size(self, impl core::
 pub fn grpc_compio::server::Server::http2_max_local_error_reset_streams(self, impl core::convert::Into<core::option::Option<usize>>) -> Self
 pub fn grpc_compio::server::Server::http2_max_pending_accept_reset_streams(self, impl core::convert::Into<core::option::Option<usize>>) -> Self
 pub fn grpc_compio::server::Server::http2_soft_max_header_list_size(self, impl core::convert::Into<core::option::Option<u32>>) -> Self
+pub fn grpc_compio::server::Server::http3(self, bool) -> Self
 pub fn grpc_compio::server::Server::http3_congestion_control(self, grpc_compio::transport::CongestionControl) -> Self
 pub fn grpc_compio::server::Server::http3_early_data(self, bool) -> Self
 pub fn grpc_compio::server::Server::http3_idle_timeout(self, impl core::convert::Into<core::option::Option<core::time::Duration>>) -> Self
 pub fn grpc_compio::server::Server::http3_steering(self, bool) -> Self
 pub fn grpc_compio::server::Server::initial_connection_window_size(self, impl core::convert::Into<core::option::Option<u32>>) -> Self
 pub fn grpc_compio::server::Server::initial_stream_window_size(self, impl core::convert::Into<core::option::Option<u32>>) -> Self
+pub fn grpc_compio::server::Server::listen(self, core::net::socket_addr::SocketAddr) -> Self
 pub fn grpc_compio::server::Server::max_concurrent_streams(self, impl core::convert::Into<core::option::Option<u32>>) -> Self
 pub fn grpc_compio::server::Server::max_connection_age(self, impl core::convert::Into<core::option::Option<core::time::Duration>>) -> Self
 pub fn grpc_compio::server::Server::max_connection_age_grace(self, impl core::convert::Into<core::option::Option<core::time::Duration>>) -> Self

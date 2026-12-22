@@ -109,13 +109,16 @@ let svc = GreeterServer::new(MyGreeter::default())
 
 ## Serving on every slot
 
-`serve` and `serve_with_shutdown` serve on the current slot only. `PerSlot::serve` starts one thread and one compio runtime per slot, each with its own `SO_REUSEPORT` socket on the same port. The factory runs on each slot, so services never cross threads and can hold `Rc`/`RefCell` state.
+`serve` and `serve_with_shutdown` serve on the current slot only. `PerSlot::serve` starts one thread and one compio runtime per slot. Its closure runs on each slot and returns that slot's servers, each with its address (`Server::listen`); every slot binds each address with its own `SO_REUSEPORT` socket. Services never cross threads and can hold `Rc`/`RefCell` state.
 
 ```rust
 use grpc_compio::server::{PerSlot, Server};
 
-let server = PerSlot::new(4).serve("[::]:50051".parse()?, |_slot| {
-    Server::builder().add_service(GreeterServer::new(MyGreeter::default()))
+let addr = "[::]:50051".parse()?;
+let server = PerSlot::new(4).serve(move |_slot| {
+    [Server::builder()
+        .listen(addr)
+        .add_service(GreeterServer::new(MyGreeter::default()))]
 })?;
 println!("listening on {:?}", server.local_addr());
 // later, from any thread:
@@ -123,12 +126,15 @@ server.shutdown(); // graceful, returns at once
 server.join()?;    // waits for every slot; the first error wins
 ```
 
-- The first socket is bound before the threads start, so a port in use fails at once, and port 0 picks one port all slots share.
+- Slot 0 runs the closure first; then every address is bound on every slot, so a port in use fails at once, and port 0 picks one port per server, shared by the slots (`local_addrs()` lists them in the closure's order; `local_addr()` is the first). Nothing serves until every slot is ready.
+- A slot can serve several servers, one per port (say clients and the servers' own traffic), sharing the slot's state with no locks: see [slot-routing](../slot-routing/SKILL.md#several-ports-on-one-slot). Every slot must return the same addresses.
+- `Server::http3(true)` (with a `tls_config`) also serves HTTP/3 on UDP on the server's port, every slot.
+- Each slot must be ready (closure run, servers checked) within `PerSlot::startup_timeout` (30 s by default). Slot 0 that isn't fails the start; another slot that isn't is logged, left out of `join`, and the others serve. A closure that never returns keeps its thread blocked: keep closures short.
 - The kernel spreads connections across the sockets (Linux); a connection stays on the slot that accepted it, and so do its calls.
 - To share state between slots, create it once outside the factory (`Arc<RwLock<..>>`, a `Mutex` or a concurrent map) and clone it into each slot's service. To split state by a header key instead, give the factory's `Slot` to `.slot(&slot).route_by(placement, router)`: see [slot-routing](../slot-routing/SKILL.md).
 - To run your own threads, bind on each with `Listener::bind(addr, ListenerOptions::new().reuse_port(true))` and call `serve_with_listener`. `ListenerOptions::configure` sets any other socket option before bind.
-- `PerSlot::new(slots).serve_with(|slot| async move { Ok((router, listener)) })` serves a listener you make on each slot (a Unix socket, an incoming stream, an external acceptor); it has no shared `local_addr`.
-- From async code, `PerSlot::new(slots).start(addr, factory).await` does what `PerSlot::serve` does but binds each slot's socket on that slot and returns once every slot listens; `server.wait().await` waits for the slots without blocking the thread.
+- `PerSlot::new(slots).serve_with(|slot| async move { Ok((router, listener)) })` serves a listener you make on each slot (a Unix socket, an incoming stream, an external acceptor); it has no shared `local_addr`. A factory still running at the shutdown is dropped, so `join` still returns.
+- From async code, `PerSlot::new(slots).start(servers).await` does what `PerSlot::serve` does and returns once every slot is ready; `server.wait().await` waits for the slots without blocking the thread.
 - `server.stats()` gives each slot's open connections and calls, and the calls `route_by` handed between slots; grpc-compio-otel exports them as per-slot metrics ([observability](../observability/SKILL.md#per-slot-metrics)).
 - `PerSlot::serve`, `PerSlot::serve_with` and `join` use OS threads, which compio-sim does not simulate. In a simulated test, call `PerSlot::start` from a process with enough cores (`compio_sim::process::Builder::new(name).cores(n)`): each of its cores serves as a slot, and `wait` replaces `join`. See [testing](../testing/SKILL.md).
 
@@ -143,9 +149,11 @@ use grpc_compio::server::{SlotPlacement, PerSlot, Server};
 
 let server = PerSlot::new(6)
     .slot_placement(SlotPlacement::Spread)
-    .serve(addr, |slot| {
+    .serve(move |slot| {
         // slot.cpu() is Some(cpu) here
-        Server::builder().add_service(GreeterServer::new(MyGreeter::default()))
+        [Server::builder()
+            .listen(addr)
+            .add_service(GreeterServer::new(MyGreeter::default()))]
     })?;
 println!("{:?}", server.cpus()); // [Some(0), Some(16), Some(1), ...]
 ```
@@ -166,6 +174,22 @@ println!("{:?}", server.cpus()); // [Some(0), Some(16), Some(1), ...]
 When to pin: dedicated CPUs or a cpuset, machines with several NUMA nodes, and HTTP/3 or reuseport steering, which assume slot `i` serves on its own CPU. When not to: a container with only a CPU quota, or a shared or overloaded machine, where a pinned slot waits for its one CPU instead of moving to an idle one. Pinning doesn't reserve a CPU: other processes still run there unless the CPUs are isolated (`isolcpus`, a cpuset). Leave a few CPUs to network interrupts with an `Explicit` list, and give the slots that `route_by` sends control work to CPUs of their own the same way.
 
 To measure the gain on your machine, run the benchmark server with `GRPC_COMPIO_BENCH_CPU_PLACEMENT=spread` (or `pack`, or a CPU list) and compare it with `unpinned`.
+
+### A control plane next to the data plane
+
+Keep cluster-wide work (membership, assignment, failure detection, admin) out of the slots that own your shards: run it as a second `PerSlot` group in the same process, on its own port, TLS, limits and CPU. The data plane owns the shard state and serves its own ports, with slot routing between its slots; the control plane owns the cluster-wide state and serves only itself.
+
+```rust
+let data = PerSlot::new(6)
+    .slot_placement(SlotPlacement::Explicit(vec![0, 1, 2, 3, 4, 5]))
+    .serve(move |slot| [data_server(&slot, data_addr)])?;
+let control = PerSlot::new(1)
+    .slot_placement(SlotPlacement::Explicit(vec![6]))
+    .serve(move |slot| [control_server(&slot, control_addr)])?;
+```
+
+- Give each group its own CPUs with **disjoint `Explicit` lists**. `Pack` and `Spread` can't leave the control plane's CPU out, and grpc-compio doesn't check that two groups' CPUs don't overlap.
+- A control slot inside the data group (the last slot, say, reached by a key of its own) is not recommended: its work competes with the data slots' routing, and it shares their port, TLS and limits.
 
 ## Shutdown
 
@@ -189,7 +213,7 @@ When the signal completes (or `PerSlotServer::shutdown` is called):
 By default shutdown has no deadline of its own: calls in flight get as long as they need. `Server::shutdown_grace(Duration)` bounds it, as gRPC C++'s `Server::Shutdown(deadline)`: once the grace has passed, the calls still running are cancelled (their handlers are dropped, observers see `Cancelled`, the streams are reset with HTTP/2 `RST_STREAM` CANCEL or `H3_REQUEST_CANCELLED`, so clients get `Cancelled`), then the connections close. A connection whose client stopped reading is closed outright 1 s later. `PerSlotServer::shutdown_with_grace(grace)` overrides every slot's grace for one shutdown; only the first shutdown counts.
 
 ```rust
-let server = PerSlot::new(4).serve(addr, |_slot| Server::builder().add_service(svc()))?;
+let server = PerSlot::new(4).serve(move |_slot| [Server::builder().listen(addr).add_service(svc())])?;
 server.shutdown_with_grace(Duration::from_secs(10)); // cancel what still runs after 10 s
 server.join()?;
 ```

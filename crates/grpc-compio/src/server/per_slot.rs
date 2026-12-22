@@ -50,7 +50,10 @@ const STARTUP_TIMEOUT: Duration = Duration::from_secs(30);
 /// in an `Rc` with no locks. `PerSlot` gives every server its slot
 /// ([`Server::slot`](crate::server::Server::slot)): a call routed with
 /// [`route_by`](crate::server::Server::route_by) to another slot goes to
-/// that slot's server on the same port.
+/// that slot's server on the same port, never to a server on another
+/// port. (With one server per slot every slot's server is on the same
+/// port anyway; slots you run yourself with one server each, on different
+/// ports, hand off across ports as before.)
 ///
 /// With `--cfg compio_sim`, the slots are the cores of the simulated
 /// process that starts the server, which must have at least as many

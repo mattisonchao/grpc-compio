@@ -19,7 +19,7 @@ Know your noise before you trust a number. Run the same build against itself (`j
 
 A grpc-compio server runs one compio runtime per slot and keeps each connection on the slot that accepted it. Nothing crosses slots on the request path unless you route calls (below).
 
-- Serve with [`PerSlot::new(n).serve(addr, factory)`](../server/SKILL.md): one thread, runtime and `SO_REUSEPORT` listener per slot, and the kernel spreads new connections over them. Start with one slot per physical CPU you give the service, and fewer when something else shares the machine.
+- Serve with [`PerSlot::new(n).serve(|slot| [server.listen(addr)])`](../server/SKILL.md): one thread, runtime and `SO_REUSEPORT` listener per slot, and the kernel spreads new connections over them. Start with one slot per physical CPU you give the service, and fewer when something else shares the machine.
 - Connections, not calls, are spread over slots. A server with fewer client connections than slots leaves slots idle: one client with one channel lands on one slot. Clients that need more of the server open more channels (`--connections` in the benchmarks), or use a [`SlotAwareChannel`](../slot-routing/SKILL.md).
 - Clients are per slot too: make one `Channel` per client slot and share it among that slot's tasks. A `Channel` is `!Send` and never crosses threads.
 
@@ -47,7 +47,7 @@ On io_uring, connections read into the runtime's provided-buffer pool (an io_uri
 
 ## HTTP/3
 
-HTTP/3 (`http3` feature, `Endpoint::http3(true)`, `PerSlot::serve_http3`) avoids TCP head-of-line blocking between streams and survives client address changes. QUIC always encrypts, in user space, packet by packet.
+HTTP/3 (`http3` feature, `Endpoint::http3(true)`, `Server::http3(true)` under `PerSlot`) avoids TCP head-of-line blocking between streams and survives client address changes. QUIC always encrypts, in user space, packet by packet.
 
 - Measured on the shared VM over loopback (2 slots, 1 KiB messages, 16 in flight, 12 interleaved runs each, median and range): unary 57 k QPS over HTTP/3 (43 to 74 k) against 60 k over cleartext h2 (39 to 185 k), and ping-pong 117 k (49 to 152 k) against 98 k (57 to 211 k). Over loopback, no difference shows at this noise level. Encryption's cost and loss recovery show on real networks, so measure there before you choose.
 - Use it for lossy or mobile networks and for clients that change address. Inside a data center, h2 is the simpler default.

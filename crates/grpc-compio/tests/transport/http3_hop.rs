@@ -1,4 +1,4 @@
-//! Slot routing over HTTP/3 on one port (`PerSlot::serve_http3`): calls hop to
+//! Slot routing over HTTP/3 on one port (`PerSlot` with `Server::http3(true)`): calls hop to
 //! the slot that owns their key wherever the kernel put the connection, and the
 //! owner slot is named in the response, also when the response is Trailers-Only
 //! (an error before any message).

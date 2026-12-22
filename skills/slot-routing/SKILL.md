@@ -88,11 +88,13 @@ impl Placement for Modulo {
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let server = PerSlot::new(4).serve("[::]:50051".parse()?, |slot: Slot| {
-        Server::builder()
-            .slot(&slot)
+    let addr = "[::]:50051".parse()?;
+    // PerSlot gives each server its slot (Server::slot).
+    let server = PerSlot::new(4).serve(move |slot: Slot| {
+        [Server::builder()
+            .listen(addr)
             .route_by(Modulo(slot.count()), by_shard)
-            .add_service(StoreServer::new(Shards::default()))
+            .add_service(StoreServer::new(Shards::default()))]
     })?;
     server.join()?;
     Ok(())
@@ -101,8 +103,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 - `Route::Here` runs the call on the accepting slot without asking the placement. `Route::Reject(status)` answers with `status` there, and the handler doesn't run.
 - `RouteKey` is a `u64`: `RouteKey::from(7)`, or `RouteKey::from_bytes(b"tenant-a")` for strings (XXH3-64, seed 0).
-- `route_by` without `.slot(&slot)` is a setup mistake: every `serve*` method returns `transport::Error::Config` before it binds anything. To run the slots yourself (your own threads, or a compio-sim test), make them with `Slot::group(n)`.
-- One slot has one server: it takes the slot's hand-offs and steered connections. A second server given a `Slot` that another server serves as now fails with `transport::Error::Config` ("slot N of this group already has a server; give each server its own slot"), before it binds anything, and the first keeps serving. Once a server stops, a new server can serve as its slot (a restart works).
+- `PerSlot` gives every server it runs its slot. To run the slots yourself (your own threads, or a compio-sim test), make them with `Slot::group(n)` and give each server one with `.slot(&slot)`; `route_by` without a slot is a setup mistake that every `serve*` method returns as `transport::Error::Config` before it binds anything.
+- One slot has one server per port: it takes that port's hand-offs and steered connections. A second server on a `Slot` and port that another server serves fails with `transport::Error::Config` ("slot N of this group already has a server on port P"), before it binds anything, and the first keeps serving. Once a server stops, a new server can serve as its slot (a restart works, hand-offs included). Several ports on one slot: [below](#several-ports-on-one-slot).
 - The example crate in this folder ([`src/lib.rs`](src/lib.rs)) has two placements to copy: `HashPlacement`, a hash of the key over the slots, and `TablePlacement`, which puts each new key on the slot with the fewest keys. Its [tests](tests/routing.rs) serve both end to end.
 
 ## The `Placement` trait
@@ -136,8 +138,10 @@ You don't need `route_by` to share state between slots. With the default router,
 
 ```rust
 let shared = Arc::new(RwLock::new(HashMap::new())); // or Mutex, or a concurrent map
-let server = PerSlot::new(4).serve(addr, move |_slot| {
-    Server::builder().add_service(StoreServer::new(Store { map: shared.clone() }))
+let server = PerSlot::new(4).serve(move |_slot| {
+    [Server::builder()
+        .listen(addr)
+        .add_service(StoreServer::new(Store { map: shared.clone() }))]
 })?;
 ```
 
@@ -291,7 +295,7 @@ The hop and the hint work on HTTP/3 as on HTTP/2: an HTTP/3 call is handed to it
 
 `CONNECT` can't come before QUIC, so HTTP/3 steers by connection ID. The server's connection IDs name their slot, and on Linux a classic BPF program on the per-slot UDP sockets sends each datagram to the slot its ID names (no privileges needed). That also keeps a connection on its slot when the client's address changes (NAT rebinding). The format is in [wire.md](wire.md).
 
-- **Server:** `PerSlot::new(slots).serve_http3(addr, factory)` serves h2 and HTTP/3 on every slot, on one port, with steering on by default (`Server::http3_steering(false)` turns it off). For your own threads, `bind_http3_per_slot(addr, slots)` gives the sockets in slot order with the program attached. UDP sockets you bind yourself get no steering. Without the program (other systems, a failed attach), datagrams are hashed as usual and calls hop.
+- **Server:** a `PerSlot` server with `.http3(true)` (and a `tls_config`) serves h2 and HTTP/3 on every slot, on its `listen` port, with steering on by default (`Server::http3_steering(false)` turns it off). Each server's UDP sockets carry their own program, so several HTTP/3 servers on a slot keep their datagrams apart. For your own threads, `bind_http3_per_slot(addr, slots)` gives the sockets in slot order with the program attached. UDP sockets you bind yourself get no steering. Without the program (other systems, a failed attach), datagrams are hashed as usual and calls hop.
 - **Client:** on an endpoint with `.http3(true)`, the channel opens the connection to slot `K` with an initial connection ID naming `K` (`0x47`, `K` as a big-endian `u16`, 5 random bytes). The server's handshake then hands out IDs that name `K`.
 - Slots 65,536 and above can't be named in a connection ID; their calls hop.
 - HTTP/3 has no `X-Slot-Id` reply. If hints keep naming slot `K` on a connection steered to `K` (the server couldn't steer it), the channel stops steering to that slot, and its calls hop.
@@ -313,6 +317,33 @@ A client that does none of it still works, through the hop.
 - **Steering needs TCP or UDP:** `CONNECT slot-K` on HTTP/2 over TCP, the connection ID on HTTP/3. Unix sockets, in-process listeners and custom connectors get the hop and the hint, not steering.
 - **At most 1,024 server slots** get steered connections from one channel, on either transport; calls for other slots take the ordinary connection. On HTTP/3, slots 65,536 and above can't be steered at all.
 - **Steering is a speed-up, never required.** A steered connection that fails (a refused `CONNECT`, a proxy that refuses the tunnel) sends its calls to the ordinary connection, and one to a slot out of range is served where it lands. Either way the calls hop.
+
+## Several ports on one slot
+
+A slot can serve several servers, one per port: say a public port for clients and an internal port for the servers' own traffic (replication, coordination). Both run on the slot's thread, so they share the slot's state in an `Rc<RefCell<..>>` with no locks.
+
+```rust
+let server = PerSlot::new(n).serve(move |slot| {
+    let shards = Rc::new(RefCell::new(Shards::default())); // this slot's state
+    [
+        Server::builder().listen(public_addr)
+            .route_by(placement.clone(), by_shard)
+            .add_service(PublicServer::new(Public::new(shards.clone()))),
+        Server::builder().listen(internal_addr)
+            .route_by(placement.clone(), by_shard)
+            .add_service(InternalServer::new(Internal::new(shards))),
+    ]
+})?;
+let [public, internal] = server.local_addrs() else { unreachable!() };
+```
+
+- **Each port is a lane.** A call handed to another slot, or a connection steered there with `CONNECT slot-K`, goes to that slot's server on the **same port**: a public call never reaches the internal server's services, and the other way round. When the owner slot has no server on that port, the call ends `Unavailable` (a steered connection is closed).
+- **One server per slot keeps the old behaviour.** Only when both slots have a single server does a hand-off go to the other slot's one server whatever its port (slots you run yourself, each on its own port, hand off as they always did). With several servers on a slot, it is strict per port.
+- **Every slot returns the same addresses**, in any order (port-0 servers are told apart by their order, so keep it). `local_addrs()` lists each server's address in the closure's order. Nothing serves until every slot is ready.
+- **Mutation is safe** for the same reason as with one server: every call of a slot runs on its one thread, and a stretch between two `.await`s runs alone. Never hold a `RefCell` borrow across an `.await`, and re-check what matters (a term, leadership) after each one.
+- **Stopping:** each server of a slot is its own task. One that fails leaves the others serving, and the slot takes hand-offs while any of its servers runs.
+
+The example crate's [`tests/several_ports.rs`](tests/several_ports.rs) runs this end to end: two ports, one counter per slot, calls from both ports.
 
 ## Moving a key between slots
 

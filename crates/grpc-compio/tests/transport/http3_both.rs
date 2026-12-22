@@ -409,7 +409,7 @@ fn the_shutdown_grace_cancels_calls_on_both_transports() {
     });
 }
 
-/// `PerSlot::serve_http3`'s slots serve both transports; a shutdown with a
+/// A `PerSlot` server's slots, with `Server::http3(true)`, serve both transports; a shutdown with a
 /// grace cancels the calls still running on each.
 #[test]
 fn shutdown_with_grace_cancels_calls_on_per_slot_http3() {

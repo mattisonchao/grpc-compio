@@ -317,8 +317,8 @@ pub(super) fn from_std(socket: std::net::UdpSocket) -> std::io::Result<compio::n
 /// Each slot's server must name its slot (with `slot`) and keep
 /// [`http3_steering`](crate::server::Server::http3_steering) on. Sockets
 /// bound any other way get no steering.
-/// [`PerSlot::serve_http3`](crate::server::PerSlot::serve_http3)
-/// does all of this.
+/// [`PerSlot`](crate::server::PerSlot) does all of this for its servers
+/// with [`Server::http3`](crate::server::Server::http3).
 pub fn bind_http3_per_slot(
     addr: SocketAddr,
     slots: usize,

@@ -149,10 +149,11 @@ endpoint.set_ready(true);
 A per-slot server can report what each of its slots is doing, to show load imbalance and the traffic `route_by` moves between slots:
 
 ```rust
-let server = PerSlot::new(4).serve(addr, move |slot| {
-    Server::builder()
+let server = PerSlot::new(4).serve(move |slot| {
+    [Server::builder()
+        .listen(addr)
         .observer(OtelObserver::new(&meter).slot(&slot)) // opt in: grpc.slot on the call metrics
-        .add_service(GreeterServer::new(MyGreeter::default()))
+        .add_service(GreeterServer::new(MyGreeter::default()))]
 })?;
 let metrics = OtelMetrics::builder().build(&meter);
 metrics.per_slot(server.stats());

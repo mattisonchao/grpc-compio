@@ -132,7 +132,7 @@ fn a_wait_for_ready_call_waits_on_the_ordinary_connection_while_its_slot_is_not_
     });
 }
 
-/// Over HTTP/3, against `PerSlot::serve_http3` with `route_by`: the steered
+/// Over HTTP/3, against `PerSlot` with `Server::http3(true)` with `route_by`: the steered
 /// connection's first Initial names the owner slot, which the server's
 /// reuseport program routes it to.
 ///

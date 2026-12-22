@@ -168,8 +168,10 @@ async fn main() -> Result<(), Box<dyn Error>> {
 
 // grpc-compio
 fn main() -> Result<(), Box<dyn Error>> {
-    let server = PerSlot::new(slots).serve(addr, |_slot| {
-        Server::builder().add_service(EchoServer::new(EchoService::default()))
+    let server = PerSlot::new(slots).serve(move |_slot| {
+        [Server::builder()
+            .listen(addr)
+            .add_service(EchoServer::new(EchoService::default()))]
     })?;
     server.join()?; // until `server.shutdown()`, from any thread
     Ok(())

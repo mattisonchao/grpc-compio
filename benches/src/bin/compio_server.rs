@@ -5,7 +5,7 @@
 //! cargo run --release -p benches --bin compio-server -- --addr 127.0.0.1:50051 --threads 4
 //! ```
 //!
-//! `--transport h3` serves HTTP/3 as well as h2 (`PerSlot::serve_http3`),
+//! `--transport h3` serves HTTP/3 as well as h2 (`PerSlot` with `Server::http3(true)`),
 //! with a new self-signed certificate written to `--tls-dir` for the client.
 //! `--routing hop` or `steer` routes each call by its `bench-key` header to
 //! the key's owner slot (key `k` on slot `k % threads`); the two differ only

@@ -318,7 +318,7 @@ fn http3_survives_nat_rebinding_on_a_per_slot_server() {
     });
 }
 
-/// The same through `PerSlot::serve_http3`, which steers by default.
+/// The same through `PerSlot` with `Server::http3(true)`, which steers by default.
 #[test]
 fn serve_per_slot_http3_survives_nat_rebinding() {
     rt::test(|| {

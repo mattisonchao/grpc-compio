@@ -34,8 +34,13 @@ impl Server {
     ///
     /// [`PerSlot::serve`](crate::server::PerSlot::serve) binds it on every
     /// slot (with `SO_REUSEPORT`), and with several servers on each slot it
-    /// tells them apart: each server is one port, its *lane*. Port 0 binds a
-    /// port the system picks, the same one on every slot. A single server's
+    /// tells them apart: each server is one port, its *lane*. A call that
+    /// [`route_by`](Self::route_by) hands to another slot, or a connection
+    /// steered there, goes to that slot's server on the same port, and
+    /// ends `Unavailable` when there is none. Only when both slots have a
+    /// single server does it go to the other slot's one server whatever its
+    /// port, as before slots had several servers. Port 0 binds a port the
+    /// system picks, the same one on every slot. A single server's
     /// [`serve`](crate::server::Router::serve) and
     /// [`serve_with_shutdown`](crate::server::Router::serve_with_shutdown)
     /// must be given the same address, or they fail with
@@ -53,9 +58,7 @@ impl Server {
     ///
     /// Each server's UDP sockets carry their own steering program (see
     /// [`http3_steering`](Self::http3_steering)), so datagrams stay with
-    /// the server of their port. HTTP/3 calls are not handed between
-    /// slots (an HTTP/3 stream can't move threads): an HTTP/3 client should
-    /// steer to the slot that owns its key. A single server serves HTTP/3
+    /// the server of their port. A single server serves HTTP/3
     /// with [`serve_with_http3`](crate::server::Router::serve_with_http3)
     /// and the other `serve*_http3` methods.
     #[cfg(feature = "http3")]
@@ -66,9 +69,10 @@ impl Server {
 
     /// Whether the HTTP/3 connection IDs this server issues name its slot
     /// (from [`slot`](Self::slot), or the slot
-    /// [`PerSlot::serve_http3`](crate::server::PerSlot::serve_http3)
-    /// runs it on). On Linux, the per-slot UDP sockets of
-    /// `PerSlot::serve_http3` and
+    /// [`PerSlot`](crate::server::PerSlot) runs it on). On Linux, the
+    /// per-slot UDP sockets of a `PerSlot` server with
+    /// [`http3`](Self::http3) on (each server's sockets a group of their
+    /// own) and
     /// [`bind_http3_per_slot`](crate::server::bind_http3_per_slot) carry a
     /// program that sends each datagram to the slot its connection ID names,
     /// so a connection stays on its slot when the client's address changes
