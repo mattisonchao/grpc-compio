@@ -72,14 +72,26 @@ impl Server {
     /// [`route_by`](Self::route_by)). While it serves, the server takes
     /// them from its slot's inbox.
     ///
+    /// Several servers can serve as one slot, one per listening port (its
+    /// *lane*): say a port for clients and one for the servers' own traffic,
+    /// sharing the slot's state with no locks, since they all run on the
+    /// slot's thread. A call or a connection steered with `CONNECT slot-K`
+    /// stays on the port it arrived on: it goes to the owner slot's server
+    /// on that port, and ends `Unavailable` (a steered connection is
+    /// closed) when the owner slot has no server there. Only when both
+    /// slots have a single server does it go to the owner's one server on
+    /// another port, as when each slot of a group listens on its own port.
+    /// Listeners without a port (Unix sockets, in-process listeners, your
+    /// own stream of connections) share one lane.
+    ///
     /// # Errors
     ///
-    /// A slot has one server at a time: it takes the slot's hand-offs and
-    /// steered connections. While a server serves as `slot`, every
-    /// `serve*` method of another server given the same slot returns
-    /// [`Error::Config`] before it binds or accepts anything. Give each
-    /// server its own slot. Once a server stops serving, a new server can
-    /// serve as its slot.
+    /// A slot has one server per lane at a time: it takes the hand-offs and
+    /// steered connections of that port. While a server serves as `slot`,
+    /// every `serve*` method of another server given the same slot, on the
+    /// same port (or also without one), returns [`Error::Config`] before it
+    /// binds or accepts anything. Once a server stops serving, a new server
+    /// can serve as its slot on its port.
     pub fn slot(mut self, slot: &Slot) -> Self {
         self.slot.set_slot(slot);
         self.config.routing.slot = true;

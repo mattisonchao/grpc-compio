@@ -1,4 +1,5 @@
 use super::*;
+use crate::server::lanes::{Key, Receivers};
 
 impl SlotRouting {
     /// Hands a call to `owner`, found by [`route`](Self::route). Ready
@@ -24,6 +25,8 @@ impl SlotRouting {
             key: owner.key,
             steered: owner.steered,
             origin: slot.id(),
+            lane: self.lane(),
+            alone: slot.slot_group().single_lane(),
             handoffs: 0,
             ended: call_ended,
             span: tracing::Span::current(),
@@ -40,7 +43,7 @@ impl SlotRouting {
         let Some(moving) = parcel.0.as_ref() else {
             return Arrival::Gone;
         };
-        // coverage: unreachable (the slots of one group share one config, so a handed call never meets a slot without `route_by`)
+        // coverage: unreachable (the servers on one lane of a group share one config, so a handed call never meets a slot without `route_by`)
         let Some(route) = &self.route else {
             // Nothing here says who owns the key: run it.
             let hint = self.slot.as_ref().map(Slot::id);
@@ -52,7 +55,7 @@ impl SlotRouting {
         let key = moving.key;
         match route.placement.lookup(key) {
             Lookup::Slot(owner) => self.settle(parcel, Some(owner)),
-            Lookup::Here => self.settle(parcel, None), // coverage: unreachable (the slots of one group share one config, so their lookups agree)
+            Lookup::Here => self.settle(parcel, None), // coverage: unreachable (the servers on one lane of a group share one config, so their lookups agree)
             Lookup::Miss => {
                 let steered = moving.steered;
                 let answer = route.placement.resolve(key);
@@ -80,7 +83,7 @@ impl SlotRouting {
     pub(super) fn settle(&self, mut parcel: Parcel, owner: Option<SlotId>) -> Arrival {
         let Some(slot) = &self.slot else {
             return match parcel.0.take() {
-                Some(moving) => Arrival::Run(moving, None), // coverage: unreachable (the slots of one group share one config, so their lookups agree)
+                Some(moving) => Arrival::Run(moving, None), // coverage: unreachable (the servers on one lane of a group share one config, so their lookups agree)
                 None => Arrival::Gone,
             };
         };
@@ -104,19 +107,20 @@ impl SlotRouting {
             Some(owner) => hint(owner, steered),
             // The accepting slot's placement named this slot; back on the
             // accepting slot itself, nothing named an owner.
-            None if origin != me => hint(me, steered), // coverage: unreachable (the slots of one group share one config, so their lookups agree)
-            None => None, // coverage: unreachable (the slots of one group share one config, so their lookups agree)
+            None if origin != me => hint(me, steered), // coverage: unreachable (the servers on one lane of a group share one config, so their lookups agree)
+            None => None, // coverage: unreachable (the servers on one lane of a group share one config, so their lookups agree)
         };
         match parcel.0.take() {
             Some(moving) => Arrival::Run(moving, hint),
-            None => Arrival::Gone, // coverage: unreachable (the slots of one group share one config, so their lookups agree)
+            None => Arrival::Gone, // coverage: unreachable (the servers on one lane of a group share one config, so their lookups agree)
         }
     }
 
-    /// Starts taking calls handed to this slot: claims this server's slot,
-    /// registers `receiver` for it, and drains the slot's inbox. Stops, and
-    /// frees the slot for another server, when the returned value is
-    /// dropped. Fails if another server serves as the slot.
+    /// Starts taking calls handed to this slot on this server's lane:
+    /// claims the slot's lane, registers `receiver` for it, and drains the
+    /// slot's inbox while any server serves the slot. Stops, and frees the
+    /// lane for another server, when the returned value is dropped. Fails if
+    /// another server serves as the slot on the same lane.
     pub(crate) fn serve(
         &self,
         receiver: impl Fn(Parcel) + 'static,
@@ -124,63 +128,92 @@ impl SlotRouting {
         let Some(slot) = self.slot.as_ref() else {
             return Ok(None);
         };
+        let lane = self.lane();
         let group = slot.slot_group();
-        let claim = group.claim(slot.id()).ok_or_else(|| slot_taken(slot))?;
+        let claim = group
+            .claim(slot.id(), lane)
+            .ok_or_else(|| slot_taken(slot, lane))?;
         let key = (group.id(), slot.id());
         let receiver: Receiver = Rc::new(receiver);
-        RECEIVERS.with(|r| r.borrow_mut().insert(key, receiver.clone()));
-        let draining = group
-            .take_inbox(slot.id())
-            .map(|inbox| rt::spawn(inbox.run()));
+        RECEIVERS.with(|r| r.insert(key, lane, receiver.clone()));
+        DRAINS.with(|drains| {
+            let mut drains = drains.borrow_mut();
+            let drain = drains.entry(key).or_insert_with(|| Drain {
+                servers: 0,
+                task: group
+                    .take_inbox(slot.id())
+                    .map(|inbox| rt::spawn(inbox.run())),
+            });
+            drain.servers += 1;
+        });
         Ok(Some(Serving {
             group: group.clone(),
             key,
+            lane,
             receiver,
-            draining,
             _claim: claim,
         }))
     }
 }
 
-/// Takes the calls handed to one slot.
+/// Takes the calls handed to one slot on one lane.
 pub(super) type Receiver = Rc<dyn Fn(Parcel)>;
 
-thread_local! {
-    /// The servers on this thread that take handed-off calls, by group and
-    /// slot. On compio-sim every slot lives on one thread.
-    static RECEIVERS: RefCell<HashMap<(usize, SlotId), Receiver>> =
-        RefCell::new(HashMap::new());
+/// A slot's inbox drain on this thread, shared by the slot's servers.
+struct Drain {
+    /// The servers serving the slot here.
+    servers: usize,
+    /// The task draining the inbox, if a server took it.
+    task: Option<rt::JoinHandle<()>>,
 }
 
-/// A server taking handed-off calls for its slot, until dropped.
+thread_local! {
+    /// The servers on this thread that take handed-off calls, by group,
+    /// slot and lane. On compio-sim every slot lives on one thread.
+    static RECEIVERS: Receivers<Receiver> = Receivers::new();
+    /// The slots served on this thread, by group and slot, with their
+    /// inbox drains.
+    static DRAINS: RefCell<HashMap<Key, Drain>> = RefCell::new(HashMap::new());
+}
+
+/// A server taking handed-off calls for its slot and lane, until dropped.
 pub(crate) struct Serving {
     /// Keeps the group, and so its id, alive while registered.
     pub(super) group: SlotGroup,
-    pub(super) key: (usize, SlotId),
+    pub(super) key: Key,
+    pub(super) lane: Lane,
     pub(super) receiver: Receiver,
-    /// The task draining the slot's inbox, if the server took it. The
-    /// inbox is closed when serving ends, so a call handed to the slot
-    /// then fails at once, rather than waiting in the inbox until the
-    /// cancelled task is dropped (which compio-sim does later).
-    pub(super) draining: Option<rt::JoinHandle<()>>,
-    /// Keeps other servers off the slot; dropped last, after the receiver
-    /// is gone.
+    /// Keeps other servers off the slot's lane; dropped last, after the
+    /// receiver is gone.
     pub(super) _claim: SlotClaim,
 }
 
 impl Drop for Serving {
     fn drop(&mut self) {
-        if self.draining.take().is_some() {
+        let _ = RECEIVERS.try_with(|r| {
+            r.remove(self.key, self.lane, |current| {
+                Rc::ptr_eq(current, &self.receiver)
+            });
+        });
+        // The last server of the slot here stops the drain and closes the
+        // inbox at once, so a call handed to the slot then fails at once,
+        // rather than waiting in the inbox until the cancelled task is
+        // dropped (which compio-sim does later).
+        let drained = DRAINS
+            .try_with(|drains| {
+                let mut drains = drains.borrow_mut();
+                let drain = drains.get_mut(&self.key)?;
+                drain.servers -= 1;
+                if drain.servers > 0 {
+                    return None;
+                }
+                drains.remove(&self.key).map(|drain| drain.task.is_some())
+            })
+            .ok()
+            .flatten();
+        if drained == Some(true) {
             self.group.close_inbox(self.key.1);
         }
-        let _ = RECEIVERS.try_with(|r| {
-            let mut r = r.borrow_mut();
-            if r.get(&self.key)
-                .is_some_and(|current| Rc::ptr_eq(current, &self.receiver))
-            {
-                r.remove(&self.key);
-            } // coverage: unreachable (the slots of one group share one config, so their lookups agree)
-        });
     }
 }
 
@@ -221,13 +254,18 @@ pub(super) fn send(slot: &Slot, to: SlotId, parcel: Parcel) {
     });
 }
 
-/// Runs on slot `slot`: gives `parcel` to the server there.
+/// Runs on slot `slot`: gives `parcel` to the slot's server on the lane it
+/// arrived on (see [`Receivers::pick`]).
 pub(super) fn arrive(group: usize, slot: SlotId, parcel: Parcel) {
-    let receiver = RECEIVERS.with(|r| r.borrow().get(&(group, slot)).cloned());
+    let Some(moving) = parcel.0.as_ref() else {
+        return;
+    };
+    let (lane, alone) = (moving.lane, moving.alone);
+    let receiver = RECEIVERS.with(|r| r.pick((group, slot), lane, alone, "a handed-off call"));
     match receiver {
         Some(receiver) => receiver(parcel),
-        // No server takes calls for this slot here: dropping the parcel
-        // answers `Unavailable`.
+        // No server takes calls for this slot and lane here: dropping the
+        // parcel answers `Unavailable`.
         None => drop(parcel),
     }
 }

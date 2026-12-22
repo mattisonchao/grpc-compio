@@ -43,7 +43,7 @@ fn a_connection_closed_before_its_first_byte_is_gone() {
         drop(client);
         let slot = Slot::group(2).next().expect("a slot");
         let shutdown = super::super::shutdown::Shutdown::default();
-        let steered = steer(server, &slot, &shutdown.watch()).await;
+        let steered = steer(server, &slot, Lane::Portless, &shutdown.watch()).await;
         assert!(matches!(steered, Steered::Gone));
     });
 }
@@ -54,9 +54,10 @@ fn a_connection_closed_before_its_first_byte_is_gone() {
 fn a_replaced_receiver_stays_registered() {
     let slot = Slot::group(1).next().expect("a slot");
     let key = (slot.slot_group().id(), slot.id());
-    let registered = || RECEIVERS.with(|r| r.borrow().contains_key(&key));
-    let first = serve(&slot, |_| {});
-    let second = serve(&slot, |_| {});
+    let lane = Lane::Port(1);
+    let registered = || RECEIVERS.with(|r| r.pick(key, lane, false, "a test").is_some());
+    let first = serve(&slot, lane, |_| {});
+    let second = serve(&slot, lane, |_| {});
     drop(first);
     assert!(registered(), "the second still takes connections");
     drop(second);
@@ -77,6 +78,8 @@ fn a_connection_steered_to_an_unserved_slot_is_closed() {
         socket,
         rest: Bytes::new(),
         tx_zerocopy: None,
+        lane: Lane::Portless,
+        alone: true,
     };
     arrive(slot.slot_group().id(), slot.id(), moving);
     let mut buf = [0; 1];

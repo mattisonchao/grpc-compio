@@ -38,7 +38,7 @@ use http::{HeaderMap, HeaderValue, Response, StatusCode};
 use crate::codec::Chunk;
 use crate::metadata::MetadataMap;
 use crate::routing::{
-    Gauge, Lookup, OWNER_SLOT, Open, Placement, Route, RouteKey, RouteRequest, Router, Slot,
+    Gauge, Lane, Lookup, OWNER_SLOT, Open, Placement, Route, RouteKey, RouteRequest, Router, Slot,
     SlotClaim, SlotGroup, SlotId,
 };
 use crate::server::stream::{ServerStream, StreamGone};
@@ -82,6 +82,8 @@ pub(crate) struct SlotRouting {
     /// when the router wasn't given it with `Server::slot`.
     counted: Option<Slot>,
     route: Option<Rc<RouteBy>>,
+    /// The lane this server serves on, once its listener is known.
+    lane: Option<Lane>,
 }
 
 struct RouteBy {
@@ -170,6 +172,16 @@ impl SlotRouting {
         self.slot = Some(slot.clone());
     }
 
+    /// Sets the lane this server serves on: its listening port.
+    pub(crate) fn set_lane(&mut self, lane: Lane) {
+        self.lane = Some(lane);
+    }
+
+    /// The lane this server serves on (portless until it is known).
+    pub(crate) fn lane(&self) -> Lane {
+        self.lane.unwrap_or(Lane::Portless)
+    }
+
     /// Counts this server's connections and calls on `slot` (a per-slot
     /// server's), whether or not it was given the slot to route with.
     pub(crate) fn count_on(&mut self, slot: &Slot) {
@@ -215,11 +227,15 @@ impl SlotRouting {
         );
     }
 
-    /// Fails if another server serves as this server's slot now: one slot
-    /// has one server, which takes its hand-offs and steered connections.
+    /// Fails if another server serves as this server's slot on its lane
+    /// now: one slot has one server per lane (listening port), which takes
+    /// that lane's hand-offs and steered connections. Nothing to check
+    /// before the lane is known (a port the system has yet to pick).
     pub(crate) fn check_free(&self) -> Result<(), Error> {
-        match &self.slot {
-            Some(slot) if slot.slot_group().is_claimed(slot.id()) => Err(slot_taken(slot)),
+        match (&self.slot, self.lane) {
+            (Some(slot), Some(lane)) if slot.slot_group().is_claimed(slot.id(), lane) => {
+                Err(slot_taken(slot, lane))
+            }
             _ => Ok(()),
         }
     }
@@ -277,10 +293,11 @@ impl SlotRouting {
     }
 }
 
-/// The error for a second server given a slot that already has one.
-fn slot_taken(slot: &Slot) -> Error {
+/// The error for a second server given a slot that already has one on
+/// its lane.
+fn slot_taken(slot: &Slot, lane: Lane) -> Error {
     Error::Config(format!(
-        "slot {} of this group already has a server; give each server its own slot",
+        "slot {} of this group already has a server on {lane}; give each server of a slot its own port",
         slot.id()
     ))
 }
@@ -320,6 +337,13 @@ pub(crate) struct Moving {
     steered: Option<SlotId>,
     /// The slot that accepted the call and drives its connection.
     origin: SlotId,
+    /// The lane of the server that accepted it: the owner's server on the
+    /// same lane runs it.
+    lane: Lane,
+    /// No slot of the group had had several servers when the call left
+    /// (`SlotGroup::single_lane`): then a slot with one server runs the
+    /// call whatever its lane, as before slots had lanes.
+    alone: bool,
     /// How many times the call was handed to an owner.
     handoffs: u32,
     /// Tells the accepting slot when the call ends.

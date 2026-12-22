@@ -17,8 +17,6 @@
 //! The same hand-over runs on compio-sim, which moves a simulated socket
 //! between the slots of its process as compio moves a real one.
 
-use std::cell::RefCell;
-use std::collections::HashMap;
 use std::io;
 use std::rc::Rc;
 
@@ -27,10 +25,11 @@ use tokio::io::AsyncWriteExt;
 
 use super::conn::Conn;
 use super::incoming::Accepted;
+use super::lanes::{Key, Receivers};
 use super::linger;
 use super::shutdown::Watch;
 use crate::routing::steer::{Decision, READ_DEADLINE, Steering, accepted_reply};
-use crate::routing::{Slot, SlotId};
+use crate::routing::{Lane, Slot, SlotId};
 use crate::rt;
 
 /// Where a steered connection is served.
@@ -41,9 +40,15 @@ pub(super) enum Steered {
     Gone,
 }
 
-/// Reads the first bytes of `stream`, accepted on `slot`, and serves it by
-/// what they ask for. Gives up, closing it, when `goaway` fires first.
-pub(super) async fn steer(mut stream: rt::TcpStream, slot: &Slot, goaway: &Watch) -> Steered {
+/// Reads the first bytes of `stream`, accepted on `slot` by its server on
+/// `lane`, and serves it by what they ask for. Gives up, closing it, when
+/// `goaway` fires first.
+pub(super) async fn steer(
+    mut stream: rt::TcpStream,
+    slot: &Slot,
+    lane: Lane,
+    goaway: &Watch,
+) -> Steered {
     let mut looks = 0;
     let decided = goaway.until(rt::timeout(READ_DEADLINE, decide(&mut stream, &mut looks)));
     let decision = match decided.await {
@@ -94,7 +99,7 @@ pub(super) async fn steer(mut stream: rt::TcpStream, slot: &Slot, goaway: &Watch
                 return Steered::Here(unread(stream, rest), Some(me));
             }
             tracing::debug!(slot = wanted, "connection steered to another slot");
-            hand_over(stream, rest, slot, to).await;
+            hand_over(stream, rest, slot, lane, to).await;
             Steered::Gone
         }
     }
@@ -144,10 +149,10 @@ async fn reply(stream: &mut rt::TcpStream, serving: SlotId) -> io::Result<()> {
         .map_err(|_| io::Error::from(io::ErrorKind::TimedOut))? // coverage: unreachable (the reply is a few bytes; it can't fill the socket buffer and time out)
 }
 
-/// Sends `stream`, answered and with nothing in flight, to slot `to`, with
-/// `rest`, what the client sent after the CONNECT head. If `to` takes no
-/// more work, the socket is closed.
-async fn hand_over(stream: rt::TcpStream, rest: Bytes, slot: &Slot, to: SlotId) {
+/// Sends `stream`, answered and with nothing in flight, to slot `to`'s
+/// server on `lane`, with `rest`, what the client sent after the CONNECT
+/// head. If `to` takes no more work, the socket is closed.
+async fn hand_over(stream: rt::TcpStream, rest: Bytes, slot: &Slot, lane: Lane, to: SlotId) {
     let tx_zerocopy = stream.tx_zerocopy();
     let socket = match stream.into_std().await {
         Ok(socket) => socket,
@@ -163,6 +168,8 @@ async fn hand_over(stream: rt::TcpStream, rest: Bytes, slot: &Slot, to: SlotId) 
         socket,
         rest,
         tx_zerocopy,
+        lane,
+        alone: group.single_lane(),
     };
     if group
         .handle(to)
@@ -181,22 +188,36 @@ struct Moving {
     rest: Bytes,
     /// The connection's zero-copy threshold, which it keeps on its new slot.
     tx_zerocopy: Option<usize>,
+    /// The lane it arrived on: the receiving slot's server on that lane
+    /// serves it.
+    lane: Lane,
+    /// No slot of the group had had several servers when it left (see
+    /// [`Receivers::pick`]).
+    alone: bool,
 }
 
-/// Takes the connections steered to one slot.
+/// Takes the connections steered to one slot on one lane.
 type Receiver = Rc<dyn Fn(Accepted)>;
 
 thread_local! {
-    /// The servers on this thread that take steered connections, by group
-    /// and slot.
-    static RECEIVERS: RefCell<HashMap<(usize, SlotId), Receiver>> =
-        RefCell::new(HashMap::new());
+    /// The servers on this thread that take steered connections, by group,
+    /// slot and lane.
+    static RECEIVERS: Receivers<Receiver> = Receivers::new();
 }
 
-/// Runs on slot `slot`: gives the connection to the server there.
+/// Runs on slot `slot`: gives the connection to the slot's server on the
+/// lane it arrived on (see [`Receivers::pick`]), or closes it.
 fn arrive(group: usize, slot: SlotId, moving: Moving) {
-    let Some(receiver) = RECEIVERS.with(|r| r.borrow().get(&(group, slot)).cloned()) else {
-        tracing::debug!(%slot, "steered connection closed: no server serves the slot");
+    let picked = RECEIVERS.with(|r| {
+        r.pick(
+            (group, slot),
+            moving.lane,
+            moving.alone,
+            "a steered connection",
+        )
+    });
+    let Some(receiver) = picked else {
+        // Dropped with `moving`, the socket closes.
         return;
     };
     match rt::TcpStream::from_std_with(moving.socket, moving.tx_zerocopy) {
@@ -208,15 +229,16 @@ fn arrive(group: usize, slot: SlotId, moving: Moving) {
     }
 }
 
-/// Starts taking the connections steered to `slot`, until the returned
-/// value is dropped.
-pub(super) fn serve(slot: &Slot, receiver: impl Fn(Accepted) + 'static) -> Serving {
+/// Starts taking the connections steered to `slot` on `lane`, until the
+/// returned value is dropped.
+pub(super) fn serve(slot: &Slot, lane: Lane, receiver: impl Fn(Accepted) + 'static) -> Serving {
     let key = (slot.slot_group().id(), slot.id());
     let receiver: Receiver = Rc::new(receiver);
-    RECEIVERS.with(|r| r.borrow_mut().insert(key, receiver.clone()));
+    RECEIVERS.with(|r| r.insert(key, lane, receiver.clone()));
     Serving {
         _slot: slot.clone(),
         key,
+        lane,
         receiver,
     }
 }
@@ -225,19 +247,17 @@ pub(super) fn serve(slot: &Slot, receiver: impl Fn(Accepted) + 'static) -> Servi
 pub(super) struct Serving {
     /// Keeps the group, and so its id, alive while registered.
     _slot: Slot,
-    key: (usize, SlotId),
+    key: Key,
+    lane: Lane,
     receiver: Receiver,
 }
 
 impl Drop for Serving {
     fn drop(&mut self) {
         let _ = RECEIVERS.try_with(|r| {
-            let mut r = r.borrow_mut();
-            if r.get(&self.key)
-                .is_some_and(|current| Rc::ptr_eq(current, &self.receiver))
-            {
-                r.remove(&self.key);
-            }
+            r.remove(self.key, self.lane, |current| {
+                Rc::ptr_eq(current, &self.receiver)
+            });
         });
     }
 }

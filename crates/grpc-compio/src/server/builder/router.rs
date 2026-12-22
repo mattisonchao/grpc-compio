@@ -1,4 +1,5 @@
 use super::*;
+use crate::routing::Lane;
 
 impl fmt::Debug for Router {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -177,10 +178,11 @@ impl Router {
     /// Serves on `addr` on the current slot until `signal` completes, then
     /// shuts down gracefully.
     pub async fn serve_with_shutdown(
-        self,
+        mut self,
         addr: SocketAddr,
         signal: impl Future<Output = ()>,
     ) -> Result<(), Error> {
+        self.on_port(addr);
         self.check_settings()?;
         let listener = Listener::bind(addr, ListenerOptions::new().tcp(self.config.tcp))
             .await
@@ -207,10 +209,11 @@ impl Router {
     /// that may give the shutdown a grace of its own, overriding
     /// [`Server::shutdown_grace`].
     pub(in crate::server) async fn serve_listener(
-        self,
+        mut self,
         listener: Listener,
         signal: impl Future<Output = Option<Duration>>,
     ) -> Result<(), Error> {
+        self.routes.slot.set_lane(Lane::of(&listener));
         self.check_settings()?;
         // gRFC A18: an unset TCP_USER_TIMEOUT is the keep-alive timeout
         // while keep-alive PINGs are on.
@@ -270,6 +273,13 @@ impl Router {
         // (`SlotRouting::serve`), which fails the same way if a server took
         // the slot in the meantime.
         self.routes.slot.check_free()
+    }
+
+    /// Serves on `addr`'s port's lane, once that port is known (not 0).
+    pub(in crate::server) fn on_port(&mut self, addr: SocketAddr) {
+        if addr.port() != 0 {
+            self.routes.slot.set_lane(Lane::Port(addr.port()));
+        }
     }
 
     /// The routes and settings to serve with on `listener`'s slot.

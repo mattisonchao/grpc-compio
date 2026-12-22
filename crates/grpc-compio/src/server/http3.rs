@@ -32,7 +32,7 @@ use self::stream::H3ServerStream;
 use crate::channelz::SocketNode;
 use crate::codec::Chunk;
 use crate::request::ConnectInfo;
-use crate::routing::SlotId;
+use crate::routing::{Lane, SlotId};
 use crate::rt;
 use crate::server::adapter::{Adapted, adapt};
 use crate::server::builder::{
@@ -65,10 +65,11 @@ impl Router {
     /// Serves over HTTP/3 on UDP `addr` until `signal` completes, then shuts
     /// down gracefully.
     pub async fn serve_http3_with_shutdown(
-        self,
+        mut self,
         addr: SocketAddr,
         signal: impl Future<Output = ()>,
     ) -> Result<(), Error> {
+        self.on_port(addr);
         self.check_settings()?;
         let socket = bind_udp(addr)?;
         self.serve_http3_with_compio_socket(socket, signal).await
@@ -93,10 +94,15 @@ impl Router {
     /// [`serve_http3_with_socket`](Self::serve_http3_with_socket) does. The
     /// socket belongs to the current slot's runtime.
     async fn serve_http3_with_compio_socket(
-        self,
+        mut self,
         socket: compio::net::UdpSocket,
         signal: impl Future<Output = ()>,
     ) -> Result<(), Error> {
+        // An HTTP/3-only server's lane is its UDP port.
+        let lane = socket
+            .local_addr()
+            .map_or(Lane::Portless, |addr| Lane::Port(addr.port()));
+        self.routes.slot.set_lane(lane);
         self.check_settings()?;
         let quic = quic_config(&self.config)?;
         let mut routes = self.routes;
@@ -135,10 +141,11 @@ impl Router {
     /// shuts both down gracefully. With port 0, both take a port TCP
     /// picked and no UDP socket holds.
     pub async fn serve_with_http3_and_shutdown(
-        self,
+        mut self,
         addr: SocketAddr,
         signal: impl Future<Output = ()>,
     ) -> Result<(), Error> {
+        self.on_port(addr);
         self.check_settings()?;
         let (listener, socket) = bind_tcp_and_udp(addr).await?;
         self.serve_with_http3_compio_listeners(listener, socket, signal)
@@ -184,6 +191,7 @@ impl Router {
         socket: compio::net::UdpSocket,
         signal: impl Future<Output = Option<Duration>>,
     ) -> Result<(), Error> {
+        self.routes.slot.set_lane(Lane::of(&listener));
         self.check_settings()?;
         let quic = quic_config(&self.config)?;
         // h2 responses point clients at HTTP/3 on this port, for a day.

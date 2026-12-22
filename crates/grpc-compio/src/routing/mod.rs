@@ -30,6 +30,8 @@
 mod counters;
 #[cfg(feature = "server")]
 mod group;
+#[cfg(feature = "server")]
+mod lane;
 mod placement;
 mod route;
 mod slots;
@@ -42,6 +44,8 @@ pub(crate) use self::counters::{Gauge, Open};
 pub(crate) use self::group::SlotClaim;
 #[cfg(feature = "server")]
 pub(crate) use self::group::SlotGroup;
+#[cfg(feature = "server")]
+pub(crate) use self::lane::Lane;
 pub use self::placement::{Lookup, Placement};
 pub(crate) use self::route::OWNER_SLOT;
 pub use self::route::{Route, RouteKey, RouteRequest, Router};

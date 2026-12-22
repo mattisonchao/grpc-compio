@@ -7,6 +7,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::task::Poll;
 
 use super::counters::SlotCounters;
+use super::lane::Lane;
 use super::slots::SlotId;
 
 /// Work sent to a slot. It runs on that slot's runtime, so it may call
@@ -30,14 +31,19 @@ pub(crate) struct SlotGroup {
 
 struct Inner {
     mailboxes: Box<[Mailbox]>,
+    /// A slot of the group has had more than one server (lane) at once:
+    /// from then on, work stays strictly on its lane, whatever servers
+    /// stop later.
+    several_lanes: AtomicBool,
 }
 
 struct Mailbox {
     state: Mutex<MailState>,
     /// The [`Inbox`] has been taken.
     taken: AtomicBool,
-    /// A server serves as this slot: a [`SlotClaim`] is alive.
-    served: AtomicBool,
+    /// The lanes servers serve this slot on: one [`SlotClaim`] alive for
+    /// each.
+    lanes: Mutex<Vec<Lane>>,
     /// What the slot counts for per-slot metrics.
     counters: SlotCounters,
 }
@@ -60,6 +66,13 @@ impl Mailbox {
         // A job never runs under the lock, so a poisoned lock holds
         // consistent state.
         self.state.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// The lanes claimed on this slot.
+    fn claimed(&self) -> MutexGuard<'_, Vec<Lane>> {
+        // Nothing panics under the lock: a poisoned lock holds a
+        // consistent list.
+        self.lanes.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     fn close(&self) {
@@ -86,12 +99,15 @@ impl SlotGroup {
             .map(|_| Mailbox {
                 state: Mutex::new(MailState::default()),
                 taken: AtomicBool::new(false),
-                served: AtomicBool::new(false),
+                lanes: Mutex::default(),
                 counters: SlotCounters::default(),
             })
             .collect();
         SlotGroup {
-            inner: Arc::new(Inner { mailboxes }),
+            inner: Arc::new(Inner {
+                mailboxes,
+                several_lanes: AtomicBool::new(false),
+            }),
         }
     }
 
@@ -141,35 +157,60 @@ impl SlotGroup {
         &self.inner.mailboxes[id.index()].counters
     }
 
-    /// Claims slot `id` for one server: `None` while another server holds
-    /// it. The claim ends when the returned value is dropped, and the slot
-    /// can then be claimed again.
+    /// Claims slot `id`'s `lane` for one server: `None` while another
+    /// server holds it. The claim ends when the returned value is dropped,
+    /// and the lane can then be claimed again. Servers on different lanes
+    /// of one slot each hold their own claim.
     ///
     /// # Panics
     ///
     /// If `id` is not below [`len`](Self::len).
-    pub(crate) fn claim(&self, id: SlotId) -> Option<SlotClaim> {
+    pub(crate) fn claim(&self, id: SlotId, lane: Lane) -> Option<SlotClaim> {
         self.check(id);
-        let mailbox = &self.inner.mailboxes[id.index()];
-        if mailbox.served.swap(true, Ordering::AcqRel) {
+        let mut lanes = self.inner.mailboxes[id.index()].claimed();
+        if lanes.contains(&lane) {
             return None;
+        }
+        lanes.push(lane);
+        if lanes.len() > 1 {
+            self.inner.several_lanes.store(true, Ordering::Release);
         }
         Some(SlotClaim {
             inner: self.inner.clone(),
             id,
+            lane,
         })
     }
 
-    /// If a server holds slot `id`'s claim now.
+    /// If a server holds slot `id`'s `lane` now.
     ///
     /// # Panics
     ///
     /// If `id` is not below [`len`](Self::len).
-    pub(crate) fn is_claimed(&self, id: SlotId) -> bool {
+    pub(crate) fn is_claimed(&self, id: SlotId, lane: Lane) -> bool {
         self.check(id);
-        self.inner.mailboxes[id.index()]
-            .served
-            .load(Ordering::Acquire)
+        self.inner.mailboxes[id.index()].claimed().contains(&lane)
+    }
+
+    /// Whether work handed between slots may go to a slot's single server
+    /// on another lane: only while no slot of the group has had more than
+    /// one server at once. A group of single-server slots, each on its own
+    /// port, hands off as before slots had lanes; once a slot has had
+    /// several, every lane is strict for good, so servers stopping later
+    /// can't open a way across ports.
+    pub(crate) fn single_lane(&self) -> bool {
+        !self.inner.several_lanes.load(Ordering::Acquire)
+    }
+
+    /// How many servers serve slot `id` now, one per lane.
+    ///
+    /// # Panics
+    ///
+    /// If `id` is not below [`len`](Self::len).
+    #[cfg(test)]
+    pub(crate) fn servers(&self, id: SlotId) -> usize {
+        self.check(id);
+        self.inner.mailboxes[id.index()].claimed().len()
     }
 
     /// Closes slot `id`'s inbox, as [`close`](Self::close) does every one.
@@ -220,13 +261,13 @@ impl fmt::Debug for SlotGroup {
 pub(crate) struct SlotClaim {
     inner: Arc<Inner>,
     id: SlotId,
+    lane: Lane,
 }
 
 impl Drop for SlotClaim {
     fn drop(&mut self) {
-        self.inner.mailboxes[self.id.index()]
-            .served
-            .store(false, Ordering::Release);
+        let mut lanes = self.inner.mailboxes[self.id.index()].claimed();
+        lanes.retain(|&lane| lane != self.lane);
     }
 }
 

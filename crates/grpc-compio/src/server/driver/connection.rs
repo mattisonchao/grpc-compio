@@ -51,7 +51,7 @@ pub(super) async fn connection_task(
     // Only TCP connections the server accepted itself are steered.
     let (mut stream, steered) = match (stream, routes.slot.steering()) {
         (Conn::Tcp(tcp), Some(slot)) if steered.is_none() && !custom => {
-            match steering::steer(tcp, slot, &goaway).await {
+            match steering::steer(tcp, slot, routes.slot.lane(), &goaway).await {
                 Steered::Here(stream, steered) => (stream, steered),
                 Steered::Gone => return,
             }

@@ -20,7 +20,7 @@ pub(in crate::server) async fn run_slot(
     // Takes the connections other slots steer to this one.
     let _steered = routes.slot.steering().map(|slot| {
         let sender = commands.sender();
-        steering::serve(slot, move |accepted| {
+        steering::serve(slot, routes.slot.lane(), move |accepted| {
             sender.send(SlotCommand::Steered(accepted));
         })
     });

@@ -25,6 +25,7 @@ pub(crate) mod http2;
 #[cfg(feature = "http3")]
 mod http3;
 pub(crate) mod incoming;
+mod lanes;
 mod linger;
 pub(crate) mod listener;
 pub(crate) mod load;

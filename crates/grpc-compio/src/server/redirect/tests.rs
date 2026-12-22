@@ -17,13 +17,15 @@ fn serve_fails_on_a_slot_claimed_since_the_check() {
     assert!(routing.check_free().is_ok(), "no slot, nothing to claim");
     assert!(matches!(routing.serve(|_| {}), Ok(None)));
     routing.set_slot(&slot);
+    // The lane is known once the server has its listener.
+    routing.set_lane(Lane::Port(7));
     assert!(routing.check_free().is_ok());
-    let held = slot.slot_group().claim(slot.id()).unwrap();
+    let held = slot.slot_group().claim(slot.id(), Lane::Port(7)).unwrap();
     for result in [routing.check_free(), routing.serve(|_| {}).map(drop)] {
         match result {
             Err(Error::Config(message)) => assert_eq!(
                 message,
-                "slot 1 of this group already has a server; give each server its own slot"
+                "slot 1 of this group already has a server on port 7; give each server of a slot its own port"
             ),
             other => panic!("expected Error::Config, got {other:?}"),
         }

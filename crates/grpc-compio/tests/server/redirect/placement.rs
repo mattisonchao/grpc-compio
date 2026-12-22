@@ -129,9 +129,9 @@ fn owner_not_serving_fails_with_unavailable() {
     });
 }
 
-/// A second server given a slot that already has one fails with
-/// `Error::Config`, and the slot's own server keeps taking its hand-offs:
-/// the second never replaced it as the slot's receiver.
+/// A second server given a slot that already has one on the same port
+/// fails with `Error::Config`, and the slot's own server keeps taking its
+/// hand-offs: the second never replaced it as the slot's receiver.
 #[test]
 fn a_second_server_on_a_served_slot_fails_and_the_first_keeps_its_hops() {
     rt::test(|| async {
@@ -146,7 +146,7 @@ fn a_second_server_on_a_served_slot_fails_and_the_first_keeps_its_hops() {
                 .slot(&cluster.slots[1])
                 .route_by(placement, shard_router)
                 .add_service(Shard { slot: 1 })
-                .serve("127.0.0.1:0".parse().unwrap()),
+                .serve(cluster.addrs[1]),
         )
         .await
         .expect("the second server claimed slot 1 and served");

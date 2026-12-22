@@ -1,4 +1,5 @@
 use super::*;
+use crate::routing::Lane;
 use std::task::Waker;
 
 #[test]
@@ -19,18 +20,41 @@ fn inbox_taken_once() {
 }
 
 #[test]
-fn a_slot_is_claimed_once_until_released() {
+fn a_slot_lane_is_claimed_once_until_released() {
     let group = SlotGroup::new(2);
     let (zero, one) = (SlotId::new(0), SlotId::new(1));
-    assert!(!group.is_claimed(one));
-    let claim = group.claim(one).expect("a free slot");
-    assert!(group.is_claimed(one));
-    assert!(group.claim(one).is_none(), "held by the first claim");
-    assert!(!group.is_claimed(zero), "other slots stay free");
-    assert!(group.clone().claim(zero).is_some());
+    let (a, b) = (Lane::Port(10), Lane::Port(20));
+    assert!(!group.is_claimed(one, a));
+    let claim = group.claim(one, a).expect("a free slot");
+    assert!(group.is_claimed(one, a));
+    assert!(group.claim(one, a).is_none(), "held by the first claim");
+    let other_lane = group.claim(one, b).expect("another lane of the slot");
+    drop(other_lane);
+    assert!(!group.is_claimed(zero, a), "other slots stay free");
+    assert!(group.clone().claim(zero, a).is_some());
     drop(claim);
-    assert!(!group.is_claimed(one));
-    assert!(group.claim(one).is_some(), "free again once released");
+    assert!(!group.is_claimed(one, a));
+    assert!(group.claim(one, a).is_some(), "free again once released");
+}
+
+#[test]
+fn each_lane_of_a_slot_has_its_own_claim() {
+    let group = SlotGroup::new(1);
+    let slot = SlotId::new(0);
+    let a = group.claim(slot, Lane::Port(10)).expect("free");
+    let b = group.claim(slot, Lane::Port(20)).expect("another lane");
+    let portless = group.claim(slot, Lane::Portless).expect("another lane");
+    assert!(
+        group.claim(slot, Lane::Portless).is_none(),
+        "one portless server"
+    );
+    assert_eq!(group.servers(slot), 3);
+    drop(b);
+    assert_eq!(group.servers(slot), 2);
+    assert!(group.is_claimed(slot, Lane::Port(10)));
+    assert!(!group.is_claimed(slot, Lane::Port(20)));
+    drop((a, portless));
+    assert_eq!(group.servers(slot), 0);
 }
 
 #[test]
