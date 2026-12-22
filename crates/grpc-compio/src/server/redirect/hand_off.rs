@@ -133,10 +133,10 @@ impl SlotRouting {
             .take_inbox(slot.id())
             .map(|inbox| rt::spawn(inbox.run()));
         Ok(Some(Serving {
-            _group: group.clone(),
+            group: group.clone(),
             key,
             receiver,
-            _draining: draining,
+            draining,
             _claim: claim,
         }))
     }
@@ -155,11 +155,14 @@ thread_local! {
 /// A server taking handed-off calls for its slot, until dropped.
 pub(crate) struct Serving {
     /// Keeps the group, and so its id, alive while registered.
-    pub(super) _group: SlotGroup,
+    pub(super) group: SlotGroup,
     pub(super) key: (usize, SlotId),
     pub(super) receiver: Receiver,
-    /// The task draining the slot's inbox, if the server took it.
-    pub(super) _draining: Option<rt::JoinHandle<()>>,
+    /// The task draining the slot's inbox, if the server took it. The
+    /// inbox is closed when serving ends, so a call handed to the slot
+    /// then fails at once, rather than waiting in the inbox until the
+    /// cancelled task is dropped (which compio-sim does later).
+    pub(super) draining: Option<rt::JoinHandle<()>>,
     /// Keeps other servers off the slot; dropped last, after the receiver
     /// is gone.
     pub(super) _claim: SlotClaim,
@@ -167,6 +170,9 @@ pub(crate) struct Serving {
 
 impl Drop for Serving {
     fn drop(&mut self) {
+        if self.draining.take().is_some() {
+            self.group.close_inbox(self.key.1);
+        }
         let _ = RECEIVERS.try_with(|r| {
             let mut r = r.borrow_mut();
             if r.get(&self.key)

@@ -62,7 +62,6 @@ impl Mailbox {
         self.state.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    #[cfg(test)]
     fn close(&self) {
         let waker = {
             let mut state = self.lock();
@@ -171,6 +170,16 @@ impl SlotGroup {
         self.inner.mailboxes[id.index()]
             .served
             .load(Ordering::Acquire)
+    }
+
+    /// Closes slot `id`'s inbox, as [`close`](Self::close) does every one.
+    ///
+    /// # Panics
+    ///
+    /// If `id` is not below [`len`](Self::len).
+    pub(crate) fn close_inbox(&self, id: SlotId) {
+        self.check(id);
+        self.inner.mailboxes[id.index()].close();
     }
 
     /// Closes every inbox: sends fail from now on, and each inbox's

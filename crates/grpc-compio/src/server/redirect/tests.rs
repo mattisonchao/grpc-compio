@@ -99,3 +99,20 @@ fn a_moved_call_is_waited_for_until_it_ends() {
     assert_eq!(count.0.load(Ordering::SeqCst), 1);
     assert!(Pin::new(&mut waiting).poll(&mut cx).is_ready());
 }
+
+/// A server that stops serving its slot closes the slot's inbox at once:
+/// a call handed there afterwards fails then, instead of waiting in an
+/// inbox whose drain task was cancelled but not yet dropped.
+#[test]
+fn a_slot_inbox_closes_when_its_server_stops() {
+    let slot = Slot::group(2).nth(1).unwrap();
+    let mut routing = SlotRouting::default();
+    routing.set_slot(&slot);
+    crate::rt::block_on(async move {
+        let handle = slot.slot_group().handle(slot.id());
+        let serving = routing.serve(|_| {}).unwrap().expect("a slot to serve");
+        assert!(handle.send(|| {}).is_ok(), "open while served");
+        drop(serving);
+        assert!(handle.send(|| {}).is_err(), "closed once serving ends");
+    });
+}
