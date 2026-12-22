@@ -717,9 +717,9 @@ dependencies = [
 
 [[package]]
 name = "compio-sim"
-version = "0.4.6"
+version = "0.4.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3aa3d8fef6ca7115c60d8adc9c95469999e446eb16d79d2bc2bc1c09c11f2bdd"
+checksum = "ffff4c5579a8d6864d1d401125d74d885048729591dbbdf39d81fd59732f1f03"
 dependencies = [
  "compio-dst",
  "compio-sim-buggify",
@@ -730,9 +730,9 @@ dependencies = [
 
 [[package]]
 name = "compio-sim-buggify"
-version = "0.4.6"
+version = "0.4.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "bdaa9812b947e7db05ae5d9bae63616859f7b2b274b2abab7bfc872ac2afc912"
+checksum = "40679367e9e1d93b7d93caa9bff3b2e3121bda77ce26c8908455386679c14f80"
 
 [[package]]
 name = "compio-tls"

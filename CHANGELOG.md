@@ -36,7 +36,7 @@ The notable changes of each release, from 0.8.0 on; older releases are on [GitHu
 
 ### Dependencies
 
-- deps: compio-dst 0.19.2-dst.5 and compio-sim 0.4.6, for simulated builds (`--cfg compio_sim`) only. Real builds still use compio 0.19.2, so the executor and accept fixes in dst.5 (#211, #28) don't reach them yet. compio-sim 0.4.4 to 0.4.6 add about twelve simulator fixes. Paths now follow symlinks before `..` as Linux does, so a pinned seed that opens a path with `..` after a symlink may replay differently than on 0.4.3.
+- deps: compio-dst 0.19.2-dst.5 and compio-sim 0.4.8, for simulated builds (`--cfg compio_sim`) only. Real builds still use compio 0.19.2, so the executor and accept fixes in dst.5 (#211, #28) don't reach them yet. compio-sim 0.4.4 to 0.4.8 add about twenty-five simulator fixes, many found by comparing the simulator with the kernel (sockets, UDP, paths). Paths now follow symlinks before `..` as Linux does, so a pinned seed that opens a path with `..` after a symlink may replay differently than on 0.4.3. 0.4.7 and 0.4.8 also change connects to unspecified addresses, ports released after failed or reset connections, and several UDP paths, so seeds using those can replay differently too.
 
 ## [0.10.0] - 2026-12-21
 
