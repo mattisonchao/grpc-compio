@@ -78,6 +78,11 @@ module-files:
     scripts/dev/module-files.sh
     scripts/dev/orphan-modules.sh
 
+# Check the repository layout (#221): crates under crates/, integration tests
+# one binary per area, every dependency inherited from the workspace; no build.
+layout-check:
+    scripts/dev/layout-check.sh
+
 # Check the file-size budget (style/api.md, "File size"): 500 lines per Rust
 # file, 800 per test file, no inline test modules, with a shrink-only
 # allowlist. With `base` (a revision), the allowlist also may not grow
@@ -360,7 +365,7 @@ advisories:
     cargo audit --deny warnings
 
 # Everything a change must pass before it lands.
-check: fmt-check module-files file-size no-downstream-names lint test features-check sim-lint sim-e2e doc public-api-names
+check: fmt-check module-files layout-check file-size no-downstream-names lint test features-check sim-lint sim-e2e doc public-api-names
 
 # What CI builds, compiled and linted but not tested: run it before every push
 # (CONTRIBUTING.md, "Before you push"). Every configuration CI builds, with
@@ -370,7 +375,7 @@ check: fmt-check module-files file-size no-downstream-names lint test features-c
 # the msrv job's `sim-check-default` configuration on stable); the docs and the
 # public API test's list of names (`public-api-names`); and the polling-driver
 # test build. Takes minutes; the tests run in CI.
-ci-lite: fmt-check module-files file-size no-downstream-names coverage-check-test lint-default lint features-lint sim-lint doc public-api-names
+ci-lite: fmt-check module-files layout-check file-size no-downstream-names coverage-check-test lint-default lint features-lint sim-lint doc public-api-names
     RUSTFLAGS="-D warnings" just test-polling --no-run
 
 # Build every skill crate and run its examples (scripts/examples.sh).

@@ -87,6 +87,9 @@ jobs:
       - run: just fmt-check
       - run: just module-files
         if: runner.os == 'Linux'
+      # The repository layout: crates, test binaries, inherited dependencies (#221).
+      - run: just layout-check
+        if: runner.os == 'Linux'
       # No downstream project is named in the repository (#150).
       - run: just no-downstream-names
         if: runner.os == 'Linux'
