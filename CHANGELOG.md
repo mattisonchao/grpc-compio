@@ -2,6 +2,18 @@
 
 The notable changes of each release, from 0.8.0 on; older releases are on [GitHub Releases](https://github.com/mattisonchao/grpc-compio/releases). Each entry is drafted by `just release-notes <milestone>`; its Highlights and Upgrading sections are written by hand.
 
+## [0.10.1] - 2026-12-22
+
+A patch release on the `release/0.10` branch.
+
+### Fixed
+
+- rt: a runtime grpc-compio starts (per-core server cores, `rt::block_on`) could be dropped while another core was still waking one of its tasks, which can touch freed memory inside compio's executor. grpc-compio now waits out its own cross-thread wakes before a runtime is dropped (#217). Runtimes an application builds itself still depend on the compio fix (#211).
+
+### Testing
+
+- The nightly sanitizer jobs use llvm-symbolizer, so a suppressed report no longer stalls a test for seconds (#212); the health watch test steps one status change at a time; the fake EC2 server in grpc-compio-google's tests logs why it closes a connection (#209).
+
 ## [0.10.0] - 2026-12-21
 
 ### Highlights
