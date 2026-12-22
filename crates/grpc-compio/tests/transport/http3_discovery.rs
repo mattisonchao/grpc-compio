@@ -112,17 +112,21 @@ async fn start(h3_port: u16, h3: Option<std::net::UdpSocket>) -> Servers {
                 name: "h2",
                 h3_port: Some(h3_port),
             })
-            .serve_with_listener(listener, stops[0].clone().wait()),
+            .listener(listener)
+            .serve_with_shutdown(stops[0].clone().wait()),
     )];
     if let Some(h3) = h3 {
-        let mut server = Server::builder().tls_config(pki.server()).unwrap();
+        let mut server = Server::builder()
+            .http3_socket(h3)
+            .tls_config(pki.server())
+            .unwrap();
         serving.push(rt::spawn(
             server
                 .add_service(Named {
                     name: "h3",
                     h3_port: None,
                 })
-                .serve_http3_with_socket(h3, stops[1].clone().wait()),
+                .serve_with_shutdown(stops[1].clone().wait()),
         ));
     }
     Servers {
@@ -333,13 +337,16 @@ fn an_http3_handshake_failure_falls_back_to_h2() {
         // An HTTP/3 server under a certificate of another authority.
         let stranger = certs::Pki::new();
         let stop = Trigger::default();
-        let mut h3 = Server::builder().tls_config(stranger.server()).unwrap();
+        let mut h3 = Server::builder()
+            .http3_socket(socket)
+            .tls_config(stranger.server())
+            .unwrap();
         let h3 = rt::spawn(
             h3.add_service(Named {
                 name: "h3",
                 h3_port: None,
             })
-            .serve_http3_with_socket(socket, stop.clone().wait()),
+            .serve_with_shutdown(stop.clone().wait()),
         );
         let endpoint = Endpoint::from_shared(format!("https://{}", servers.h2))
             .unwrap()

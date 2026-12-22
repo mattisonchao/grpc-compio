@@ -14,9 +14,9 @@
 //! # async fn serve_one_slot(reporter: HealthReporter) -> Result<(), grpc_compio::transport::Error> {
 //! reporter.set_service_status("echo.Echo", ServingStatus::NotServing);
 //!
-//! Server::builder()
+//! Server::builder().listen("[::1]:50051".parse().unwrap())
 //!     .add_service(reporter.service().into_server())
-//!     .serve_at("[::1]:50051".parse().unwrap())
+//!     .serve()
 //!     .await
 //! # }
 //! ```

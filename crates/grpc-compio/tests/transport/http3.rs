@@ -279,14 +279,11 @@ async fn start_tls(
     client_tls: ClientTlsConfig,
 ) -> Running {
     let stop = Trigger::default();
-    let mut server = server.tls_config(server_tls).unwrap();
+    let socket = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+    let addr = socket.local_addr().unwrap();
+    let mut server = server.tls_config(server_tls).unwrap().http3_socket(socket);
     let router = server.add_service(svc);
-    let (addr, serving) = {
-        let socket = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
-        let addr = socket.local_addr().unwrap();
-        let serving = rt::spawn(router.serve_http3_with_socket(socket, stop.clone().wait()));
-        (addr, serving)
-    };
+    let serving = rt::spawn(router.serve_with_shutdown(stop.clone().wait()));
     Running {
         addr,
         client_tls,
@@ -470,11 +467,14 @@ fn stranger() -> (SocketAddr, Trigger, rt::JoinHandle<Result<(), Error>>) {
     let socket = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
     let addr = socket.local_addr().unwrap();
     let stop = Trigger::default();
-    let mut server = Server::builder().tls_config(pki.server()).unwrap();
+    let mut server = Server::builder()
+        .http3_socket(socket)
+        .tls_config(pki.server())
+        .unwrap();
     let serving = rt::spawn(
         server
             .add_service(Svc::default())
-            .serve_http3_with_socket(socket, stop.clone().wait()),
+            .serve_with_shutdown(stop.clone().wait()),
     );
     (addr, stop, serving)
 }

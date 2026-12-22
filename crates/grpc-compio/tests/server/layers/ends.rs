@@ -165,10 +165,11 @@ fn with_propagate_a_hook_panic_ends_the_call_then_serve_panics() {
             .unwrap();
         let addr = listener.local_addr().unwrap();
         let serve = Server::builder()
+            .listener(listener)
             .handler_panics(HandlerPanics::Propagate)
             .layer(Tagging(Log::default()))
             .add_service(Svc(Log::default()))
-            .serve_with_listener(listener, std::future::pending());
+            .serve();
         let caller = rt::spawn(async move {
             let c = client(addr);
             echo(&c, "ok", "hi").await.unwrap();

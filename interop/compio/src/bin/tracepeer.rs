@@ -257,9 +257,10 @@ async fn main() {
             let addr = format!("[::]:{}", flag("port")).parse().expect("--port");
             eprintln!("grpc-compio trace peer listening on {addr}");
             Server::builder()
+                .listen(addr)
                 .trace_propagator(propagator)
                 .add_service(Relay { next })
-                .serve_at(addr)
+                .serve()
                 .await
                 .expect("serve");
         }

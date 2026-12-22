@@ -164,6 +164,19 @@ impl Router {
         self
     }
 
+    /// The address to serve on; see [`Server::listen`]. For services put
+    /// together before the address is known.
+    pub fn listen(mut self, addr: SocketAddr) -> Self {
+        self.config.listen = Some(addr);
+        self
+    }
+
+    /// Serves the connections `listener` takes; see [`Server::listener`].
+    pub fn listener(mut self, listener: Listener) -> Self {
+        self.config.listener = Some(super::serve::Handover::new(listener));
+        self
+    }
+
     /// Has `adapter` look at every request first: see
     /// [`Server::http_adapter`].
     pub fn http_adapter(mut self, adapter: impl super::super::HttpAdapter) -> Self {

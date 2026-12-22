@@ -74,7 +74,11 @@ struct Running(Trigger, rt::JoinHandle<Result<(), Error>>);
 impl Running {
     async fn start(router: Router, listener: Listener) -> Running {
         let stop = Trigger::default();
-        let task = rt::spawn(router.serve_with_listener(listener, stop.clone().wait()));
+        let task = rt::spawn(
+            router
+                .listener(listener)
+                .serve_with_shutdown(stop.clone().wait()),
+        );
         // Let it start serving, and so attach to its bridge.
         rt::sleep(Duration::from_millis(10)).await;
         Running(stop, task)
@@ -398,12 +402,16 @@ fn bridge_misuse_is_a_config_error() {
             .bridge(&a)
             .bridge(&b)
             .fallback(Labeled(String::new()));
-        let served = twice.serve_with_listener(shared(any()).await, std::future::ready(()));
+        let served = twice
+            .listener(shared(any()).await)
+            .serve_with_shutdown(std::future::ready(()));
         config_error(served.await, "called twice");
         let no_slot = Server::builder()
             .bridge(&a)
             .fallback(Labeled(String::new()));
-        let served = no_slot.serve_with_listener(shared(any()).await, std::future::ready(()));
+        let served = no_slot
+            .listener(shared(any()).await)
+            .serve_with_shutdown(std::future::ready(()));
         config_error(served.await, "needs Server::slot");
         // Two ends serve; a third group joining fails.
         let ends = Ends::start(&a).await;
@@ -411,7 +419,9 @@ fn bridge_misuse_is_a_config_error() {
         let third = control_server(&third)
             .bridge(&a)
             .fallback(Labeled(String::new()));
-        let served = third.serve_with_listener(shared(any()).await, std::future::ready(()));
+        let served = third
+            .listener(shared(any()).await)
+            .serve_with_shutdown(std::future::ready(()));
         config_error(served.await, "two ends already");
         ends.stop().await;
     });

@@ -109,7 +109,11 @@ fn serve(listener: Listener, server: Server, svc: Svc) -> Running {
     let stop = Trigger::default();
     let mut server = server;
     let router = server.add_service(svc);
-    let serving = rt::spawn(router.serve_with_listener(listener, stop.clone().wait()));
+    let serving = rt::spawn(
+        router
+            .listener(listener)
+            .serve_with_shutdown(stop.clone().wait()),
+    );
     Running { stop, serving }
 }
 
@@ -183,7 +187,7 @@ fn a_server_on_an_ended_incoming_returns_once_its_connections_close() {
         let (client, server_end) = tokio::io::duplex(64 * 1024);
         let incoming = futures_util::stream::iter([Ok::<_, io::Error>(Accepted::new(server_end))]);
         let router = Server::builder().add_service(Svc::default());
-        let serving = rt::spawn(router.serve_with_incoming(incoming));
+        let serving = rt::spawn(router.listener(Listener::from_incoming(incoming)).serve());
         let taken = RefCell::new(Some(client));
         let channel = Endpoint::from_static("http://pipe.test").connect_with_connector_lazy(
             move |_: DialTarget| {
@@ -371,7 +375,11 @@ fn an_incoming_of_tcp_streams_keeps_their_addresses() {
         });
         let stop = Trigger::default();
         let router = Server::builder().add_service(Svc::default());
-        let serving = rt::spawn(router.serve_with_incoming_shutdown(incoming, stop.clone().wait()));
+        let serving = rt::spawn(
+            router
+                .listener(Listener::from_incoming(incoming))
+                .serve_with_shutdown(stop.clone().wait()),
+        );
         let stream = rt::TcpStream::connect(addr).await.unwrap();
         let local_port = i64::from(stream.local_addr().port());
         let held = RefCell::new(Some(stream));
@@ -398,7 +406,8 @@ fn a_lasting_incoming_error_fails_the_server() {
         .chain(futures_util::stream::pending());
         let result = Server::builder()
             .add_service(Svc::default())
-            .serve_with_incoming(incoming)
+            .listener(Listener::from_incoming(incoming))
+            .serve()
             .await;
         match result {
             Err(Error::Accept(error)) => assert_eq!(error.kind(), io::ErrorKind::PermissionDenied),

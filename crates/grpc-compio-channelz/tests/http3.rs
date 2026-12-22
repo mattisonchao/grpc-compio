@@ -21,10 +21,13 @@ fn an_http3_server_reports_its_connections() {
         let addr = socket.local_addr().unwrap();
         let stop = Trigger::default();
         let router = add_admin_services(
-            Server::builder().tls_config(pki.server_tls()).unwrap(),
+            Server::builder()
+                .http3_socket(socket)
+                .tls_config(pki.server_tls())
+                .unwrap(),
             &channelz,
         );
-        let serving = rt::spawn(router.serve_http3_with_socket(socket, stop.clone().wait()));
+        let serving = rt::spawn(router.serve_with_shutdown(stop.clone().wait()));
 
         let endpoint = Endpoint::from_shared(format!("https://{addr}"))
             .unwrap()

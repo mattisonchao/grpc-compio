@@ -89,7 +89,11 @@ fn a_panicking_handler_answers_unknown_and_the_server_goes_on() {
             .unwrap();
         let addr = listener.local_addr().unwrap();
         let stop = Trigger::default();
-        let serving = rt::spawn(router.serve_with_listener(listener, stop.clone().wait()));
+        let serving = rt::spawn(
+            router
+                .listener(listener)
+                .serve_with_shutdown(stop.clone().wait()),
+        );
         let client = client(addr);
 
         let status = unary(&client, "/test.Svc/Panic").await.unwrap_err();
@@ -118,9 +122,10 @@ fn with_propagate_the_call_ends_unknown_then_serve_panics() {
             .unwrap();
         let addr = listener.local_addr().unwrap();
         let serve = Server::builder()
+            .listener(listener)
             .handler_panics(HandlerPanics::Propagate)
             .add_service(Svc)
-            .serve_with_listener(listener, std::future::pending());
+            .serve();
         let caller = rt::spawn(async move {
             let client = client(addr);
             // A call that doesn't panic is served as usual first.

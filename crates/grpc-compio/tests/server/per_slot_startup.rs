@@ -140,9 +140,10 @@ fn a_slots_servers_on_two_threads_fail_with_config_error() {
         rt::block_on(async move {
             let listener = Listener::bind(any(), ListenerOptions::new()).await.unwrap();
             let serving = Server::builder()
+                .listener(listener)
                 .slot(&first)
                 .fallback(Okay)
-                .serve_with_listener(listener, async move {
+                .serve_with_shutdown(async move {
                     while !stopping.load(std::sync::atomic::Ordering::Acquire) {
                         rt::sleep(Duration::from_millis(5)).await;
                     }
@@ -162,9 +163,10 @@ fn a_slots_servers_on_two_threads_fail_with_config_error() {
     let second = rt::block_on(async {
         let listener = Listener::bind(any(), ListenerOptions::new()).await.unwrap();
         Server::builder()
+            .listener(listener)
             .slot(&slot)
             .fallback(Okay)
-            .serve_with_listener(listener, std::future::ready(()))
+            .serve_with_shutdown(std::future::ready(()))
             .await
     });
     match second {

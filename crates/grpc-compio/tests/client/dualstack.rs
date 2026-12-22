@@ -121,7 +121,8 @@ async fn backend(n: u8, family: Family) -> Option<TestServer> {
     let serving = rt::spawn(
         server
             .add_service(Who(n.into()))
-            .serve_with_listener(listener, stop.clone().wait()),
+            .listener(listener)
+            .serve_with_shutdown(stop.clone().wait()),
     );
     Some(TestServer {
         addr,

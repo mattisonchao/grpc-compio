@@ -47,14 +47,12 @@ fn untrusted_server_is_unavailable() {
 #[test]
 fn a_server_without_tls_is_refused() {
     rt::test(|| async {
-        let mut server = Server::builder();
-        let router = server.add_service(Svc::default());
-        let served = {
-            let socket = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
-            router
-                .serve_http3_with_socket(socket, std::future::ready(()))
-                .await
-        };
+        let socket = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+        let served = Server::builder()
+            .http3_socket(socket)
+            .add_service(Svc::default())
+            .serve_with_shutdown(std::future::ready(()))
+            .await;
         let err = served.unwrap_err();
         assert!(matches!(err, Error::Tls(_)), "{err:?}");
     });

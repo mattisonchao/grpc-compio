@@ -130,7 +130,12 @@ async fn start(mut server: Server) -> Running {
     let addr = listener.local_addr().unwrap();
     let stop = Stop::default();
     let router = server.add_service(Echo);
-    rt::spawn(router.serve_with_listener(listener, stop.clone().wait())).detach();
+    rt::spawn(
+        router
+            .listener(listener)
+            .serve_with_shutdown(stop.clone().wait()),
+    )
+    .detach();
     Running { addr, stop }
 }
 

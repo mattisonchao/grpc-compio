@@ -54,11 +54,12 @@ fn reports_each_resource() {
         };
         let serving = rt::spawn(
             Server::builder()
+                .listener(listener_sock)
                 .add_service(
                     CsdsService::from_scopes([("xds:///svc".to_owned(), client.clone())])
                         .into_server(),
                 )
-                .serve_with_listener(listener_sock, signal),
+                .serve_with_shutdown(signal),
         );
         let csds = ClientStatusDiscoveryServiceClient::new(
             Endpoint::from_shared(format!("http://{addr}"))
@@ -190,11 +191,11 @@ fn csds_is_an_admin_service() {
         };
         let serving = rt::spawn(
             add_admin_services(
-                Server::builder(),
+                Server::builder().listener(listener_sock),
                 &channelz,
                 CsdsService::new([client.clone()]),
             )
-            .serve_with_listener(listener_sock, signal),
+            .serve_with_shutdown(signal),
         );
         let channel = Endpoint::from_shared(format!("http://{addr}"))
             .unwrap()
@@ -261,7 +262,7 @@ async fn serve(
     (
         addr,
         stop,
-        rt::spawn(router.serve_with_listener(listener_sock, signal)),
+        rt::spawn(router.listener(listener_sock).serve_with_shutdown(signal)),
     )
 }
 

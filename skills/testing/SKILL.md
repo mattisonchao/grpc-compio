@@ -59,7 +59,7 @@ fn says_hello() {
             .unwrap();
         let addr = listener.local_addr().unwrap();
         let router = Server::builder().add_service(GreeterServer::new(MyGreeter::default()));
-        rt::spawn(router.serve_with_listener(listener, std::future::pending())).detach();
+        rt::spawn(router.listener(listener).serve()).detach();
 
         let client = GreeterClient::connect(format!("http://{addr}")).await.unwrap();
         let reply = client.say_hello(HelloRequest { name: "sim".into() }).await.unwrap();

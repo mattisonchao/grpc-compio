@@ -255,7 +255,7 @@ impl Fake {
         let router = builder
             .add_service(AggregatedDiscoveryServiceServer::new(ads.clone()))
             .add_service(LoadReportingServiceServer::new(lrs.clone()));
-        let serving = rt::spawn(router.serve_with_listener(listener, signal));
+        let serving = rt::spawn(router.listener(listener).serve_with_shutdown(signal));
         Fake {
             addr,
             ads,

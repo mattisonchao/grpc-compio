@@ -176,7 +176,12 @@ async fn main() {
         let port: u16 = flags.num("port", 10000).unwrap_or(10000);
         let addr = SocketAddr::from(([0, 0, 0, 0], port));
         println!("richerror server on {addr}");
-        if let Err(e) = Server::builder().fallback(RichError).serve_at(addr).await {
+        if let Err(e) = Server::builder()
+            .listen(addr)
+            .fallback(RichError)
+            .serve()
+            .await
+        {
             eprintln!("server: {e}");
             std::process::exit(1);
         }

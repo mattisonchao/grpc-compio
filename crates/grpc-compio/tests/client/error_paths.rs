@@ -113,7 +113,7 @@ async fn empty_server() -> SocketAddr {
         .unwrap();
     let addr = listener.local_addr().unwrap();
     let router = Server::builder().add_routes(Routes::default());
-    rt::spawn(router.serve_with_listener(listener, std::future::pending())).detach();
+    rt::spawn(router.listener(listener).serve()).detach();
     addr
 }
 

@@ -130,8 +130,9 @@ fn a_successful_reconnect_leaves_a_draining_connections_calls_running() {
         let listener = port.listener().await;
         let next = rt::spawn(
             Server::builder()
+                .listener(listener)
                 .add_service(fresh)
-                .serve_with_listener(listener, stop.clone().wait()),
+                .serve_with_shutdown(stop.clone().wait()),
         );
         within(unary(&channel, "Now")).await.unwrap();
         gate.fire();

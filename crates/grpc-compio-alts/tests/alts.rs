@@ -106,7 +106,7 @@ async fn handshaker(fake: &FakeHandshaker) -> SocketAddr {
         .unwrap();
     let addr = listener.local_addr().unwrap();
     let router = Server::builder().add_service(fake.service());
-    rt::spawn(router.serve_with_listener(listener, std::future::pending())).detach();
+    rt::spawn(router.listener(listener).serve()).detach();
     addr
 }
 
@@ -123,7 +123,7 @@ async fn alts_server(hs: SocketAddr) -> SocketAddr {
         .handshaker_with(move || alts.clone())
         .unwrap()
         .add_service(Svc);
-    rt::spawn(router.serve_with_listener(listener, std::future::pending())).detach();
+    rt::spawn(router.listener(listener).serve()).detach();
     addr
 }
 

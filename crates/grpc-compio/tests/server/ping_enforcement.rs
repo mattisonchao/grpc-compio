@@ -44,7 +44,8 @@ async fn start(server: Server) -> Running {
     let serving = rt::spawn(
         server
             .add_service(Hold)
-            .serve_with_listener(listener, stop.clone().wait()),
+            .listener(listener)
+            .serve_with_shutdown(stop.clone().wait()),
     );
     Running {
         addr,

@@ -120,9 +120,9 @@ impl Running {
 /// How the server serves HTTP/3.
 #[derive(Clone, Copy, Debug)]
 enum Serving {
-    /// HTTP/3 alone, on a UDP socket (`serve_http3_with_socket`).
+    /// HTTP/3 alone, on a UDP socket (`Server::http3_socket`).
     Http3Only,
-    /// HTTP/3 next to h2 on the same port (`serve_with_http3_listeners`).
+    /// HTTP/3 next to h2 on the same port (`Server::listener` too).
     WithHttp2,
 }
 
@@ -132,22 +132,16 @@ async fn start(shed: LoadShed, serving: Serving) -> Running {
     let stop = Trigger::default();
     let (service, started) = counted_echo();
     let events = Events::default();
-    let router = Server::builder()
+    let server = Server::builder()
         .tls_config(pki.server())
         .unwrap()
         .observer(events.clone())
-        .load_shed(shed)
-        .add_service(service);
-    let (addr, serving) = match serving {
+        .load_shed(shed);
+    let (addr, mut server) = match serving {
         Serving::Http3Only => {
-            let (addr, serving) = {
-                let socket = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
-                let addr = socket.local_addr().unwrap();
-                let serving =
-                    rt::spawn(router.serve_http3_with_socket(socket, stop.clone().wait()));
-                (addr, serving)
-            };
-            (addr, serving)
+            let socket = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+            let addr = socket.local_addr().unwrap();
+            (addr, server.http3_socket(socket))
         }
         Serving::WithHttp2 => {
             // The port the TCP listener got may already be taken for UDP,
@@ -168,15 +162,12 @@ async fn start(shed: LoadShed, serving: Serving) -> Running {
                     }
                     Err(e) => panic!("binding UDP on the listener's port, {addr}: {e}"),
                 };
-                let serving = rt::spawn(router.serve_with_http3_listeners(
-                    listener,
-                    socket,
-                    stop.clone().wait(),
-                ));
-                break (addr, serving);
+                break (addr, server.listener(listener).http3_socket(socket));
             }
         }
     };
+    let router = server.add_service(service);
+    let serving = rt::spawn(router.serve_with_shutdown(stop.clone().wait()));
     Running {
         addr,
         stop,

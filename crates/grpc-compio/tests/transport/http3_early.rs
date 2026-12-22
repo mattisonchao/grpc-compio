@@ -129,7 +129,9 @@ fn serve_with(
             }
         }
     };
-    let mut builder = Server::builder().http3_early_data(early_data);
+    let mut builder = Server::builder()
+        .http3_socket(socket)
+        .http3_early_data(early_data);
     if let Some(idle) = idle {
         builder = builder.http3_idle_timeout(idle);
     }
@@ -138,7 +140,7 @@ fn serve_with(
             .tls_config(tls)
             .unwrap()
             .add_service(svc.clone())
-            .serve_http3_with_socket(socket, stopped),
+            .serve_with_shutdown(stopped),
     );
     Running {
         addr,
@@ -503,11 +505,12 @@ fn a_client_hello_over_two_datagrams_is_served_with_early_data_on() {
         };
         let serving = rt::spawn(
             Server::builder()
+                .http3_socket(socket)
                 .http3_early_data(true)
                 .tls_config(pki.server())
                 .unwrap()
                 .add_service(svc.clone())
-                .serve_http3_with_socket(socket, stopped),
+                .serve_with_shutdown(stopped),
         );
         let delayer = Delayer::start(addr, Some(Duration::from_millis(300)));
         let mut tls = pki.rustls_client();

@@ -128,7 +128,8 @@ fn calls_are_counted_under_go_grpc_prometheus_names() {
         let serving = rt::spawn(
             server
                 .add_service(Svc)
-                .serve_with_listener(listener, stop.clone().wait()),
+                .listener(listener)
+                .serve_with_shutdown(stop.clone().wait()),
         );
 
         let metrics = ClientMetrics::new();

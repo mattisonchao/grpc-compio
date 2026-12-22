@@ -66,10 +66,11 @@ async fn serve_slot(
         }
     };
     Server::builder()
+        .listener(listener)
         .slot(&slot)
         .route_by(placement, key)
         .add_service(Handed)
-        .serve_with_listener(listener, stopped)
+        .serve_with_shutdown(stopped)
         .await
         .unwrap();
 }

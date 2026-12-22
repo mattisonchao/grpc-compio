@@ -193,14 +193,19 @@ fn a_server_that_stops_leaves_the_slots_other_servers_and_inbox() {
         let mut running = Vec::new();
         for (slot, listener) in [(0, b0), (1, shared(port_b).await)] {
             running.push(rt::spawn(
-                route(&slots[slot], "B").serve_with_listener(listener, stop.clone().wait()),
+                route(&slots[slot], "B")
+                    .listener(listener)
+                    .serve_with_shutdown(stop.clone().wait()),
             ));
         }
         // Slot 1's portless server: its stream of connections fails, then ends.
         let incoming = futures_util::stream::iter([Err::<rt::TcpStream, _>(
             std::io::Error::other("the listener broke"),
         )]);
-        let failed = route(&slots[1], "P").serve_with_incoming(incoming).await;
+        let failed = route(&slots[1], "P")
+            .listener(Listener::from_incoming(incoming))
+            .serve()
+            .await;
         let _ = failed;
         rt::sleep(Duration::from_millis(20)).await;
         let key = HashPlacement::new(2).key_on(1);

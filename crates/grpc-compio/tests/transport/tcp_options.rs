@@ -124,7 +124,11 @@ async fn served_with(options: ListenerOptions, mut server: Server) -> Options {
     let addr = listener.local_addr().unwrap();
     let stop = Trigger::default();
     let router = server.add_service(Okay);
-    let serving = rt::spawn(router.serve_with_listener(listener, stop.clone().wait()));
+    let serving = rt::spawn(
+        router
+            .listener(listener)
+            .serve_with_shutdown(stop.clone().wait()),
+    );
     let mut client = rt::TcpStream::connect(addr).await.unwrap();
     // The server sets the options when it takes the connection, which may
     // be after the kernel has handed over the socket: wait until it has
@@ -149,7 +153,11 @@ async fn dialed_with(configure: impl FnOnce(Endpoint) -> Endpoint) -> Options {
     let stop = Trigger::default();
     let mut builder = Server::builder();
     let router = builder.add_service(Okay);
-    let serving = rt::spawn(router.serve_with_listener(listener, stop.clone().wait()));
+    let serving = rt::spawn(
+        router
+            .listener(listener)
+            .serve_with_shutdown(stop.clone().wait()),
+    );
     let endpoint = configure(Endpoint::from_shared(format!("http://{addr}")).unwrap());
     let channel = endpoint.connect().await.unwrap();
     // The client's socket is the one to the server's address that doesn't
@@ -588,7 +596,11 @@ fn a_peer_that_stops_acknowledging_fails_the_call_within_the_user_timeout() {
         let stop = Trigger::default();
         let mut builder = Server::builder();
         let router = builder.add_service(Okay);
-        let serving = rt::spawn(router.serve_with_listener(listener, stop.clone().wait()));
+        let serving = rt::spawn(
+            router
+                .listener(listener)
+                .serve_with_shutdown(stop.clone().wait()),
+        );
         let stalled = Rc::new(Cell::new(false));
         let relay = stalling_relay(server, stalled.clone()).await;
         let endpoint = Endpoint::from_shared(format!("http://{relay}"))

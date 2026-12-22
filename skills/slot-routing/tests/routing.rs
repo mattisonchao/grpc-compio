@@ -135,7 +135,7 @@ async fn serve<P: Placement>(slots: u32, placement: impl Fn(&Slot) -> P, hops: &
             slot: slot.id().get(),
         });
         serving.push(rt::spawn(async move {
-            router.serve_with_listener(listener, stopped).await
+            router.listener(listener).serve_with_shutdown(stopped).await
         }));
     }
     Slots {

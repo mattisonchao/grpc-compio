@@ -15,20 +15,20 @@ use crate::common::placements::{HashPlacement, shard_router};
 use std::cell::Cell;
 use std::net::SocketAddr;
 use std::rc::Rc;
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::task::{Poll, Waker};
 use std::time::Duration;
 
 use bytes::Bytes;
 use futures_util::StreamExt;
+use grpc_compio::BoxError;
 use grpc_compio::client::{Channel, Endpoint, Grpc as Client};
 use grpc_compio::codec::{ProstCodec, Streaming};
 use grpc_compio::metadata::{MetadataMap, MetadataValue};
-use grpc_compio::routing::Slot;
 use grpc_compio::rt;
 use grpc_compio::server::Server;
-use grpc_compio::server::{Call, Grpc, NamedService, Service};
+use grpc_compio::server::{Call, Grpc, NamedService, Service, Slots, SlotsHandle};
 use grpc_compio::service::{CallInfo, CallObserver, CallSpan};
 use grpc_compio::transport::ClientTlsConfig;
 use grpc_compio::{Code, Request, Response, Status};
@@ -330,69 +330,45 @@ impl CallSpan for Span {
     }
 }
 
-/// `n` slots on threads, each serving HTTP/3 on its own UDP port.
+/// `n` slots, each serving HTTP/3 on its own UDP port.
 struct Cluster {
     addrs: Vec<SocketAddr>,
     client_tls: ClientTlsConfig,
     probe: Arc<Probe>,
-    /// Each slot's stop signal.
-    stops: Vec<Arc<AtomicBool>>,
-    threads: Vec<std::thread::JoinHandle<()>>,
+    slots: SlotsHandle,
 }
 
 impl Cluster {
     fn start(n: u32, configure: fn(Server) -> Server) -> Cluster {
         let pki = certs::Pki::new();
         let probe = Arc::new(Probe::default());
-        let stops: Vec<_> = (0..n).map(|_| Arc::new(AtomicBool::new(false))).collect();
         let (tx, rx) = std::sync::mpsc::channel();
-        let threads = Slot::group(n)
-            .map(|routed| {
-                let slot = routed.id().get();
-                let stop = stops[slot as usize].clone();
-                let (tx, probe) = (tx.clone(), probe.clone());
-                let server_tls = pki.server();
-                std::thread::Builder::new()
-                    .name(format!("slot-{slot}"))
-                    .spawn(move || {
-                        rt::block_on(async move {
-                            let socket = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
-                            tx.send((slot, socket.local_addr().unwrap())).unwrap();
-                            let mut server = configure(Server::builder())
-                                .tls_config(server_tls)
-                                .unwrap()
-                                .observer(Recorder {
-                                    slot,
-                                    probe: probe.clone(),
-                                })
-                                .slot(&routed)
-                                .route_by(HashPlacement::new(n), shard_router);
-                            let stopped = async {
-                                while !stop.load(Ordering::Relaxed) {
-                                    rt::sleep(Duration::from_millis(5)).await;
-                                }
-                            };
-                            server
-                                .add_service(Shard { slot, probe })
-                                .serve_http3_with_socket(socket, stopped)
-                                .await
-                                .unwrap();
-                        });
+        let (server_tls, seen) = (pki.server(), probe.clone());
+        let slots = Slots::new("slot", n as usize)
+            .add_server(move |routed| {
+                let (slot, probe) = (routed.id().get(), seen.clone());
+                let socket = std::net::UdpSocket::bind("127.0.0.1:0")?;
+                tx.send((slot, socket.local_addr()?))?;
+                let server = configure(Server::builder())
+                    .http3_socket(socket)
+                    .tls_config(server_tls.clone())?
+                    .observer(Recorder {
+                        slot,
+                        probe: probe.clone(),
                     })
-                    .unwrap()
+                    .route_by(HashPlacement::new(n), shard_router)
+                    .add_service(Shard { slot, probe });
+                Ok::<_, BoxError>(server)
             })
-            .collect();
-        let mut addrs = vec![None; n as usize];
-        for _ in 0..n {
-            let (slot, addr) = rx.recv().unwrap();
-            addrs[slot as usize] = Some(addr);
-        }
+            .serve();
+        rt::block_on(slots.ready()).unwrap();
+        let mut addrs: Vec<(u32, SocketAddr)> = rx.try_iter().collect();
+        addrs.sort_unstable();
         Cluster {
-            addrs: addrs.into_iter().map(Option::unwrap).collect(),
+            addrs: addrs.into_iter().map(|(_, addr)| addr).collect(),
             client_tls: pki.client(),
             probe,
-            stops,
-            threads,
+            slots,
         }
     }
 
@@ -436,30 +412,19 @@ impl Cluster {
     }
 
     fn stop(self) {
-        for stop in &self.stops {
-            stop.store(true, Ordering::Relaxed);
-        }
-        for thread in self.threads {
-            thread.join().unwrap();
-        }
+        self.slots.shutdown();
+        rt::block_on(self.slots).unwrap();
     }
 
-    /// Stops slot `slot` alone, which must finish within `limit`, and how
-    /// long it took. The other slots keep serving, so a call they own runs
-    /// on unless its cancel reached them. It blocks the calling thread
-    /// meanwhile, so a client on it can't close its connection: the slot
-    /// finishes only once no call is left open on that connection.
-    fn stop_slot_within(&self, slot: u32, limit: Duration) -> Duration {
+    /// Stops every slot, which must finish within `limit`; how long it
+    /// took. It runs on a runtime of its own, so the client can't close its
+    /// connection meanwhile: the slots finish only once no call is left open
+    /// on it.
+    fn stop_within(self, limit: Duration) -> Duration {
         let start = rt::now();
-        self.stops[slot as usize].store(true, Ordering::Relaxed);
-        while !self.threads[slot as usize].is_finished() {
-            assert!(
-                rt::now() - start < limit,
-                "slot {slot} did not stop within {limit:?}: a call is still open"
-            );
-            // Blocks the thread, and the client's runtime on it, on purpose.
-            std::thread::sleep(Duration::from_millis(10));
-        }
+        self.slots.shutdown();
+        let ended = rt::block_on(rt::timeout(limit, self.slots));
+        ended.expect("a call is still open").unwrap();
         rt::now() - start
     }
 }

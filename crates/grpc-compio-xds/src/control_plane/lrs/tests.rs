@@ -29,8 +29,9 @@ fn asks_for_the_clusters_and_sums_each_report() {
         };
         let serving = rt::spawn(
             Server::builder()
+                .listener(listener)
                 .add_service(lrs)
-                .serve_with_listener(listener, signal),
+                .serve_with_shutdown(signal),
         );
         let client = LoadReportingServiceClient::new(
             Endpoint::from_shared(format!("http://{addr}"))

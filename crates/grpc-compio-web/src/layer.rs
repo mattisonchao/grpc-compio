@@ -32,11 +32,11 @@ use crate::translator::WebTranslator;
 ///
 /// # async fn run<S>(greeter: S) -> Result<(), grpc_compio::transport::Error>
 /// # where S: grpc_compio::server::Service + grpc_compio::server::NamedService {
-/// Server::builder()
+/// Server::builder().listen("[::]:8080".parse().unwrap())
 ///     .accept_http1(true)
 ///     .http_adapter(GrpcWebLayer::new().cors(Cors::new().allow_origins(["https://app.example.com"])))
 ///     .add_service(greeter)
-///     .serve_at("[::]:8080".parse().unwrap())
+///     .serve()
 ///     .await
 /// # }
 /// ```

@@ -59,7 +59,7 @@ async fn serve(
             poll_fn(|cx| stop.poll_pop(cx)).await;
         }
     };
-    let serving = rt::spawn(router.serve_with_listener(listener, signal));
+    let serving = rt::spawn(router.listener(listener).serve_with_shutdown(signal));
     (addr, stop, serving)
 }
 

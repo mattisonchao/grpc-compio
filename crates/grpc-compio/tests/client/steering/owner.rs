@@ -112,7 +112,11 @@ fn a_wait_for_ready_call_waits_on_the_ordinary_connection_while_its_slot_is_not_
         let stop = common::Trigger::default();
         let mut server = Server::builder();
         let router = server.add_service(Backend { slot: 0 });
-        let serving = rt::spawn(router.serve_with_listener(listener, stop.clone().wait()));
+        let serving = rt::spawn(
+            router
+                .listener(listener)
+                .serve_with_shutdown(stop.clone().wait()),
+        );
         let answered = rt::timeout(Duration::from_secs(10), waiting)
             .await
             .expect("the call ends once slot 0 is back")

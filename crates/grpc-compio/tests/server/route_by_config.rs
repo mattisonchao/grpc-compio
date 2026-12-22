@@ -43,12 +43,8 @@ fn serve_fails_with_config_error_when_route_by_has_no_slot() {
             .await
             .unwrap();
         let addr = taken.local_addr().unwrap();
-        assert_config_error(routed_without_slot().serve_at(addr).await);
-        assert_config_error(
-            routed_without_slot()
-                .serve_at_with_shutdown(addr, std::future::pending())
-                .await,
-        );
+        assert_config_error(routed_without_slot().listen(addr).serve().await);
+        assert_config_error(routed_without_slot().listen(addr).serve().await);
     });
 }
 
@@ -58,11 +54,7 @@ fn serve_with_listener_fails_with_config_error_when_route_by_has_no_slot() {
         let listener = Listener::bind("127.0.0.1:0".parse().unwrap(), ListenerOptions::new())
             .await
             .unwrap();
-        assert_config_error(
-            routed_without_slot()
-                .serve_with_listener(listener, std::future::pending())
-                .await,
-        );
+        assert_config_error(routed_without_slot().listener(listener).serve().await);
     });
 }
 
@@ -79,7 +71,8 @@ fn route_by_with_slot_serves() {
             .fallback(Okay);
         // Shuts down at once: the settings pass the check.
         router
-            .serve_with_listener(listener, std::future::ready(()))
+            .listener(listener)
+            .serve_with_shutdown(std::future::ready(()))
             .await
             .unwrap();
     });

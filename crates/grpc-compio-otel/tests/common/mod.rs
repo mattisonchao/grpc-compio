@@ -168,7 +168,11 @@ pub async fn start(server: Server) -> Running {
     let stop = Trigger::default();
     let mut server = server;
     let router = server.add_service(Svc);
-    let serving = rt::spawn(router.serve_with_listener(listener, stop.clone().wait()));
+    let serving = rt::spawn(
+        router
+            .listener(listener)
+            .serve_with_shutdown(stop.clone().wait()),
+    );
     Running {
         addr,
         stop,

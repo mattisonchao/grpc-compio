@@ -42,8 +42,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         println!("{} listening on {addr}", backend.name);
         serving.push(compio::runtime::spawn(async move {
             Server::builder()
+                .listen(addr)
                 .add_service(WhoServer::new(backend))
-                .serve_at(addr)
+                .serve()
                 .await
         }));
     }

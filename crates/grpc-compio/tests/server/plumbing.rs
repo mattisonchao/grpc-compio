@@ -253,8 +253,9 @@ fn serving_on_an_address_ends_with_its_signal() {
         stop.fire();
         let any = "127.0.0.1:0".parse().unwrap();
         Server::builder()
+            .listen(any)
             .add_service(echo())
-            .serve_at_with_shutdown(any, stop.wait())
+            .serve_with_shutdown(stop.wait())
             .await
             .expect("served until the signal");
     });
@@ -268,8 +269,9 @@ fn serving_on_an_address_in_use_fails_to_bind() {
         let holder = Listener::bind(any, ListenerOptions::new()).await.unwrap();
         let held = holder.local_addr().unwrap();
         let served = Server::builder()
+            .listen(held)
             .add_service(echo())
-            .serve_at_with_shutdown(held, std::future::pending())
+            .serve()
             .await;
         match served {
             Err(Error::Bind { addr, .. }) => assert_eq!(addr, held),
@@ -330,8 +332,9 @@ fn a_temporary_accept_failure_is_retried() {
         let stop = Trigger::default();
         let serving = rt::spawn(
             Server::builder()
+                .listener(Listener::from_incoming(incoming))
                 .add_service(echo())
-                .serve_with_listener(Listener::from_incoming(incoming), stop.clone().wait()),
+                .serve_with_shutdown(stop.clone().wait()),
         );
         let mut h2 = connect(addr).await;
         let answer = call(&mut h2, request(&path("Echo"), &[]), framed(b"hi")).await;

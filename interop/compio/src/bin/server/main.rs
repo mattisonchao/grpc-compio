@@ -315,46 +315,49 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         })
         .detach();
     }
-    let router = || -> Result<Router, Box<dyn std::error::Error>> {
-        let mut server =
-            Server::builder().max_concurrent_streams((max_streams > 0).then_some(max_streams));
-        if let Some(metrics) = &metrics {
-            server = server.observer(OtelObserver::new(&metrics.meter()));
-        }
-        if let Some(tls) = &tls {
-            server = server.tls_config(tls.clone())?;
-        }
-        if let Some(alts) = &alts {
-            let alts = alts.clone();
-            server = server.handshaker_with(move || alts.clone())?;
-        }
-        Ok(server
-            // Per-query reports for orca_per_rpc; out-of-band ones, at least
-            // a second apart, for orca_oob.
-            .add_service(BackendMetrics::new(WithCompression(
-                TestServiceServer::new(Interop {
-                    hostname: hostname.clone(),
-                    default_behavior: default_behavior.clone(),
-                    server_metrics: server_metrics.clone(),
-                    oob: Rc::clone(&oob),
-                }),
-                RpcBehavior {
-                    hostname: hostname.clone(),
-                    default: default_behavior.clone(),
-                },
-            )))
-            .add_service(
-                OrcaService::new(&server_metrics)
-                    .min_report_interval(Duration::from_secs(1))
-                    .into_server(),
-            )
-            .add_service(health.service().into_server())
-            .add_service(reflection.v1())
-            .add_service(reflection.v1alpha()))
-    };
+    let router =
+        |addr: SocketAddr, http3_only: bool| -> Result<Router, Box<dyn std::error::Error>> {
+            let mut server = Server::builder()
+                .listen(addr)
+                .http3_only(http3_only)
+                .max_concurrent_streams((max_streams > 0).then_some(max_streams));
+            if let Some(metrics) = &metrics {
+                server = server.observer(OtelObserver::new(&metrics.meter()));
+            }
+            if let Some(tls) = &tls {
+                server = server.tls_config(tls.clone())?;
+            }
+            if let Some(alts) = &alts {
+                let alts = alts.clone();
+                server = server.handshaker_with(move || alts.clone())?;
+            }
+            Ok(server
+                // Per-query reports for orca_per_rpc; out-of-band ones, at least
+                // a second apart, for orca_oob.
+                .add_service(BackendMetrics::new(WithCompression(
+                    TestServiceServer::new(Interop {
+                        hostname: hostname.clone(),
+                        default_behavior: default_behavior.clone(),
+                        server_metrics: server_metrics.clone(),
+                        oob: Rc::clone(&oob),
+                    }),
+                    RpcBehavior {
+                        hostname: hostname.clone(),
+                        default: default_behavior.clone(),
+                    },
+                )))
+                .add_service(
+                    OrcaService::new(&server_metrics)
+                        .min_report_interval(Duration::from_secs(1))
+                        .into_server(),
+                )
+                .add_service(health.service().into_server())
+                .add_service(reflection.v1())
+                .add_service(reflection.v1alpha()))
+        };
     let addr: SocketAddr = format!("[::]:{port}").parse()?;
     eprintln!("grpc-compio interop server listening on {addr}");
-    let h2 = router()?.serve_at(addr);
+    let h2 = router(addr, false)?.serve();
     if port_http3 == 0 {
         h2.await?;
         return Ok(());
@@ -362,7 +365,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     {
         let udp: SocketAddr = format!("[::]:{port_http3}").parse()?;
         eprintln!("grpc-compio interop server listening on {udp} (HTTP/3)");
-        let h3 = router()?.serve_http3(udp);
+        let h3 = router(udp, true)?.serve();
         let (h2, h3) = futures_util::future::join(h2, h3).await;
         h2?;
         h3?;

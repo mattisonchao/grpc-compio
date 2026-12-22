@@ -138,7 +138,8 @@ async fn backend_with(id: i64, how: Behaviour) -> TestServer {
                 how,
                 calls: calls.clone(),
             })
-            .serve_with_listener(listener, stop.clone().wait()),
+            .listener(listener)
+            .serve_with_shutdown(stop.clone().wait()),
     );
     TestServer {
         addr,

@@ -182,7 +182,8 @@ fn wait_for_ready_waits_for_the_server() {
             let serving = rt::spawn(
                 server
                     .add_service(Svc::default())
-                    .serve_with_listener(listener, stop.clone().wait()),
+                    .listener(listener)
+                    .serve_with_shutdown(stop.clone().wait()),
             );
             (stop, serving)
         });
@@ -222,7 +223,8 @@ fn reconnects_after_the_server_restarts() {
         let serving = rt::spawn(
             builder
                 .add_service(Svc::default())
-                .serve_with_listener(listener, stop.clone().wait()),
+                .listener(listener)
+                .serve_with_shutdown(stop.clone().wait()),
         );
         let r = c
             .unary(Request::new(num(2)), "/test.Svc/Echo", Codec::default())

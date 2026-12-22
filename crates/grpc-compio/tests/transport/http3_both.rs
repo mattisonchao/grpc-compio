@@ -135,12 +135,13 @@ async fn start_with(svc: Svc, grace: Option<Duration>) -> Running {
     let (listener, addr, socket) = one_port(std_udp).await;
     let stop = Trigger::default();
     let mut server = Server::builder()
+        .listener(listener)
+        .http3_socket(socket)
         .shutdown_grace(grace)
         .tls_config(pki.server())
         .unwrap();
     let router = server.add_service(svc);
-    let serving =
-        rt::spawn(router.serve_with_http3_listeners(listener, socket, stop.clone().wait()));
+    let serving = rt::spawn(router.serve_with_shutdown(stop.clone().wait()));
     Running {
         addr,
         client_tls: pki.client(),
@@ -244,15 +245,14 @@ fn server_client_again(addr: &SocketAddr, tls: &ClientTlsConfig, http3: bool) ->
 #[test]
 fn http3_needs_tls() {
     rt::test(|| async {
-        let mut server = Server::builder();
-        let router = server.add_service(Svc::default());
-        let served = {
-            let (listener, _, socket) =
-                one_port(|addr| std::future::ready(std::net::UdpSocket::bind(addr))).await;
-            router
-                .serve_with_http3_listeners(listener, socket, std::future::ready(()))
-                .await
-        };
+        let (listener, _, socket) =
+            one_port(|addr| std::future::ready(std::net::UdpSocket::bind(addr))).await;
+        let served = Server::builder()
+            .listener(listener)
+            .http3_socket(socket)
+            .add_service(Svc::default())
+            .serve_with_shutdown(std::future::ready(()))
+            .await;
         let err = served.unwrap_err();
         assert!(matches!(err, Error::Tls(_)), "{err:?}");
         let _ = Code::Ok;
@@ -331,12 +331,13 @@ fn layers_and_hooks_work_over_http3() {
         let stop = Trigger::default();
         let server_ends = Rc::default();
         let mut server = Server::builder()
+            .listener(listener)
+            .http3_socket(socket)
             .tls_config(pki.server())
             .unwrap()
             .layer(ServerAdds(Rc::clone(&server_ends)));
         let router = server.add_service(Svc::default());
-        let serving =
-            rt::spawn(router.serve_with_http3_listeners(listener, socket, stop.clone().wait()));
+        let serving = rt::spawn(router.serve_with_shutdown(stop.clone().wait()));
         let running = Running {
             addr,
             client_tls: pki.client(),

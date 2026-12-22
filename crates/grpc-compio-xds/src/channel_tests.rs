@@ -46,8 +46,9 @@ impl Backend {
         };
         let serving = rt::spawn(
             Server::builder()
+                .listener(listener)
                 .add_service(reporter.service().into_server())
-                .serve_with_listener(listener, signal),
+                .serve_with_shutdown(signal),
         );
         Backend {
             addr,

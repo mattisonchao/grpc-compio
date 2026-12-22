@@ -83,7 +83,8 @@ impl Lanes {
         let stop = Trigger::default();
         let task = rt::spawn(
             self.router(slot, port)
-                .serve_with_listener(listener, stop.clone().wait()),
+                .listener(listener)
+                .serve_with_shutdown(stop.clone().wait()),
         );
         // Let it start serving, and so claim its slot and lane.
         rt::sleep(Duration::from_millis(10)).await;
@@ -218,7 +219,8 @@ fn a_second_server_on_the_same_slot_and_port_fails_with_config_error() {
         lanes.serve(1, "A", a).await;
         let again = lanes
             .router(1, "A")
-            .serve_with_listener(shared(port_a).await, std::future::ready(()))
+            .listener(shared(port_a).await)
+            .serve_with_shutdown(std::future::ready(()))
             .await;
         assert_slot_taken(again, 1);
         // Another port on the same slot is fine.
@@ -238,7 +240,8 @@ fn two_portless_servers_on_one_slot_fail_with_config_error() {
         let (second, _) = Listener::in_process();
         let again = lanes
             .router(0, "Q")
-            .serve_with_listener(second, std::future::ready(()))
+            .listener(second)
+            .serve_with_shutdown(std::future::ready(()))
             .await;
         assert_slot_taken(again, 0);
         // A server on a port, beside the portless one, is fine.

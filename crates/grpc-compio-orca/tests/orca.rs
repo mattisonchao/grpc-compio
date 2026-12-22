@@ -181,7 +181,11 @@ async fn start(calls: &Calls, build: impl FnOnce(Server) -> Router) -> Running {
     let addr = listener.local_addr().unwrap();
     let stop = Trigger::default();
     let router = build(Server::builder().observer(calls.clone()));
-    let serving = rt::spawn(router.serve_with_listener(listener, stop.clone().wait()));
+    let serving = rt::spawn(
+        router
+            .listener(listener)
+            .serve_with_shutdown(stop.clone().wait()),
+    );
     Running {
         addr,
         stop,

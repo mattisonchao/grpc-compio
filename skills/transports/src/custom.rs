@@ -72,7 +72,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let (listener, acceptor) = Listener::external();
     let stop = Stop::default();
     let router = Server::builder().add_service(GreeterServer::new(MyGreeter));
-    let serving = compio::runtime::spawn(router.serve_with_listener(listener, stop.clone().wait()));
+    let serving = compio::runtime::spawn(
+        router
+            .listener(listener)
+            .serve_with_shutdown(stop.clone().wait()),
+    );
 
     // Each dial makes a pipe: one end for the channel, one for the server.
     let channel = Endpoint::from_static("http://pipe.local").connect_with_connector_lazy(

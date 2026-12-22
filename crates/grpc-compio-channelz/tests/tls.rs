@@ -42,7 +42,11 @@ fn reports_the_tls_session_on_both_ends() {
             let stop = Trigger::default();
             let router =
                 add_admin_services(Server::builder().tls_config(server_tls).unwrap(), &channelz);
-            let serving = rt::spawn(router.serve_with_listener(listener, stop.clone().wait()));
+            let serving = rt::spawn(
+                router
+                    .listener(listener)
+                    .serve_with_shutdown(stop.clone().wait()),
+            );
 
             let endpoint = Endpoint::from_shared(format!("https://{addr}"))
                 .unwrap()

@@ -99,8 +99,13 @@ async fn serve(server: Server) -> (std::net::SocketAddr, Stop, rt::JoinHandle<()
     let mut server = server;
     let router = server.add_service(Svc);
     let wait = stop.clone().wait();
-    let serving =
-        rt::spawn(async move { router.serve_with_listener(listener, wait).await.unwrap() });
+    let serving = rt::spawn(async move {
+        router
+            .listener(listener)
+            .serve_with_shutdown(wait)
+            .await
+            .unwrap()
+    });
     (addr, stop, serving)
 }
 

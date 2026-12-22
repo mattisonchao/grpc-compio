@@ -70,7 +70,11 @@ async fn start_on(port: &common::HeldPort, service: Script) -> Running {
     let stop = Trigger::default();
     let mut builder = Server::builder();
     let router = builder.add_service(service);
-    let serving = rt::spawn(router.serve_with_listener(listener, stop.clone().wait()));
+    let serving = rt::spawn(
+        router
+            .listener(listener)
+            .serve_with_shutdown(stop.clone().wait()),
+    );
     Running {
         addr,
         stop,

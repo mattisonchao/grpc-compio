@@ -143,10 +143,11 @@ fn a_second_server_on_a_served_slot_fails_and_the_first_keeps_its_hops() {
         let second = rt::timeout(
             Duration::from_secs(10),
             Server::builder()
+                .listen(cluster.addrs[1])
                 .slot(&cluster.slots[1])
                 .route_by(placement, shard_router)
                 .add_service(Shard { slot: 1 })
-                .serve_at(cluster.addrs[1]),
+                .serve(),
         )
         .await
         .expect("the second server claimed slot 1 and served");

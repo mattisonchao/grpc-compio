@@ -660,11 +660,12 @@ fn handed_off_calls_are_reported_on_their_owner_slot() {
                     }
                 };
                 Server::builder()
+                    .listener(listener)
                     .observer(HandOffs { slot: me, log })
                     .slot(&slot)
                     .route_by(HashPlacement::new(slot.count()), shard_router)
                     .add_service(Svc)
-                    .serve_with_listener(listener, stopped)
+                    .serve_with_shutdown(stopped)
                     .await
                     .unwrap();
             };

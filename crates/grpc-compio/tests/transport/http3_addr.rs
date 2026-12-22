@@ -41,8 +41,12 @@ impl Service for Echo {
     }
 }
 
-fn router(pki: &certs::Pki) -> Router {
+/// The echo server on `addr`: HTTP/3 alone, or next to h2.
+fn router(pki: &certs::Pki, addr: SocketAddr, http3_only: bool) -> Router {
     Server::builder()
+        .listen(addr)
+        .http3(true)
+        .http3_only(http3_only)
         .tls_config(pki.server())
         .unwrap()
         .add_service(Echo)
@@ -59,7 +63,7 @@ fn free_port() -> SocketAddr {
     }
 }
 
-/// Starts `serve`, a form that binds its address itself, on a free port.
+/// Starts `serve` on a free port.
 /// Its binds (TCP, UDP or both) happen on the serve future's first poll,
 /// before it waits on anything. A port picked and freed can be another
 /// test's again by then (#188); the bind reports that as AddrInUse, and
@@ -108,7 +112,7 @@ fn http3_on_an_address_serves_and_stops() {
         let pki = certs::Pki::new();
         let stop = Trigger::default();
         let (addr, serving) = serve_on_free_port(|addr| {
-            router(&pki).serve_http3_with_shutdown(addr, stop.clone().wait())
+            router(&pki, addr, true).serve_with_shutdown(stop.clone().wait())
         })
         .await;
         echo(addr, &pki, true).await;
@@ -123,7 +127,7 @@ fn h2_and_http3_on_an_address_serve_and_stop() {
         let pki = certs::Pki::new();
         let stop = Trigger::default();
         let (addr, serving) = serve_on_free_port(|addr| {
-            router(&pki).serve_with_http3_and_shutdown(addr, stop.clone().wait())
+            router(&pki, addr, false).serve_with_shutdown(stop.clone().wait())
         })
         .await;
         echo(addr, &pki, false).await;
@@ -133,15 +137,15 @@ fn h2_and_http3_on_an_address_serve_and_stop() {
     });
 }
 
-/// The forms without a signal serve until dropped.
+/// `serve` serves until dropped.
 #[test]
-fn the_forms_without_a_signal_serve_until_dropped() {
+fn serve_runs_until_dropped() {
     rt::test(|| async {
         let pki = certs::Pki::new();
-        let (addr, serving) = serve_on_free_port(|addr| router(&pki).serve_http3(addr)).await;
+        let (addr, serving) = serve_on_free_port(|addr| router(&pki, addr, true).serve()).await;
         echo(addr, &pki, true).await;
         drop(serving);
-        let (addr, serving) = serve_on_free_port(|addr| router(&pki).serve_with_http3(addr)).await;
+        let (addr, serving) = serve_on_free_port(|addr| router(&pki, addr, false).serve()).await;
         echo(addr, &pki, true).await;
         drop(serving);
     });
@@ -154,15 +158,15 @@ fn an_address_in_use_is_a_bind_error() {
         let pki = certs::Pki::new();
         let taken = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
         let addr = taken.local_addr().unwrap();
-        let err = router(&pki)
-            .serve_http3_with_shutdown(addr, std::future::ready(()))
+        let err = router(&pki, addr, true)
+            .serve_with_shutdown(std::future::ready(()))
             .await
             .unwrap_err();
         assert!(matches!(err, Error::Bind { .. }), "{err:?}");
         let tcp = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = tcp.local_addr().unwrap();
-        let err = router(&pki)
-            .serve_with_http3_and_shutdown(addr, std::future::ready(()))
+        let err = router(&pki, addr, false)
+            .serve_with_shutdown(std::future::ready(()))
             .await
             .unwrap_err();
         assert!(matches!(err, Error::Bind { .. }), "{err:?}");

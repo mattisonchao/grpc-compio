@@ -86,7 +86,11 @@ async fn start(router: grpc_compio::server::Router) -> Running {
         .unwrap();
     let addr = listener.local_addr().unwrap();
     let stop = Trigger::default();
-    let serving = rt::spawn(router.serve_with_listener(listener, stop.clone().wait()));
+    let serving = rt::spawn(
+        router
+            .listener(listener)
+            .serve_with_shutdown(stop.clone().wait()),
+    );
     Running {
         addr,
         stop,

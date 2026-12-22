@@ -31,7 +31,8 @@ where
     let slot = Rc::clone(&result);
     let work = client(addr);
     router
-        .serve_with_listener(listener, async move {
+        .listener(listener)
+        .serve_with_shutdown(async move {
             let value = work.await;
             *slot.borrow_mut() = Some(value);
         })

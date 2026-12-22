@@ -469,7 +469,7 @@ mod e2e {
             let addr = listener.local_addr().unwrap();
             let (stop, stopped) = futures_channel::oneshot::channel::<()>();
             let router = Server::builder().add_service_named("pkg.Refuses", Refuses);
-            let server = rt::spawn(router.serve_with_listener(listener, async move {
+            let server = rt::spawn(router.listener(listener).serve_with_shutdown(async move {
                 let _ = stopped.await;
             }));
 

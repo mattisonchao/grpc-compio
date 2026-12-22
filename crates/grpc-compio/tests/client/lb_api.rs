@@ -106,7 +106,8 @@ fn backend_on(id: i64, listener: Listener) -> TestServer {
         addr,
         server
             .add_service(Who(id))
-            .serve_with_listener(listener, stop.clone().wait()),
+            .listener(listener)
+            .serve_with_shutdown(stop.clone().wait()),
     );
     TestServer {
         addr,

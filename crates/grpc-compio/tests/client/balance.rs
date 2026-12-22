@@ -88,7 +88,8 @@ fn serve_on(id: i64, listener: grpc_compio::server::Listener) -> TestServer {
     let mut server = Server::builder();
     let serving = server
         .add_service(Who(id))
-        .serve_with_listener(listener, stop.clone().wait());
+        .listener(listener)
+        .serve_with_shutdown(stop.clone().wait());
     let serving = rt::spawn(serving);
     TestServer {
         addr,

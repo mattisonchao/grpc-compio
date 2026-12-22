@@ -30,7 +30,11 @@ async fn serve_at(port: &common::HeldPort) -> Running {
     let stop = Trigger::default();
     let mut server = Server::builder();
     let router = server.add_service(script(|_call| async { Status::unimplemented("xyz") }));
-    let serving = rt::spawn(router.serve_with_listener(listener, stop.clone().wait()));
+    let serving = rt::spawn(
+        router
+            .listener(listener)
+            .serve_with_shutdown(stop.clone().wait()),
+    );
     Running {
         addr,
         stop,

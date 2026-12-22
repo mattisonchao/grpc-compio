@@ -351,14 +351,14 @@ impl World {
         let (l, lb_addr) = listener().await;
         let stop = Stop::default();
         let router = Server::builder().add_service(LoadBalancerServer::new(lb.clone()));
-        rt::spawn(router.serve_with_listener(l, stop.clone().wait())).detach();
+        rt::spawn(router.listener(l).serve_with_shutdown(stop.clone().wait())).detach();
         let mut stops = vec![("lb", stop)];
         let mut addrs = Vec::new();
         for name in ["a", "b", "fallback"] {
             let (l, addr) = listener().await;
             let stop = Stop::default();
             let router = Server::builder().add_service(Backend(name));
-            rt::spawn(router.serve_with_listener(l, stop.clone().wait())).detach();
+            rt::spawn(router.listener(l).serve_with_shutdown(stop.clone().wait())).detach();
             stops.push((name, stop));
             addrs.push(addr);
         }

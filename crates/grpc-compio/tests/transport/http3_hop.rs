@@ -1,17 +1,15 @@
-//! Slot routing over HTTP/3 on one port (`PerSlot` with `Server::http3(true)`): calls hop to
+//! Slot routing over HTTP/3 on one port (`Slots` with `Server::http3(true)`): calls hop to
 //! the slot that owns their key wherever the kernel put the connection, and the
 //! owner slot is named in the response, also when the response is Trailers-Only
 //! (an error before any message).
 
 use crate::certs;
-use crate::common;
 use crate::common::placements::{HashPlacement, shard_router};
 
 use grpc_compio::client::{Endpoint, Grpc as Client};
 use grpc_compio::codec::ProstCodec;
 use grpc_compio::rt;
-use grpc_compio::server::{self, Server};
-use grpc_compio::server::{Call, Grpc, NamedService, Service};
+use grpc_compio::server::{Call, Grpc, NamedService, Server, Service, Slots};
 use grpc_compio::{Code, Request, Response, Status};
 
 #[derive(Clone, PartialEq, prost::Message)]
@@ -60,54 +58,53 @@ fn keyed(key: u64) -> Request<Msg> {
 #[test]
 fn http3_calls_hop_and_name_their_owner_even_when_trailers_only() {
     let n = 3;
-    rt::test(|| {
-        common::with_slots(n, async move {
-            // Made in the run: every run of a seed draws the same entropy.
-            let pki = certs::Pki::new();
-            let tls = pki.server();
-            let server = server::PerSlot::new(n)
-                .serve(move |slot| {
-                    [Server::builder()
-                        .listen("127.0.0.1:0".parse().unwrap())
-                        .http3(true)
-                        .tls_config(tls.clone())
-                        .unwrap()
-                        .route_by(HashPlacement::new(n as u32), shard_router)
-                        .add_service(Shard {
-                            slot: slot.id().get(),
-                        })]
-                })
+    rt::test(|| async move {
+        // Made in the run: every run of a seed draws the same entropy.
+        let pki = certs::Pki::new();
+        let tls = pki.server();
+        let handle = Slots::new("h3", n)
+            .add_server(move |slot| {
+                Server::builder()
+                    .listen("127.0.0.1:0".parse().unwrap())
+                    .http3(true)
+                    .tls_config(tls.clone())
+                    .unwrap()
+                    .route_by(HashPlacement::new(slot.count()), shard_router)
+                    .add_service(Shard {
+                        slot: slot.id().get(),
+                    })
+            })
+            .serve();
+        handle.ready().await.unwrap();
+        let addr = handle.local_addrs()[0];
+        let placement = HashPlacement::new(n as u32);
+        let endpoint = Endpoint::from_shared(format!("https://{addr}"))
+            .unwrap()
+            .http3(true)
+            .tls_config(pki.client())
+            .unwrap();
+        let client = Client::new(endpoint.connect_lazy());
+        for owner in 0..n as u32 {
+            let key = placement.key_on(owner);
+            let reply = client
+                .unary(keyed(key), "/test.Shard/Where", Codec::default())
+                .await
                 .unwrap();
-            let addr = server.local_addr().unwrap();
-            let placement = HashPlacement::new(n as u32);
-            let endpoint = Endpoint::from_shared(format!("https://{addr}"))
-                .unwrap()
-                .http3(true)
-                .tls_config(pki.client())
-                .unwrap();
-            let client = Client::new(endpoint.connect_lazy());
-            for owner in 0..n as u32 {
-                let key = placement.key_on(owner);
-                let reply = client
-                    .unary(keyed(key), "/test.Shard/Where", Codec::default())
-                    .await
-                    .unwrap();
-                let hint = reply.metadata().get("compio-owner-slot").unwrap();
-                assert_eq!(hint.to_str().unwrap(), owner.to_string());
-                assert_eq!(reply.into_inner().slot, owner, "ran on its owner");
+            let hint = reply.metadata().get("compio-owner-slot").unwrap();
+            assert_eq!(hint.to_str().unwrap(), owner.to_string());
+            assert_eq!(reply.into_inner().slot, owner, "ran on its owner");
 
-                let status = client
-                    .unary(keyed(key), "/test.Shard/Fail", Codec::default())
-                    .await
-                    .unwrap_err();
-                assert_eq!(status.code(), Code::FailedPrecondition);
-                assert_eq!(status.message(), format!("slot {owner}"));
-                let hint = status.metadata().get("compio-owner-slot").unwrap();
-                assert_eq!(hint.to_str().unwrap(), owner.to_string(), "Trailers-Only");
-            }
-            client.inner().close();
-            server.shutdown();
-            server.wait().await.unwrap();
-        })
+            let status = client
+                .unary(keyed(key), "/test.Shard/Fail", Codec::default())
+                .await
+                .unwrap_err();
+            assert_eq!(status.code(), Code::FailedPrecondition);
+            assert_eq!(status.message(), format!("slot {owner}"));
+            let hint = status.metadata().get("compio-owner-slot").unwrap();
+            assert_eq!(hint.to_str().unwrap(), owner.to_string(), "Trailers-Only");
+        }
+        client.inner().close();
+        handle.shutdown();
+        handle.await.unwrap();
     });
 }

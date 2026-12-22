@@ -17,10 +17,10 @@
 //!     .register_encoded_file_descriptor_set(grpc_compio_health::pb::FILE_DESCRIPTOR_SET)
 //!     .build()?;
 //!
-//! Server::builder()
+//! Server::builder().listen("[::1]:50051".parse()?)
 //!     .add_service(reflection.v1())
 //!     .add_service(reflection.v1alpha())
-//!     .serve_at("[::1]:50051".parse()?)
+//!     .serve()
 //!     .await?;
 //! # Ok(())
 //! # }

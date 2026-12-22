@@ -15,9 +15,9 @@ use common::{Trigger, framed};
 use compio::quic::h3;
 use compio::quic::h3::error::Code as H3Code;
 use grpc_compio::codec::{ProstCodec, Streaming};
-use grpc_compio::routing::{Lookup, Placement, Route, RouteKey, RouteRequest, Slot};
+use grpc_compio::routing::{Lookup, Placement, Route, RouteKey, RouteRequest};
 use grpc_compio::rt;
-use grpc_compio::server::{Call, Grpc, IncomingCall, NamedService, Server, Service};
+use grpc_compio::server::{Call, Grpc, IncomingCall, NamedService, Server, Service, Slot};
 use grpc_compio::transport::{Error, ServerTlsConfig};
 use grpc_compio::{Code, Request, Response, Status};
 use http::HeaderMap;
@@ -191,9 +191,8 @@ async fn start(svc: Svc, server: Server) -> Running {
     let socket = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
     let addr = socket.local_addr().unwrap();
     let stop = Trigger::default();
-    let mut server = server;
-    let router = server.add_service(svc);
-    let serving = rt::spawn(router.serve_http3_with_socket(socket, stop.clone().wait()));
+    let router = server.http3_socket(socket).add_service(svc);
+    let serving = rt::spawn(router.serve_with_shutdown(stop.clone().wait()));
     Running {
         addr,
         stop,
@@ -279,17 +278,18 @@ fn a_server_binds_its_own_sockets() {
     rt::test(|| {
         let tls = pki.server();
         async move {
-            let mut server = Server::builder().tls_config(tls.clone()).unwrap();
-            server
-                .add_service(Svc::default())
-                .serve_http3_with_shutdown("127.0.0.1:0".parse().unwrap(), async {})
-                .await
-                .unwrap();
-            let mut both = Server::builder().tls_config(tls).unwrap();
-            both.add_service(Svc::default())
-                .serve_with_http3_and_shutdown("127.0.0.1:0".parse().unwrap(), async {})
-                .await
-                .unwrap();
+            for http3_only in [true, false] {
+                Server::builder()
+                    .listen("127.0.0.1:0".parse().unwrap())
+                    .http3(true)
+                    .http3_only(http3_only)
+                    .tls_config(tls.clone())
+                    .unwrap()
+                    .add_service(Svc::default())
+                    .serve_with_shutdown(async {})
+                    .await
+                    .unwrap();
+            }
         }
     });
 }
@@ -315,10 +315,12 @@ fn a_tls_config_without_quics_initial_suite_cannot_serve() {
         let tls = ServerTlsConfig::from_rustls(Arc::new(config));
         async move {
             let socket = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
-            let mut server = Server::builder().tls_config(tls).unwrap();
-            let err = server
+            let err = Server::builder()
+                .http3_socket(socket)
+                .tls_config(tls)
+                .unwrap()
                 .add_service(Svc::default())
-                .serve_http3_with_socket(socket, async {})
+                .serve_with_shutdown(async {})
                 .await
                 .unwrap_err();
             assert!(err.to_string().contains("HTTP/3 needs TLS 1.3"), "{err}");
@@ -349,18 +351,6 @@ fn a_stream_limit_and_keepalive_without_steering_serve_calls() {
             server.shutdown().await;
         }
     });
-}
-
-/// Per-slot sockets share one port.
-#[test]
-fn per_slot_sockets_share_a_port() {
-    let sockets =
-        grpc_compio::server::bind_http3_per_slot("127.0.0.1:0".parse().unwrap(), 2).unwrap();
-    assert_eq!(sockets.len(), 2);
-    assert_eq!(
-        sockets[0].local_addr().unwrap().port(),
-        sockets[1].local_addr().unwrap().port()
-    );
 }
 
 /// The server's call filter refuses HTTP/3 calls too, before routing.
@@ -411,40 +401,47 @@ fn routing_rejects_and_resolves_http3_calls() {
         let tls = pki.server();
         let pki = pki.clone();
         async move {
-            let slot = Slot::group(1).next().unwrap();
-            let server = Server::builder()
-                .tls_config(tls)
-                .unwrap()
-                .slot(&slot)
-                .route_by(Unknown, |req: &RouteRequest| {
-                    if req.metadata().contains_key("x-bridge") {
-                        Route::Bridge
-                    } else if req.metadata().contains_key("x-reject") {
-                        Route::Reject(Status::invalid_argument("rejected"))
-                    } else {
-                        Route::Key(RouteKey::from(7u64))
-                    }
-                });
-            let server = start(Svc::default(), server).await;
-            let (_conn, mut send) = connect(server.addr, &pki, None).await;
+            let handle = Slot::new("h3")
+                .add_server(move |_slot| {
+                    Server::builder()
+                        .listen("127.0.0.1:0".parse().unwrap())
+                        .http3_only(true)
+                        .tls_config(tls)
+                        .unwrap()
+                        .route_by(Unknown, |req: &RouteRequest| {
+                            if req.metadata().contains_key("x-bridge") {
+                                Route::Bridge
+                            } else if req.metadata().contains_key("x-reject") {
+                                Route::Reject(Status::invalid_argument("rejected"))
+                            } else {
+                                Route::Key(RouteKey::from(7u64))
+                            }
+                        })
+                        .add_service(Svc::default())
+                })
+                .serve();
+            handle.ready().await.unwrap();
+            let addr = handle.local_addrs()[0];
+            let (_conn, mut send) = connect(addr, &pki, None).await;
             let rejected = unary(
                 &mut send,
-                request(server.addr, "Say", &[("x-reject", "1")]),
+                request(addr, "Say", &[("x-reject", "1")]),
                 say("x"),
             )
             .await;
             assert_eq!(rejected.code(), Code::InvalidArgument, "{rejected:?}");
             let bridged = unary(
                 &mut send,
-                request(server.addr, "Say", &[("x-bridge", "1")]),
+                request(addr, "Say", &[("x-bridge", "1")]),
                 say("x"),
             )
             .await;
             assert_eq!(bridged.code(), Code::Unavailable, "{bridged:?}");
-            let resolved = unary(&mut send, request(server.addr, "Say", &[]), say("x")).await;
+            let resolved = unary(&mut send, request(addr, "Say", &[]), say("x")).await;
             assert_eq!(resolved.code(), Code::Ok, "{resolved:?}");
             drop(send);
-            server.shutdown().await;
+            handle.shutdown();
+            handle.await.unwrap();
         }
     });
 }

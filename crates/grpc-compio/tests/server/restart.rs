@@ -28,7 +28,11 @@ async fn serve_one_call(listener: Listener) {
     let stop = Trigger::default();
     let mut builder = Server::builder();
     let router = builder.add_service(Okay);
-    let serving = rt::spawn(router.serve_with_listener(listener, stop.clone().wait()));
+    let serving = rt::spawn(
+        router
+            .listener(listener)
+            .serve_with_shutdown(stop.clone().wait()),
+    );
     let mut h2 = connect(addr).await;
     let answer = call(&mut h2, request("/test.Okay/Call", &[]), Bytes::new()).await;
     assert_eq!(answer.code(), Code::Ok);

@@ -139,8 +139,9 @@ fn a_fatal_accept_failure_ends_serve_with_the_error() {
         fault::inject(Rule::new(Site::ServerAccept, io(ErrorKind::PermissionDenied)).times(1))
             .unwrap();
         let served = Server::builder()
+            .listen("127.0.0.1:50051".parse().unwrap())
             .add_service(Counted(Rc::default()))
-            .serve_at("127.0.0.1:50051".parse().unwrap())
+            .serve()
             .await;
         let error = format!("{:?}", served.unwrap_err());
         assert!(error.contains("injected"), "{error}");
@@ -518,11 +519,11 @@ fn http3_response_streams_take_resets_and_goaways_too() {
         let socket = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
         let addr = socket.local_addr().unwrap();
         let router = Server::builder()
+            .http3_socket(socket)
             .tls_config(pki.server())
             .unwrap()
             .add_service(Counted(calls.clone()));
-        let _serving =
-            rt::spawn(router.serve_http3_with_socket(socket, std::future::pending::<()>()));
+        let _serving = rt::spawn(router.serve());
         let channel = Endpoint::from_shared(format!("https://{addr}"))
             .unwrap()
             .http3(true)

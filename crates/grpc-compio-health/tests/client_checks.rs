@@ -86,7 +86,11 @@ async fn start(n: usize, status: ServingStatus) -> Running {
     let addr = listener.local_addr().unwrap();
     let stop = Trigger::default();
     let router = Server::builder().add_service(reporter.service().into_server());
-    let serving = rt::spawn(router.serve_with_listener(listener, stop.clone().wait()));
+    let serving = rt::spawn(
+        router
+            .listener(listener)
+            .serve_with_shutdown(stop.clone().wait()),
+    );
     Running {
         addr,
         reporter,
@@ -115,7 +119,11 @@ async fn start_bare() -> Running {
     let addr = listener.local_addr().unwrap();
     let stop = Trigger::default();
     let router = Server::builder().add_service(Bare);
-    let serving = rt::spawn(router.serve_with_listener(listener, stop.clone().wait()));
+    let serving = rt::spawn(
+        router
+            .listener(listener)
+            .serve_with_shutdown(stop.clone().wait()),
+    );
     Running {
         addr,
         reporter: HealthReporter::new(),

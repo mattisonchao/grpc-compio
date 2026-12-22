@@ -80,7 +80,11 @@ fn the_first_attempt_sends_the_time_left_after_connecting() {
         let listener = port.listener().await;
         let stop = crate::common::Trigger::default();
         let router = Server::builder().add_service(service);
-        let serving = rt::spawn(router.serve_with_listener(listener, stop.clone().wait()));
+        let serving = rt::spawn(
+            router
+                .listener(listener)
+                .serve_with_shutdown(stop.clone().wait()),
+        );
         let server = Running {
             addr,
             stop,

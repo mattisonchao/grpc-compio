@@ -43,9 +43,9 @@ pub const DEFAULT_MIN_REPORT_INTERVAL: Duration = Duration::from_secs(30);
 ///
 /// # async fn serve_one_slot(recorder: ServerMetricRecorder) -> Result<(), grpc_compio::transport::Error> {
 /// let orca = OrcaService::new(&recorder).min_report_interval(Duration::from_secs(5));
-/// Server::builder()
+/// Server::builder().listen("[::1]:50051".parse().unwrap())
 ///     .add_service(orca.into_server())
-///     .serve_at("[::1]:50051".parse().unwrap())
+///     .serve()
 ///     .await
 /// # }
 /// ```

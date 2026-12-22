@@ -48,8 +48,9 @@ fn a_lookup_subscribes_its_cluster_and_calls_reach_it() {
         let rls_addr = socket.local_addr().unwrap();
         let rls = rt::spawn(
             Server::builder()
+                .listener(socket)
                 .add_service(RouteLookupServiceServer::new(Lookup))
-                .serve_with_listener(socket, std::future::pending()),
+                .serve(),
         );
 
         let store = Rc::new(Store::default());

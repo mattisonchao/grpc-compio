@@ -184,11 +184,11 @@ pub(crate) async fn run(a: &BTreeMap<String, String>) -> Result<(), Box<dyn std:
         // and CSDS) on the stats port too.
         AdminServices::new(&Channelz::new())
             .add_service(CsdsService::new([client.clone()]).into_server())
-            .add_to(Server::builder())
+            .add_to(Server::builder().listen(addr))
             .add_service(LoadBalancerStatsServiceServer::new(StatsService(
                 stats.clone(),
             )))
-            .serve_at(addr),
+            .serve(),
     );
 
     let period = Duration::from_micros(1_000_000 / qps.max(1));

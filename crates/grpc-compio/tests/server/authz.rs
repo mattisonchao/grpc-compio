@@ -305,7 +305,8 @@ fn chained_policies_built_in_code() {
         let serving = rt::spawn(
             server
                 .add_service(Svc::default())
-                .serve_with_listener(listener, stop.clone().wait()),
+                .listener(listener)
+                .serve_with_shutdown(stop.clone().wait()),
         );
         assert_eq!(call(addr, "/test.Svc/Get", &[]).await.unwrap(), 7);
         assert_denied(call(addr, "/test.Svc/Get", &[("x-flag", "test")]).await);

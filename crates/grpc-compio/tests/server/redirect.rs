@@ -394,7 +394,8 @@ async fn serve_slot(
     };
     let serving = server
         .add_service(Shard { slot: me.get() })
-        .serve_with_listener(listener, stop.wait());
+        .listener(listener)
+        .serve_with_shutdown(stop.wait());
     let mut serving = std::pin::pin!(serving);
     // The first poll claims the slot for this server. Only then is the
     // address published, so a test that starts another server on the slot

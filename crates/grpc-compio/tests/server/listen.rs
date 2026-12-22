@@ -33,8 +33,9 @@ fn serve_on_the_listen_address_works() {
         let serving = rt::spawn(
             Server::builder()
                 .listen(addr)
+                .listen(addr)
                 .fallback(Okay)
-                .serve_at_with_shutdown(addr, stop.clone().wait()),
+                .serve_with_shutdown(stop.clone().wait()),
         );
         let mut h2 = loop {
             if rt::TcpStream::connect(addr).await.is_ok() {
@@ -54,9 +55,10 @@ fn serve_on_another_address_than_listen_is_config_error() {
     rt::test(|| async {
         let (listen, other) = (free_addr(), free_addr());
         let served = Server::builder()
+            .listen(other)
             .listen(listen)
             .fallback(Okay)
-            .serve_at(other)
+            .serve()
             .await;
         match served {
             Err(Error::Config(message)) => {

@@ -58,9 +58,7 @@ async fn recording_backend(pki: &Pki) -> (SocketAddr, rt::JoinHandle<()>, SeenSn
         .unwrap();
     let router = server.add_service(Echo);
     let task = rt::spawn(async move {
-        let _ = router
-            .serve_with_listener(listener, std::future::pending())
-            .await;
+        let _ = router.listener(listener).serve().await;
     });
     (addr, task, seen)
 }

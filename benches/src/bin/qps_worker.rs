@@ -48,8 +48,9 @@ mod real {
             });
         });
         Server::builder()
+            .listen(addr)
             .add_service(WorkerServiceServer::new(worker))
-            .serve_at(addr)
+            .serve()
             .await?;
         Ok(())
     }

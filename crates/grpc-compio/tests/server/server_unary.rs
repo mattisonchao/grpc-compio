@@ -140,7 +140,11 @@ async fn start(
     let trigger = Trigger::default();
     let mut server = server;
     let router = server.add_service(echo);
-    let serving = rt::spawn(router.serve_with_listener(listener, trigger.clone().wait()));
+    let serving = rt::spawn(
+        router
+            .listener(listener)
+            .serve_with_shutdown(trigger.clone().wait()),
+    );
     (addr, trigger, serving)
 }
 
@@ -446,7 +450,11 @@ fn graceful_shutdown_lets_calls_finish() {
         let stop = Trigger::default();
         let mut server = Server::builder();
         let router = server.add_service(Counted(calls.clone()));
-        let serving = rt::spawn(router.serve_with_listener(listener, stop.clone().wait()));
+        let serving = rt::spawn(
+            router
+                .listener(listener)
+                .serve_with_shutdown(stop.clone().wait()),
+        );
         let mut h2 = connect(addr).await;
         let a = call(&mut h2, request("/test.Echo/Say", &[]), say("before")).await;
         assert_eq!(a.code(), Code::Ok);

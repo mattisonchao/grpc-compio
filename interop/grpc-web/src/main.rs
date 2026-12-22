@@ -55,10 +55,11 @@ async fn main() {
         .expect("an address such as 127.0.0.1:8080");
     println!("grpc-web echo server on {addr}");
     Server::builder()
+        .listen(addr)
         .accept_http1(true)
         .http_adapter(GrpcWebLayer::new())
         .add_service(Echo)
-        .serve_at(addr)
+        .serve()
         .await
         .expect("the server runs");
 }

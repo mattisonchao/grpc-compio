@@ -82,7 +82,11 @@ fn ipv6_targets() {
         let stop = Trigger::default();
         let mut server = Server::builder();
         let router = server.add_service(script(|_call| async { Status::unimplemented("v6") }));
-        let serving = rt::spawn(router.serve_with_listener(listener, stop.clone().wait()));
+        let serving = rt::spawn(
+            router
+                .listener(listener)
+                .serve_with_shutdown(stop.clone().wait()),
+        );
         let channel = Channel::from_target(&format!("ipv6:[::1]:{}", addr.port())).unwrap();
         reaches(&channel).await;
         drop(channel);
@@ -116,7 +120,11 @@ fn unix_targets() {
         let stop = Trigger::default();
         let mut server = Server::builder();
         let router = server.add_service(script(|_call| async { Status::unimplemented("unix") }));
-        let serving = rt::spawn(router.serve_with_listener(listener, stop.clone().wait()));
+        let serving = rt::spawn(
+            router
+                .listener(listener)
+                .serve_with_shutdown(stop.clone().wait()),
+        );
         let absolute = path.display().to_string();
         for target in [format!("unix:{absolute}"), format!("unix://{absolute}")] {
             let channel = Channel::from_target(&target).unwrap();

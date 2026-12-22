@@ -47,8 +47,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let addr = "[::1]:50051".parse()?;
     println!("GreeterServer listening on {addr}");
     Server::builder()
+        .listen(addr)
         .add_service(GreeterServer::new(MyGreeter::default()))
-        .serve_at(addr)
+        .serve()
         .await?;
     Ok(())
 }

@@ -117,10 +117,11 @@ async fn start() -> (Running, rustls::ClientConfig) {
     let addr = socket.local_addr().unwrap();
     let stop = Trigger::default();
     let router = Server::builder()
+        .http3_socket(socket)
         .tls_config(pki.server())
         .unwrap()
         .add_service(Echo::default());
-    let serving = rt::spawn(router.serve_http3_with_socket(socket, stop.clone().wait()));
+    let serving = rt::spawn(router.serve_with_shutdown(stop.clone().wait()));
     (
         Running {
             addr,
@@ -350,11 +351,12 @@ fn the_shutdown_grace_cancels_calls_still_running() {
         let addr = socket.local_addr().unwrap();
         let stop = Trigger::default();
         let router = Server::builder()
+            .http3_socket(socket)
             .shutdown_grace(grace)
             .tls_config(pki.server())
             .unwrap()
             .add_service(echo.clone());
-        let serving = rt::spawn(router.serve_http3_with_socket(socket, stop.clone().wait()));
+        let serving = rt::spawn(router.serve_with_shutdown(stop.clone().wait()));
         let (_endpoint, mut send) = connect(addr, pki.rustls_client()).await;
         let req = request(addr, "/test.Echo/Sleep", &[("grpc-timeout", "30S")]);
         let mut stream = send.send_request(req).await.unwrap();

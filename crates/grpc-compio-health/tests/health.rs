@@ -71,7 +71,11 @@ async fn start(reporter: &HealthReporter) -> Running {
     let addr = listener.local_addr().unwrap();
     let stop = Trigger::default();
     let router = Server::builder().add_service(reporter.service().into_server());
-    let serving = rt::spawn(router.serve_with_listener(listener, stop.clone().wait()));
+    let serving = rt::spawn(
+        router
+            .listener(listener)
+            .serve_with_shutdown(stop.clone().wait()),
+    );
     Running {
         addr,
         stop,
@@ -466,8 +470,9 @@ fn health_reporter_pairs_a_reporter_with_a_server() {
         let stop = Trigger::default();
         let serving = rt::spawn(
             Server::builder()
+                .listener(listener)
                 .add_service(server)
-                .serve_with_listener(listener, stop.clone().wait()),
+                .serve_with_shutdown(stop.clone().wait()),
         );
         let running = Running {
             addr,
@@ -528,8 +533,9 @@ fn wait_until_serving_fails_when_the_watch_ends() {
         let stop = Trigger::default();
         let serving = rt::spawn(
             Server::builder()
+                .listener(listener)
                 .add_service(HealthServer::new(EndsWatch))
-                .serve_with_listener(listener, stop.clone().wait()),
+                .serve_with_shutdown(stop.clone().wait()),
         );
         let server = Running {
             addr,

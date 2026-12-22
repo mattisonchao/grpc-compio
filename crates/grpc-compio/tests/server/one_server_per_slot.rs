@@ -66,7 +66,11 @@ async fn serving(
     let listener = bind().await;
     let addr = listener.local_addr().unwrap();
     let stop = Trigger::default();
-    let task = rt::spawn(router.serve_with_listener(listener, stop.clone().wait()));
+    let task = rt::spawn(
+        router
+            .listener(listener)
+            .serve_with_shutdown(stop.clone().wait()),
+    );
     // Let it start serving, and so claim its slot.
     rt::sleep(std::time::Duration::from_millis(10)).await;
     (addr, stop, task)
@@ -86,22 +90,25 @@ fn a_second_server_on_a_served_slot_and_port_fails_with_config_error() {
             let (addr, stop, first) = serving(on_slot(&slots[1], routed)).await;
             // Before binding: an address in use still gives the
             // configuration error, not a bind error.
-            assert_slot_taken(on_slot(&slots[1], routed).serve_at(addr).await, 1);
+            assert_slot_taken(on_slot(&slots[1], routed).listen(addr).serve().await, 1);
             assert_slot_taken(
                 on_slot(&slots[1].clone(), routed)
-                    .serve_at_with_shutdown(addr, std::future::ready(()))
+                    .listen(addr)
+                    .serve_with_shutdown(std::future::ready(()))
                     .await,
                 1,
             );
             assert_slot_taken(
                 on_slot(&slots[1], routed)
-                    .serve_with_listener(on_port(addr).await, std::future::ready(()))
+                    .listener(on_port(addr).await)
+                    .serve_with_shutdown(std::future::ready(()))
                     .await,
                 1,
             );
             // Another slot of the group is free.
             on_slot(&slots[0], routed)
-                .serve_with_listener(bind().await, std::future::ready(()))
+                .listener(bind().await)
+                .serve_with_shutdown(std::future::ready(()))
                 .await
                 .unwrap();
             // The first server keeps serving.
@@ -126,7 +133,8 @@ fn a_slot_is_free_again_once_its_server_stops() {
         let (addr, stop, first) = serving(on_slot(&slot, true)).await;
         assert_slot_taken(
             on_slot(&slot, true)
-                .serve_with_listener(on_port(addr).await, std::future::ready(()))
+                .listener(on_port(addr).await)
+                .serve_with_shutdown(std::future::ready(()))
                 .await,
             0,
         );

@@ -7,19 +7,18 @@ use crate::certs;
 use crate::common::placements::{HashPlacement, shard_router};
 
 use std::net::SocketAddr;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use futures_util::StreamExt;
+use grpc_compio::BoxError;
 use grpc_compio::client::{Channel, Endpoint, Grpc as Client};
 use grpc_compio::codec::{ProstCodec, Streaming};
-use grpc_compio::routing::Slot;
 use grpc_compio::rt;
 use grpc_compio::server::Server;
-use grpc_compio::server::{Call, Grpc, NamedService, Service};
+use grpc_compio::server::{Call, Grpc, NamedService, Service, Slots, SlotsHandle};
 use grpc_compio::service::{CallInfo, CallObserver, CallSpan};
-use grpc_compio::transport::{ClientTlsConfig, ServerTlsConfig};
+use grpc_compio::transport::ClientTlsConfig;
 use grpc_compio::{Request, Response, Status};
 
 #[derive(Clone, PartialEq, prost::Message)]
@@ -124,56 +123,24 @@ impl CallObserver for Starts {
     }
 }
 
-/// `n` slots, each serving HTTP/3 on its own UDP port, each a thread.
+/// `n` slots, each serving HTTP/3 on its own UDP port.
 struct Cluster {
     addrs: Vec<SocketAddr>,
     client_tls: ClientTlsConfig,
     /// Each call the observers saw start: its slot, and whether it was
     /// handed off.
     started: Log,
-    stop: Arc<AtomicBool>,
-    threads: Vec<std::thread::JoinHandle<()>>,
+    slots: SlotsHandle,
 }
 
-/// Slot `routed` of a cluster of `n`: binds its socket, queues `early`
-/// datagrams on it, reports its address to `bound`, then serves until
-/// `stop`.
-async fn serve_slot(
-    routed: Slot,
-    n: u32,
-    early: usize,
-    server_tls: ServerTlsConfig,
-    started: Log,
-    stop: Arc<AtomicBool>,
-    bound: std::sync::mpsc::Sender<(u32, SocketAddr)>,
-) {
-    let slot = routed.id().get();
-    let mut server = Server::builder()
-        .tls_config(server_tls)
-        .unwrap()
-        .observer(Starts { slot, log: started })
-        .slot(&routed)
-        .route_by(HashPlacement::new(n), shard_router);
-    let stopped = async {
-        while !stop.load(Ordering::Relaxed) {
-            rt::sleep(Duration::from_millis(5)).await;
-        }
-    };
-    let server = server.add_service(Shard { slot });
-    let any = "127.0.0.1:0";
-    let socket = std::net::UdpSocket::bind(any).unwrap();
-    let sender = std::net::UdpSocket::bind(any).unwrap();
-    let port = socket.local_addr().unwrap().port();
+/// A socket with `early` datagrams queued on it.
+fn socket_with(early: usize) -> std::io::Result<std::net::UdpSocket> {
+    let socket = std::net::UdpSocket::bind("127.0.0.1:0")?;
+    let sender = std::net::UdpSocket::bind("127.0.0.1:0")?;
     for i in 0..early {
-        let to = SocketAddr::from(([127, 0, 0, 1], port));
-        sender.send_to(&[i as u8; 1200], to).unwrap();
+        sender.send_to(&[i as u8; 1200], socket.local_addr()?)?;
     }
-    let ip = std::net::IpAddr::from([127, 0, 0, 1]);
-    bound.send((slot, SocketAddr::new(ip, port))).unwrap();
-    server
-        .serve_http3_with_socket(socket, stopped)
-        .await
-        .unwrap();
+    Ok(socket)
 }
 
 impl Cluster {
@@ -186,37 +153,33 @@ impl Cluster {
     async fn start_with(n: u32, early: usize) -> Cluster {
         let pki = certs::Pki::new();
         let started = Log::default();
-        let stop = Arc::new(AtomicBool::new(false));
         let (tx, rx) = std::sync::mpsc::channel();
-        let threads = Slot::group(n)
-            .map(|routed| {
-                let (server_tls, started, stop, tx) =
-                    (pki.server(), started.clone(), stop.clone(), tx.clone());
-                std::thread::Builder::new()
-                    .name(format!("slot-{}", routed.id().get()))
-                    .spawn(move || {
-                        rt::block_on(serve_slot(routed, n, early, server_tls, started, stop, tx));
+        let (server_tls, log) = (pki.server(), started.clone());
+        let slots = Slots::new("slot", n as usize)
+            .add_server(move |routed| {
+                let slot = routed.id().get();
+                let socket = socket_with(early)?;
+                tx.send((slot, socket.local_addr()?))?;
+                let server = Server::builder()
+                    .http3_socket(socket)
+                    .tls_config(server_tls.clone())?
+                    .observer(Starts {
+                        slot,
+                        log: log.clone(),
                     })
-                    .unwrap()
+                    .route_by(HashPlacement::new(n), shard_router)
+                    .add_service(Shard { slot });
+                Ok::<_, BoxError>(server)
             })
-            .collect();
-        let mut addrs = vec![None; n as usize];
-        let mut reported = 0;
-        while reported < n {
-            match rx.try_recv() {
-                Ok((slot, addr)) => {
-                    addrs[slot as usize] = Some(addr);
-                    reported += 1;
-                }
-                Err(_) => rt::sleep(Duration::from_millis(1)).await,
-            }
-        }
+            .serve();
+        slots.ready().await.unwrap();
+        let mut addrs: Vec<(u32, SocketAddr)> = rx.try_iter().collect();
+        addrs.sort_unstable();
         Cluster {
-            addrs: addrs.into_iter().map(Option::unwrap).collect(),
+            addrs: addrs.into_iter().map(|(_, addr)| addr).collect(),
             client_tls: pki.client().domain_name("localhost"),
             started,
-            stop,
-            threads,
+            slots,
         }
     }
 
@@ -230,14 +193,8 @@ impl Cluster {
     }
 
     async fn stop(self) {
-        self.stop.store(true, Ordering::Relaxed);
-        for thread in self.threads {
-            // Join off the test's runtime, which the client may still use.
-            while !thread.is_finished() {
-                rt::sleep(Duration::from_millis(1)).await;
-            }
-            thread.join().unwrap();
-        }
+        self.slots.shutdown();
+        self.slots.await.unwrap();
     }
 }
 

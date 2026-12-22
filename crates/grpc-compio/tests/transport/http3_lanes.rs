@@ -1,15 +1,16 @@
-//! HTTP/3 on `PerSlot` servers with `Server::http3(true)`: each server
+//! HTTP/3 on the servers of `Slots` with `Server::http3(true)`: each server
 //! serves HTTP/3 on UDP on its own `listen` port, every slot, next to h2 on
 //! TCP; two such servers keep their datagrams apart.
 
 use std::net::SocketAddr;
+use std::sync::Arc;
 
 use crate::certs;
 
 use grpc_compio::client::{Endpoint, Grpc as Client};
 use grpc_compio::codec::ProstCodec;
-use grpc_compio::server::{Call, Grpc, NamedService, PerSlot, Server, Service};
-use grpc_compio::transport::Error;
+use grpc_compio::server::{Call, Grpc, NamedService, Router, Server, Service, SlotContext, Slots};
+use grpc_compio::transport::{Error, ServerTlsConfig};
 use grpc_compio::{Request, Response, Status, rt};
 
 #[derive(Clone, PartialEq, prost::Message)]
@@ -68,73 +69,30 @@ async fn ask(addr: SocketAddr, pki: &certs::Pki, http3: bool) -> (String, Option
     (reply.into_inner().text, alt_svc)
 }
 
-#[test]
-fn an_http3_server_serves_h3_on_its_port() {
-    let pki = certs::Pki::new();
-    let tls = pki.server();
-    let server = PerSlot::new(2)
-        .serve(move |slot| {
-            [Server::builder()
-                .listen(any())
-                .http3(true)
-                .tls_config(tls.clone())
-                .unwrap()
-                .add_service(Named(format!("{}", slot.id())))]
-        })
-        .unwrap();
-    let addr = server.local_addr().unwrap();
-    rt::block_on(async {
-        let (text, _) = ask(addr, &pki, true).await;
-        assert!(text == "0" || text == "1", "{text}");
-        // h2 on the same port points at HTTP/3 there.
-        let (_, alt_svc) = ask(addr, &pki, false).await;
-        let alt_svc = alt_svc.expect("an alt-svc header");
-        assert!(alt_svc.contains(&format!(":{}", addr.port())), "{alt_svc}");
-    });
-    server.shutdown();
-    server.join().unwrap();
-}
-
-#[test]
-fn http3_without_tls_is_config_error() {
-    let started = PerSlot::new(2).serve(|_slot| {
-        [Server::builder()
-            .listen(any())
-            .http3(true)
-            .add_service(Named(String::new()))]
-    });
-    match started {
-        Err(Error::Config(message)) => assert!(message.contains("tls_config"), "{message}"),
-        Err(other) => panic!("expected Error::Config, got {other:?}"),
-        Ok(server) => {
-            server.shutdown();
-            let _ = server.join();
-            panic!("expected Error::Config, but it started");
-        }
-    }
+/// Serves HTTP/3 and h2 on a port of the system's choice as `name/slot`.
+fn named(slot: &SlotContext, name: &str, tls: &ServerTlsConfig) -> Router {
+    Server::builder()
+        .listen(any())
+        .http3(true)
+        .tls_config(tls.clone())
+        .unwrap()
+        .add_service(Named(format!("{name}/{}", slot.id())))
 }
 
 /// Two HTTP/3 servers on a slot, each on its own port with steering on:
-/// every HTTP/3 call reaches the service of the port it was sent to.
+/// every HTTP/3 call reaches the service of the port it was sent to, and h2
+/// there points at it.
 #[test]
 fn two_http3_servers_keep_datagrams_apart() {
     let pki = certs::Pki::new();
-    let tls = pki.server();
-    let server = PerSlot::new(2)
-        .serve(move |slot| {
-            let named = |name: &str| {
-                Server::builder()
-                    .listen(any())
-                    .http3(true)
-                    .tls_config(tls.clone())
-                    .unwrap()
-                    .add_service(Named(format!("{name}/{}", slot.id())))
-            };
-            [named("A"), named("B")]
-        })
-        .unwrap();
-    let addrs = server.local_addrs().to_vec();
+    let (tls_a, tls_b) = (pki.server(), pki.server());
     rt::block_on(async {
+        let handle = Slots::new("h3", 2)
+            .add_server(move |slot| named(&slot, "A", &tls_a))
+            .add_server(move |slot| named(&slot, "B", &tls_b))
+            .serve();
+        handle.ready().await.unwrap();
+        let addrs = handle.local_addrs();
         for _ in 0..8 {
             for (addr, name) in [(addrs[0], "A"), (addrs[1], "B")] {
                 let (text, _) = ask(addr, &pki, true).await;
@@ -144,7 +102,61 @@ fn two_http3_servers_keep_datagrams_apart() {
                 );
             }
         }
+        for addr in addrs {
+            let (_, alt_svc) = ask(addr, &pki, false).await;
+            let alt_svc = alt_svc.expect("an alt-svc header");
+            assert!(alt_svc.contains(&format!(":{}", addr.port())), "{alt_svc}");
+        }
+        handle.shutdown();
+        handle.await.unwrap();
     });
-    server.shutdown();
-    server.join().unwrap();
+}
+
+/// A TLS config whose provider has no TLS 1.3 cipher suite: fine for h2,
+/// refused by QUIC.
+fn tls12_only(pki: &certs::Pki) -> ServerTlsConfig {
+    use rustls::pki_types::pem::PemObject;
+    let key = rustls::pki_types::PrivateKeyDer::from_pem_slice(pki.key.as_bytes()).unwrap();
+    let cert = rustls::pki_types::CertificateDer::from_pem_slice(pki.cert.as_bytes()).unwrap();
+    #[allow(deprecated)]
+    let mut provider = rustls::crypto::ring::default_provider();
+    provider
+        .cipher_suites
+        .retain(|suite| suite.version() == &rustls::version::TLS12);
+    let config = rustls::ServerConfig::builder_with_provider(Arc::new(provider))
+        .with_protocol_versions(&[&rustls::version::TLS12])
+        .unwrap()
+        .with_no_client_auth()
+        .with_single_cert(vec![cert], key)
+        .unwrap();
+    ServerTlsConfig::from_rustls(Arc::new(config))
+}
+
+/// HTTP/3 without TLS, or with a config QUIC can't use, fails the slots
+/// before any server accepts.
+#[test]
+fn http3_with_no_tls_it_can_use_fails_the_slots() {
+    let pki = certs::Pki::new();
+    for (tls, says) in [(None, "tls_config"), (Some(tls12_only(&pki)), "TLS 1.3")] {
+        rt::block_on(async {
+            let handle = Slots::new("h3", 2)
+                .add_server(|_slot| {
+                    Server::builder()
+                        .listen(any())
+                        .add_service(Named(String::new()))
+                })
+                .add_server(move |_slot| {
+                    let mut server = Server::builder().listen(any()).http3(true);
+                    if let Some(tls) = &tls {
+                        server = server.tls_config(tls.clone())?;
+                    }
+                    Ok::<_, Error>(server.add_service(Named(String::new())))
+                })
+                .serve();
+            match handle.await {
+                Err(Error::Tls(message)) => assert!(message.contains(says), "{message}"),
+                other => panic!("expected Error::Tls ({says}), got {other:?}"),
+            }
+        });
+    }
 }

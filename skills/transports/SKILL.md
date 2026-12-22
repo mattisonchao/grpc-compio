@@ -40,9 +40,9 @@ Every byte-stream transport (TCP, Unix, in-process, custom) carries HTTP/2, with
 use grpc_compio::server::{Listener, ListenerOptions, Server};
 
 let listener = Listener::bind(addr, ListenerOptions::new().reuse_port(true)).await?;
-Server::builder()
+Server::builder().listener(listener)
     .add_service(GreeterServer::new(MyGreeter::default()))
-    .serve_with_listener(listener, std::future::pending())
+    .serve()
     .await?;
 ```
 
@@ -52,7 +52,7 @@ Server::builder()
 
 ```rust
 let listener = Listener::bind_unix("/run/greeter.sock").await?;
-// ...serve_with_listener(listener, signal)
+// ...listener(listener).serve_with_shutdown(signal)
 
 let client = GreeterClient::connect("unix:/run/greeter.sock").await?;
 ```
@@ -73,7 +73,7 @@ A server and its clients on the same slot, connected without sockets but still o
 ```rust
 let (listener, endpoint) = Listener::in_process();
 let router = Server::builder().add_service(GreeterServer::new(MyGreeter::default()));
-grpc_compio::rt::spawn(router.serve_with_listener(listener, std::future::pending())).detach();
+grpc_compio::rt::spawn(router.listener(listener).serve()).detach();
 
 let client = GreeterClient::new(endpoint.connect_lazy());
 ```
@@ -119,7 +119,7 @@ let channel = Endpoint::from_static("http://backend:50051")
 
 ```rust
 let (listener, acceptor) = Listener::external();
-grpc_compio::rt::spawn(router.serve_with_listener(listener, shutdown)).detach();
+grpc_compio::rt::spawn(router.listener(listener).serve_with_shutdown(shutdown)).detach();
 acceptor.hand_over(Accepted::from_std(socket)?)?;                 // a real socket
 acceptor.hand_over(Accepted::new(pipe).with_remote_addr(peer))?; // any stream
 ```
@@ -165,10 +165,10 @@ grpc-compio = { version = "0.11", features = ["http3"] }
 
 ```rust
 // Server: needs the server's TLS config; ALPN becomes h3.
-Server::builder()
+Server::builder().listen("[::]:50051".parse()?).http3_only(true)
     .tls_config(ServerTlsConfig::new().identity(identity))?
     .add_service(GreeterServer::new(MyGreeter::default()))
-    .serve_http3("[::]:50051".parse()?)
+    .serve()
     .await?;
 
 // Client

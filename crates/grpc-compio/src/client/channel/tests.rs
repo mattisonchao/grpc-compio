@@ -304,7 +304,7 @@ mod served {
         let addr = listener.local_addr().unwrap();
         let mut server = Server::builder().http2_max_header_list_size(64);
         let router = server.add_service_named("test.Hand", Nothing);
-        let serving = router.serve_with_listener(listener, std::future::pending());
+        let serving = router.listener(listener).serve();
         rt::spawn(serving).detach();
         addr
     }

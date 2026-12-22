@@ -130,9 +130,10 @@ async fn control_plane(a: &BTreeMap<String, String>) -> Result<(), Box<dyn std::
         },
     );
     Server::builder()
+        .listen(addr)
         .add_service(AdsServer::new(store))
         .add_service(lrs)
-        .serve_at(addr)
+        .serve()
         .await?;
     Ok(())
 }
@@ -141,8 +142,9 @@ async fn backend(a: &BTreeMap<String, String>) -> Result<(), Box<dyn std::error:
     let addr: SocketAddr = format!("0.0.0.0:{}", need(a, "port")).parse()?;
     let hostname = need(a, "hostname").to_owned();
     Server::builder()
+        .listen(addr)
         .add_service(TestServiceServer::new(Backend { hostname }))
-        .serve_at(addr)
+        .serve()
         .await?;
     Ok(())
 }
@@ -185,8 +187,9 @@ async fn rls_server(a: &BTreeMap<String, String>) -> Result<(), Box<dyn std::err
         default: a.get("default").cloned().unwrap_or_default(),
     };
     Server::builder()
+        .listen(addr)
         .add_service(RouteLookupServiceServer::new(rls))
-        .serve_at(addr)
+        .serve()
         .await?;
     Ok(())
 }

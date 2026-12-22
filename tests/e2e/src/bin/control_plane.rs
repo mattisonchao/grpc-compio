@@ -37,8 +37,9 @@ async fn run(flags: &Flags) -> Result<(), Box<dyn std::error::Error>> {
     println!("LISTENING {}", listener.local_addr()?);
     let _ = std::io::stdout().flush();
     Server::builder()
+        .listener(listener)
         .add_service(AdsServer::new(Store::from_scenario(&scenario)))
-        .serve_with_listener(listener, stdin_closed())
+        .serve_with_shutdown(stdin_closed())
         .await?;
     Ok(())
 }

@@ -157,8 +157,9 @@ fn a_connection_without_an_address_tells_nothing() {
         let stop = Trigger::default();
         let serving = rt::spawn(
             Server::builder()
+                .listener(listener)
                 .add_service(service(0))
-                .serve_with_listener(listener, stop.clone().wait()),
+                .serve_with_shutdown(stop.clone().wait()),
         );
         let log = Log::default();
         let channel = endpoint.connect_lazy().observer(log.clone());

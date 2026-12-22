@@ -230,11 +230,6 @@ impl Router {
         let (tcp, udp) = (true, false);
         #[cfg(feature = "http3")]
         if any_udp {
-            if !self.has_tls() {
-                return Err(Error::Config(
-                    "HTTP/3 (Server::http3) needs a tls_config".to_owned(),
-                ));
-            }
             self.check_http3()?;
             if !tcp && own.tcp.is_some() {
                 return Err(Error::Config(

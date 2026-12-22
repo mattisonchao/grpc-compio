@@ -27,14 +27,14 @@
 //!
 //! # async fn serve_one_slot(server_metrics: ServerMetricRecorder) -> Result<(), grpc_compio::transport::Error> {
 //! // Somewhere else, a sampler calls `server_metrics.set_cpu_utilization(..)`.
-//! Server::builder()
+//! Server::builder().listen("[::1]:50051".parse().unwrap())
 //!     .add_service(BackendMetrics::new(Greeter).server_metrics(&server_metrics))
 //!     .add_service(
 //!         OrcaService::new(&server_metrics)
 //!             .min_report_interval(Duration::from_secs(10))
 //!             .into_server(),
 //!     )
-//!     .serve_at("[::1]:50051".parse().unwrap())
+//!     .serve()
 //!     .await
 //! # }
 //! ```

@@ -10,9 +10,9 @@
 //!
 //! # async fn run() -> Result<(), Box<dyn std::error::Error>> {
 //! let client = XdsClient::new(Bootstrap::from_env()?);
-//! Server::builder()
+//! Server::builder().listen("[::1]:50052".parse()?)
 //!     .add_service(CsdsService::new([client]).into_server())
-//!     .serve_at("[::1]:50052".parse()?)
+//!     .serve()
 //!     .await?;
 //! # Ok(())
 //! # }

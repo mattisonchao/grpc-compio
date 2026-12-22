@@ -47,10 +47,14 @@ fn serve(server: Server, pki: &certs::Pki) -> (SocketAddr, Trigger, rt::JoinHand
     let socket = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
     let addr = socket.local_addr().unwrap();
     let stop = Trigger::default();
-    let router = server.tls_config(pki.server()).unwrap().add_service(Echo);
+    let router = server
+        .http3_socket(socket)
+        .tls_config(pki.server())
+        .unwrap()
+        .add_service(Echo);
     let wait = stop.clone().wait();
     let serving = rt::spawn(async move {
-        router.serve_http3_with_socket(socket, wait).await.unwrap();
+        router.serve_with_shutdown(wait).await.unwrap();
     });
     (addr, stop, serving)
 }

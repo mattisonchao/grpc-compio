@@ -99,7 +99,8 @@ async fn echo<C: CallCredentials + Clone + Send + Sync>(
     let serving = rt::spawn(
         server
             .add_service(Echo)
-            .serve_with_listener(listener, stop.clone().wait()),
+            .listener(listener)
+            .serve_with_shutdown(stop.clone().wait()),
     );
     let channel: Channel = endpoint
         .credentials(ChannelCredentials::local().call_credentials(credentials))

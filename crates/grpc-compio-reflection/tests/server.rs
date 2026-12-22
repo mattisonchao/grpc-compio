@@ -40,9 +40,10 @@ where
     let slot = Rc::clone(&result);
     let work = client(channel);
     Server::builder()
+        .listener(listener)
         .add_service(reflection.v1())
         .add_service(reflection.v1alpha())
-        .serve_with_listener(listener, async move {
+        .serve_with_shutdown(async move {
             let value = work.await;
             *slot.borrow_mut() = Some(value);
         })

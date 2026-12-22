@@ -37,16 +37,12 @@ fn http3_client_cancel_mid_stream_reaches_the_owner_and_frees_the_relay() {
         assert_from(&reply.into_inner().text, 1);
         c
     });
-    // The client stays connected (and, blocked here, can't close), and the
-    // owner slot keeps serving: the accepting slot drains and stops only
-    // once the relay of the cancelled call has ended.
-    let took = cluster.stop_slot_within(0, Duration::from_secs(10));
-    assert!(
-        took < Duration::from_secs(5),
-        "slot 0 took {took:?} to stop"
-    );
+    // The client stays connected (and, blocked here, can't close): the
+    // slots drain and stop only once the cancelled call and its relay have
+    // ended.
+    let took = cluster.stop_within(Duration::from_secs(10));
+    assert!(took < Duration::from_secs(5), "took {took:?} to stop");
     drop(c);
-    cluster.stop();
 }
 
 /// A client that gives up on a unary call while the owner's handler waits

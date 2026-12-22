@@ -161,12 +161,12 @@ impl World {
         let rls = FakeRls::default();
         let (l, rls_addr) = listener().await;
         let router = Server::builder().add_service(RouteLookupServiceServer::new(rls.clone()));
-        rt::spawn(router.serve_with_listener(l, stop.clone().wait())).detach();
+        rt::spawn(router.listener(l).serve_with_shutdown(stop.clone().wait())).detach();
         let mut backends = HashMap::new();
         for name in ["a", "b", "fallback"] {
             let (l, addr) = listener().await;
             let router = Server::builder().add_service(Backend(name));
-            rt::spawn(router.serve_with_listener(l, stop.clone().wait())).detach();
+            rt::spawn(router.listener(l).serve_with_shutdown(stop.clone().wait())).detach();
             backends.insert(name, addr);
         }
         World {

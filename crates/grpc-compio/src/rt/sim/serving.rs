@@ -29,7 +29,7 @@ pub(super) async fn serve_on(
         panic!("grpc-compio sim: {who} can't listen on port {port}: {error}")
     });
     listening();
-    let served = router.serve_with_listener(listener, stop).await;
+    let served = router.listener(listener).serve_with_shutdown(stop).await;
     stopped();
     if let Err(error) = served {
         panic!("grpc-compio sim: {who} stopped serving: {error}");

@@ -13,10 +13,10 @@
 //!
 //! # async fn serve_one_slot(channelz: Channelz) -> Result<(), grpc_compio::transport::Error> {
 //! // `channelz` is Send + Sync: make one, and share it with every slot.
-//! Server::builder()
+//! Server::builder().listen("[::1]:50051".parse().unwrap())
 //!     .channelz(&channelz)
 //!     .add_service(ChannelzService::new(channelz).into_server())
-//!     .serve_at("[::1]:50051".parse().unwrap())
+//!     .serve()
 //!     .await
 //! # }
 //! ```

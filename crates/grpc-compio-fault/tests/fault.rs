@@ -90,7 +90,12 @@ async fn start() -> Running {
     let reached = Rc::new(Cell::new(0));
     let stop = Stop::default();
     let router = Server::builder().add_service(Svc(reached.clone()));
-    rt::spawn(router.serve_with_listener(listener, stop.clone().wait())).detach();
+    rt::spawn(
+        router
+            .listener(listener)
+            .serve_with_shutdown(stop.clone().wait()),
+    )
+    .detach();
     Running {
         addr,
         reached,
