@@ -18,6 +18,8 @@ enum Sent {
         grpc_status: Option<String>,
         end: bool,
     },
+    /// The head before it had this `content-length`.
+    Length(String),
     Data(Bytes),
     Trailers(Option<String>),
     Finished,
@@ -77,6 +79,9 @@ impl ServerStream for Fake {
             grpc_status: header(head.headers(), "grpc-status"),
             end,
         });
+        if let Some(length) = header(head.headers(), "content-length") {
+            self.push(Sent::Length(length));
+        }
         Ok(())
     }
 
@@ -201,6 +206,24 @@ impl HttpAdapter for ByPath {
                 *response.status_mut() = StatusCode::NO_CONTENT;
                 Adapt::Respond(response)
             }
+            // A length that is wrong for the body, and a body a 304 can't have.
+            "/not-modified" => {
+                let mut response = Response::new(Bytes::from_static(b"stale"));
+                *response.status_mut() = StatusCode::NOT_MODIFIED;
+                response
+                    .headers_mut()
+                    .insert("content-length", HeaderValue::from_static("5"));
+                Adapt::Respond(response)
+            }
+            // A `HEAD` answered with the length alone; the method changed.
+            "/length" => {
+                head.method = http::Method::GET;
+                let mut response = Response::new(Bytes::new());
+                response
+                    .headers_mut()
+                    .insert("content-length", HeaderValue::from_static("1234"));
+                Adapt::Respond(response)
+            }
             "/translate" => {
                 head.method = http::Method::POST;
                 Adapt::Translate(Box::new(Shout))
@@ -258,6 +281,7 @@ fn responds_with_and_without_a_body() {
                 grpc_status: None,
                 end: false
             },
+            Sent::Length("5".to_owned()),
             Sent::Data(Bytes::from_static(b"hello")),
             Sent::Finished,
         ]
@@ -272,6 +296,52 @@ fn responds_with_and_without_a_body() {
             end: true
         }]
     );
+}
+
+/// A `HEAD` gets the head a `GET` would get, with its length, and no body.
+#[test]
+fn a_head_request_gets_the_head_alone() {
+    let fake = Fake::default();
+    let adapter = Adapter(Rc::new(ByPath));
+    let mut request = head("/respond");
+    request.method = http::Method::HEAD;
+    assert!(matches!(
+        adapt(Some(&adapter), &mut request, fake.clone()),
+        Adapted::Answered
+    ));
+    let answer = |end| Sent::Headers {
+        status: StatusCode::OK,
+        content_type: None,
+        grpc_status: None,
+        end,
+    };
+    assert_eq!(fake.sent(), [answer(true), Sent::Length("5".to_owned())]);
+    // An empty body keeps the length the adapter gave, even though it
+    // made the request a `GET`.
+    let mut request = head("/length");
+    request.method = http::Method::HEAD;
+    let _ = adapt(Some(&adapter), &mut request, fake.clone());
+    assert_eq!(fake.sent(), [answer(true), Sent::Length("1234".to_owned())]);
+}
+
+/// 1xx, 204 and 304 responses have neither a body nor a length.
+#[test]
+fn some_statuses_have_no_body_and_no_length() {
+    let fake = Fake::default();
+    assert!(adapted("/not-modified", &fake).is_none());
+    assert_eq!(
+        fake.sent(),
+        [Sent::Headers {
+            status: StatusCode::NOT_MODIFIED,
+            content_type: None,
+            grpc_status: None,
+            end: true
+        }]
+    );
+    assert!(has_no_body(StatusCode::CONTINUE));
+    assert!(has_no_body(StatusCode::NO_CONTENT));
+    assert!(!has_no_body(StatusCode::OK));
+    assert!(!has_no_body(StatusCode::NOT_FOUND));
 }
 
 #[test]

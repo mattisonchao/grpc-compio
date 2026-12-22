@@ -9,7 +9,8 @@ use std::rc::Rc;
 use std::task::{Context, Poll, ready};
 
 use bytes::{Buf, Bytes};
-use http::{HeaderMap, HeaderValue, Response, StatusCode};
+use http::header::CONTENT_LENGTH;
+use http::{HeaderMap, HeaderValue, Method, Response, StatusCode};
 
 use super::stream::{ServerStream, StreamGone};
 use crate::Status;
@@ -57,6 +58,11 @@ pub enum Adapt {
     Pass,
     /// The adapter answers the request with this response, and no call
     /// runs. An empty body ends the response with its headers.
+    ///
+    /// The server sets `content-length` to the body's length. A `HEAD`
+    /// request gets the head alone: answer it with the body a `GET` would
+    /// get, or with an empty body and the `content-length` a `GET` would
+    /// get. A 1xx, 204 or 304 response has neither a body nor a length.
     Respond(Response<Bytes>),
     /// A call, whose request and response bodies go through this
     /// translator: the server sees the request head as the adapter left
@@ -127,6 +133,8 @@ pub(crate) fn adapt<S: ServerStream>(
     head: &mut http::request::Parts,
     mut stream: S,
 ) -> Adapted<S> {
+    // Whatever the adapter makes of the method, a `HEAD` gets no body.
+    let head_only = head.method == Method::HEAD;
     let decision = match adapter {
         Some(adapter) => adapter.0.adapt(head),
         None => Adapt::Pass,
@@ -137,25 +145,32 @@ pub(crate) fn adapt<S: ServerStream>(
             Adapted::Call(AdaptedStream::translated(stream, translator))
         }
         Adapt::Respond(response) => {
-            respond(&mut stream, response);
+            respond(&mut stream, response, head_only);
             Adapted::Answered
         }
     }
 }
 
-/// Sends `response` on `stream`: the head, then the body if there is one.
-fn respond<S: ServerStream>(stream: &mut S, response: Response<Bytes>) {
-    let (head, body) = response.into_parts();
-    let head = Response::from_parts(head, ());
-    if body.is_empty() {
-        let _ = stream.send_headers(head, true);
-        return;
+/// Sends `response` on `stream`, its head saying how long its body is;
+/// with `head_only` (a `HEAD` request), without the body.
+fn respond<S: ServerStream>(stream: &mut S, response: Response<Bytes>, head_only: bool) {
+    let (mut head, mut body) = response.into_parts();
+    if has_no_body(head.status) {
+        head.headers.remove(CONTENT_LENGTH);
+        body = Bytes::new();
+    } else if !body.is_empty() {
+        head.headers
+            .insert(CONTENT_LENGTH, HeaderValue::from(body.len()));
     }
-    // The body goes out beyond the window, as a call's last messages do.
-    let _ = stream
-        .send_headers(head, false)
-        .and_then(|()| stream.send_data(Chunk::raw(body)))
-        .and_then(|()| stream.finish_body());
+    let _ = stream.send_response(Response::from_parts(head, ()), body, head_only);
+}
+
+/// Whether a response with `status` has neither a body nor a length: 1xx,
+/// 204 and 304.
+pub(crate) fn has_no_body(status: StatusCode) -> bool {
+    status.is_informational()
+        || status == StatusCode::NO_CONTENT
+        || status == StatusCode::NOT_MODIFIED
 }
 
 /// A call's stream behind an adapter: plain, or with its bodies translated.

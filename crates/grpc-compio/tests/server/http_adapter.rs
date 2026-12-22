@@ -10,12 +10,14 @@ use common::*;
 use grpc_compio::server::{Adapt, HttpAdapter, Server};
 use grpc_compio::{Code, Status, rt};
 
-/// Answers `GET /ping` with `pong`; passes everything else.
+/// Answers `GET /ping` (and so `HEAD /ping`) with `pong`; passes everything
+/// else.
 struct Ping;
 
 impl HttpAdapter for Ping {
     fn adapt(&self, head: &mut http::request::Parts) -> Adapt {
-        if head.method == http::Method::GET && head.uri.path() == "/ping" {
+        let get = head.method == http::Method::GET || head.method == http::Method::HEAD;
+        if get && head.uri.path() == "/ping" {
             return Adapt::Respond(http::Response::new(Bytes::from_static(b"pong")));
         }
         Adapt::Pass
@@ -26,16 +28,21 @@ fn answers() -> Script {
     script(|_call| async { Status::ok("") })
 }
 
-/// A `GET /ping` over `h2`: the adapter's answer.
-async fn ping(h2: &h2::client::SendRequest<Bytes>) -> (u16, Bytes) {
+/// A `/ping` with `method` over `h2`: the adapter's answer.
+async fn ping_with(h2: &h2::client::SendRequest<Bytes>, method: &str) -> Answer {
     let req = http::Request::builder()
-        .method("GET")
+        .method(method)
         .uri("http://test/ping")
         .body(())
         .unwrap();
     let mut send = h2.clone().ready().await.unwrap();
     let (response, _) = send.send_request(req, true).unwrap();
-    let a = read_answer(response).await;
+    read_answer(response).await
+}
+
+/// A `GET /ping` over `h2`: the adapter's answer.
+async fn ping(h2: &h2::client::SendRequest<Bytes>) -> (u16, Bytes) {
+    let a = ping_with(h2, "GET").await;
     (a.status, a.data)
 }
 
@@ -110,6 +117,25 @@ fn an_adapter_answers_over_http1() {
         let answer = String::from_utf8_lossy(&answer);
         assert_eq!(answer.matches("HTTP/1.1 200").count(), 2, "{answer}");
         assert_eq!(answer.matches("pong").count(), 2, "{answer}");
+        server.shutdown().await;
+    });
+}
+
+/// Over HTTP/2 a `HEAD` gets the head a `GET` gets, its length included,
+/// and no body; the connection serves on.
+#[test]
+fn a_head_request_over_http2_gets_no_body() {
+    rt::test(|| async {
+        let server = start(answers(), Server::builder().http_adapter(Ping)).await;
+        let h2 = connect(server.addr).await;
+        let get = ping_with(&h2, "GET").await;
+        assert_eq!((get.status, &get.data[..]), (200, &b"pong"[..]));
+        let head = ping_with(&h2, "HEAD").await;
+        assert_eq!((head.status, &head.data[..]), (200, &b""[..]));
+        assert_eq!(get.headers["content-length"], "4");
+        assert_eq!(head.headers, get.headers);
+        assert_eq!(ping(&h2).await, (200, Bytes::from_static(b"pong")));
+        drop(h2);
         server.shutdown().await;
     });
 }

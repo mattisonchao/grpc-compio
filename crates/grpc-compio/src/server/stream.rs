@@ -43,6 +43,24 @@ pub(crate) trait ServerStream: 'static {
     /// Ends the response with trailers.
     fn send_trailers(&mut self, trailers: HeaderMap) -> Result<(), StreamGone>;
 
+    /// Sends a whole response whose body is known as its head goes out:
+    /// the head, then `body`, unless `head_only` (the answer to a `HEAD`
+    /// request is the head alone). The body goes out beyond the window, as
+    /// a call's last messages do.
+    fn send_response(
+        &mut self,
+        head: Response<()>,
+        body: Bytes,
+        head_only: bool,
+    ) -> Result<(), StreamGone> {
+        if head_only || body.is_empty() {
+            return self.send_headers(head, true);
+        }
+        self.send_headers(head, false)?;
+        self.send_data(Chunk::raw(body))?;
+        self.finish_body()
+    }
+
     /// Ends the response after its data, without trailers: for responses
     /// whose status travels in the body, as grpc-web's does. Transports
     /// that can't end a body without a header block send empty trailers.
