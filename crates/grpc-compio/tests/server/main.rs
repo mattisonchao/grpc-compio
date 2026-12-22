@@ -52,6 +52,7 @@ mod slots;
 mod slots_bridge;
 mod slots_mailbox;
 mod slots_serving;
+mod slots_start_order;
 mod slow_reader;
 mod steering;
 mod steering_edge;

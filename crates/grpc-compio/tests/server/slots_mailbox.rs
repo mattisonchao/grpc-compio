@@ -602,7 +602,8 @@ fn a_side_stops_though_the_other_never_starts() {
         let control = control(&Link::new(), &log);
         let assign = Event::Assign(7, 2);
         control.mailbox().mail(assign).await.unwrap();
-        rt::sleep(Duration::from_millis(20)).await;
+        // Stopped before its mailbox is made, it would drop the message.
+        control.ready().await.unwrap();
         stop(control).await;
         assert!(log.lines()[0].contains("hasn't started"));
     });

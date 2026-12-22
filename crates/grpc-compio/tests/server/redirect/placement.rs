@@ -1,5 +1,9 @@
 //! Placement changes: stale owners, moving placements, owners not serving, and slot-aware channels.
 
+use std::cell::RefCell;
+use std::collections::VecDeque;
+use std::rc::Rc;
+
 use super::*;
 
 #[test]
@@ -153,5 +157,67 @@ fn a_slot_aware_channel_learns_the_owner_slots() {
         drop(c);
         channel.shutdown();
         cluster.stop().await;
+    });
+}
+
+/// What one slot's placement answers for any key, in turn; the last for
+/// good.
+#[derive(Clone)]
+struct Says(Rc<RefCell<VecDeque<Lookup>>>);
+
+impl Placement for Says {
+    fn lookup(&self, _key: RouteKey) -> Lookup {
+        let mut says = self.0.borrow_mut();
+        if says.len() > 1 {
+            says.pop_front().expect("one")
+        } else {
+            *says.front().expect("one")
+        }
+    }
+}
+
+/// Answers OK, and says on which slot.
+struct Ran(SlotId);
+
+impl Service for Ran {
+    async fn call(&self, _call: Call) -> Status {
+        Status::ok(format!("slot {}", self.0))
+    }
+}
+
+/// The slots' placements may disagree about who owns a key, and a slot's
+/// server may have none: a handed call runs where the slot that has it says
+/// it may.
+#[test]
+fn a_handed_call_runs_where_the_slot_that_has_it_says() {
+    rt::test(|| async {
+        let to = |slot: u32| Lookup::Slot(SlotId::new(slot));
+        // What slots 0 (which accepts) and 1 say, and who runs the call.
+        let cases = [
+            // Slot 1's server doesn't route.
+            (vec![to(1)], None, 1, Some(1)),
+            (vec![to(1)], Some(vec![Lookup::Here]), 1, Some(1)),
+            // Slot 1 gives it back, and slot 0 no longer knows better.
+            (vec![to(1), Lookup::Here], Some(vec![to(0)]), 0, None),
+        ];
+        for (zero, one, ran, named) in cases {
+            let says = [Some(zero), one];
+            let (slots, addrs) = common::on_own_ports(2, move |slot| {
+                let mut server = Server::builder();
+                if let Some(says) = says[slot.id().get() as usize].clone() {
+                    let says = Says(Rc::new(RefCell::new(says.into())));
+                    server = server.route_by(says, shard_router);
+                }
+                server.fallback(Ran(slot.id()))
+            })
+            .await;
+            let mut h2 = connect(addrs[0]).await;
+            let request = request("/test.Any/Call", &[("shard-id", "7")]);
+            let status = common::call(&mut h2, request, Bytes::new()).await.status();
+            assert_eq!(status.message(), format!("slot {ran}"));
+            assert_eq!(hint(status.metadata()), named);
+            drop(h2);
+            common::stop_slots(slots).await;
+        }
     });
 }

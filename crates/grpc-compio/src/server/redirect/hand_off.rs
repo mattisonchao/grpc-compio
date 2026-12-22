@@ -48,7 +48,6 @@ impl SlotRouting {
         if moving.crossing == Crossing::Arriving {
             return self.arrive_across(parcel);
         }
-        // coverage: unreachable (the servers on one lane of a group share one config, so a handed call never meets a slot without `route_by`)
         let Some(route) = &self.route else {
             // Nothing here says who owns the key: run it.
             let hint = self.slot.as_ref().map(Slot::id);
@@ -60,7 +59,7 @@ impl SlotRouting {
         let key = moving.key;
         match route.placement.lookup(key) {
             Lookup::Slot(owner) => self.settle(parcel, Some(owner)),
-            Lookup::Here => self.settle(parcel, None), // coverage: unreachable (the servers on one lane of a group share one config, so their lookups agree)
+            Lookup::Here => self.settle(parcel, None),
             Lookup::Miss => {
                 let steered = moving.steered;
                 let answer = route.placement.resolve(key);
@@ -88,7 +87,7 @@ impl SlotRouting {
     pub(super) fn settle(&self, mut parcel: Parcel, owner: Option<SlotId>) -> Arrival {
         let Some(slot) = &self.slot else {
             return match parcel.0.take() {
-                Some(moving) => Arrival::Run(moving, None), // coverage: unreachable (the servers on one lane of a group share one config, so their lookups agree)
+                Some(moving) => Arrival::Run(moving, None), // coverage: unreachable (a call is handed only to a slot)
                 None => Arrival::Gone,
             };
         };
@@ -112,12 +111,12 @@ impl SlotRouting {
             Some(owner) => hint(owner, steered),
             // The accepting slot's placement named this slot; back on the
             // accepting slot itself, nothing named an owner.
-            None if origin != me => hint(me, steered), // coverage: unreachable (the servers on one lane of a group share one config, so their lookups agree)
-            None => None, // coverage: unreachable (the servers on one lane of a group share one config, so their lookups agree)
+            None if origin != me => hint(me, steered),
+            None => None,
         };
         match parcel.0.take() {
             Some(moving) => run(moving, hint),
-            None => Arrival::Gone, // coverage: unreachable (the servers on one lane of a group share one config, so their lookups agree)
+            None => Arrival::Gone, // coverage: unreachable (the parcel was there just above)
         }
     }
 
