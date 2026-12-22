@@ -30,13 +30,22 @@ The notable changes of each release, from 0.8.0 on; older releases are on [GitHu
 
 - **`Router::route(&self, path, metadata)` is now `Router::route(&self, req: &RouteRequest)`** (#222), on both the server and `SlotAwareChannel::route_by`. Write closures as `|req: &RouteRequest|`, reading `req.service()`, `req.path()`, `req.authority()` and `req.metadata()`. `service()` is `""` when the path isn't `/service/method`. `RouteRequest` is non-exhaustive, so later versions can add inputs without breaking routers.
 
+- **`PerSlot` serves several servers per slot, one per port** (#219). `PerSlot::serve(addr, |slot| router)` becomes `PerSlot::serve(move |slot| [Server::builder().listen(addr)…])`: the closure returns the slot's servers, each with its own `Server::listen` address, and `PerSlot` sets each server's slot itself. `PerSlot::start(addr, f)` becomes `PerSlot::start(f)`, the same shape. Under compio-sim, use `start`; `serve` returns `Error::Config` there.
+  - `PerSlot::serve_http3(addr, f)` is removed: call `.http3(true)` (with a `tls_config`) on the server, inside `serve` or `start`.
+  - `PerSlotServer::local_addrs()` lists each server's bound address in the closure's order; `local_addr()` returns the first.
+  - These are `Error::Config` before anything serves: a server given a different slot with `Server::slot`, a server without `listen`, the same port twice on one slot (even on different IPs), and slots that return different addresses.
+
 ### Added
 
 - `SlotAwareChannel::to_slot(SlotId)`: a copy of the channel whose calls all go to one slot, so generated clients can target a slot.
+- Slot lanes: several servers can serve as one slot, one per port (#219). A call handed between slots, or a connection steered with `CONNECT slot-K`, stays on the port it arrived on, and gets `UNAVAILABLE` if the target slot doesn't serve that port. Slots that each run a single server hand off across ports as before. The server skill shows how to run the control plane as its own `PerSlot` group, on CPUs disjoint from the data group's.
+- `Server::listen(SocketAddr)`, `Server::http3(bool)` and `PerSlot::startup_timeout(Duration)` (default 30 s). If slot 0 isn't ready in time, the start fails. Another slot that isn't ready is given up on: it gets no sockets, its inbox is closed, it's left out of `join`, and the other slots serve.
 
 ### Fixed
 
 - rt: a server core's wake can no longer race a runtime that's shutting down, for runtimes grpc-compio starts (`rt::block_on`, `rt::test` and the server's cores): the runtime waits for the wakes other threads are making before it goes (#217). Runtimes an application builds itself still have the race until compio's fix ships (#211).
+- server: a `PerSlot::serve_with` factory still running at shutdown no longer makes `join` hang (#220).
+- server: a slot stuck at start-up no longer makes `PerSlot::serve` hang. A slot whose servers have all stopped takes hand-offs again once it serves again. `HandlerPanics::Propagate` stops the whole slot, every server on it.
 
 ### Dependencies
 
