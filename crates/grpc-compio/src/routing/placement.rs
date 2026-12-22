@@ -23,6 +23,30 @@ use super::slots::SlotId;
 /// grpc-compio ships no placement: a hash of the key over the slots suits
 /// many short-lived keys, a table suits a bounded set of long-lived ones
 /// (shards, tenants). The slot-routing guide has both as examples.
+///
+/// # Moving a key between slots
+///
+/// Moving needs no API of its own. A placement with a copy per slot does
+/// it in three steps, each one carried to every slot over the
+/// application's own channel between slots (for example a queue per slot
+/// that the slot drains on its own runtime):
+///
+/// 1. **Fence:** every slot's copy answers [`Lookup::Miss`] for the key.
+///    Its new calls wait in [`resolve`](Self::resolve), with their
+///    deadlines still running (`DeadlineExceeded` if the move takes too
+///    long); calls for other keys go on.
+/// 2. **Move the state:** the old owner takes the key's state out and
+///    sends it, as a `Send` value, to the new owner.
+/// 3. **Flip:** every slot's copy names the new owner, and the waiting
+///    resolves return it: the held calls are handed there.
+///
+/// A copy that is a step behind costs a call one hop, never a wrong slot:
+/// the slot it names looks again and hands the call on, and the response's
+/// `compio-owner-slot` header teaches a
+/// [`SlotAwareChannel`](crate::client::SlotAwareChannel) the new owner.
+/// Streams that held the old state should end (for example with
+/// `Unavailable`), so their clients call again and reach the new owner.
+/// The slot-routing guide has the steps in short.
 pub trait Placement: Clone + 'static {
     /// The slot that owns `key`, as far as this slot's copy knows. Runs on
     /// every routed call, so it must not wait.

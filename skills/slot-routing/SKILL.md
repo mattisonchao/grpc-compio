@@ -314,6 +314,16 @@ A client that does none of it still works, through the hop.
 - **At most 1,024 server slots** get steered connections from one channel, on either transport; calls for other slots take the ordinary connection. On HTTP/3, slots 65,536 and above can't be steered at all.
 - **Steering is a speed-up, never required.** A steered connection that fails (a refused `CONNECT`, a proxy that refuses the tunnel) sends its calls to the ordinary connection, and one to a slot out of range is served where it lands. Either way the calls hop.
 
+## Moving a key between slots
+
+A key (a shard, a tenant) can change slots while the server runs, with `Placement` alone. Carry each step to every slot over your application's own channel between slots (a queue per slot that the slot drains on its runtime):
+
+1. **Fence:** every slot's copy answers `Lookup::Miss` for the key, so its new calls wait in `resolve`, their deadlines still running; other keys go on.
+2. **Move the state:** the old owner takes the key's state out and sends it, as a `Send` value, to the new owner.
+3. **Flip:** every slot's copy names the new owner, and the waiting `resolve`s return it: the held calls are handed there.
+
+A copy a step behind costs a call one hop, never a wrong slot, and the response's `compio-owner-slot` corrects a `SlotAwareChannel`. A slot that never gets the flip bounces the key's calls until they fail `Unavailable`. Streams that held the old state should end (for example with `Unavailable`), so their clients call again. An application that knows each key's slot from a table of its own can send calls straight there with `SlotAwareChannel::to_slot(slot)`.
+
 ## Removed in 0.8
 
 Before 0.11 these were "core" names (`Core`, `CoreId`, `PerCore`, `CoreAwareChannel`, `compio-owner-core`, `CONNECT core-K`); the right column uses the current ones.
