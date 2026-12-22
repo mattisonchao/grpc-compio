@@ -77,7 +77,7 @@ impl Prepared {
             #[cfg(feature = "http3")]
             if let Some((udp, votes)) = sockets.udp {
                 bound.udp = Some(crate::server::http3::from_std(udp)?);
-                // Steering starts once every slot of the group issues
+                // Steering starts once every slot of the set issues
                 // steered IDs.
                 if router.config.http3_steering {
                     votes.vote();

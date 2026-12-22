@@ -250,7 +250,7 @@ These change one implementation's API or build, so the C++/Go/Java/tonic columns
 | [L111](https://github.com/grpc/proposal/blob/master/L111-node-server-drain.md) | Node: Server API to drain connections on a port | Node.js | In review | Equivalent: graceful shutdown (`serve_with_shutdown`) |
 | [L112](https://github.com/grpc/proposal/blob/master/L112-node-server-interceptors.md) | Node Server Interceptors | Node.js | In review | Equivalent: interceptors and `Layer` |
 | [L113](https://github.com/grpc/proposal/blob/master/L113-core-remove-num-external-connectivity-watchers.md) | C-core: Remove `grpc_channel_num_external_connectivity_watchers()` | C-core | Implemented | N/A |
-| [L114](https://github.com/grpc/proposal/blob/master/L114-node-server-connection-injection.md) | Node Server Connection Injection | Node.js | In review | Equivalent: `Router::serve_with_incoming`, `Listener::from_incoming` |
+| [L114](https://github.com/grpc/proposal/blob/master/L114-node-server-connection-injection.md) | Node Server Connection Injection | Node.js | In review | Equivalent: `Listener::from_incoming` |
 | [L115](https://github.com/grpc/proposal/blob/master/L115-core-refactor-generic-service-stub.md) | C-Core Refactor generic service and generic stub | C-core | Draft | N/A |
 | [L116](https://github.com/grpc/proposal/blob/master/L116-core-loosen-max-pings-without-data.md) | C++-Core: Loosen behavior of `GRPC_ARG_HTTP2_MAX_PINGS_WITHOUT_DATA` | C++ | Draft | Planned for 0.9.0 ([#90](https://github.com/mattisonchao/grpc-compio/issues/90)) |
 | [L117](https://github.com/grpc/proposal/blob/master/L117-core-replace-gpr-logging-with-abseil-logging.md) | C-core: Replace gpr Logging with absl Logging | C++ | Final | N/A |

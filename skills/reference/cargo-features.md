@@ -15,7 +15,7 @@
 | `gzip` | no | gzip message compression (`CompressionEncoding::Gzip`) |
 | `deflate` | no | deflate (zlib format) message compression (`CompressionEncoding::Deflate`) |
 | `zstd` | no | Zstandard message compression (`CompressionEncoding::Zstd`). See [compression](../compression/SKILL.md) |
-| `http3` | no | HTTP/3 over QUIC (gRFC G2), ALPN `h3`: `Router::serve_http3`, `Endpoint::http3`. Turns on `tls`. See [transports](../transports/SKILL.md) |
+| `http3` | no | HTTP/3 over QUIC (gRFC G2), ALPN `h3`: `Server::http3`, `Endpoint::http3`. Turns on `tls`. See [transports](../transports/SKILL.md) |
 | `http1` | no | HTTP/1.1 on the server, for requests an `HttpAdapter` translates (grpc-web): `Server::accept_http1`. See [grpc-web](../grpc-web/SKILL.md) |
 
 With both `io-uring` and `polling` on Linux, compio uses io_uring and falls back to polling where io_uring is unavailable.

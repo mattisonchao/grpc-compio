@@ -1,7 +1,7 @@
 //! QUIC connection migration on the server: a client's address changes (a
 //! NAT rebinding, or a client moving to a new network) and the connection
 //! follows it, as quinn validates the new path, with each call seeing the
-//! client's address of the moment. On a per-slot server every slot serves
+//! client's address of the moment. On `Slots` every slot serves
 //! its own UDP socket on one port (`SO_REUSEPORT`); the kernel would hash
 //! the new address to any slot's socket, so the steering program sends the
 //! datagrams to the slot named in their connection ID instead. Linux only

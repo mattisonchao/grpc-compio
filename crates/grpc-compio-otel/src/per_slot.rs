@@ -1,4 +1,4 @@
-//! Per-slot metrics of a per-slot server: [`OtelMetrics::per_slot`].
+//! Per-slot metrics of a server on slots: [`OtelMetrics::per_slot`].
 
 use grpc_compio::server::SlotsStats;
 use opentelemetry::KeyValue;
@@ -8,7 +8,7 @@ use crate::OtelMetrics;
 use crate::attributes::SLOT;
 
 impl OtelMetrics {
-    /// Records what each slot of a per-slot server is doing, read from
+    /// Records what each slot of a server is doing, read from
     /// `stats` ([`SlotsHandle::stats`](grpc_compio::server::SlotsHandle::stats))
     /// whenever the meter collects, each with a `grpc.slot` attribute:
     ///
@@ -24,7 +24,7 @@ impl OtelMetrics {
     /// attribute on every metric. In Prometheus these are
     /// `grpc_server_slot_*` and `grpc_slot_info{grpc_slot, cpu}`, and they
     /// carry their `grpc_slot` label. Call it once per
-    /// server.
+    /// [`Slots`](grpc_compio::server::Slots).
     pub fn per_slot(&self, stats: SlotsStats) -> &Self {
         let meter = &self.meter;
         let gauge = |name: &'static str,
@@ -59,7 +59,7 @@ impl OtelMetrics {
             Box::new(
                 meter
                     .u64_observable_gauge("grpc.slot.info")
-                    .with_description("The CPU each slot of a per-slot server is pinned to.")
+                    .with_description("The CPU each server slot is pinned to.")
                     .with_callback(move |observer| {
                         for slot in stats.slots() {
                             let mut attributes = vec![slot_attribute(slot.slot)];

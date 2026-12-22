@@ -79,8 +79,9 @@ impl Greeter for MyGreeter {
 #[compio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     Server::builder()
+        .listen("[::1]:50051".parse()?)
         .add_service(GreeterServer::new(MyGreeter::default()))
-        .serve("[::1]:50051".parse()?)
+        .serve()
         .await?;
     Ok(())
 }

@@ -267,7 +267,7 @@ impl SlotAwareChannel {
     /// says it has no slot `slot`) calls take the ordinary connection.
     ///
     /// A server steers connections only when it routes by key
-    /// (`Server::route_by` with `Server::slot`), and that routing is also
+    /// (`Server::route_by`), and that routing is also
     /// what takes a call that came on the ordinary connection to its owner;
     /// so give the server the same table as its [`Placement`](crate::routing::Placement).
     /// A call with a key still teaches the channel its owner when the

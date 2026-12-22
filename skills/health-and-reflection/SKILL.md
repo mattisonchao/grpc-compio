@@ -31,9 +31,10 @@ reporter.set_service_status("echo.Echo", ServingStatus::NotServing);
 
 // On each slot:
 Server::builder()
+    .listen(addr)
     .add_service(reporter.service().into_server())
     .add_service(EchoServer::new(MyEcho::default()))
-    .serve(addr)
+    .serve()
     .await?;
 
 // Later, from any thread:

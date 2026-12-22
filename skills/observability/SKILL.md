@@ -140,17 +140,20 @@ let meter = provider.meter("grpc-compio");
 
 ### Per-slot metrics
 
-A per-slot server can report what each of its slots is doing, to show load imbalance and the traffic `route_by` moves between slots:
+A server on `Slots` can report what each of its slots is doing, to show load imbalance and the traffic `route_by` moves between slots:
 
 ```rust
-let server = PerSlot::new(4).serve(move |slot| {
-    [Server::builder()
-        .listen(addr)
-        .observer(OtelObserver::new(&meter).slot(&slot)) // opt in: grpc.slot on the call metrics
-        .add_service(GreeterServer::new(MyGreeter::default()))]
-})?;
+let of_slots = meter.clone();
+let slots = Slots::new("api", 4)
+    .add_server(move |slot| {
+        Server::builder()
+            .listen(addr)
+            .observer(OtelObserver::new(&of_slots).slot(&slot)) // opt in: grpc.slot on the call metrics
+            .add_service(GreeterServer::new(MyGreeter::default()))
+    })
+    .serve();
 let metrics = OtelMetrics::builder().build(&meter);
-metrics.per_slot(server.stats());
+metrics.per_slot(slots.stats());
 ```
 
 | Metric | Prometheus | What |
@@ -162,7 +165,7 @@ metrics.per_slot(server.stats());
 
 - These always carry `grpc.slot`: n series each. The CPU is named once, in `grpc_slot_info`, not on every metric.
 - `OtelObserver::slot(&slot)` adds `grpc.slot` to the server call metrics too. Each slot records its own series, with no contention between slots; sum them in the query (`sum without (grpc_slot)`) for one series per method.
-- `PerSlotServer::stats()` reads the same counts directly (`stats.slots()`), from any thread, also after the server stops.
+- `SlotsHandle::stats()` reads the same counts directly (`stats.slots()`), from any thread, also after the slots end.
 
 ## Channelz and the admin services
 
@@ -176,9 +179,9 @@ let channelz = Channelz::new(); // Send + Sync: one registry shared by every slo
 
 // Per slot: register this server, and serve channelz beside your services.
 AdminServices::new(&channelz)
-    .add_to(Server::builder())
+    .add_to(Server::builder().listen(addr))
     .add_service(GreeterServer::new(MyGreeter::default()))
-    .serve(addr)
+    .serve()
     .await?;
 
 // Clients register their channels too.
@@ -341,9 +344,10 @@ use grpc_compio_orca::{BackendMetrics, CallMetricRecorder, OrcaService, ServerMe
 
 // Server, per slot. One ServerMetricRecorder (Send + Sync) can feed every slot.
 Server::builder()
+    .listen(addr)
     .add_service(BackendMetrics::new(GreeterServer::new(greeter)).server_metrics(&server_metrics))
     .add_service(OrcaService::new(&server_metrics).min_report_interval(Duration::from_secs(10)).into_server())
-    .serve(addr)
+    .serve()
     .await?;
 
 // In a handler: record this call's cost.

@@ -1,5 +1,5 @@
-//! A bridge on compio-sim: a data group of two slots on one port, and a
-//! control group of one slot on another, in one process. Control calls
+//! A bridge on compio-sim: two data slots on one port, and a control
+//! slot on another, in one process. Control calls
 //! made on the data port cross the bridge to the control slot. Whichever
 //! end stops first, with calls crossing that never finish, every call ends
 //! and both ends stop: nothing about the bridge gets a slot stuck.

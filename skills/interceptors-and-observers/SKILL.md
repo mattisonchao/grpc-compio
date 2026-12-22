@@ -85,7 +85,7 @@ impl CallHook for Timer {
 }
 
 let metrics = CallMetrics::default();
-Server::builder().layer(metrics.clone()).add_service(svc).serve(addr).await?;
+Server::builder().listen(addr).layer(metrics.clone()).add_service(svc).serve().await?;
 ```
 
 The clock stops in `CallHook::on_end`, not after `next.run(call).await`. The deadline, a client reset and a broken connection cut the layer's future short, as they cut the handler, but `on_end` runs exactly once on every path, also when the handler panics.
@@ -182,8 +182,9 @@ Server side: wrap one service. The handler sees the metadata and extensions the 
 
 ```rust
 Server::builder()
+    .listen(addr)
     .add_service(GreeterServer::with_interceptor(MyGreeter::default(), auth))
-    .serve(addr)
+    .serve()
     .await?;
 
 // in the handler
@@ -246,7 +247,7 @@ let server = Server::builder().observer(CountErrors::default());
 - `on_end` runs exactly once per call, after every `CallHook`, with the status the client was sent, `DeadlineExceeded` when the deadline passed, or `Cancelled` when the client reset the call or the connection broke.
 - Observers add up: each `Server::observer(..)` sees every call, in the order they were added.
 - `CallObserver::on_overload(OverloadEvent)` (optional) hears what [overload protection](../server/SKILL.md#overload-protection) did: `ConnectionRefused`, `CallQueued`, `CallShed` or `CallOverMemoryBudget` (a call shed, or failed while it ran, past `LoadShed::max_buffered_bytes`), each with the client's address. A shed or expired waiting call also starts and ends as usual.
-- Observers are built per slot (in the `PerSlot::serve` factory), so they can use `Rc` and `Cell`. Hooks run inline: record only.
+- Observers are built per slot (in the `Slots::add_server` closure), so they can use `Rc` and `Cell`. Hooks run inline: record only.
 
 ### On a client
 

@@ -86,7 +86,7 @@ pub struct OtelMetrics {
 }
 
 /// Instruments [`OtelMetrics`] holds, never reads.
-// Added when a per-slot server is given, never on a call's path: a lock is
+// Added when slots are given, never on a call's path: a lock is
 // fine.
 #[allow(clippy::disallowed_types)]
 pub(crate) type Held = Arc<Mutex<Vec<Box<dyn std::any::Any + Send + Sync>>>>;

@@ -28,9 +28,10 @@ let server_metrics = ServerMetricRecorder::new(); // Send + Sync: share it with 
 
 // On each slot:
 Server::builder()
+    .listen(addr)
     .add_service(BackendMetrics::new(GreeterServer::new(greeter)).server_metrics(&server_metrics))
     .add_service(OrcaService::new(&server_metrics).into_server())
-    .serve(addr)
+    .serve()
     .await?;
 
 // In a handler: this call's cost, sent back in its trailers.

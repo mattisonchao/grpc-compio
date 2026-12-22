@@ -22,7 +22,7 @@ flowchart LR
   slot0 <-->|"hand-off (slot routing only)"| slot1
 ```
 
-compio runs one runtime per thread, and `PerSlot::serve` starts one thread per slot, each binding its own socket on the same port with `SO_REUSEPORT` (Linux spreads connections across them; `ListenerOptions::reuse_port` does the same by hand). A connection stays on the slot that serves it for its whole life (on a routed server, a connection that opens with `CONNECT slot-K` is served on slot K, chosen before TLS and HTTP/2 start): its HTTP/2 state, its calls and their handlers all run there. Handlers are plain `async fn` with no `Send` bound, so they can keep per-slot state in `Rc` and `RefCell` without locks. Nothing on the request path is shared between slots; with `route_by` set, one slot hands a call to another, and that is the only traffic between them. `Status` is still `Send + Sync`, so results can cross slots when your application wants. Details: [slot routing](../slot-routing/SKILL.md).
+compio runs one runtime per thread, and `Slots` starts one thread per slot, each binding its own socket on the same port with `SO_REUSEPORT` (Linux spreads connections across them; `ListenerOptions::reuse_port` does the same by hand). A connection stays on the slot that serves it for its whole life (on a routed server, a connection that opens with `CONNECT slot-K` is served on slot K, chosen before TLS and HTTP/2 start): its HTTP/2 state, its calls and their handlers all run there. Handlers are plain `async fn` with no `Send` bound, so they can keep per-slot state in `Rc` and `RefCell` without locks. Nothing on the request path is shared between slots; with `route_by` set, one slot hands a call to another, and that is the only traffic between them. `Status` is still `Send + Sync`, so results can cross slots when your application wants. Details: [slot routing](../slot-routing/SKILL.md).
 
 ## Life of a call on the server
 
@@ -100,7 +100,7 @@ sequenceDiagram
   Slot->>App: serve returns
 ```
 
-`serve_with_shutdown` and `serve_with_listener` take the shutdown future; `PerSlotServer::shutdown` fires it on every slot and `join` waits. `Server::shutdown_grace` (or `PerSlotServer::shutdown_with_grace`) bounds the drain: past it, the handlers still running are dropped, their calls end `Cancelled`, and the connections close. A connection drained for `max_connection_age` gets at most `max_connection_age_grace` to finish its calls.
+`serve_with_shutdown` takes the shutdown future; on `Slots`, the handle's `shutdown` stops each server on every slot, in `add_server` order, then the mailboxes, and awaiting the handle waits. `Server::shutdown_grace` (or `SlotsHandle::shutdown_with_grace`) bounds the drain: past it, the handlers still running are dropped, their calls end `Cancelled`, and the connections close. A connection drained for `max_connection_age` gets at most `max_connection_age_grace` to finish its calls.
 
 ## The owner model
 
@@ -147,7 +147,7 @@ flowchart TB
 
 `server` holds the `Service` trait, the server builder, listeners, the connection drivers and the call engine; `transport` holds what both sides share (errors, TLS settings, I/O) and names the server and channel at tonic's paths (`transport::Server`, `transport::server::Router`, `transport::Channel`, `transport::Endpoint`); `client` holds `Channel`, `Endpoint` and balancing (it uses `transport` for TLS config and errors); `service` holds interceptors and call observers; `routing` is slot routing; `codec` frames, compresses and encodes messages; `metadata` is `MetadataMap`. `rt` is the runtime seam (compio, simulated by compio-sim in tests) and is not stable API. Health and reflection are built with `grpc-compio-build`. The API follows tonic's names, and differs where the per-slot model needs it: no `Send` bounds, native `async fn` in service traits, serving per slot, and interceptors and observers instead of tower layers.
 
-HTTP/2 comes from `h2`, over TCP, TLS (rustls), Unix domain sockets or an in-process pipe. HTTP/3 over QUIC (gRFC G2) is the opt-in `http3` feature: `Router::serve_http3` and `Endpoint::http3(true)`. Calls work on internal stream traits, so the layers above don't know which transport carries them.
+HTTP/2 comes from `h2`, over TCP, TLS (rustls), Unix domain sockets or an in-process pipe. HTTP/3 over QUIC (gRFC G2) is the opt-in `http3` feature: `Server::http3(true)` and `Endpoint::http3(true)`. Calls work on internal stream traits, so the layers above don't know which transport carries them.
 
 ## Testing
 

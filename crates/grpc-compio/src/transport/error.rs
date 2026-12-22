@@ -32,8 +32,8 @@ pub enum Error {
     #[error("invalid TLS configuration: {0}")]
     Tls(String),
     /// Settings that can't be used together, found before anything is
-    /// bound or dialed: for example `Server::route_by` without
-    /// `Server::slot`, or TLS and a handshaker on one endpoint. The message
+    /// bound or dialed: for example `Server::route_by` on a
+    /// server without slots, or TLS and a handshaker on one endpoint. The message
     /// says which.
     #[error("invalid configuration: {0}")]
     Config(String),

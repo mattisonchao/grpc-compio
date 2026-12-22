@@ -35,7 +35,7 @@ use grpc_compio::codec::CompressionEncoding;
 let svc = GreeterServer::new(MyGreeter::default())
     .accept_compressed(CompressionEncoding::Gzip)
     .send_compressed(CompressionEncoding::Gzip);
-Server::builder().add_service(svc).serve(addr).await?;
+Server::builder().listen(addr).add_service(svc).serve().await?;
 
 // Client
 let client = GreeterClient::connect("http://[::1]:50051")

@@ -386,10 +386,12 @@ impl Server {
     /// starts, as the deadline of gRPC C++'s `Server::Shutdown(deadline)`.
     /// Default (and `None`): as long as they need.
     ///
-    /// The shutdown starts when the `serve*` method's signal completes, or
-    /// with [`PerSlotServer::shutdown`](crate::server::PerSlotServer::shutdown)
-    /// (which [`PerSlotServer::shutdown_with_grace`](crate::server::PerSlotServer::shutdown_with_grace)
-    /// overrides): the server stops accepting and sends GOAWAY. Calls
+    /// The shutdown starts when
+    /// [`serve_with_shutdown`](crate::server::Router::serve_with_shutdown)'s
+    /// signal completes, or on slots, in the server's turn of
+    /// [`SlotsHandle::shutdown`](crate::server::SlotsHandle::shutdown)
+    /// ([`shutdown_with_grace`](crate::server::SlotsHandle::shutdown_with_grace)
+    /// overrides it): the server stops accepting and sends GOAWAY. Calls
     /// that finish within the grace end normally. Once it has passed, the
     /// calls still running are cancelled: their handlers are dropped,
     /// observers see them end `Cancelled`, and their streams are reset

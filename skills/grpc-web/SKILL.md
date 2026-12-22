@@ -22,6 +22,7 @@ use grpc_compio::server::Server;
 use grpc_compio_web::{Cors, GrpcWebLayer};
 
 Server::builder()
+    .listen("[::]:8080".parse()?)
     // Browsers send grpc-web over HTTP/1.1; HTTP/2 clients keep working.
     .accept_http1(true)
     .http_adapter(
@@ -32,7 +33,7 @@ Server::builder()
         ),
     )
     .add_service(GreeterServer::new(MyGreeter))
-    .serve("[::]:8080".parse()?)
+    .serve()
     .await?;
 ```
 

@@ -1,7 +1,7 @@
 //! Wakes from other threads that a runtime waits out before it is dropped.
 //!
 //! A task on one runtime can be woken from another thread: a server slot
-//! telling [`PerSlotServer::wait`](crate::server::PerSlotServer::wait) it
+//! telling whoever awaits its [`SlotsHandle`](crate::server::SlotsHandle) it
 //! stopped, a shutdown reaching the slots, a job handed to another slot, a
 //! call cancelled from elsewhere. That wake can still be running on the
 //! other thread after the woken task has finished and the runtime is being

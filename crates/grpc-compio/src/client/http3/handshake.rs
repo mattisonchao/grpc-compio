@@ -5,7 +5,7 @@ use super::*;
 /// `port` when given (the one the server advertised), else on the
 /// endpoint's. With `steer`, the connection is steered to that server slot:
 /// its first Initial names the slot in its destination connection ID
-/// (`transport::http3::cid`), which a per-slot server's reuseport program
+/// (`transport::http3::cid`), which a server's reuseport program
 /// routes to the slot. Slots past the layout's 65,536 aren't steered.
 pub(crate) async fn connect(
     endpoint: &Endpoint,

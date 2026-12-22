@@ -12,10 +12,11 @@ let reflection = grpc_compio_reflection::server::Builder::configure()
 
 // On each slot:
 Server::builder()
+    .listen(addr)
     .add_service(reflection.v1())
     .add_service(reflection.v1alpha())
     .add_service(GreeterServer::new(MyGreeter::default()))
-    .serve(addr)
+    .serve()
     .await?;
 ```
 

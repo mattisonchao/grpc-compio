@@ -49,8 +49,8 @@ What CI runs on each push to main (pull requests run Linux x86_64 only). `just p
 Linux only:
 
 - compio's io_uring driver (the `io-uring` feature). macOS uses polling (kqueue).
-- Spreading connections across the per-slot listeners of `PerSlot::serve`: Linux's `SO_REUSEPORT` balances them, macOS's doesn't.
-- HTTP/3 connection-ID steering (`bind_http3_per_slot`, `PerSlot` with `Server::http3`): the classic BPF program that sends each datagram to the slot its connection ID names. Elsewhere datagrams are hashed, so an HTTP/3 connection doesn't survive its client's address changing, and a steering client can't pick its slot.
+- Spreading connections across the per-slot listeners of `Slots`: Linux's `SO_REUSEPORT` balances them, macOS's doesn't.
+- HTTP/3 connection-ID steering (`Slots` with `Server::http3`): the classic BPF program that sends each datagram to the slot its connection ID names. Elsewhere datagrams are hashed, so an HTTP/3 connection doesn't survive its client's address changing, and a steering client can't pick its slot.
 
 ### Features
 

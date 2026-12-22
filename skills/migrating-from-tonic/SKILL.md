@@ -16,7 +16,7 @@ The complete examples live next to this guide in `skills/migrating-from-tonic` (
 | [`layers`](src/layers.rs) | a server `Layer` with a `CallHook`, a client interceptor, and an interceptor as a channel layer, in place of a tower stack |
 | [`health`](src/health.rs) | `HealthReporter` in place of `tonic_health::server::health_reporter()` |
 | [`reflection`](src/reflection.rs) | the reflection service, from the descriptor set `build.rs` writes |
-| [`per_slot`](src/per_slot.rs) | serving on every slot: a factory instead of one `serve` on a multi-threaded runtime |
+| [`per_slot`](src/per_slot.rs) | serving on every slot: a closure run on each instead of one `serve` on a multi-threaded runtime |
 
 The service they all serve is [`echo.rs`](src/echo.rs). To run them:
 
@@ -116,7 +116,9 @@ Behavior follows gRPC C++. The code and message of the `google.rpc.Status` writt
 
 ## Builders
 
-`Endpoint` and `Server` take tonic's methods with tonic's names: `timeout`, `connect_timeout`, `tcp_keepalive`, `tcp_keepalive_interval`, `tcp_keepalive_retries`, `tcp_nodelay`, the `http2_*` keep-alive and window settings, `tls_config`, `user_agent`, `concurrency_limit_per_connection`, `add_service`, `add_optional_service`, `serve`, `serve_with_shutdown`, `serve_with_incoming`, `layer`. Where they differ:
+`Endpoint` and `Server` take tonic's methods with tonic's names: `timeout`, `connect_timeout`, `tcp_keepalive`, `tcp_keepalive_interval`, `tcp_keepalive_retries`, `tcp_nodelay`, the `http2_*` keep-alive and window settings, `tls_config`, `user_agent`, `concurrency_limit_per_connection`, `add_service`, `add_optional_service`, `layer`. Where they differ:
+
+- **The address is a setting:** `Server::listen(addr)`, then `serve()` or `serve_with_shutdown(signal)`. tonic's `serve_with_incoming(stream)` is `Server::listener(Listener::from_incoming(stream))`.
 
 - **`Server::timeout` caps each call's deadline.** A call past it ends `DEADLINE_EXCEEDED`, as a client deadline would. tonic ends the handler with `CANCELLED` ("Timeout expired"). Check clients that match on the code.
 - **`Endpoint::authority`** sets `:authority` (tonic's `origin`).
@@ -135,7 +137,7 @@ builder.add_service(EchoServer::new(EchoService::default()));
 if with_health {
     builder.add_service(reporter.service().into_server());
 }
-Server::builder().add_routes(builder.routes()).serve(addr).await?;
+Server::builder().listen(addr).add_routes(builder.routes()).serve().await?;
 ```
 
 What `Routes` doesn't have is the axum side (`into_axum_router`, `prepare`, `into_router`): see [What has no equivalent](#what-has-no-equivalent). [server](../server/SKILL.md#routes-built-apart) has the rest.
@@ -152,11 +154,11 @@ This changes the most code when you port.
 | interceptors are `FnMut` | interceptors are `Fn`: keep counters in a `Cell` |
 | `Box<dyn Error + Send + Sync>` | `Box<dyn Error>` is enough when nothing leaves the slot |
 
-State that every slot shares still goes in an `Arc` (an atomic, a `Mutex`, a cache). Make it once, outside the per-slot factory, and clone it in, as [`per_slot.rs`](src/per_slot.rs) does. Anything that is per connection or per call stays local to its slot and needs no lock.
+State that every slot shares still goes in an `Arc` (an atomic, a `Mutex`, a cache). Make it once, outside the closure, and clone it in, as [`per_slot.rs`](src/per_slot.rs) does. Anything that is per connection or per call stays local to its slot and needs no lock.
 
 ## Serving on every slot
 
-`Router::serve(addr)` serves on the current slot. To use every slot, give `PerSlot::serve` (from synchronous code) or `PerSlot::start` (from async code) a factory. Both return a `PerSlotServer` handle: `shutdown()` stops it gracefully, and `join()` or `wait().await` waits for every slot. The factory runs on each slot and builds that slot's services. Every slot listens on the same port with `SO_REUSEPORT`, and the kernel spreads connections across them.
+`Router::serve()` serves on the caller's runtime, on one thread. To use several, give `Slots` a closure, which runs on each slot and builds that slot's server. `Slots::serve` returns a handle: `shutdown()` stops it gracefully, and awaiting it waits for every slot. Every slot listens on the same port with `SO_REUSEPORT`, and the kernel spreads connections across them.
 
 ```rust
 // tonic
@@ -167,18 +169,21 @@ async fn main() -> Result<(), Box<dyn Error>> {
 }
 
 // grpc-compio
-fn main() -> Result<(), Box<dyn Error>> {
-    let server = PerSlot::new(slots).serve(move |_slot| {
-        [Server::builder()
-            .listen(addr)
-            .add_service(EchoServer::new(EchoService::default()))]
-    })?;
-    server.join()?; // until `server.shutdown()`, from any thread
+#[compio::main]
+async fn main() -> Result<(), Box<dyn Error>> {
+    Slots::new("echo", 4)
+        .add_server(move |_slot| {
+            Server::builder()
+                .listen(addr)
+                .add_service(EchoServer::new(EchoService::default()))
+        })
+        .serve()
+        .await?;
     Ok(())
 }
 ```
 
-To keep related calls on one slot (a shard, a session), see [slot-routing](../slot-routing/SKILL.md). [server](../server/SKILL.md#serving-on-every-slot) covers shutdown and the per-slot handle.
+To keep related calls on one slot (a shard, a session), see [slot-routing](../slot-routing/SKILL.md). [server](../server/SKILL.md#serving-on-every-slot) covers shutdown and the handle.
 
 ## Layers instead of a tower stack
 
@@ -195,7 +200,7 @@ grpc-compio isn't built on tower or hyper. A tower `Layer` + `Service` pair, wit
 
 | tokio | compio / grpc-compio |
 |---|---|
-| `#[tokio::main]` | `#[compio::main]` (one slot), or `PerSlot::serve` |
+| `#[tokio::main]` | `#[compio::main]` (one thread), and `Slots` for more |
 | `tokio::spawn` | `compio::runtime::spawn(..).detach()` |
 | `tokio::time::{sleep, timeout}` | `compio::time::{sleep, timeout}` |
 | `tokio::sync::mpsc` + `ReceiverStream` | `futures_channel::mpsc` (the receiver is a `Stream`) |

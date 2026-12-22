@@ -13,9 +13,10 @@ reporter.set_serving::<GreeterServer<MyGreeter>>();
 
 // On each slot:
 Server::builder()
+    .listen(addr)
     .add_service(reporter.service().into_server())
     .add_service(GreeterServer::new(MyGreeter::default()))
-    .serve(addr)
+    .serve()
     .await?;
 ```
 

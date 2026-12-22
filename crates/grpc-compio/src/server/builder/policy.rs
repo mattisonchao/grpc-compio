@@ -24,8 +24,8 @@ impl Server {
     /// connection counts until it has closed: handshaking, serving and
     /// draining. Default: no limit.
     ///
-    /// The limit is per slot: [`PerSlot`](crate::server::PerSlot)
-    /// with `n` slots serves up to `n` times as many. A connection is
+    /// The limit is per slot: a server on `n`
+    /// [`Slots`](crate::server::Slots) serves up to `n` times as many. A connection is
     /// served whole by the slot that accepted it, so that slot is the one
     /// its cost lands on; calls [routed](Self::route_by) to other slots
     /// count on the connection where it was accepted, not as connections

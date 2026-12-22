@@ -161,8 +161,8 @@ use grpc_compio_xds::csds::CsdsService;
 # async fn admin(client: grpc_compio_xds::client::XdsClient) -> Result<(), Box<dyn std::error::Error>> {
 // Channelz and CSDS in one call (C++ AddAdminServices). `admin_services`
 // returns the AdminServices instead, to add more before serving.
-add_admin_services(Server::builder(), &Channelz::new(), CsdsService::new([client]))
-    .serve("[::1]:50052".parse()?)
+add_admin_services(Server::builder().listen("[::1]:50052".parse()?), &Channelz::new(), CsdsService::new([client]))
+    .serve()
     .await?;
 # Ok(())
 # }

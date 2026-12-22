@@ -17,9 +17,9 @@ Everything is in `grpc_compio::routing`.
 
 ## What it is
 
-A **slot** is one compio runtime (one OS thread, many tasks) in a group of `N`, numbered `0..N`. Its state is only touched on its thread; other slots reach it through its inbox, which slot routing uses to hand calls on. `PerSlot` makes one OS thread per slot, once, at server start; under compio-sim a slot is a simulated core.
+A **slot** is one compio runtime (one OS thread, many tasks) of `N`, numbered `0..N`. Its state is only touched on its thread; other slots reach it through its inbox, which slot routing uses to hand calls on. `Slots` starts one OS thread per slot; under compio-sim a slot is a simulated core.
 
-Every server has a router. The default one keeps every call on the slot that accepted it: no hop, no hint, no steering, as in plain gRPC. Hello world stays `Server::builder().add_service(..).serve(addr)`.
+Every server has a router. The default one keeps every call on the slot that accepted it: no hop, no hint, no steering, as in plain gRPC. Hello world stays `Server::builder().listen(addr).add_service(..).serve()`.
 
 `route_by(placement, router)` replaces the default with your own pair. You say **where**:
 
@@ -36,14 +36,14 @@ Any client works with a routed server: one that ignores the hint still gets ever
 
 ## A routed server
 
-Each slot builds its own server. `PerSlot::serve` passes each slot's closure its `Slot`. `.slot(&slot)` joins the server to the other slots, and `.route_by` routes by the `shard-id` header:
+Each slot builds its own server, in the closure given to `Slots::add_server`. `.route_by` routes by the `shard-id` header:
 
 ```rust
 use std::cell::RefCell;
 use std::collections::HashMap;
 
-use grpc_compio::routing::{Slot, SlotId, Lookup, Placement, Route, RouteKey, RouteRequest};
-use grpc_compio::server::{PerSlot, Server};
+use grpc_compio::routing::{Lookup, Placement, Route, RouteKey, RouteRequest, SlotId};
+use grpc_compio::server::{Server, Slots};
 use grpc_compio::{Request, Response, Status};
 
 pub mod kv {
@@ -87,24 +87,27 @@ impl Placement for Modulo {
     }
 }
 
-fn main() -> Result<(), Box<dyn std::error::Error>> {
+#[compio::main]
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let addr = "[::]:50051".parse()?;
-    // PerSlot gives each server its slot (Server::slot).
-    let server = PerSlot::new(4).serve(move |slot: Slot| {
-        [Server::builder()
-            .listen(addr)
-            .route_by(Modulo(slot.count()), by_shard)
-            .add_service(StoreServer::new(Shards::default()))]
-    })?;
-    server.join()?;
+    let slots = Slots::new("kv", 4)
+        .add_server(move |slot| {
+            Server::builder()
+                .listen(addr)
+                .route_by(Modulo(slot.count()), by_shard)
+                .add_service(StoreServer::new(Shards::default()))
+        })
+        .serve();
+    slots.await?;
     Ok(())
 }
 ```
 
 - `Route::Here` runs the call on the accepting slot without asking the placement. `Route::Reject(status)` answers with `status` there, and the handler doesn't run. `Route::Bridge` sends it to another server in the process ([below](#a-bridge-to-another-server)).
 - `RouteKey` is a `u64`: `RouteKey::from(7)`, or `RouteKey::from_bytes(b"tenant-a")` for strings (XXH3-64, seed 0).
-- `PerSlot` gives every server it runs its slot. To run the slots yourself (your own threads, or a compio-sim test), make them with `Slot::group(n)` and give each server one with `.slot(&slot)`; `route_by` without a slot is a setup mistake that every `serve*` method returns as `transport::Error::Config` before it binds anything.
-- One slot has one server per port: it takes that port's hand-offs and steered connections. A second server on a `Slot` and port that another server serves fails with `transport::Error::Config` ("slot N of this group already has a server on port P"), before it binds anything, and the first keeps serving. Once a server stops, a new server can serve as its slot (a restart works, hand-offs included). Several ports on one slot: [below](#several-ports-on-one-slot).
+- **No keys?** `Server::route(router)` takes a router alone, for one that answers `Here`, `Reject` or `Bridge`; a `Route::Key` from it runs where the call arrived.
+- Routing needs slots: `route_by` on a server you serve without `Slots` is `transport::Error::Config`, before it binds anything.
+- A slot can run several servers, one per port: [below](#several-ports-on-one-slot).
 - The example crate in this folder ([`src/lib.rs`](src/lib.rs)) has two placements to copy: `HashPlacement`, a hash of the key over the slots, and `TablePlacement`, which puts each new key on the slot with the fewest keys. Its [tests](tests/routing.rs) serve both end to end.
 
 ## The `Placement` trait
@@ -130,19 +133,21 @@ Which to pick:
 | Table (least loaded) | A bounded set of long-lived keys: shards, tenants | Exact balance. One `resolve` per key per slot. |
 | Hash | Many keys, or short-lived ones | Never misses, no shared state. Uneven with few keys per slot: 8 keys on 8 slots leave about 2.7 slots idle, and the busiest has 2.6 times its share. |
 
-Routed calls cross slots, so where the slots run matters. On a machine with several NUMA nodes a hop is cheaper within a node: pin the slots with `PerSlot::new(n).slot_placement(SlotPlacement::Pack)`, and give the slots that `route_by` sends control work to CPUs of their own with `SlotPlacement::Explicit` ([server](../server/SKILL.md#pinning-slots-to-cpus)). Don't confuse the two: a `Placement` says which slot owns a key, a `SlotPlacement` which CPU runs a slot.
+Routed calls cross slots, so where the slots run matters. On a machine with several NUMA nodes a hop is cheaper within a node: pin the slots with `Slots::cpus(Cpus::Pack)`, and give the slots that `route_by` sends control work to CPUs of their own with `Cpus::List` ([server](../server/SKILL.md#pinning-slots-to-cpus)). Don't confuse the two: a `Placement` says which slot owns a key, `Cpus` which CPU runs a slot.
 
 ## Shared state without routing
 
-You don't need `route_by` to share state between slots. With the default router, a call runs on the slot that accepted its connection, so give every slot the same state: create it once, outside the per-slot closure, and clone it into each slot's service.
+You don't need `route_by` to share state between slots. With the default router, a call runs on the slot that accepted its connection, so give every slot the same state: create it once, outside the closure, and clone it into each slot's service.
 
 ```rust
 let shared = Arc::new(RwLock::new(HashMap::new())); // or Mutex, or a concurrent map
-let server = PerSlot::new(4).serve(move |_slot| {
-    [Server::builder()
-        .listen(addr)
-        .add_service(StoreServer::new(Store { map: shared.clone() }))]
-})?;
+let slots = Slots::new("kv", 4)
+    .add_server(move |_slot| {
+        Server::builder()
+            .listen(addr)
+            .add_service(StoreServer::new(Store { map: shared.clone() }))
+    })
+    .serve();
 ```
 
 Use `route_by` when the state is large or hot and splits by a header key, so each slot can keep its part in a plain `RefCell`.
@@ -247,8 +252,8 @@ sequenceDiagram
 
 - A slot that doesn't own the key gives the call back to the accepting slot, never sideways.
 - At most 4 hand-offs per call. Then the accepting slot answers `Unavailable` ("the owner of the call's route key kept moving") as a Trailers-Only response; the handler never ran.
-- The owner slot has stopped serving, or no server serves it: `Unavailable`. An owner that hasn't started yet: the call waits for it.
-- A placement naming a slot outside the group: `Internal`.
+- The owner slot's server has stopped: `Unavailable`. (No server accepts before every slot takes hand-offs, so an owner is never still starting.)
+- A placement naming a slot that isn't there: `Internal`.
 - `Unavailable` is retryable. A call that still hops on a steered connection (the key moved, the server restarted, the entry was evicted) is expected and fixes itself through the hint.
 
 ## Counting calls that still hop
@@ -286,7 +291,7 @@ impl CallObserver for Hops {
     }
 }
 
-// Per slot: Server::builder().slot(&slot).route_by(..).observer(hops.clone())
+// In the add_server closure: Server::builder().listen(addr).route_by(..).observer(Hops::default())
 ```
 
 ## HTTP/3
@@ -295,7 +300,7 @@ The hop and the hint work on HTTP/3 as on HTTP/2: an HTTP/3 call is handed to it
 
 `CONNECT` can't come before QUIC, so HTTP/3 steers by connection ID. The server's connection IDs name their slot, and on Linux a classic BPF program on the per-slot UDP sockets sends each datagram to the slot its ID names (no privileges needed). That also keeps a connection on its slot when the client's address changes (NAT rebinding). The format is in [wire.md](wire.md).
 
-- **Server:** a `PerSlot` server with `.http3(true)` (and a `tls_config`) serves h2 and HTTP/3 on every slot, on its `listen` port, with steering on by default (`Server::http3_steering(false)` turns it off). Each server's UDP sockets carry their own program, so several HTTP/3 servers on a slot keep their datagrams apart. For your own threads, `bind_http3_per_slot(addr, slots)` gives the sockets in slot order with the program attached. UDP sockets you bind yourself get no steering. Without the program (other systems, a failed attach), datagrams are hashed as usual and calls hop.
+- **Server:** a server on `Slots` with `.http3(true)` (and a `tls_config`) serves h2 and HTTP/3 on every slot, on its `listen` port, with steering on by default (`Server::http3_steering(false)` turns it off). Each server's UDP sockets carry their own program, so several HTTP/3 servers on a slot keep their datagrams apart. A UDP socket you bind yourself (`Server::http3_socket`) gets no steering. Without the program (other systems, a failed attach), datagrams are hashed as usual and calls hop.
 - **Client:** on an endpoint with `.http3(true)`, the channel opens the connection to slot `K` with an initial connection ID naming `K` (`0x47`, `K` as a big-endian `u16`, 5 random bytes). The server's handshake then hands out IDs that name `K`.
 - Slots 65,536 and above can't be named in a connection ID; their calls hop.
 - HTTP/3 has no `X-Slot-Id` reply. If hints keep naming slot `K` on a connection steered to `K` (the server couldn't steer it), the channel stops steering to that slot, and its calls hop.
@@ -321,61 +326,68 @@ A client that does none of it still works, through the hop.
 
 ## Several ports on one slot
 
-A slot can serve several servers, one per port: say a public port for clients and an internal port for the servers' own traffic (replication, coordination). Both run on the slot's thread, so they share the slot's state in an `Rc<RefCell<..>>` with no locks.
+A slot can run several servers, one per port: say a public port for clients and an internal port for the servers' own traffic (replication, coordination). Both run on the slot's thread, so they can share the slot's state with no locks: a [mailbox](../server/SKILL.md#state-and-messages-a-mailbox) value, through `slot.local()`.
 
 ```rust
-let server = PerSlot::new(n).serve(move |slot| {
-    let shards = Rc::new(RefCell::new(Shards::default())); // this slot's state
-    [
+let slots = Slots::new("kv", n)
+    .mailbox(|slot| Shards::new(slot.id())) // this slot's state
+    .add_server(move |slot| {
         Server::builder().listen(public_addr)
-            .route_by(placement.clone(), by_shard)
-            .add_service(PublicServer::new(Public::new(shards.clone()))),
+            .route_by(Modulo(slot.count()), by_shard)
+            .add_service(PublicServer::new(Public { slot }))
+    })
+    .add_server(move |slot| {
         Server::builder().listen(internal_addr)
-            .route_by(placement.clone(), by_shard)
-            .add_service(InternalServer::new(Internal::new(shards))),
-    ]
-})?;
-let [public, internal] = server.local_addrs() else { unreachable!() };
+            .route_by(Modulo(slot.count()), by_shard)
+            .add_service(InternalServer::new(Internal { slot }))
+    })
+    .serve();
 ```
 
-- **Each port is a lane.** A call handed to another slot, or a connection steered there with `CONNECT slot-K`, goes to that slot's server on the **same port**: a public call never reaches the internal server's services, and the other way round. When the owner slot has no server on that port, the call ends `Unavailable` (a steered connection is closed).
-- **One server per slot keeps the old behaviour.** Only when both slots have a single server does a hand-off go to the other slot's one server whatever its port (slots you run yourself, each on its own port, hand off as they always did). With several servers on a slot, it is strict per port.
-- **Every slot returns the same addresses**, in any order (port-0 servers are told apart by their order, so keep it). `local_addrs()` lists each server's address in the closure's order. Nothing serves until every slot is ready.
+- **A call stays on its server.** Handed to another slot, or on a connection steered there with `CONNECT slot-K`, it goes to that slot's server from the **same `add_server`**: a public call never reaches the internal server's services, and the other way round. If the owner slot's one has stopped, the call ends `Unavailable` (a steered connection is closed).
+- **Every slot serves the same addresses.** Nothing accepts until every slot is ready.
 - **Mutation is safe** for the same reason as with one server: every call of a slot runs on its one thread, and a stretch between two `.await`s runs alone. Never hold a `RefCell` borrow across an `.await`, and re-check what matters (a term, leadership) after each one.
-- **Stopping:** each server of a slot is its own task. One that fails leaves the others serving, and the slot takes hand-offs while any of its servers runs.
+- **Stopping:** a shutdown stops the servers in `add_server` order, each on every slot before the next. A server that fails stops the slots.
 
 The example crate's [`tests/several_ports.rs`](tests/several_ports.rs) runs this end to end: two ports, one counter per slot, calls from both ports.
 
 ## A bridge to another server
 
-Cluster-wide work (membership, assignment, admin) is best served by a control group of its own: a second `PerSlot` with its own port and its own CPUs, apart from the data group that owns the shards. Give the two groups **disjoint** `SlotPlacement::Explicit` CPU lists: `Pack` and `Spread` can't leave another group's CPUs out, and grpc-compio doesn't check two groups for overlap. A control slot inside the data group isn't recommended.
+Cluster-wide work (membership, assignment, admin) is best served by a slot of its own, with its own port and CPU, apart from the slots that own the shards ([two sets of slots](../server/SKILL.md#two-sets-of-slots)).
 
 When control methods move to the control port, clients that still call them on the data port can keep working through a **bridge**: the data port's router sends those calls across, unread, to the control server, with no network hop.
 
 ```rust
-let link = ServerBridge::new().label("data-to-control");
+let control_link = ServerBridge::new().label("data-to-control");
 
 // The data port, on every data slot: control calls cross the bridge.
-let data = PerSlot::new(n).slot_placement(SlotPlacement::Explicit(data_cpus)).serve({
-    let link = link.clone();
-    move |slot| [Server::builder().listen(data_addr)
-        .route_by(placement.clone(), |req: &RouteRequest| match req.service() {
-            "acme.control.v1.Admin" => Route::Bridge,
-            _ => Route::Key(shard_of(req.metadata())),
-        })
-        .bridge(&link)
-        .add_service(DataServer::new(Data::new(&slot)))]
-})?;
+let link = control_link.clone();
+let data = Slots::new("data", n)
+    .cpus(Cpus::List(data_cpus))
+    .add_server(move |slot| {
+        Server::builder().listen(data_addr)
+            .route_by(Modulo(slot.count()), |req: &RouteRequest| match req.service() {
+                "acme.control.v1.Admin" => Route::Bridge,
+                _ => Route::Key(shard_of(req.metadata())),
+            })
+            .bridge(&link)
+            .add_service(DataServer::new(Data::new(slot)))
+    })
+    .serve();
 
 // The control port, on its own slot.
-let control = PerSlot::new(1).slot_placement(SlotPlacement::Explicit(control_cpus)).serve(
-    move |slot| [Server::builder().listen(control_addr)
-        .bridge(&link)
-        .add_service(AdminServer::new(Admin::new(&slot)))],
-)?;
+let control = Slot::new("control")
+    .cpu(control_cpu)
+    .add_server(move |slot| {
+        Server::builder().listen(control_addr)
+            .bridge(&control_link)
+            .add_service(AdminServer::new(Admin::new(slot)))
+    })
+    .serve();
 ```
 
-- **Two ends.** A bridge joins exactly two ends: every slot's server of one port is one end (give each the same `ServerBridge`), and the other server is the other. A third, `.bridge()` twice on one server, or a bridge on a server without a slot is `transport::Error::Config` before it serves.
+- **No port needed.** A server with a bridge may have no `listen` address: it then takes only the calls that cross to it.
+- **Two ends.** A bridge joins exactly two ends: each one server on every slot of its set (give both a clone of the same `ServerBridge`). A third, `.bridge()` twice on one server, or a bridge on a server without `Slots` is `transport::Error::Config`.
 - **The far end routes.** A call that crosses is routed by the other server's own `route_by` (or runs on its slot, without one), with the same deadline and flow control. It keeps the connection it arrived on: on the other server, `req.local_addr()` is the port it was called on (the data port) and `req.remote_addr()` the client that called it. Authorization checks `req.local_addr()` against the control port to tell a call that crossed from one made on the control port. Its response names no owner slot, and the crossing counts as one of its few hand-offs.
 - **Never stuck.** Until the other end's first server starts, a call waits for it at most 1 second (never past its deadline or the server's shutdown), then fails `Unavailable`. Once the other end has stopped, calls fail `Unavailable` at once, and so do calls that were crossing. `Route::Bridge` on a server without a bridge, over HTTP/3 (its streams can't leave their thread), or for a call that crossed already fails `Unavailable` too.
 - **The label** (`ServerBridge::new().label("data-to-control")`) names the bridge in log lines and error messages, for people reading them; nothing looks it up, and calls don't carry it.
@@ -384,7 +396,7 @@ let control = PerSlot::new(1).slot_placement(SlotPlacement::Explicit(control_cpu
 
 ## Moving a key between slots
 
-A key (a shard, a tenant) can change slots while the server runs, with `Placement` alone. Carry each step to every slot over your application's own channel between slots (a queue per slot that the slot drains on its runtime):
+A key (a shard, a tenant) can change slots while the server runs, with `Placement` alone. Carry each step to every slot as a message to its [mailbox](../server/SKILL.md#state-and-messages-a-mailbox):
 
 1. **Fence:** every slot's copy answers `Lookup::Miss` for the key, so its new calls wait in `resolve`, their deadlines still running; other keys go on.
 2. **Move the state:** the old owner takes the key's state out and sends it, as a `Send` value, to the new owner.
@@ -404,7 +416,7 @@ Before 0.11 these were "core" names (`Core`, `CoreId`, `PerCore`, `CoreAwareChan
 | `Placement::core_of(key) -> Option<CoreId>` | `lookup(key) -> Lookup` and, on a miss, `resolve(key)` |
 | `route_by(placement, fn -> Option<u64>)` | `route_by(placement, router)`, the router answering `Route::Key`, `Here` or `Reject` |
 | (0.10) `Router::route(&self, path: &str, metadata: &MetadataMap)` and closures over `(&str, &MetadataMap)` | `Router::route(&self, req: &RouteRequest)` and closures over `&RouteRequest`, reading `req.service()`, `req.path()`, `req.authority()` and `req.metadata()` |
-| `core_group(&group, CoreId)`, the public `CoreGroup` and its inboxes | `.slot(&slot)` with the `Slot` that `PerSlot::serve` passes (`Slot::group(n)` for slots you run yourself) |
+| `core_group(&group, CoreId)`, the public `CoreGroup` and its inboxes | `Slots::new(name, n).add_server(..)`, which joins the slots itself; `Mailbox` for messages between them |
 | `CoreAwareChannel::new(endpoint, key_fn)`, `.connections_per_core(n)`, `core_of(key)`, `ready()` fetching the placement | `SlotAwareChannel::new(endpoint).route_by(router)`, `Endpoint::max_connections_per_address` per slot |
 
 ## See also

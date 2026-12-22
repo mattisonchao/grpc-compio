@@ -11,10 +11,11 @@ use grpc_compio::server::Server;
 use grpc_compio_web::{Cors, GrpcWebLayer};
 
 Server::builder()
+    .listen(addr)
     .accept_http1(true)
     .http_adapter(GrpcWebLayer::new().cors(Cors::new().allow_origins(["https://app.example.com"])))
     .add_service(greeter)
-    .serve(addr)
+    .serve()
     .await?;
 ```
 

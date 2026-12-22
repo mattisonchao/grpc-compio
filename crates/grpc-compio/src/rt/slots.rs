@@ -1,4 +1,4 @@
-//! Slots for per-slot servers: a thread with its own runtime on compio,
+//! Starting slots: a thread with its own runtime on compio,
 //! a core of the calling simulated process under compio-sim, which runs no
 //! OS threads. This is the one place that tells them apart.
 
@@ -21,7 +21,7 @@ pub(crate) fn check_slots(slots: usize) -> Result<(), Error> {
                 None => "the caller is in no simulated process".to_owned(),
             };
             return Err(Error::Config(format!(
-                "{slots} per-slot servers under compio-sim run on the calling process's cores, \
+                "{slots} slots under compio-sim run on the calling process's cores, \
                  and {here}: give it {slots} with compio_sim::process::Builder::cores"
             )));
         }

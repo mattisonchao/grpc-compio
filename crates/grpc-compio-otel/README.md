@@ -13,9 +13,10 @@ let meter = opentelemetry::global::meter("my-service");
 
 // Server: an observer on each slot's builder.
 Server::builder()
+    .listen(addr)
     .observer(OtelObserver::new(&meter))
     .add_service(GreeterServer::new(MyGreeter::default()))
-    .serve(addr)
+    .serve()
     .await?;
 
 // Client: an observer on each slot's channel; the target becomes the

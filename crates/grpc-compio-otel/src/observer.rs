@@ -197,7 +197,7 @@ impl OtelObserver {
 
     /// Records `slot` as the `grpc.slot` attribute of a server's call
     /// metrics (`grpc.server.call.started` and the duration and size
-    /// histograms), for the observer of one slot of a per-slot server:
+    /// histograms), for the observer of one of a server's slots:
     /// one series per slot (sum them in the query for one per method).
     /// Off by default. A client observer ignores it.
     pub fn slot<M>(mut self, slot: &SlotContext<M>) -> Self {

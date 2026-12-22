@@ -13,7 +13,7 @@ pub(crate) const METHOD: &str = "grpc.method";
 pub(crate) const STATUS: &str = "grpc.status";
 /// The channel's target.
 pub(crate) const TARGET: &str = "grpc.target";
-/// The slot of a per-slot server a metric was recorded on (opt in with
+/// The server slot a metric was recorded on (opt in with
 /// `OtelObserver::slot`; always on the `grpc.server.slot.*` metrics).
 pub(crate) const SLOT: &str = "grpc.slot";
 /// The optional labels the client attempt metrics take when asked for

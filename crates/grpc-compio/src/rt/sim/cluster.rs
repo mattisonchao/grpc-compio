@@ -103,7 +103,7 @@ impl ClusterBuilder {
 
     /// The slots of each node's process. Defaults to 1. With more, each
     /// slot builds its own router and serves it on the node's port with
-    /// `SO_REUSEPORT`, as `PerSlotServer` does.
+    /// `SO_REUSEPORT`.
     pub fn slots(mut self, slots: usize) -> Self {
         self.slots = slots;
         self

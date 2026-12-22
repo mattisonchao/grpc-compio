@@ -13,9 +13,9 @@ use grpc_compio_channelz::admin::add_admin_services;
 let channelz = Channelz::new(); // Send + Sync: share it with every slot
 
 // On each slot:
-add_admin_services(Server::builder(), &channelz)
+add_admin_services(Server::builder().listen(addr), &channelz)
     .add_service(GreeterServer::new(MyGreeter::default()))
-    .serve(addr)
+    .serve()
     .await?;
 
 // Report a client channel, its subchannels and connections too:

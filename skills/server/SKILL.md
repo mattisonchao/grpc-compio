@@ -1,6 +1,6 @@
 ---
 name: server
-description: Configure and run a grpc-compio server: builder options, services, serving on every slot, graceful shutdown, keep-alive, connection idle/age limits, resource limits and overload protection (connection limits, per-connection concurrency limits, load shedding). Use when building or tuning a server.
+description: Configure and run a grpc-compio server: builder options, services, serving on every slot, mailboxes between slots, graceful shutdown, keep-alive, connection idle/age limits, resource limits and overload protection (connection limits, per-connection concurrency limits, load shedding). Use when building or tuning a server.
 ---
 
 # Server
@@ -12,12 +12,13 @@ use std::time::Duration;
 use grpc_compio::server::Server;
 
 Server::builder()
+    .listen("[::1]:50051".parse()?)
     .timeout(Duration::from_secs(30))
     .http2_keepalive_interval(Duration::from_secs(60))
     .max_connection_age(Duration::from_secs(30 * 60))
     .add_service(GreeterServer::new(MyGreeter::default()))
     .add_service(health_service)
-    .serve("[::1]:50051".parse()?)
+    .serve()
     .await?;
 ```
 
@@ -89,13 +90,13 @@ let router = Server::builder().add_routes(builder.routes());
 | `concurrency_limit_per_connection` | no limit | Most calls each connection runs; the rest wait, deadlines running |
 | `queue_limit_per_connection` | the limit | Most calls waiting on one connection; past it, calls are shed |
 | `load_shed` | off | `LoadShed`: shed calls past a slot's running or waiting calls, or its memory budget for request bytes, with `RESOURCE_EXHAUSTED` |
-| `tcp_nodelay` | on | `TCP_NODELAY` on each connection, when the server binds its own listener (`serve`, `PerSlot::serve`); otherwise `ListenerOptions::tcp_nodelay` |
+| `tcp_nodelay` | on | `TCP_NODELAY` on each connection, when the server binds its own listener (`Server::listen`); otherwise `ListenerOptions::tcp_nodelay` |
 | `tcp_tx_zerocopy` | off (`None`) | Writes of at least this many bytes go zero-copy (io_uring `SEND_ZC`; C++ suggests 16 KiB), when the server binds its own listener. See [performance](../performance/SKILL.md#zero-copy-sends) |
 | `tcp_keepalive`, `tcp_keepalive_interval`, `tcp_keepalive_retries` | off | TCP keep-alive (idle time, probe interval, probe count; tonic's setters) on each connection, likewise; `ListenerOptions` takes the same three setters |
 | `tcp_user_timeout` | the `http2_keepalive_timeout` (20 s) while keep-alive PINGs are on | `TCP_USER_TIMEOUT` (gRFC A18, Linux only): how long sent data may go unacknowledged before the kernel drops the connection; `None` leaves it unset. `ListenerOptions::tcp_user_timeout` sets it per listener and wins |
 | `observer` | none | A `CallObserver` that sees every call start and end |
 | `tls_config` | plain h2c | Serve TLS (`tls` feature); clients must pick HTTP/2 with ALPN |
-| `slot` / `route_by` | calls stay where they arrive | Run each call on the slot that owns its key, with your own `Router` and `Placement` ([slot-routing](../slot-routing/SKILL.md)) |
+| `route_by` / `route` | calls stay where they arrive | Run each call on the slot that owns its key, with your own `Router` and `Placement` ([slot-routing](../slot-routing/SKILL.md)) |
 
 Metadata limits follow gRPC C++: a call's metadata is measured as HTTP/2 measures a header list (each name and value plus 32 bytes). Over the hard limit a call always fails `RESOURCE_EXHAUSTED`, between the soft and the hard limit a random share does, so clients near the limit find out early. The server announces the hard limit, and response headers or trailers bigger than what a client announced fail the call `RESOURCE_EXHAUSTED` instead of going out. Over HTTP/3, h3 answers a request over the hard limit with HTTP 431 itself.
 
@@ -109,113 +110,193 @@ let svc = GreeterServer::new(MyGreeter::default())
 
 ## Serving on every slot
 
-`serve` and `serve_with_shutdown` serve on the current slot only. `PerSlot::serve` starts one thread and one compio runtime per slot. Its closure runs on each slot and returns that slot's servers, each with its address (`Server::listen`); every slot binds each address with its own `SO_REUSEPORT` socket. Services never cross threads and can hold `Rc`/`RefCell` state.
+`Router::serve` serves on the caller's own compio runtime, on one thread. `Slots` starts one thread and one compio runtime per slot, and runs your servers on all of them. Its closure runs once on each slot and returns that slot's server; every slot binds the server's address with its own `SO_REUSEPORT` socket. Services never cross threads and can hold `Rc`/`RefCell` state.
 
 ```rust
-use grpc_compio::server::{PerSlot, Server};
+use grpc_compio::server::{Server, Slots};
 
-let addr = "[::]:50051".parse()?;
-let server = PerSlot::new(4).serve(move |_slot| {
-    [Server::builder()
-        .listen(addr)
-        .add_service(GreeterServer::new(MyGreeter::default()))]
-})?;
-println!("listening on {:?}", server.local_addr());
-// later, from any thread:
-server.shutdown(); // graceful, returns at once
-server.join()?;    // waits for every slot; the first error wins
+#[compio::main]
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let addr = "[::]:50051".parse()?;
+    let slots = Slots::new("api", 4)
+        .add_server(move |_slot| {
+            Server::builder()
+                .listen(addr)
+                .add_service(GreeterServer::new(MyGreeter::default()))
+        })
+        .serve(); // returns at once
+    slots.ready().await?; // every slot serves, or why not
+    println!("listening on {:?}", slots.local_addrs());
+    slots.await?; // until they stop; the first error wins
+    Ok(())
+}
 ```
 
-- Slot 0 runs the closure first; then every address is bound on every slot, so a port in use fails at once, and port 0 picks one port per server, shared by the slots (`local_addrs()` lists them in the closure's order; `local_addr()` is the first). Nothing serves until every slot is ready.
-- A slot can serve several servers, one per port (say clients and the servers' own traffic), sharing the slot's state with no locks: see [slot-routing](../slot-routing/SKILL.md#several-ports-on-one-slot). Every slot must return the same addresses.
-- `Server::http3(true)` (with a `tls_config`) also serves HTTP/3 on UDP on the server's port, every slot.
-- Each slot must be ready (closure run, servers checked) within `PerSlot::startup_timeout` (30 s by default). Slot 0 that isn't fails the start; another slot that isn't is logged, left out of `join`, and the others serve. A closure that never returns keeps its thread blocked: keep closures short.
+- **The name** (`api`) names the threads (`api-0`, `api-1`, ...), and the slots in log lines and errors. Linux shows 15 bytes of a thread's name: a long name is cut short, never the number.
+- **Nothing accepts until every slot is ready.** The last slot to get there binds every address for all of them, so port 0 picks one port per server, shared by the slots (`local_addrs()` lists them in `add_server` order). Every slot must listen on the same address; if not, or if a port is in use, the handle returns the error.
+- **A slow slot is waited for.** The log names it every 10 seconds, with no limit: opening a large shard may take minutes.
+- **A slot that fails stops them all.** A closure or a server that returns an error, or a panic, stops every slot, and the handle returns that error.
+- **The closure** may return the server, a `Result`, or a future of one: `|slot| async move { Ok(Server::builder().listener(Listener::bind_unix(path).await?).add_service(..)) }`. With `Server::listener`, each slot serves a listener of its own (a Unix socket, an incoming stream, an external acceptor).
+- **Several servers:** call `add_server` once per port, say one for clients and one for the servers' own traffic ([slot-routing](../slot-routing/SKILL.md#several-ports-on-one-slot)).
+- `Server::http3(true)` (with a `tls_config`) also serves HTTP/3 on UDP on the server's port, on every slot.
 - The kernel spreads connections across the sockets (Linux); a connection stays on the slot that accepted it, and so do its calls.
-- To share state between slots, create it once outside the factory (`Arc<RwLock<..>>`, a `Mutex` or a concurrent map) and clone it into each slot's service. To split state by a header key instead, give the factory's `Slot` to `.slot(&slot).route_by(placement, router)`: see [slot-routing](../slot-routing/SKILL.md).
-- To run your own threads, bind on each with `Listener::bind(addr, ListenerOptions::new().reuse_port(true))` and call `serve_with_listener`. `ListenerOptions::configure` sets any other socket option before bind.
-- `PerSlot::new(slots).serve_with(|slot| async move { Ok((router, listener)) })` serves a listener you make on each slot (a Unix socket, an incoming stream, an external acceptor); it has no shared `local_addr`. A factory still running at the shutdown is dropped, so `join` still returns.
-- From async code, `PerSlot::new(slots).start(servers).await` does what `PerSlot::serve` does and returns once every slot is ready; `server.wait().await` waits for the slots without blocking the thread.
-- `server.stats()` gives each slot's open connections and calls, and the calls `route_by` handed between slots; grpc-compio-otel exports them as per-slot metrics ([observability](../observability/SKILL.md#per-slot-metrics)).
-- `PerSlot::serve`, `PerSlot::serve_with` and `join` use OS threads, which compio-sim does not simulate. In a simulated test, call `PerSlot::start` from a process with enough cores (`compio_sim::process::Builder::new(name).cores(n)`): each of its cores serves as a slot, and `wait` replaces `join`. See [testing](../testing/SKILL.md).
+- To share state between slots, create it once outside the closure (`Arc<RwLock<..>>`, a `Mutex` or a concurrent map) and clone it into each slot's service. To split state by a header key instead, use `route_by(placement, router)`: see [slot-routing](../slot-routing/SKILL.md).
+- `slots.stats()` gives each slot's open connections and calls, and the calls `route_by` handed between slots; grpc-compio-otel exports them as per-slot metrics ([observability](../observability/SKILL.md#per-slot-metrics)).
+- One slot of its own is a `Slot::new("control")`, with the same methods and closures that run once.
+- Under compio-sim, slots are the cores of the calling simulated process ([testing](../testing/SKILL.md)).
 
 Other listeners: `Listener::bind_unix(path)` for Unix sockets, `Listener::in_process()` for a server and clients on the same slot without sockets, and `Listener::from_incoming(stream)` or `Listener::external()` for connections you accept yourself ([transports](../transports/SKILL.md#custom-transports)).
 
+### State and messages: a mailbox
+
+A slot's servers can share state that lives on the slot, and other slots can message it. Implement `Mailbox` on that state and give it to the slots:
+
+```rust
+use grpc_compio::server::{Mailbox, Server, SlotContext, Slots};
+
+/// The shards this slot owns.
+struct Shards(RefCell<HashMap<u64, Shard>>);
+
+enum Command {
+    Open(u64),
+    /// Asks which shards are open; the answer comes back in a oneshot.
+    List(oneshot::Sender<Vec<u64>>),
+}
+
+impl Mailbox for Shards {
+    type Message = Command;
+
+    async fn on_message(&self, _slot: &SlotContext<Self>, command: Command) {
+        match command {
+            Command::Open(shard) => { self.0.borrow_mut().insert(shard, Shard::new(shard)); }
+            Command::List(answer) => { let _ = answer.send(self.0.borrow().keys().copied().collect()); }
+        }
+    }
+}
+
+let slots = Slots::new("api", 4)
+    .mailbox(|slot| async move { Ok(Shards::open(slot.id()).await?) })
+    .add_server(move |slot| Server::builder().listen(addr).add_service(StoreServer::new(Store { slot })))
+    .serve();
+
+// In a handler, on the slot: a direct call, no message.
+let open = self.slot.local().0.borrow().contains_key(&7);
+// To another slot; Ok says it is in the mailbox, not that it was handled.
+self.slot.mailbox(2).mail(Command::Open(7)).await?;
+// Outside the slots.
+slots.mailbox(2).mail(Command::Open(7)).await?;
+```
+
+- gRPC calls don't go through the mailbox: handlers use `slot.local()`. Call `mailbox` before `add_server`, so the closures get a slot that has it.
+- **One at a time, in one order.** A slot handles one message at a time, in the order they went in, whoever sent them. Spawn a task for work the others shouldn't wait for.
+- **Bounded:** a mailbox holds 1,024 messages. `mail` waits for room, `try_mail` doesn't. Both give the message back when the slot has stopped. Two slots that `mail` each other from `on_message`, both full, wait for ever: use `try_mail` there, or a task.
+- **There is no reply.** Put a oneshot sender in the message, as `List` does, and await it in a handler or a task, never in `on_message`. A slot that stops drops the messages it didn't handle, so the wait ends with an error.
+- A mailbox starts before its slot's servers and stops after the servers of every slot; `Mailbox::stop` runs last.
+
+### Two sets of slots
+
+Keep cluster-wide work (membership, assignment, failure detection, admin) out of the slots that own your shards: run it on a `Slot` of its own in the same process, with its own port, TLS, limits and CPU. A `SlotBridge` joins the two mailboxes, whichever side starts first:
+
+```rust
+use grpc_compio::server::{Bridged, Cpus, Slot, SlotBridge, Slots};
+
+impl Bridged for Control { type Peer = Shards; }
+impl Bridged for Shards { type Peer = Control; }
+
+let control_link = SlotBridge::<Control, Shards>::new();
+let control = Slot::new("control")
+    .cpu(6)
+    .mailbox(|_slot| Control::default())
+    .bridge(&control_link)
+    .add_server(move |slot| control_server(slot, control_addr))
+    .serve();
+let data = Slots::new("data", 6)
+    .cpus(Cpus::List(vec![0, 1, 2, 3, 4, 5]))
+    .mailbox(|slot| Shards::new(slot.id()))
+    .bridge(&control_link)
+    .add_server(move |slot| data_server(slot, data_addr))
+    .serve();
+
+// On control: shard 7 goes to data slot 2.
+slot.bridge().mailbox(2).mail(Command::Open(7)).await?;
+// On a data slot: control has one slot, number 0.
+slot.bridge().mailbox(0).mail(Event::Opened(7)).await?;
+```
+
+- A closure may wait for the other set. Mailboxes run while the `add_server` closures do, so the data closures can await what only the control slot can mail them, and its closure their oneshot answers; no port opens before. If one set fails, drop the other's handle: it ends, though its closures still wait.
+- Mail to a side that hasn't started waits for it; to one that has stopped, it fails. The bridge keeps neither side running.
+- Give the two sets **disjoint CPU lists**. `Pack` and `Spread` can't leave the control slot's CPU out, and grpc-compio doesn't check that two sets' CPUs don't overlap.
+- A control slot among the data slots (the last one, say, reached by a key of its own) is not recommended: its work competes with the data slots' routing, and it shares their port, TLS and limits.
+- To send gRPC calls, not messages, from one set's port to the other's server, use a `ServerBridge` ([slot-routing](../slot-routing/SKILL.md#a-bridge-to-another-server)).
+
 ### Pinning slots to CPUs
 
-By default the kernel schedules each slot's thread on any CPU, and moves it when it likes. `slot_placement` pins every slot to a CPU of its own (checked on Linux, best effort elsewhere):
+By default the kernel schedules each slot's thread on any CPU, and moves it when it likes. `cpus` pins every slot to a CPU of its own (checked on Linux, best effort elsewhere):
 
 ```rust
-use grpc_compio::server::{SlotPlacement, PerSlot, Server};
+use grpc_compio::server::{Cpus, Server, Slots};
 
-let server = PerSlot::new(6)
-    .slot_placement(SlotPlacement::Spread)
-    .serve(move |slot| {
+let slots = Slots::new("api", 6)
+    .cpus(Cpus::Spread)
+    .add_server(move |slot| {
         // slot.cpu() is Some(cpu) here
-        [Server::builder()
+        Server::builder()
             .listen(addr)
-            .add_service(GreeterServer::new(MyGreeter::default()))]
-    })?;
-println!("{:?}", server.cpus()); // [Some(0), Some(16), Some(1), ...]
+            .add_service(GreeterServer::new(MyGreeter::default()))
+    })
+    .serve();
+for slot in slots.stats().slots() {
+    println!("slot {} on CPU {:?}", slot.slot, slot.cpu);
+}
 ```
 
-| Placement | Slots go to |
+| `Cpus` | Slots go to |
 |---|---|
-| `Unpinned` (default) | any CPU; the kernel decides |
+| `Any` (default) | any CPU; the kernel decides |
 | `Spread` | distinct physical cores, taking the NUMA nodes in turn: the most memory bandwidth |
 | `Pack` | distinct physical cores, filling as few NUMA nodes as possible: the cheapest `route_by` hops |
-| `Explicit(vec![..])` | slot `i` on `cpus[i]` |
+| `List(vec![..])` | slot `i` on `list[i]` |
 
 - CPUs come from the process's allowed set (`sched_getaffinity`), so a container's cpuset is respected. `Spread` and `Pack` read the topology from `/sys/devices/system/cpu` and use hyperthread siblings only once every physical core is taken, with a warning.
-- More slots than allowed CPUs, an `Explicit` CPU outside the allowed set, a duplicate, or a list whose length isn't the slot count fail with `Error::Config` before anything binds. Under compio-sim placement does nothing and `cpus()` is all `None`.
-- Each slot's runtime is built with compio's `RuntimeBuilder::thread_affinity`, which pins the thread before the io_uring driver exists, so the driver's kernel workers share the slot's CPU on purpose. compio only logs a failed pin, so on Linux grpc-compio reads the affinity back: a thread that may run anywhere but its CPU stops its slot with `Error::Io` (`start` returns it, and the slot never binds); it never runs unpinned.
+- More slots than allowed CPUs, a listed CPU outside the allowed set, a duplicate, or a list whose length isn't the slot count fail with `Error::Config` before anything binds. Under compio-sim it does nothing, and no slot has a CPU.
+- Each slot's runtime is built with compio's `RuntimeBuilder::thread_affinity`, which pins the thread before the io_uring driver exists, so the driver's kernel workers share the slot's CPU on purpose. compio only logs a failed pin, so on Linux grpc-compio reads the affinity back: a thread that may run anywhere but its CPU fails its slot, and so all of them, with `Error::Io`; it never runs unpinned.
 - Off Linux the plan takes CPUs `0..n` with no topology and nothing fails: compio pins as well as the platform allows (on macOS, an affinity hint).
-- The server logs one `info` line with the slots it pinned, and a `warn` when the cgroup CPU quota (`cpu.max`) is smaller than the allowed CPUs.
+- `Slots` logs one `info` line with the slots it pinned, and a `warn` when the cgroup CPU quota (`cpu.max`) is smaller than the allowed CPUs.
 
-When to pin: dedicated CPUs or a cpuset, machines with several NUMA nodes, and HTTP/3 or reuseport steering, which assume slot `i` serves on its own CPU. When not to: a container with only a CPU quota, or a shared or overloaded machine, where a pinned slot waits for its one CPU instead of moving to an idle one. Pinning doesn't reserve a CPU: other processes still run there unless the CPUs are isolated (`isolcpus`, a cpuset). Leave a few CPUs to network interrupts with an `Explicit` list, and give the slots that `route_by` sends control work to CPUs of their own the same way.
+When to pin: dedicated CPUs or a cpuset, machines with several NUMA nodes, and HTTP/3 or reuseport steering, which assume slot `i` serves on its own CPU. When not to: a container with only a CPU quota, or a shared or overloaded machine, where a pinned slot waits for its one CPU instead of moving to an idle one. Pinning doesn't reserve a CPU: other processes still run there unless the CPUs are isolated (`isolcpus`, a cpuset). Leave a few CPUs to network interrupts with `Cpus::List`, and give the slots that `route_by` sends control work to CPUs of their own the same way.
 
-To measure the gain on your machine, run the benchmark server with `GRPC_COMPIO_BENCH_CPU_PLACEMENT=spread` (or `pack`, or a CPU list) and compare it with `unpinned`.
-
-### A control plane next to the data plane
-
-Keep cluster-wide work (membership, assignment, failure detection, admin) out of the slots that own your shards: run it as a second `PerSlot` group in the same process, on its own port, TLS, limits and CPU. The data plane owns the shard state and serves its own ports, with slot routing between its slots; the control plane owns the cluster-wide state and serves only itself.
-
-```rust
-let data = PerSlot::new(6)
-    .slot_placement(SlotPlacement::Explicit(vec![0, 1, 2, 3, 4, 5]))
-    .serve(move |slot| [data_server(&slot, data_addr)])?;
-let control = PerSlot::new(1)
-    .slot_placement(SlotPlacement::Explicit(vec![6]))
-    .serve(move |slot| [control_server(&slot, control_addr)])?;
-```
-
-- Give each group its own CPUs with **disjoint `Explicit` lists**. `Pack` and `Spread` can't leave the control plane's CPU out, and grpc-compio doesn't check that two groups' CPUs don't overlap.
-- A control slot inside the data group (the last slot, say, reached by a key of its own) is not recommended: its work competes with the data slots' routing, and it shares their port, TLS and limits.
+To measure the gain on your machine, run the benchmark server with `GRPC_COMPIO_BENCH_CPU_PLACEMENT=spread` (or `pack`, or a CPU list) and compare it with `unpinned` (`Any`).
 
 ## Shutdown
 
 ```rust
 // Any future works as the signal; ctrl_c needs compio's `signal` feature.
 Server::builder()
+    .listen(addr)
     .add_service(svc)
-    .serve_with_shutdown(addr, async {
+    .serve_with_shutdown(async {
         let _ = compio::signal::ctrl_c().await;
     })
     .await?;
 ```
 
-When the signal completes (or `PerSlotServer::shutdown` is called):
+When the signal completes (or on slots, `SlotsHandle::shutdown` is called, or the handle is dropped):
 
 1. the listener closes, so new clients are refused,
 2. every serving connection sends GOAWAY: no new calls, calls in flight go on,
 3. a connection still in its handshake is closed,
 4. the serve call returns once every connection has ended.
 
-By default shutdown has no deadline of its own: calls in flight get as long as they need. `Server::shutdown_grace(Duration)` bounds it, as gRPC C++'s `Server::Shutdown(deadline)`: once the grace has passed, the calls still running are cancelled (their handlers are dropped, observers see `Cancelled`, the streams are reset with HTTP/2 `RST_STREAM` CANCEL or `H3_REQUEST_CANCELLED`, so clients get `Cancelled`), then the connections close. A connection whose client stopped reading is closed outright 1 s later. `PerSlotServer::shutdown_with_grace(grace)` overrides every slot's grace for one shutdown; only the first shutdown counts.
+On slots, the servers stop in `add_server` order: each one on every slot before the next begins, then the mailboxes. So add the server the others depend on last. After a failure, all stop at once.
+
+By default shutdown has no deadline of its own: calls in flight get as long as they need. `Server::shutdown_grace(Duration)` bounds it, as gRPC C++'s `Server::Shutdown(deadline)`: once the grace has passed, the calls still running are cancelled (their handlers are dropped, observers see `Cancelled`, the streams are reset with HTTP/2 `RST_STREAM` CANCEL or `H3_REQUEST_CANCELLED`, so clients get `Cancelled`), then the connections close. A connection whose client stopped reading is closed outright 1 s later. `SlotsHandle::shutdown_with_grace(grace)` overrides every server's grace for one shutdown (each gets it in its turn); only the first shutdown counts.
 
 ```rust
-let server = PerSlot::new(4).serve(move |_slot| [Server::builder().listen(addr).add_service(svc())])?;
-server.shutdown_with_grace(Duration::from_secs(10)); // cancel what still runs after 10 s
-server.join()?;
+let slots = Slots::new("api", 4)
+    .add_server(move |_slot| Server::builder().listen(addr).add_service(svc()))
+    .serve();
+slots.shutdown_with_grace(Duration::from_secs(10)); // cancel what still runs after 10 s
+slots.await?;
 ```
 
 ## Connection lifecycle
@@ -295,7 +376,7 @@ flowchart LR
     run -->|no| shed
 ```
 
-- **`max_connections`** is gRPC C++'s `GRPC_ARG_MAX_ALLOWED_INCOMING_CONNECTIONS`, per slot. Past it a new connection is closed as soon as it is accepted, before TLS or HTTP/2, so its client fails fast (`UNAVAILABLE`) and can try another server. Every connection counts until it closes, draining ones too. With `PerSlot::serve` and `n` slots, up to `n` times as many are served. HTTP/2 listeners only.
+- **`max_connections`** is gRPC C++'s `GRPC_ARG_MAX_ALLOWED_INCOMING_CONNECTIONS`, per slot. Past it a new connection is closed as soon as it is accepted, before TLS or HTTP/2, so its client fails fast (`UNAVAILABLE`) and can try another server. Every connection counts until it closes, draining ones too. On `n` slots, up to `n` times as many are served. HTTP/2 listeners only.
 - **`concurrency_limit_per_connection`** is tonic's: calls past the limit wait on their connection, first in, first out, and start as calls end. A waiting call's deadline runs; one that passes ends `DEADLINE_EXCEEDED` without its handler running. Unlike `max_concurrent_streams`, which the client enforces, this is the server's own limit: waiting calls are streams the client has open. Calls routed to another slot count on the connection they arrived on. HTTP/2 only.
 - **Shed calls** end `RESOURCE_EXHAUSTED` at once (Trailers-Only), before authorization or the handler run; observers see them start and end. That is what gRPC C++ answers when its resource quota runs out, and what gRPC's status codes give a server out of resources (tonic's `load_shed` answers `UNAVAILABLE`; gRPC C++ wins where they differ). `queue_limit_per_connection(0)` sheds at the limit instead of waiting, as tonic's `load_shed` in front of its concurrency limit does.
 - **Retries.** A shed call was seen by the server, so clients never retry it transparently. A retry or hedging policy that lists `RESOURCE_EXHAUSTED` does; `retry_pushback` adds gRFC A6's `grpc-retry-pushback-ms`, and grpc-compio clients (and other gRPC clients) then wait that long instead of their backoff, or for hedging, send the next attempt then.

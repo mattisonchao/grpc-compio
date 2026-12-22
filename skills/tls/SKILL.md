@@ -51,9 +51,10 @@ let tls = ServerTlsConfig::new()
     .identity(Identity::from_pem(std::fs::read("server.pem")?, std::fs::read("server.key")?));
 
 Server::builder()
+    .listen("[::]:50051".parse()?)
     .tls_config(tls)?
     .add_service(GreeterServer::new(MyGreeter::default()))
-    .serve("[::]:50051".parse()?)
+    .serve()
     .await?;
 ```
 
