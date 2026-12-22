@@ -2653,13 +2653,6 @@ impl core::default::Default for grpc_compio::server::Bridge
 pub fn grpc_compio::server::Bridge::default() -> Self
 impl core::fmt::Debug for grpc_compio::server::Bridge
 pub fn grpc_compio::server::Bridge::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-#[non_exhaustive] pub struct grpc_compio::server::BridgePeer
-impl grpc_compio::server::BridgePeer
-pub fn grpc_compio::server::BridgePeer::label(&self) -> core::option::Option<&str>
-impl core::clone::Clone for grpc_compio::server::BridgePeer
-pub fn grpc_compio::server::BridgePeer::clone(&self) -> Self
-impl core::fmt::Debug for grpc_compio::server::BridgePeer
-pub fn grpc_compio::server::BridgePeer::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub struct grpc_compio::server::Call
 pub grpc_compio::server::Call::requests: grpc_compio::server::Requests
 pub grpc_compio::server::Call::responses: grpc_compio::server::Responses
@@ -3246,13 +3239,6 @@ impl core::default::Default for grpc_compio::server::Bridge
 pub fn grpc_compio::server::Bridge::default() -> Self
 impl core::fmt::Debug for grpc_compio::server::Bridge
 pub fn grpc_compio::server::Bridge::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-#[non_exhaustive] pub struct grpc_compio::transport::server::BridgePeer
-impl grpc_compio::server::BridgePeer
-pub fn grpc_compio::server::BridgePeer::label(&self) -> core::option::Option<&str>
-impl core::clone::Clone for grpc_compio::server::BridgePeer
-pub fn grpc_compio::server::BridgePeer::clone(&self) -> Self
-impl core::fmt::Debug for grpc_compio::server::BridgePeer
-pub fn grpc_compio::server::BridgePeer::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub struct grpc_compio::transport::server::Call
 pub grpc_compio::transport::server::Call::requests: grpc_compio::server::Requests
 pub grpc_compio::transport::server::Call::responses: grpc_compio::server::Responses

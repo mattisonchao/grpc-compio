@@ -140,8 +140,6 @@ use grpc_compio::server::Admission as _;
 #[cfg(feature = "server")]
 use grpc_compio::server::Bridge as _;
 #[cfg(feature = "server")]
-use grpc_compio::server::BridgePeer as _;
-#[cfg(feature = "server")]
 use grpc_compio::server::Call as _;
 #[cfg(feature = "server")]
 use grpc_compio::server::CallFilter as _;

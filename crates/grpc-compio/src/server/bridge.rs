@@ -45,6 +45,8 @@ pub(crate) const ATTACH_WAIT: Duration = Duration::from_secs(1);
 #[derive(Clone, Default)]
 pub struct Bridge {
     inner: Arc<Inner>,
+    /// For logs and error messages only: plain data, copied with the handle.
+    label: Option<Arc<str>>,
 }
 
 #[derive(Default)]
@@ -54,8 +56,6 @@ struct Inner {
     // (threads) share them, so a lock is fine.
     #[allow(clippy::disallowed_types)]
     ends: Mutex<Ends>,
-    #[allow(clippy::disallowed_types)]
-    label: Mutex<Option<Arc<str>>>,
 }
 
 #[derive(Default)]
@@ -102,16 +102,22 @@ impl Bridge {
         Bridge::default()
     }
 
-    /// Names the bridge in logs and in [`BridgePeer::label`]. It is never
-    /// used to find anything.
-    pub fn label(self, label: impl Into<String>) -> Self {
-        *lock(&self.inner.label) = Some(Arc::from(label.into()));
+    /// Names the bridge in the log lines and error messages about it. It is
+    /// for people reading those only: nothing looks a bridge up by its label,
+    /// and a call that crossed doesn't carry it. Set it before giving the
+    /// bridge to servers: each clone keeps the label it was made with.
+    pub fn label(mut self, label: impl Into<String>) -> Self {
+        self.label = Some(Arc::from(label.into()));
         self
     }
 
-    /// The bridge's label, if it has one.
-    pub(crate) fn label_value(&self) -> Option<Arc<str>> {
-        lock(&self.inner.label).clone()
+    /// The bridge as log lines and error messages name it: `bridge (label)`,
+    /// or `bridge` without a label.
+    pub(crate) fn name(&self) -> String {
+        match &self.label {
+            Some(label) => format!("bridge ({label})"),
+            None => "bridge".to_owned(),
+        }
     }
 
     /// Attaches `slot` of `group`, serving on `lane`, to its end, until the
@@ -129,10 +135,9 @@ impl Bridge {
             Some(at) => ends.ends[at].slots.push(slot),
             None if ends.ends.len() >= 2 => {
                 return Err(Error::Config(format!(
-                    "this bridge{} has two ends already; a bridge joins two servers (or two \
+                    "this {} has two ends already; a bridge joins two servers (or two \
                      ports' per-slot servers), and this server on {lane} would be a third",
-                    self.label_value()
-                        .map_or_else(String::new, |label| format!(" ({label})"))
+                    self.name()
                 )));
             }
             None => ends.ends.push(End {
@@ -187,7 +192,7 @@ impl fmt::Debug for Bridge {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let ends = lock(&self.inner.ends);
         f.debug_struct("Bridge")
-            .field("label", &self.label_value())
+            .field("label", &self.label)
             .field("ends", &ends.ends.len())
             .finish()
     }
@@ -208,26 +213,6 @@ impl Drop for Attached {
         {
             end.slots.swap_remove(at);
         } // coverage: unreachable (a slot attached is on its end until it detaches)
-    }
-}
-
-/// Marks a call that crossed a [`Bridge`]: a request extension, so
-/// interceptors, layers and authorization policies can tell such calls
-/// from those that arrived on this server's own port.
-#[derive(Debug, Clone)]
-#[non_exhaustive]
-pub struct BridgePeer {
-    label: Option<Arc<str>>,
-}
-
-impl BridgePeer {
-    pub(crate) fn new(label: Option<Arc<str>>) -> Self {
-        BridgePeer { label }
-    }
-
-    /// The bridge's [`label`](Bridge::label), if it has one.
-    pub fn label(&self) -> Option<&str> {
-        self.label.as_deref()
     }
 }
 

@@ -5,7 +5,7 @@ use std::cell::Cell;
 
 use super::hand_off::{arrive, run};
 use super::*;
-use crate::server::bridge::{ATTACH_WAIT, BridgePeer, Peer};
+use crate::server::bridge::{ATTACH_WAIT, Peer};
 use crate::server::shutdown::Watch;
 
 /// Whether, and how far, a call has crossed a bridge.
@@ -68,7 +68,7 @@ impl SlotRouting {
     /// then, or once the far end has stopped, it fails `Unavailable`.
     pub(crate) fn bridge_off<S: ServerStream + Send>(
         &self,
-        mut head: Parts,
+        head: Parts,
         mut stream: S,
         content_type: &HeaderValue,
         deadline: Option<Instant>,
@@ -87,8 +87,6 @@ impl SlotRouting {
             refuse(&mut stream, content_type, &status);
             return None;
         };
-        head.extensions
-            .insert(BridgePeer::new(bridge.label_value()));
         let (ended, call_ended) = ended();
         let parcel = Parcel(Some(Moving {
             head,
@@ -118,13 +116,13 @@ impl SlotRouting {
                         .until(rt::timeout_at(wait_until, bridge.attached(me)))
                         .await;
                     match waited {
-                        Some(Ok(())) => cross(bridge.peer(me, spread), parcel),
-                        _ => not_serving(parcel),
+                        Some(Ok(())) => cross(&bridge, bridge.peer(me, spread), parcel),
+                        _ => not_serving(&bridge, parcel),
                     }
                 };
                 rt::spawn(task).detach();
             }
-            peer => cross(peer, parcel),
+            peer => cross(bridge, peer, parcel),
         }
         Some(ended)
     }
@@ -165,17 +163,19 @@ impl SlotRouting {
                 return Arrival::Gone;
             }
             Route::Bridge => {
+                // A call crosses only to a server with a bridge.
+                let bridge = self.bridge.as_ref().map(Bridge::name).unwrap_or_default();
                 if Warned::first(&self.warned.again) {
                     // coverage: unreachable (tracing arg: evaluated only when a subscriber takes the level)
                     tracing::warn!(
                         method = moving.head.uri.path(),
-                        "the router sent a call that crossed a bridge to Route::Bridge again: \
-                         answered UNAVAILABLE"
+                        "the router sent a call that crossed the {bridge} to Route::Bridge \
+                         again: answered UNAVAILABLE"
                     );
                 }
-                parcel.refuse(Status::unavailable(
-                    "the call crossed a bridge and was routed to cross it again",
-                ));
+                parcel.refuse(Status::unavailable(format!(
+                    "the call crossed the {bridge} and was routed to cross it again"
+                )));
                 return Arrival::Gone;
             }
         };
@@ -200,9 +200,9 @@ impl SlotRouting {
 
 /// Sends `parcel` across to `peer`, or answers it `Unavailable` when the far
 /// end has no server.
-fn cross(peer: Peer, mut parcel: Parcel) {
+fn cross(bridge: &Bridge, peer: Peer, mut parcel: Parcel) {
     let Peer::Ready { group, slot, lane } = peer else {
-        return not_serving(parcel);
+        return not_serving(bridge, parcel);
     };
     if let Some(moving) = parcel.0.as_mut() {
         moving.lane = lane;
@@ -214,8 +214,9 @@ fn cross(peer: Peer, mut parcel: Parcel) {
 }
 
 /// Answers a call whose bridge has no server at its far end.
-fn not_serving(mut parcel: Parcel) {
-    parcel.refuse(Status::unavailable(
-        "no server serves at the bridge's other end",
-    ));
+fn not_serving(bridge: &Bridge, mut parcel: Parcel) {
+    parcel.refuse(Status::unavailable(format!(
+        "no server serves at the other end of the {}",
+        bridge.name()
+    )));
 }

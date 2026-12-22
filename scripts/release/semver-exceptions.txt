@@ -1,0 +1,14 @@
+# Breaking changes a release makes on purpose although its version doesn't
+# allow them (a patch release), each decided and documented in the release's
+# CHANGELOG. `just semver-check` passes against a baseline only when every
+# failure cargo-semver-checks reports is listed here for that baseline, by
+# crate, lint and item path, exactly as it prints them. Anything else still
+# fails, and an entry stops applying once its baseline is no longer the one
+# compared with (the next release compares with the next tag).
+#
+# <baseline tag> <crate> <lint> <item path>   # why: issue
+
+# 0.11.1 removes BridgePeer: a bridged call keeps its own connection, so
+# req.local_addr() already says which port it came in on (#225).
+v0.11.0 grpc-compio struct_missing grpc_compio::server::BridgePeer
+v0.11.0 grpc-compio struct_missing grpc_compio::transport::server::BridgePeer

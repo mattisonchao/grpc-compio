@@ -8,6 +8,7 @@ fn slot(n: u32) -> SlotId {
 fn a_bridge_has_two_ends() {
     let (data, control, other) = (SlotGroup::new(2), SlotGroup::new(1), SlotGroup::new(1));
     let link = Bridge::new().label("data-to-control");
+    assert_eq!(link.name(), "bridge (data-to-control)");
     let me = (data.id(), Lane::Port(1));
     assert!(matches!(link.peer(me, 0), Peer::NotYet));
     // Both data slots are one end.
@@ -37,7 +38,7 @@ fn a_bridge_has_two_ends() {
         let Err(Error::Config(message)) = link.attach(group, lane, slot(0)) else {
             panic!("a third end is a config error");
         };
-        assert!(message.contains("(data-to-control)"), "{message}");
+        assert!(message.contains("bridge (data-to-control)"), "{message}");
     }
     // Once the control end's server stops, the data end's calls fail.
     drop(c0);
@@ -52,7 +53,7 @@ fn a_bridge_has_two_ends() {
 fn a_waiting_call_wakes_when_the_far_end_attaches() {
     let (data, control) = (SlotGroup::new(1), SlotGroup::new(1));
     let link = Bridge::new();
-    assert!(link.label_value().is_none());
+    assert_eq!(link.name(), "bridge");
     let _data = link.attach(&data, Lane::Portless, slot(0)).unwrap();
     let me = (data.id(), Lane::Portless);
     let mut waiting = std::pin::pin!(link.attached(me));
@@ -61,11 +62,4 @@ fn a_waiting_call_wakes_when_the_far_end_attaches() {
     assert!(waiting.as_mut().poll(&mut cx).is_pending());
     let _control = link.attach(&control, Lane::Portless, slot(0)).unwrap();
     assert!(waiting.as_mut().poll(&mut cx).is_ready());
-}
-
-#[test]
-fn a_bridge_peer_names_its_bridge() {
-    let peer = BridgePeer::new(Some(Arc::from("cp-dp")));
-    assert_eq!(peer.label(), Some("cp-dp"));
-    assert_eq!(BridgePeer::new(None).label(), None);
 }

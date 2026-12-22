@@ -364,6 +364,14 @@ just semver-check v0.8.0   # against a given tag
 
 `just release-check` runs it too.
 
+A patch release that must break the API on purpose (decided, and written in
+its CHANGELOG's Upgrading section) lists each break in
+`scripts/release/semver-exceptions.txt`: the baseline tag, the crate, the
+lint and the item path, as cargo-semver-checks prints them. The check then
+passes against that baseline only when every failure it reports is listed;
+any other failure still fails it, and the entries no longer apply once the
+next release is the baseline.
+
 ## Dependencies
 
 `deny.toml` is the dependency policy, checked with

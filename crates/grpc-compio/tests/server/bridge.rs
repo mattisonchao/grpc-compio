@@ -10,16 +10,14 @@ use std::time::Duration;
 
 use bytes::Bytes;
 use grpc_compio::routing::{Lookup, Placement, Route, RouteKey, RouteRequest, Slot, SlotId};
-use grpc_compio::server::{
-    Bridge, BridgePeer, Call, Listener, ListenerOptions, Router, Server, Service,
-};
-use grpc_compio::service::{Layer, Next};
+use grpc_compio::server::{Bridge, Call, Listener, ListenerOptions, Router, Server, Service};
+use grpc_compio::service::InterceptedService;
 use grpc_compio::transport::Error;
-use grpc_compio::{Code, Status, rt};
+use grpc_compio::{Code, Request, Status, rt};
 
 use super::slot_lanes::{h2_on, steer};
 use crate::common::placements::{HashPlacement, shard_router};
-use crate::common::{Answer, Trigger, call, connect, request};
+use crate::common::{Answer, Trigger, call, request};
 
 /// The control service's name: the data port's router sends it across.
 const CONTROL: &str = "test.Control";
@@ -37,22 +35,9 @@ impl Service for Labeled {
     }
 }
 
-/// What the control server's layer saw of each call: its bridge's label,
-/// `None` for a call that didn't cross.
-type Peers = Rc<RefCell<Vec<Option<Option<String>>>>>;
-
-/// Records [`BridgePeer`] for every call, as an interceptor would.
-struct SeesPeers(Peers);
-
-impl Layer for SeesPeers {
-    async fn call(&self, mut call: Call, next: Next<'_>) -> Status {
-        let peer = call.extensions_mut().get::<BridgePeer>().cloned();
-        self.0
-            .borrow_mut()
-            .push(peer.map(|peer| peer.label().map(str::to_owned)));
-        next.run(call).await
-    }
-}
+/// What the control server's interceptor saw of each call: the address it
+/// arrived on, and the client's.
+type Seen = Rc<RefCell<Vec<(Option<SocketAddr>, Option<SocketAddr>)>>>;
 
 /// The data port's router: control calls cross, the rest go by shard.
 fn data_router(req: &RouteRequest<'_>) -> Route {
@@ -108,7 +93,7 @@ struct Ends {
     control_port: SocketAddr,
     data: Vec<Running>,
     control: Option<Running>,
-    peers: Peers,
+    seen: Seen,
 }
 
 impl Ends {
@@ -132,7 +117,7 @@ impl Ends {
             control_port: any(),
             data,
             control: None,
-            peers: Peers::default(),
+            seen: Seen::default(),
         }
     }
 
@@ -140,11 +125,18 @@ impl Ends {
         let slot = Slot::group(1).next().unwrap();
         let listener = shared(any()).await;
         self.control_port = listener.local_addr().unwrap();
-        let router = control_server(&slot)
+        let mut server = control_server(&slot)
             .shutdown_grace(Duration::from_millis(50))
-            .layer(SeesPeers(self.peers.clone()))
-            .bridge(link)
-            .fallback(Labeled("0/control".to_owned()));
+            .bridge(link);
+        // Records each call's addresses, as an authorization check reads them.
+        let seen = self.seen.clone();
+        let record = move |req: Request<()>| {
+            seen.borrow_mut()
+                .push((req.local_addr(), req.remote_addr()));
+            Ok(req)
+        };
+        let control = Labeled("0/control".to_owned());
+        let router = server.fallback(InterceptedService::new(control, record));
         self.control = Some(Running::start(router, listener).await);
     }
 
@@ -161,11 +153,18 @@ impl Ends {
 
 /// A call to `path` on a connection to `port` steered to slot `at`.
 async fn ask(port: SocketAddr, at: u32, path: &str, key: Option<u64>) -> Answer {
+    ask_from(port, at, path, key).await.0
+}
+
+/// As [`ask`], with the client's address on its connection.
+async fn ask_from(port: SocketAddr, at: u32, path: &str, key: Option<u64>) -> (Answer, SocketAddr) {
     let (stream, _) = steer(port, at).await.expect("steered");
+    let client = stream.local_addr();
     let mut send = h2_on(stream).await;
     let key = key.map(|key| key.to_string());
     let extra: Vec<(&str, &str)> = key.iter().map(|key| ("shard-id", key.as_str())).collect();
-    call(&mut send, request(path, &extra), Bytes::new()).await
+    let answer = call(&mut send, request(path, &extra), Bytes::new()).await;
+    (answer, client)
 }
 
 #[test]
@@ -174,10 +173,14 @@ fn control_calls_on_the_data_port_run_at_the_control_end() {
         let link = Bridge::new().label("data-to-control");
         let ends = Ends::start(&link).await;
         let key = HashPlacement::new(2).key_on(1);
+        let mut expected = Vec::new();
         for at in [0, 1] {
             // A control call crosses from either data slot, and names no
-            // owner slot.
-            let answer = ask(ends.data_port, at, "/test.Control/Do", Some(key)).await;
+            // owner slot. It keeps its connection: on the control server it
+            // arrived on the data port, from the client that called it.
+            let (answer, client) =
+                ask_from(ends.data_port, at, "/test.Control/Do", Some(key)).await;
+            expected.push((Some(ends.data_port), Some(client)));
             assert_eq!(answer.code(), Code::Ok, "{:?}", answer.status());
             assert_eq!(answer.status().message(), "0/control");
             assert!(!answer.headers.contains_key("compio-owner-slot"));
@@ -185,15 +188,14 @@ fn control_calls_on_the_data_port_run_at_the_control_end() {
             let answer = ask(ends.data_port, at, "/test.Data/Get", Some(key)).await;
             assert_eq!(answer.status().message(), "1/data");
         }
-        // A call on the control port itself didn't cross.
-        let mut send = connect(ends.control_port).await;
+        // A call on the control port itself arrived there.
+        let stream = rt::TcpStream::connect(ends.control_port).await.unwrap();
+        let client = stream.local_addr();
+        let mut send = h2_on(stream).await;
         let answer = call(&mut send, request("/test.Control/Do", &[]), Bytes::new()).await;
         assert_eq!(answer.status().message(), "0/control");
-        let label = Some("data-to-control".to_owned());
-        assert_eq!(
-            *ends.peers.borrow(),
-            vec![Some(label.clone()), Some(label), None]
-        );
+        expected.push((Some(ends.control_port), Some(client)));
+        assert_eq!(*ends.seen.borrow(), expected);
         ends.stop().await;
     });
 }

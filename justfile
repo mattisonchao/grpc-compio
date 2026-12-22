@@ -302,6 +302,9 @@ api-check: api-snapshot
 # cargo-semver-checks, pinned so local runs match CI.
 semver_tool := "0.52.0"
 
+# Breaking changes a release makes on purpose, by baseline tag (see the file).
+semver_exceptions := "scripts/release/semver-exceptions.txt"
+
 # Check each published crate's API against the previous release with
 # cargo-semver-checks: a patch version may not change the API, and a minor
 # one (0.x) is free to break it. The release type comes from the workspace
@@ -311,6 +314,9 @@ semver_tool := "0.52.0"
 # a release branch with its previous patch, and a tagged release with the one
 # before it.
 # A published crate that the baseline doesn't have yet is skipped, with a note.
+# A failure listed in `semver_exceptions` for the baseline compared with (a
+# documented break a patch release makes on purpose) doesn't fail the check;
+# any other failure does.
 semver-check baseline="":
     #!/usr/bin/env bash
     set -euo pipefail
@@ -339,7 +345,32 @@ semver-check baseline="":
             echo "semver-check: skipping $crate, new since $baseline"
         fi
     done
-    cargo semver-checks check-release "${args[@]}" --all-features --baseline-rev "$baseline"
+    out=$(mktemp)
+    trap 'rm -f "$out"' EXIT
+    status=0
+    cargo semver-checks check-release "${args[@]}" --all-features --baseline-rev "$baseline" 2>&1 \
+        | tee "$out" || status=$?
+    [ "$status" -ne 0 ] || exit 0
+    # A documented break a release makes on purpose (see the file) passes,
+    # but only when every failure is one listed for this baseline.
+    allowed=$(awk -v base="$baseline" '$1 == base { print $2, $3, $4 }' {{semver_exceptions}})
+    [ -n "$allowed" ] || exit "$status"
+    failed=$(sed -E 's/\x1b\[[0-9;]*m//g' "$out" | awk '
+        $1 == "Checking" { crate = $2 }
+        /^--- failure / { lint = $3; sub(/:$/, "", lint); listing = 0 }
+        /^Failed in:/ { listing = 1; next }
+        listing && /^  [^ ]/ { item = $2; sub(/,$/, "", item); print crate, lint, item; next }
+        listing { listing = 0 }
+    ' | sort -u)
+    [ -n "$failed" ] || exit "$status"
+    unexpected=$(comm -23 <(echo "$failed") <(echo "$allowed" | sort -u))
+    if [ -n "$unexpected" ]; then
+        echo "semver-check: breaking changes not listed in {{semver_exceptions}} for $baseline:"
+        echo "$unexpected" | sed 's/^/  /'
+        exit "$status"
+    fi
+    echo "semver-check: every failure above is a documented break against $baseline ({{semver_exceptions}}):"
+    echo "$failed" | sed 's/^/  /'
 
 # cargo-deny and cargo-audit, pinned so local runs match CI.
 deny_tool := "0.22.3"

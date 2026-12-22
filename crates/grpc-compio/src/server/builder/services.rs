@@ -176,8 +176,12 @@ impl Server {
     /// the server at the bridge's other end, and calls from there arrive
     /// here. A call that arrives across a bridge is routed by this server's
     /// own [`route_by`](Self::route_by) (or runs on this slot, without
-    /// one), carries a [`BridgePeer`](crate::server::BridgePeer) request
-    /// extension, and its response names no owner slot.
+    /// one), and its response names no owner slot. It keeps the connection
+    /// it arrived on: here, its [`Request::local_addr`](crate::Request::local_addr)
+    /// is the port it was called on at the other end, and its
+    /// [`remote_addr`](crate::Request::remote_addr) the client that called
+    /// it. Authorization tells such calls apart by checking `local_addr()`
+    /// against this server's own port.
     ///
     /// It's a migration aid: clients that still call a service on the port
     /// that served it before keep working, with no network hop, while they
@@ -189,6 +193,7 @@ impl Server {
     /// use grpc_compio::metadata::MetadataMap;
     /// use grpc_compio::routing::{Lookup, Placement, Route, RouteKey, RouteRequest, Slot, SlotId};
     /// use grpc_compio::server::{Bridge, Server};
+    /// use grpc_compio::{Request, Status};
     ///
     /// # #[derive(Clone)]
     /// # struct Modulo(u32);
@@ -220,6 +225,21 @@ impl Server {
     /// let control = Server::builder().slot(&control_slot).bridge(&link);
     /// // ... add the control services and serve.
     /// # drop(control);
+    ///
+    /// /// The control port: only calls made on it may change the cluster. A
+    /// /// call that crossed the bridge keeps its connection, so its local
+    /// /// address is the data port.
+    /// const CONTROL_PORT: u16 = 7001;
+    ///
+    /// fn control_port_only(request: Request<()>) -> Result<Request<()>, Status> {
+    ///     match request.local_addr() {
+    ///         Some(addr) if addr.port() == CONTROL_PORT => Ok(request),
+    ///         _ => Err(Status::permission_denied("call the control port")),
+    ///     }
+    /// }
+    /// // Wrap the services only the control port serves:
+    /// // `InterceptedService::new(admin_service, control_port_only)`.
+    /// # let _ = control_port_only;
     /// ```
     ///
     /// - A bridge has exactly two ends: one group of slots on one port at
