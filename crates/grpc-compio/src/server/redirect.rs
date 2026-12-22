@@ -58,7 +58,7 @@ type Answer = Pin<Box<dyn Future<Output = Option<SlotId>>>>;
 /// A [`Placement`], boxed.
 trait DynPlacement {
     fn lookup(&self, key: RouteKey) -> Lookup;
-    fn resolve(&self, key: RouteKey) -> Answer;
+    fn resolve(&self, key: RouteKey, req: &RouteRequest<'_>) -> Answer;
 }
 
 impl<P: Placement> DynPlacement for P {
@@ -66,8 +66,8 @@ impl<P: Placement> DynPlacement for P {
         Placement::lookup(self, key)
     }
 
-    fn resolve(&self, key: RouteKey) -> Answer {
-        Placement::resolve(self, key)
+    fn resolve(&self, key: RouteKey, req: &RouteRequest<'_>) -> Answer {
+        Placement::resolve(self, key, req)
     }
 }
 
@@ -94,20 +94,34 @@ struct RouteBy {
 }
 
 impl RouteBy {
-    /// What the router says of the call with `head`, which keeps its
-    /// headers.
+    /// What the router says of the call with `head`.
     fn route(&self, head: &mut Parts) -> Route {
-        let metadata = MetadataMap::from_headers(std::mem::take(&mut head.headers));
-        // The authority as host-scoped services match it: `:authority`, else
-        // the `Host` header.
-        let authority = match head.uri.authority() {
-            Some(authority) => Some(authority.as_str()),
-            None => metadata.get("host").and_then(|host| host.to_str().ok()),
-        };
-        let routed = (self.router)(&RouteRequest::new(authority, head.uri.path(), &metadata));
-        head.headers = metadata.into_headers();
-        routed
+        with_request(head, |req| (self.router)(req))
     }
+
+    /// Asks the placement for the owner of `key`, which its lookup missed,
+    /// for the call with `head`.
+    fn resolve(&self, key: RouteKey, steered: Option<SlotId>, head: &mut Parts) -> Resolve {
+        Resolve {
+            key,
+            steered,
+            answer: with_request(head, |req| self.placement.resolve(key, req)),
+        }
+    }
+}
+
+/// `look` at the call with `head`, which keeps its headers.
+fn with_request<T>(head: &mut Parts, look: impl FnOnce(&RouteRequest<'_>) -> T) -> T {
+    let metadata = MetadataMap::from_headers(std::mem::take(&mut head.headers));
+    // The authority as host-scoped services match it: `:authority`, else
+    // the `Host` header.
+    let authority = match head.uri.authority() {
+        Some(authority) => Some(authority.as_str()),
+        None => metadata.get("host").and_then(|host| host.to_str().ok()),
+    };
+    let seen = look(&RouteRequest::new(authority, head.uri.path(), &metadata));
+    head.headers = metadata.into_headers();
+    seen
 }
 
 impl fmt::Debug for SlotRouting {
@@ -258,11 +272,7 @@ impl SlotRouting {
         match route.placement.lookup(key) {
             Lookup::Slot(owner) => Routed::Placed(place(slot.id(), key, owner, steered)),
             Lookup::Here => Routed::Placed(Placed::Run { hint: None }),
-            Lookup::Miss => Routed::Resolve(Resolve {
-                key,
-                steered,
-                answer: route.placement.resolve(key),
-            }),
+            Lookup::Miss => Routed::Resolve(route.resolve(key, steered, head)),
         }
     }
 

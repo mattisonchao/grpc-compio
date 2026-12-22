@@ -10,7 +10,7 @@ use std::time::Duration;
 use common::placements::shard_router;
 use common::script::script;
 use common::{call, connect, framed, request};
-use grpc_compio::routing::{Lookup, Placement, RouteKey, SlotId};
+use grpc_compio::routing::{Lookup, Placement, RouteKey, RouteRequest, SlotId};
 use grpc_compio::server::{Call, Server};
 use grpc_compio::{Code, Status, rt};
 
@@ -27,7 +27,11 @@ impl Placement for Fixed {
         self.lookup
     }
 
-    fn resolve(&self, _key: RouteKey) -> Pin<Box<dyn Future<Output = Option<SlotId>>>> {
+    fn resolve(
+        &self,
+        _key: RouteKey,
+        _req: &RouteRequest<'_>,
+    ) -> Pin<Box<dyn Future<Output = Option<SlotId>>>> {
         match self.resolved {
             Ok(slot) => Box::pin(async move { slot.map(SlotId::new) }),
             Err(()) => Box::pin(std::future::pending()),

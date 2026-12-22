@@ -37,7 +37,11 @@ impl Placement for AllOnOne {
         }
     }
 
-    fn resolve(&self, _key: RouteKey) -> Pin<Box<dyn Future<Output = Option<SlotId>>>> {
+    fn resolve(
+        &self,
+        _key: RouteKey,
+        _req: &RouteRequest<'_>,
+    ) -> Pin<Box<dyn Future<Output = Option<SlotId>>>> {
         Box::pin(async {
             rt::sleep(Duration::from_millis(1)).await;
             Some(SlotId::new(1))

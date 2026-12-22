@@ -130,6 +130,13 @@ impl TablePlacement {
             seen: Rc::default(),
         }
     }
+
+    /// `key`'s owner in the table, remembered for the next lookup.
+    fn place(&self, key: RouteKey) -> SlotId {
+        let owner = self.table.place(key);
+        self.seen.borrow_mut().insert(key, owner);
+        owner
+    }
 }
 
 impl Placement for TablePlacement {
@@ -140,12 +147,15 @@ impl Placement for TablePlacement {
         }
     }
 
-    fn resolve(&self, key: RouteKey) -> Pin<Box<dyn Future<Output = Option<SlotId>>>> {
+    fn resolve(
+        &self,
+        key: RouteKey,
+        _req: &RouteRequest<'_>,
+    ) -> Pin<Box<dyn Future<Output = Option<SlotId>>>> {
         // The table is in this process, so this doesn't wait; a table kept
         // elsewhere (a control thread, a remote service) would be awaited
         // here.
-        let owner = self.table.place(key);
-        self.seen.borrow_mut().insert(key, owner);
+        let owner = self.place(key);
         Box::pin(async move { Some(owner) })
     }
 }

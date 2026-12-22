@@ -41,7 +41,7 @@ impl SlotRouting {
     /// longer owns its key, or to the new owner when this is the accepting
     /// slot), or asks the placement first.
     pub(crate) fn receive(&self, mut parcel: Parcel) -> Arrival {
-        let Some(moving) = parcel.0.as_ref() else {
+        let Some(moving) = parcel.0.as_mut() else {
             return Arrival::Gone;
         };
         // A call that just crossed a bridge is routed here as a new one.
@@ -61,16 +61,8 @@ impl SlotRouting {
             Lookup::Slot(owner) => self.settle(parcel, Some(owner)),
             Lookup::Here => self.settle(parcel, None),
             Lookup::Miss => {
-                let steered = moving.steered;
-                let answer = route.placement.resolve(key);
-                Arrival::Resolve(
-                    parcel,
-                    Resolve {
-                        key,
-                        steered,
-                        answer,
-                    },
-                )
+                let resolve = route.resolve(key, moving.steered, &mut moving.head);
+                Arrival::Resolve(parcel, resolve)
             }
         }
     }

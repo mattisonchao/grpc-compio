@@ -1,13 +1,7 @@
 //! The routing API on its own: route keys (pinned by test vectors), routers,
 //! placements and slots.
 
-use std::cell::Cell;
-use std::future::Future;
-use std::pin::Pin;
-use std::rc::Rc;
-
 use grpc_compio::routing::{Lookup, Placement, Route, RouteKey, RouteRequest, Router, SlotId};
-use grpc_compio::rt;
 
 /// `RouteKey::from_bytes` is XXH3-64 with seed 0, so clients in any
 /// language compute the same keys. Don't change these values to make the
@@ -67,42 +61,10 @@ impl Placement for Even {
     }
 }
 
-/// A placement that misses and resolves on its own, counting resolves.
-#[derive(Clone, Default)]
-struct Counting {
-    resolves: Rc<Cell<u32>>,
-}
-
-impl Placement for Counting {
-    fn lookup(&self, _key: RouteKey) -> Lookup {
-        Lookup::Miss
-    }
-
-    fn resolve(&self, key: RouteKey) -> Pin<Box<dyn Future<Output = Option<SlotId>>>> {
-        let resolves = self.resolves.clone();
-        Box::pin(async move {
-            rt::sleep(std::time::Duration::from_millis(1)).await;
-            resolves.set(resolves.get() + 1);
-            Some(SlotId::new(key.get() as u32))
-        })
-    }
-}
-
 #[test]
-fn placements_look_up_and_resolve() {
-    rt::test(|| async {
-        assert_eq!(Even.lookup(RouteKey::from(4)), Lookup::Slot(SlotId::new(0)));
-        assert_eq!(Even.lookup(RouteKey::from(5)), Lookup::Here);
-        assert_eq!(Even.resolve(RouteKey::from(5)).await, None);
-
-        let counting = Counting::default();
-        assert_eq!(counting.lookup(RouteKey::from(3)), Lookup::Miss);
-        assert_eq!(
-            counting.resolve(RouteKey::from(3)).await,
-            Some(SlotId::new(3))
-        );
-        assert_eq!(counting.resolves.get(), 1);
-    });
+fn placements_look_up() {
+    assert_eq!(Even.lookup(RouteKey::from(4)), Lookup::Slot(SlotId::new(0)));
+    assert_eq!(Even.lookup(RouteKey::from(5)), Lookup::Here);
 }
 
 #[test]

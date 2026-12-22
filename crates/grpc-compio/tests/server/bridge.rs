@@ -450,8 +450,11 @@ impl Placement for ControlPlacement {
     fn resolve(
         &self,
         _key: RouteKey,
+        req: &RouteRequest<'_>,
     ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Option<SlotId>>>> {
-        Box::pin(async { Some(SlotId::new(0)) })
+        // It resolves the call that crossed, not just its key.
+        let placed = req.path().ends_with("/Resolved");
+        Box::pin(async move { placed.then_some(SlotId::new(0)) })
     }
 }
 

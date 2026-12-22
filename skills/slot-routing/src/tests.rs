@@ -32,7 +32,7 @@ fn a_view_misses_once_per_key() {
     assert_eq!(view.lookup(key), Lookup::Miss);
     let owner = table.place(key);
     // Resolving fills this slot's copy.
-    drop(view.resolve(key));
+    assert_eq!(view.place(key), owner);
     assert_eq!(view.lookup(key), Lookup::Slot(owner));
     // Another slot's view has its own copy.
     assert_eq!(TablePlacement::new(&table).lookup(key), Lookup::Miss);

@@ -2,7 +2,11 @@
 
 use std::cell::RefCell;
 use std::collections::VecDeque;
+use std::future::Future;
+use std::pin::Pin;
 use std::rc::Rc;
+
+use grpc_compio::routing::RouteRequest;
 
 use super::*;
 
@@ -216,6 +220,90 @@ fn a_handed_call_runs_where_the_slot_that_has_it_says() {
             let status = common::call(&mut h2, request, Bytes::new()).await.status();
             assert_eq!(status.message(), format!("slot {ran}"));
             assert_eq!(hint(status.metadata()), named);
+            drop(h2);
+            common::stop_slots(slots).await;
+        }
+    });
+}
+
+/// One slot's placement: looks up as [`Says`], and resolves by the call:
+/// `NewTerm` places the key on slot 1, any other method doesn't.
+#[derive(Clone)]
+struct ByMethod {
+    says: Says,
+    me: SlotId,
+    /// The calls resolved, by any slot: the slot, the path, and the key's
+    /// header.
+    resolved: Arc<Mutex<Vec<(u32, String, String)>>>,
+}
+
+impl Placement for ByMethod {
+    fn lookup(&self, key: RouteKey) -> Lookup {
+        self.says.lookup(key)
+    }
+
+    fn resolve(
+        &self,
+        _key: RouteKey,
+        req: &RouteRequest<'_>,
+    ) -> Pin<Box<dyn Future<Output = Option<SlotId>>>> {
+        let shard = req.metadata().get("shard-id").expect("the key's header");
+        let shard = shard.to_str().unwrap().to_owned();
+        let call = (self.me.get(), req.path().to_owned(), shard);
+        self.resolved.lock().unwrap().push(call);
+        let creates = req.path().ends_with("/NewTerm");
+        Box::pin(async move { creates.then_some(SlotId::new(1)) })
+    }
+}
+
+/// `resolve` sees the call, on whichever slot the lookup misses, and again
+/// after an owner gave the call back.
+#[test]
+fn resolve_places_a_key_only_for_a_call_that_creates_it() {
+    let to = |slot: u32| Lookup::Slot(SlotId::new(slot));
+    rt::test(move || async move {
+        // The method, what slots 0 (which accepts) and 1 look up, which slot
+        // resolves, which runs the call, and the owner the response names.
+        let cases = [
+            ("Read", vec![Lookup::Miss], vec![to(1)], 0, 0, None),
+            ("NewTerm", vec![Lookup::Miss], vec![to(1)], 0, 1, Some(1)),
+            // The owner misses.
+            ("NewTerm", vec![to(1)], vec![Lookup::Miss], 1, 1, Some(1)),
+            // A stale owner gives it back.
+            (
+                "NewTerm",
+                vec![to(1), Lookup::Miss],
+                vec![to(0), to(1)],
+                0,
+                1,
+                Some(1),
+            ),
+            ("Read", vec![to(1), Lookup::Miss], vec![to(0)], 0, 0, None),
+        ];
+        for (method, zero, one, resolves, ran, named) in cases {
+            let says = [zero, one];
+            let resolved = Arc::<Mutex<Vec<_>>>::default();
+            let seen = resolved.clone();
+            let (slots, addrs) = common::on_own_ports(2, move |slot| {
+                let says = says[slot.id().get() as usize].clone();
+                let placement = ByMethod {
+                    says: Says(Rc::new(RefCell::new(says.into()))),
+                    me: slot.id(),
+                    resolved: resolved.clone(),
+                };
+                Server::builder()
+                    .route_by(placement, shard_router)
+                    .fallback(Ran(slot.id()))
+            })
+            .await;
+            let mut h2 = connect(addrs[0]).await;
+            let path = format!("/test.Any/{method}");
+            let request = request(&path, &[("shard-id", "7")]);
+            let status = common::call(&mut h2, request, Bytes::new()).await.status();
+            assert_eq!(status.message(), format!("slot {ran}"), "{method}");
+            assert_eq!(hint(status.metadata()), named, "{method}");
+            let seen = std::mem::take(&mut *seen.lock().unwrap());
+            assert_eq!(seen, [(resolves, path, "7".to_owned())]);
             drop(h2);
             common::stop_slots(slots).await;
         }

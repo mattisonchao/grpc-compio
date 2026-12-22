@@ -3,7 +3,7 @@
 use std::future::Future;
 use std::pin::Pin;
 
-use super::route::RouteKey;
+use super::route::{RouteKey, RouteRequest};
 use super::slots::SlotId;
 
 /// Which slot owns a key, as one slot sees it.
@@ -57,10 +57,20 @@ pub trait Placement: Clone + 'static {
     /// the slot it is on. The default answers `None` at once, for
     /// placements that never miss.
     ///
+    /// `req` is the call, as the [`Router`](super::Router) saw it: a call
+    /// that may create the key can have it placed, where one that only reads
+    /// it gets `None`. The future can't borrow it, so copy what it needs
+    /// first. When a slot that no longer owns the key gives the call back,
+    /// the accepting slot resolves it again with the same `req`.
+    ///
     /// A placement that resolves should remember the answer in its copy,
     /// so later calls for the key find it with `lookup`.
-    fn resolve(&self, key: RouteKey) -> Pin<Box<dyn Future<Output = Option<SlotId>>>> {
-        let _ = key;
+    fn resolve(
+        &self,
+        key: RouteKey,
+        req: &RouteRequest<'_>,
+    ) -> Pin<Box<dyn Future<Output = Option<SlotId>>>> {
+        let _ = (key, req);
         Box::pin(async { None })
     }
 }
@@ -77,3 +87,6 @@ pub enum Lookup {
     /// [`Placement::resolve`].
     Miss,
 }
+
+#[cfg(test)]
+mod tests;

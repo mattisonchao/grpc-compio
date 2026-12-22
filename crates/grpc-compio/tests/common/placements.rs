@@ -147,7 +147,11 @@ impl Placement for TablePlacement {
         }
     }
 
-    fn resolve(&self, key: RouteKey) -> Pin<Box<dyn Future<Output = Option<SlotId>>>> {
+    fn resolve(
+        &self,
+        key: RouteKey,
+        _req: &RouteRequest<'_>,
+    ) -> Pin<Box<dyn Future<Output = Option<SlotId>>>> {
         let this = self.clone();
         Box::pin(async move {
             // A resolve for this key may have finished between this call's

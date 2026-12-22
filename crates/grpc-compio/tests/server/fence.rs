@@ -18,7 +18,7 @@ use std::time::Duration;
 use common::placements::shard_router;
 use grpc_compio::client::{Endpoint, Grpc as Client, SlotAwareChannel};
 use grpc_compio::codec::ProstCodec;
-use grpc_compio::routing::{Lookup, Placement, RouteKey, SlotId};
+use grpc_compio::routing::{Lookup, Placement, RouteKey, RouteRequest, SlotId};
 use grpc_compio::server::{Call, Grpc, NamedService, Service, SlotsHandle};
 use grpc_compio::{Code, Request, Response, Status, rt};
 
@@ -83,7 +83,11 @@ impl Placement for Fences {
     }
 
     /// Waits until the key is no longer fenced.
-    fn resolve(&self, key: RouteKey) -> Pin<Box<dyn Future<Output = Option<SlotId>>>> {
+    fn resolve(
+        &self,
+        key: RouteKey,
+        _req: &RouteRequest<'_>,
+    ) -> Pin<Box<dyn Future<Output = Option<SlotId>>>> {
         let fences = self.clone();
         Box::pin(async move {
             loop {

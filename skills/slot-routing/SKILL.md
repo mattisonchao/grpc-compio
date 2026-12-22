@@ -115,7 +115,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 ```rust
 pub trait Placement: Clone + 'static {
     fn lookup(&self, key: RouteKey) -> Lookup;
-    fn resolve(&self, key: RouteKey) -> Pin<Box<dyn Future<Output = Option<SlotId>>>> { /* None */ }
+    fn resolve(&self, key: RouteKey, req: &RouteRequest<'_>) -> Pin<Box<dyn Future<Output = Option<SlotId>>>> { /* None */ }
 }
 pub enum Lookup { Slot(SlotId), Here, Miss }
 ```
@@ -123,6 +123,7 @@ pub enum Lookup { Slot(SlotId), Here, Miss }
 - **`lookup` is sync and runs on every routed call**, on the slot the call is on. It reads that slot's own copy (each slot has its own clone, so no `Send` and no locks), and must never wait.
 - **`Lookup::Here`** runs the call where it is: the key has no owner (yet).
 - **`resolve` is async and runs only after `Lookup::Miss`.** It can take a lock, ask a control thread or a remote service, or place the key now. `None` runs the call where it is. The default answers `None` at once, so a placement that never misses (a hash) doesn't write it.
+- **`resolve` sees the call** (`req`, what the router saw), so it can place an unknown key only for calls that may create it, and answer `None` for a `Read`, whose handler then says `NotFound`. The future can't borrow `req`: copy what it needs first. `lookup` doesn't get the call: who owns a key doesn't depend on who asks.
 - **"Missing" covers every case that needs a wait:** a key seen for the first time, and a key that moved or was deleted. The old owner no longer has it, gives the call back, and the accepting slot asks again.
 - **Remember what you resolve.** Store the answer in the slot's copy, so the next call for the key is a plain `lookup`. `TablePlacement` in the example crate shows how.
 
@@ -413,7 +414,7 @@ Before 0.11 these were "core" names (`Core`, `CoreId`, `PerCore`, `CoreAwareChan
 | Core ports (`ListenerOptions::core_port`) | One port; `CONNECT slot-K` picks the slot |
 | The `grpc_compio.v1.Placement` service and the `grpc-compio-placement` stamp | The `compio-owner-slot` hint |
 | `HashPlacement`, `BucketPlacement` and their test vectors | Your own `Placement`; [`src/lib.rs`](src/lib.rs) has a hash and a table to copy |
-| `Placement::core_of(key) -> Option<CoreId>` | `lookup(key) -> Lookup` and, on a miss, `resolve(key)` |
+| `Placement::core_of(key) -> Option<CoreId>` | `lookup(key) -> Lookup` and, on a miss, `resolve(key, req)` |
 | `route_by(placement, fn -> Option<u64>)` | `route_by(placement, router)`, the router answering `Route::Key`, `Here` or `Reject` |
 | (0.10) `Router::route(&self, path: &str, metadata: &MetadataMap)` and closures over `(&str, &MetadataMap)` | `Router::route(&self, req: &RouteRequest)` and closures over `&RouteRequest`, reading `req.service()`, `req.path()`, `req.authority()` and `req.metadata()` |
 | `core_group(&group, CoreId)`, the public `CoreGroup` and its inboxes | `Slots::new(name, n).add_server(..)`, which joins the slots itself; `Mailbox` for messages between them |

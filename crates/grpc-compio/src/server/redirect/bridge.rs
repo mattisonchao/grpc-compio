@@ -176,14 +176,10 @@ impl SlotRouting {
                 Some(moving) => run(moving, None),
                 None => Arrival::Gone, // coverage: unreachable (the parcel was there just above)
             },
-            Lookup::Miss => Arrival::Resolve(
-                parcel,
-                Resolve {
-                    key,
-                    steered: None,
-                    answer: route.placement.resolve(key),
-                },
-            ),
+            Lookup::Miss => {
+                let resolve = route.resolve(key, None, &mut moving.head);
+                Arrival::Resolve(parcel, resolve)
+            }
         }
     }
 }
