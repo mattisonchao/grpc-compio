@@ -197,3 +197,28 @@ fn a_panic_kept_before_the_first_poll_is_resumed() {
     slot.put(Box::new("kept"));
     slot.resume(&mut std::task::Context::from_waker(std::task::Waker::noop()));
 }
+
+/// `listen` and `http3` reach the router, for `PerSlot` to read.
+#[test]
+fn listen_and_http3_reach_the_router() {
+    struct Probe;
+    impl Service for Probe {
+        async fn call(&self, _call: Call) -> Status {
+            Status::ok("")
+        }
+    }
+    let addr: std::net::SocketAddr = "127.0.0.1:5000".parse().unwrap();
+    let router = Server::builder().listen(addr).fallback(Probe);
+    assert_eq!(router.listen_addr(), Some(addr));
+    assert_eq!(Server::builder().fallback(Probe).listen_addr(), None);
+    #[cfg(feature = "http3")]
+    {
+        assert!(!Server::builder().fallback(Probe).http3_enabled());
+        assert!(
+            Server::builder()
+                .http3(true)
+                .fallback(Probe)
+                .http3_enabled()
+        );
+    }
+}

@@ -30,6 +30,40 @@ impl Server {
         self
     }
 
+    /// The address this server listens on.
+    ///
+    /// [`PerSlot::serve`](crate::server::PerSlot::serve) binds it on every
+    /// slot (with `SO_REUSEPORT`), and with several servers on each slot it
+    /// tells them apart: each server is one port, its *lane*. Port 0 binds a
+    /// port the system picks, the same one on every slot. A single server's
+    /// [`serve`](crate::server::Router::serve) and
+    /// [`serve_with_shutdown`](crate::server::Router::serve_with_shutdown)
+    /// must be given the same address, or they fail with
+    /// [`Error::Config`](crate::transport::Error::Config) before binding.
+    pub fn listen(mut self, addr: std::net::SocketAddr) -> Self {
+        self.config.listen = Some(addr);
+        self
+    }
+
+    /// Whether [`PerSlot`](crate::server::PerSlot) also serves HTTP/3 on
+    /// UDP, on this server's [`listen`](Self::listen) port, with the same
+    /// services. Off by default. Needs a [`tls_config`](Self::tls_config),
+    /// or the server fails to start with
+    /// [`Error::Config`](crate::transport::Error::Config).
+    ///
+    /// Each server's UDP sockets carry their own steering program (see
+    /// [`http3_steering`](Self::http3_steering)), so datagrams stay with
+    /// the server of their port. HTTP/3 calls are not handed between
+    /// slots (an HTTP/3 stream can't move threads): an HTTP/3 client should
+    /// steer to the slot that owns its key. A single server serves HTTP/3
+    /// with [`serve_with_http3`](crate::server::Router::serve_with_http3)
+    /// and the other `serve*_http3` methods.
+    #[cfg(feature = "http3")]
+    pub fn http3(mut self, enabled: bool) -> Self {
+        self.config.http3 = enabled;
+        self
+    }
+
     /// Whether the HTTP/3 connection IDs this server issues name its slot
     /// (from [`slot`](Self::slot), or the slot
     /// [`PerSlot::serve_http3`](crate::server::PerSlot::serve_http3)

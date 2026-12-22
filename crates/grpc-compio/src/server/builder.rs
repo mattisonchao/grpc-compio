@@ -111,10 +111,15 @@ pub(super) struct Config {
     /// reuseport program can steer datagrams to it.
     #[cfg(feature = "http3")]
     pub(super) http3_steering: bool,
-    /// The slot HTTP/3 connection IDs name, when `PerSlot::serve_http3`
-    /// runs the server (else the slot from `Server::slot`).
+    /// The slot HTTP/3 connection IDs name, when `PerSlot` runs the server
+    /// (else the slot from `Server::slot`).
     #[cfg(feature = "http3")]
     pub(super) http3_slot: Option<crate::routing::SlotId>,
+    /// The address the server listens on, from [`Server::listen`].
+    pub(super) listen: Option<std::net::SocketAddr>,
+    /// Whether `PerSlot` also serves HTTP/3 on the `listen` port.
+    #[cfg(feature = "http3")]
+    pub(super) http3: bool,
     /// The QUIC idle timeout and congestion controller.
     #[cfg(feature = "http3")]
     pub(super) http3_quic: crate::transport::http3::QuicTuning,

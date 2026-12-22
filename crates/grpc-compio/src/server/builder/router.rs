@@ -182,7 +182,7 @@ impl Router {
         addr: SocketAddr,
         signal: impl Future<Output = ()>,
     ) -> Result<(), Error> {
-        self.on_port(addr);
+        self.on_port(addr)?;
         self.check_settings()?;
         let listener = Listener::bind(addr, ListenerOptions::new().tcp(self.config.tcp))
             .await
@@ -275,11 +275,35 @@ impl Router {
         self.routes.slot.check_free()
     }
 
-    /// Serves on `addr`'s port's lane, once that port is known (not 0).
-    pub(in crate::server) fn on_port(&mut self, addr: SocketAddr) {
+    /// Checks that `addr`, the address a single-server `serve*` method was
+    /// given, is the [`Server::listen`] address if there is one, and serves
+    /// on its port's lane, once that port is known (not 0).
+    pub(in crate::server) fn on_port(&mut self, addr: SocketAddr) -> Result<(), Error> {
+        if let Some(listen) = self.config.listen
+            && listen != addr
+        {
+            return Err(Error::Config(format!(
+                "this server listens on {listen} (Server::listen), but was served on {addr}"
+            )));
+        }
         if addr.port() != 0 {
             self.routes.slot.set_lane(Lane::Port(addr.port()));
         }
+        Ok(())
+    }
+
+    /// The address this server listens on, from [`Server::listen`].
+    #[allow(dead_code, reason = "PerSlot reads it")]
+    pub(in crate::server) fn listen_addr(&self) -> Option<SocketAddr> {
+        self.config.listen
+    }
+
+    /// Whether `PerSlot` also serves HTTP/3 on the `listen` port
+    /// ([`Server::http3`]).
+    #[cfg(feature = "http3")]
+    #[allow(dead_code, reason = "PerSlot reads it")]
+    pub(in crate::server) fn http3_enabled(&self) -> bool {
+        self.config.http3
     }
 
     /// The routes and settings to serve with on `listener`'s slot.

@@ -32,6 +32,7 @@ mod http1_serving;
 mod http_adapter;
 mod interceptor;
 mod layers;
+mod listen;
 mod observer;
 mod observer_events;
 mod one_server_per_slot;

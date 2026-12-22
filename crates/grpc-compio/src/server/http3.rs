@@ -69,7 +69,7 @@ impl Router {
         addr: SocketAddr,
         signal: impl Future<Output = ()>,
     ) -> Result<(), Error> {
-        self.on_port(addr);
+        self.on_port(addr)?;
         self.check_settings()?;
         let socket = bind_udp(addr)?;
         self.serve_http3_with_compio_socket(socket, signal).await
@@ -145,7 +145,7 @@ impl Router {
         addr: SocketAddr,
         signal: impl Future<Output = ()>,
     ) -> Result<(), Error> {
-        self.on_port(addr);
+        self.on_port(addr)?;
         self.check_settings()?;
         let (listener, socket) = bind_tcp_and_udp(addr).await?;
         self.serve_with_http3_compio_listeners(listener, socket, signal)
