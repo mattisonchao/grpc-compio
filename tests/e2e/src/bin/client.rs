@@ -4,19 +4,19 @@
 //!
 //! ```text
 //! e2e-client smoke    --target URL [--tls-ca FILE] [--http3] [--calls N]
-//! e2e-client routing  --target URL --cores N [--keys K] [--tls-ca FILE] [--http3]
-//! e2e-client steering --target URL --cores N [--keys K] [--tls-ca FILE] [--http3]
+//! e2e-client routing  --target URL --slots N [--keys K] [--tls-ca FILE] [--http3]
+//! e2e-client steering --target URL --slots N [--keys K] [--tls-ca FILE] [--http3]
 //! e2e-client shutdown-stream --target URL [--stream bidi|server] [--tls-ca FILE] [--http3]
 //! e2e-client xds      --target xds:///NAME --expect A,B [--calls N]
-//! e2e-client soak     --target URL --cores N --duration-secs S [--interval-secs I]
+//! e2e-client soak     --target URL --slots N --duration-secs S [--interval-secs I]
 //!                     [--workers W] [--rate R] [--steer] [--tls-ca FILE] [--http3]
 //! ```
 //!
 //! - `smoke`: unary calls, then one call of each streaming shape.
 //! - `routing`: a plain channel against a `--route` server: each key's call
-//!   runs on core `key % cores` and carries the `compio-owner-core` hint.
-//! - `steering`: a `CoreAwareChannel` against a `--route` server: once each
-//!   key's steered connection is up, its calls land on the owner core with
+//!   runs on slot `key % slots` and carries the `compio-owner-slot` hint.
+//! - `steering`: a `SlotAwareChannel` against a `--route` server: once each
+//!   key's steered connection is up, its calls land on the owner slot with
 //!   no hint and no hop.
 //! - `shutdown-stream`: opens a stream, prints `STREAM-OPEN`, waits for a
 //!   `go` line on stdin (the harness shuts the server down meanwhile), then
@@ -28,7 +28,7 @@
 //! - `soak`: mixed traffic until `--duration-secs` have passed: `--workers`
 //!   loops, each at `--rate` calls a second, making keyed unary calls (7 in
 //!   10) and one call of each streaming shape (1 in 10 each), through a
-//!   `CoreAwareChannel` with `--steer`. Every `--interval-secs` it prints a
+//!   `SlotAwareChannel` with `--steer`. Every `--interval-secs` it prints a
 //!   `SOAK` line ([`grpc_compio_e2e::soak::Interval`]) with the interval's
 //!   calls, failed calls and unary latency percentiles. Failed calls are
 //!   counted, not fatal (the first few are printed on stderr); `e2e-soak`
@@ -42,8 +42,8 @@ use std::time::Duration;
 use std::time::Instant;
 
 use grpc_compio::client::Channel;
-use grpc_compio::client::CoreAwareChannel;
 use grpc_compio::client::Endpoint;
+use grpc_compio::client::SlotAwareChannel;
 use grpc_compio::metadata::MetadataMap;
 use grpc_compio::routing::Route;
 use grpc_compio::routing::RouteKey;
@@ -60,8 +60,8 @@ use grpc_compio_xds::resolver::XdsResolver;
 
 type Error = Box<dyn std::error::Error>;
 
-/// The response header that names the owner core.
-const HINT: &str = "compio-owner-core";
+/// The response header that names the owner slot.
+const HINT: &str = "compio-owner-slot";
 
 /// How long a key may take to get its steered connection.
 const STEER_WITHIN: Duration = Duration::from_secs(15);
@@ -184,24 +184,24 @@ async fn smoke(flags: &Flags) -> Result<(), Error> {
 }
 
 async fn routing(flags: &Flags) -> Result<(), Error> {
-    let cores: u64 = flags.parse_or("cores", 2)?;
+    let slots: u64 = flags.parse_or("slots", 2)?;
     let keys: u64 = flags.parse_or("keys", 16)?;
     let client = EchoClient::new(endpoint(flags)?.connect_lazy());
     // No key: the call runs where it arrived, with no hint.
     let reply = client.unary(Msg::default()).await?;
-    if let Some(core) = hint(reply.metadata()) {
-        return Err(fail(format!("a call without a key got the hint {core}")));
+    if let Some(slot) = hint(reply.metadata()) {
+        return Err(fail(format!("a call without a key got the hint {slot}")));
     }
     for key in 0..keys {
-        let owner = (key % cores) as u32;
+        let owner = (key % slots) as u32;
         for _ in 0..3 {
             let reply = client.unary(keyed(key, b"routed")?).await?;
             let hinted = hint(reply.metadata());
             let reply = reply.into_inner();
-            if reply.core != owner {
+            if reply.slot != owner {
                 return Err(fail(format!(
-                    "key {key} ran on core {}, not {owner}",
-                    reply.core
+                    "key {key} ran on slot {}, not {owner}",
+                    reply.slot
                 )));
             }
             if hinted != Some(owner) {
@@ -222,24 +222,24 @@ async fn routing(flags: &Flags) -> Result<(), Error> {
 }
 
 async fn steering(flags: &Flags) -> Result<(), Error> {
-    let cores: u64 = flags.parse_or("cores", 2)?;
+    let slots: u64 = flags.parse_or("slots", 2)?;
     let keys: u64 = flags.parse_or("keys", 8)?;
-    let channel = CoreAwareChannel::new(endpoint(flags)?).route_by(by_shard);
+    let channel = SlotAwareChannel::new(endpoint(flags)?).route_by(by_shard);
     let client = EchoClient::new(channel.clone());
-    // Each key: the first call hops and teaches the channel its core; the
+    // Each key: the first call hops and teaches the channel its slot; the
     // channel opens a steered connection in the background. Once a reply
     // comes back without the hint, the call came on that connection.
     for key in 0..keys {
-        let owner = (key % cores) as u32;
+        let owner = (key % slots) as u32;
         let started = Instant::now();
         loop {
             let reply = client.unary(keyed(key, b"steer")?).await?;
             let hinted = hint(reply.metadata());
             let reply = reply.into_inner();
-            if reply.core != owner {
+            if reply.slot != owner {
                 return Err(fail(format!(
-                    "key {key} ran on core {}, not {owner}",
-                    reply.core
+                    "key {key} ran on slot {}, not {owner}",
+                    reply.slot
                 )));
             }
             if hinted.is_none() {
@@ -250,8 +250,8 @@ async fn steering(flags: &Flags) -> Result<(), Error> {
             }
             if started.elapsed() > STEER_WITHIN {
                 return Err(fail(format!(
-                    "key {key}: no steered connection to core {owner} within {STEER_WITHIN:?} (cached core {:?})",
-                    channel.cached_core(RouteKey::from(key))
+                    "key {key}: no steered connection to slot {owner} within {STEER_WITHIN:?} (cached slot {:?})",
+                    channel.cached_slot(RouteKey::from(key))
                 )));
             }
             compio::time::sleep(Duration::from_millis(20)).await;
@@ -263,16 +263,16 @@ async fn steering(flags: &Flags) -> Result<(), Error> {
     for _ in 0..rounds {
         for key in 0..keys {
             let reply = client.unary(keyed(key, b"steered")?).await?;
-            if let Some(core) = hint(reply.metadata()) {
+            if let Some(slot) = hint(reply.metadata()) {
                 return Err(fail(format!(
-                    "key {key} hopped after steering (hint {core})"
+                    "key {key} hopped after steering (hint {slot})"
                 )));
             }
-            let owner = (key % cores) as u32;
-            if reply.get_ref().core != owner {
+            let owner = (key % slots) as u32;
+            if reply.get_ref().slot != owner {
                 return Err(fail(format!(
-                    "key {key} ran on core {}",
-                    reply.get_ref().core
+                    "key {key} ran on slot {}",
+                    reply.get_ref().slot
                 )));
             }
         }
@@ -553,14 +553,14 @@ async fn soak_run<T: grpc_compio::client::GrpcService>(
     client: EchoClient<T>,
     flags: &Flags,
 ) -> Result<(), Error> {
-    let cores: u64 = flags.parse_or("cores", 2)?;
+    let slots: u64 = flags.parse_or("slots", 2)?;
     let duration = Duration::from_secs(flags.parse_or("duration-secs", 60)?);
     let interval = Duration::from_secs(flags.parse_or("interval-secs", 10)?);
     let workers: u64 = flags.parse_or("workers", 4)?;
     let rate: u32 = flags.parse_or("rate", 50)?;
-    if cores == 0 || workers == 0 || rate == 0 || interval.is_zero() {
+    if slots == 0 || workers == 0 || rate == 0 || interval.is_zero() {
         return Err(fail(
-            "--cores, --workers, --rate and --interval-secs must be positive",
+            "--slots, --workers, --rate and --interval-secs must be positive",
         ));
     }
     let pace = Duration::from_secs(1) / rate;
@@ -574,8 +574,8 @@ async fn soak_run<T: grpc_compio::client::GrpcService>(
             let mut step = worker;
             let mut next = Instant::now();
             while started.elapsed() < duration {
-                // Keys spread over 4 per core, so every core owns some.
-                let key = (step * 7 + worker) % (cores * 4);
+                // Keys spread over 4 per slot, so every slot owns some.
+                let key = (step * 7 + worker) % (slots * 4);
                 let (result, what) = soak_call(&client, step, key).await;
                 counters.borrow_mut().record(result, what);
                 step += 1;
@@ -626,7 +626,7 @@ async fn soak_run<T: grpc_compio::client::GrpcService>(
 async fn soak(flags: &Flags) -> Result<(), Error> {
     let endpoint = endpoint(flags)?;
     if flags.has("steer") {
-        let channel = CoreAwareChannel::new(endpoint).route_by(by_shard);
+        let channel = SlotAwareChannel::new(endpoint).route_by(by_shard);
         soak_run(EchoClient::new(channel), flags).await
     } else {
         soak_run(EchoClient::new(endpoint.connect_lazy()), flags).await

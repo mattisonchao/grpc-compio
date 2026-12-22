@@ -38,7 +38,7 @@ if git grep -nE '^(mod common|mod certs);' -- "$tests"/*/ | grep -v '/main.rs:' 
 fi
 
 # 3. Server internals named at their old transport/ paths, or new files there.
-git grep -nE 'crate::transport::(server|driver|listener|stream|shutdown|conn|owner|http2|unix|per_core|commands)\b|crate::routing::redirect|transport/(server|driver|listener|stream|shutdown|conn|owner|http2|unix|per_core|commands)' -- crates skills \
+git grep -nE 'crate::transport::(server|driver|listener|stream|shutdown|conn|owner|http2|unix|per_slot|commands)\b|crate::routing::redirect|transport/(server|driver|listener|stream|shutdown|conn|owner|http2|unix|per_slot|commands)' -- crates skills \
   | sed 's/^/old module path (now crate::server::...): /' | grep . && problems=$((problems + 1))
 for f in $(git ls-files crates/grpc-compio/src/transport); do
   case "$f" in */transport/mod.rs | */transport/error.rs | */transport/http3.rs | */transport/in_process.rs | */transport/io.rs | */transport/tls.rs | */transport/tls/* | */transport/bdp.rs | */transport/tcp.rs \

@@ -1,4 +1,4 @@
-//! gRPC C++'s core end-to-end scenarios for message size limits, the server's
+//! gRPC C++'s slot end-to-end scenarios for message size limits, the server's
 //! side, with a raw h2 client. Each test names the C++ file it comes from,
 //! under grpc/test/core/end2end/tests.
 
@@ -94,7 +94,7 @@ struct Blob {
 struct SendsTooLarge;
 
 impl NamedService for SendsTooLarge {
-    const NAME: &'static str = "e2e.Core";
+    const NAME: &'static str = "e2e.Slot";
 }
 
 impl Service for SendsTooLarge {

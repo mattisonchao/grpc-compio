@@ -42,7 +42,7 @@ Since 0.10.0 every file is within the budget (#193): `just check`, `just ci-lite
 | Take out a value | `take_foo(&mut self) -> Option<T>` | `response.take_trailers()` |
 | On a builder | `foo(self, value) -> Self`, with no `set_`/`with_` prefix | `Server::builder().max_connections(100)` |
 | Copy with a change | `with_foo(self, value) -> Self`, on value types that aren't builders | `Status::with_details(..)` |
-| Per-core factory | `foo_with(self, f: F) -> Self`, where `f` runs once per core | `connector_with(|| ..)` |
+| Per-slot factory | `foo_with(self, f: F) -> Self`, where `f` runs once per slot | `connector_with(|| ..)` |
 
 - **Builders** are `Server`, `Router`, `Endpoint`, and the `*Config`/options types. Their setters consume and return `Self`, so they chain.
 - **Argument types are the same everywhere:**

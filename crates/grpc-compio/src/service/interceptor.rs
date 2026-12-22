@@ -7,7 +7,7 @@ use crate::{Request, Status};
 /// Sees each call's metadata and extensions before it goes on, and may
 /// change them or end the call.
 ///
-/// On the server, it runs before the handler, on the core that handles the
+/// On the server, it runs before the handler, on the slot that handles the
 /// call, and what it returns is what the handler sees. On the client, it
 /// runs before the call is sent. A rejection ends the call with that
 /// status.

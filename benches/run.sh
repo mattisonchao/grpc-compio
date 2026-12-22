@@ -5,7 +5,7 @@
 #   benches/run.sh
 #
 # Settings (environment):
-#   THREADS=4        server cores, and client cores (each)
+#   THREADS=4        server slots, and client slots (each)
 #   DURATION=1       seconds measured per workload
 #   WARMUP=0.3       seconds run before measuring
 #   RPCS="unary server-stream ping-pong"
@@ -18,7 +18,7 @@
 #   GRPC_COMPIO_ADAPTIVE_WINDOW=1   grpc-compio with adaptive HTTP/2 windows
 #   GRPC_COMPIO_TX_ZEROCOPY=16384   grpc-compio with zero-copy sends of 16 KiB or more, both ends
 #   GRPC_COMPIO_BENCH_LAYER=1       grpc-compio with a no-op layer on both sides (=hook: and a no-op hook)
-#   GRPC_COMPIO_BENCH_CPU_PLACEMENT=spread  grpc-compio server cores pinned: unpinned (default), spread, pack, or a CPU list
+#   GRPC_COMPIO_BENCH_CPU_PLACEMENT=spread  grpc-compio server slots pinned: unpinned (default), spread, pack, or a CPU list
 #
 # Each workload gets a fresh server, so the peak server memory (VmHWM) in
 # the table is that workload's. A server that dies, for example by running
@@ -119,12 +119,12 @@ cpu_model=$(lscpu 2>/dev/null | awk -F: '/Vendor ID|Model name/ { sub(/^ +/, "",
     echo "- Rust: $(rustc --version)"
     echo "- Load average when the run ended: $(cut -d " " -f 1-3 /proc/loadavg)"
     echo "- Server and client on the same machine over loopback, $THREADS cores each:"
-    echo "  grpc-compio with one compio runtime and \`SO_REUSEPORT\` listener per core,"
+    echo "  grpc-compio with one compio runtime and \`SO_REUSEPORT\` listener per slot,"
     echo "  tonic 0.14 on a tokio multi-thread runtime with $THREADS workers."
-    echo "  Each client has one channel per core."
+    echo "  Each client has one channel per slot."
     echo "- ${WARMUP} s warm-up, then ${DURATION} s measured per workload; a fresh server each time."
     echo "- Latency in µs. For server streaming, QPS counts received messages and latency is the"
-    echo "  time between them. Concurrency is calls (or streams) in flight over all client cores."
+    echo "  time between them. Concurrency is calls (or streams) in flight over all client slots."
     echo "- Short runs on a shared machine: treat differences under ~20% as noise."
     echo
     echo "## Throughput"

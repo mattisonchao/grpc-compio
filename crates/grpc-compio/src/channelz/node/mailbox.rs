@@ -87,7 +87,7 @@ pub(in crate::channelz) struct ReplyState {
     pub(in crate::channelz) waker: Option<Waker>,
 }
 
-/// The answer to one ask, filled on the owning core.
+/// The answer to one ask, filled on the owning slot.
 #[derive(Default)]
 pub(in crate::channelz) struct Reply(Mutex<ReplyState>);
 

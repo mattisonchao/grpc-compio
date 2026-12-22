@@ -1,16 +1,16 @@
-//! Relaying one call's stream between cores.
+//! Relaying one call's stream between slots.
 //!
-//! An HTTP/2 stream is `Send`, so a call handed to its owner core (core
+//! An HTTP/2 stream is `Send`, so a call handed to its owner slot (slot
 //! routing) takes its stream along. An HTTP/3 stream is not: its connection
-//! belongs to the accepting core. So the accepting core keeps the stream and
-//! the owner core gets a [`RelayedStream`], which is `Send`: the two share a
-//! [`Relay`], and a task on the accepting core moves the request data, the
+//! belongs to the accepting slot. So the accepting slot keeps the stream and
+//! the owner slot gets a [`RelayedStream`], which is `Send`: the two share a
+//! [`Relay`], and a task on the accepting slot moves the request data, the
 //! window releases and the response between the relay and the real stream.
 //! As with HTTP/2, every frame of a moved call passes through the accepting
-//! core.
+//! slot.
 //!
 //! [`Relay`] is the sans-IO state machine; [`run`] drives it on the
-//! accepting core.
+//! accepting slot.
 
 use std::collections::VecDeque;
 use std::future::poll_fn;
@@ -23,7 +23,7 @@ use http::{HeaderMap, Response};
 use super::stream::{ServerStream, StreamGone};
 use crate::codec::Chunk;
 
-/// How many response bytes may wait in the relay before the owner core's
+/// How many response bytes may wait in the relay before the owner slot's
 /// sends wait for room: about one HTTP/2 frame window.
 pub(crate) const OUTBOUND_LIMIT: usize = 64 * 1024;
 
@@ -54,7 +54,7 @@ pub(crate) enum End {
 }
 
 /// The state both sides of a relayed stream share: the request data the
-/// accepting core read, the window the owner released, and the response the
+/// accepting slot read, the window the owner released, and the response the
 /// owner sent.
 #[derive(Debug, Default)]
 pub(crate) struct Relay {
@@ -65,14 +65,14 @@ pub(crate) struct Relay {
     outbound_bytes: usize,
     /// The peer reset the stream or the connection broke.
     gone: bool,
-    /// The owner core dropped its end: the call is over there.
+    /// The owner slot dropped its end: the call is over there.
     owner_done: bool,
     /// The owner reset the stream: nothing more goes out.
     reset: bool,
 }
 
 impl Relay {
-    // The owner core's side.
+    // The owner slot's side.
 
     /// The next piece of the request: `None` when none has arrived yet.
     pub(crate) fn take_data(&mut self) -> Option<Option<Result<Bytes, StreamGone>>> {
@@ -87,7 +87,7 @@ impl Relay {
         }
     }
 
-    /// The owner took `n` bytes: the accepting core gives them back to the
+    /// The owner took `n` bytes: the accepting slot gives them back to the
     /// peer's window.
     pub(crate) fn release(&mut self, n: usize) {
         self.to_release += n;
@@ -129,7 +129,7 @@ impl Relay {
         self.owner_done = true;
     }
 
-    // The accepting core's side.
+    // The accepting slot's side.
 
     /// Whether to read more of the request for the owner.
     pub(crate) fn wants_data(&self) -> bool {
@@ -178,9 +178,9 @@ impl Relay {
 #[derive(Default)]
 struct Shared {
     relay: Relay,
-    /// The owner core's call task, waiting for data, room or the end.
+    /// The owner slot's call task, waiting for data, room or the end.
     owner: Option<Waker>,
-    /// The relay task on the accepting core.
+    /// The relay task on the accepting slot.
     relayer: Option<Waker>,
 }
 
@@ -194,13 +194,13 @@ impl Handle {
     }
 }
 
-/// The stream a moved call gets on its owner core. `Send`.
+/// The stream a moved call gets on its owner slot. `Send`.
 pub(crate) struct RelayedStream(Handle);
 
-/// The accepting core's end, which [`run`] drives.
+/// The accepting slot's end, which [`run`] drives.
 pub(crate) struct RelayEnd(Handle);
 
-/// A new relay: the owner core's stream, and the accepting core's end.
+/// A new relay: the owner slot's stream, and the accepting slot's end.
 pub(crate) fn pair() -> (RelayedStream, RelayEnd) {
     let handle = Handle::default();
     (RelayedStream(handle.clone()), RelayEnd(handle))
@@ -270,7 +270,7 @@ impl ServerStream for RelayedStream {
     }
 
     fn reset(&mut self, code: u32) {
-        // The accepting core resets the real stream; a stream already gone
+        // The accepting slot resets the real stream; a stream already gone
         // needs no reset.
         self.change(|relay| relay.reset(code));
     }
@@ -283,7 +283,7 @@ impl Drop for RelayedStream {
 }
 
 /// Moves a relayed call between the relay and `stream` on the accepting
-/// core, until the owner core is done with it and its response has gone
+/// slot, until the owner slot is done with it and its response has gone
 /// out, or the stream is gone. Dropping `stream` then ends it (a reset, if
 /// the response didn't end).
 pub(crate) async fn run<S: ServerStream>(end: RelayEnd, mut stream: S) {

@@ -1,0 +1,18 @@
+[package]
+name = "skill-slot-routing"
+description = "The placement examples of the slot-routing skill: a hash and a least-loaded table (not published)"
+publish = false
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+grpc-compio = { workspace = true, features = ["default"] }
+
+[dev-dependencies]
+prost.workspace = true
+
+[lints]
+workspace = true

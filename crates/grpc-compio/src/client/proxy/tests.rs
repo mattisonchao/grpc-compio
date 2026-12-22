@@ -198,20 +198,20 @@ fn refusals() {
 }
 
 #[test]
-fn steering_request_and_the_served_core() {
+fn steering_request_and_the_served_slot() {
     assert_eq!(
-        Handshake::steer_request(CoreId::new(3), 50051),
-        &b"CONNECT core-3:50051 HTTP/1.1\r\nHost: core-3:50051\r\n\r\n"[..]
+        Handshake::steer_request(SlotId::new(3), 50051),
+        &b"CONNECT slot-3:50051 HTTP/1.1\r\nHost: slot-3:50051\r\n\r\n"[..]
     );
     let mut h = Handshake::new();
     assert_eq!(
-        h.read(b"HTTP/1.1 200 OK\r\nx-core-id:  2 \r\n"),
+        h.read(b"HTTP/1.1 200 OK\r\nx-slot-id:  2 \r\n"),
         Progress::More
     );
     let rest = Bytes::from_static(b"\x00\x00");
     assert_eq!(h.read(b"Other: 1\r\n\r\n\x00\x00"), Progress::Open { rest });
     assert_eq!(h.status(), Some(200));
-    assert_eq!(h.header("X-Core-Id"), Some(&b"2"[..]));
+    assert_eq!(h.header("X-Slot-Id"), Some(&b"2"[..]));
     assert_eq!(h.header("other"), Some(&b"1"[..]));
     assert_eq!(h.header("missing"), None);
 }

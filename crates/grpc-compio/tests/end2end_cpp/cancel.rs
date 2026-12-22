@@ -1,4 +1,4 @@
-//! gRPC C++'s core end-to-end scenarios for cancellation and deadlines, the
+//! gRPC C++'s slot end-to-end scenarios for cancellation and deadlines, the
 //! server's side, with a raw h2 client: the client resets the stream (cancel),
 //! or lets its `grpc-timeout` pass (deadline). Each test names the C++ file it
 //! comes from, under grpc/test/core/end2end/tests.
@@ -33,7 +33,7 @@ impl Mode {
     }
 }
 
-/// Answers `/e2e.Core/check` with OK at once, and hands every other call to
+/// Answers `/e2e.Slot/check` with OK at once, and hands every other call to
 /// `handler`, so a test can check the connection still serves calls.
 fn checked<F, Fut>(handler: F) -> Script
 where
@@ -52,7 +52,7 @@ where
     })
 }
 
-/// A call to `/e2e.Core/check` on `h2`, which must succeed.
+/// A call to `/e2e.Slot/check` on `h2`, which must succeed.
 async fn check(h2: &mut h2::client::SendRequest<Bytes>) {
     let a = call(h2, request(&path("check"), &[]), Bytes::new()).await;
     assert_eq!(a.code(), Code::Ok, "the connection still serves calls");

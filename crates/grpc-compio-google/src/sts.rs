@@ -169,7 +169,7 @@ impl StsOptions {
 /// for every exchange, so they can be rotated.
 ///
 /// Sends `authorization: Bearer <token>`, only over a secure connection.
-/// Clones share one token cache, across cores.
+/// Clones share one token cache, across slots.
 #[derive(Debug, Clone)]
 pub struct StsCredentials {
     cache: TokenCache,

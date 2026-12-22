@@ -1,4 +1,4 @@
-//! gRPC C++'s core end-to-end scenarios for streaming calls, ported to the
+//! gRPC C++'s slot end-to-end scenarios for streaming calls, ported to the
 //! server with a raw h2 client. Each test names the C++ file it comes from,
 //! under grpc/test/core/end2end/tests.
 

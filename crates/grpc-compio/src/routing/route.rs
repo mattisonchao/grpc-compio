@@ -5,13 +5,13 @@ use std::fmt;
 use crate::Status;
 use crate::metadata::MetadataMap;
 
-/// The response header in which a server that routes calls names the core
-/// owning the call's key (decimal), and from which a core-aware channel
+/// The response header in which a server that routes calls names the slot
+/// owning the call's key (decimal), and from which a slot-aware channel
 /// learns it.
-pub(crate) const OWNER_CORE: &str = "compio-owner-core";
+pub(crate) const OWNER_SLOT: &str = "compio-owner-slot";
 
 /// The key a call is for, such as a shard or a tenant: what a
-/// [`Placement`](super::Placement) maps to the core that owns it.
+/// [`Placement`](super::Placement) maps to the slot that owns it.
 ///
 /// Build one from a number with `From<u64>`, or from a string or other
 /// bytes with [`from_bytes`](Self::from_bytes).
@@ -53,12 +53,12 @@ impl fmt::Display for RouteKey {
 #[derive(Debug, Clone)]
 #[non_exhaustive]
 pub enum Route {
-    /// The call is for this key: it runs on the core the placement names.
+    /// The call is for this key: it runs on the slot the placement names.
     Key(RouteKey),
-    /// The call is for no key: it runs on the core that accepted it, and
+    /// The call is for no key: it runs on the slot that accepted it, and
     /// the placement isn't asked.
     Here,
-    /// The call is refused with this status, on the core that accepted it.
+    /// The call is refused with this status, on the slot that accepted it.
     /// Its handler doesn't run.
     Reject(Status),
 }
@@ -67,9 +67,9 @@ pub enum Route {
 /// (`/package.Service/Method`) and its request metadata.
 ///
 /// It runs for every call, before any of the call's body is read, so the
-/// key must come from the headers. The server runs it on the core that
-/// accepted the call; a [`CoreAwareChannel`](crate::client::CoreAwareChannel)
-/// runs the same router on each outgoing call, to learn which core owns
+/// key must come from the headers. The server runs it on the slot that
+/// accepted the call; a [`SlotAwareChannel`](crate::client::SlotAwareChannel)
+/// runs the same router on each outgoing call, to learn which slot owns
 /// its key. A closure `Fn(&str, &MetadataMap) -> Route` is a router:
 ///
 /// ```

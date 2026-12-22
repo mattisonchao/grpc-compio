@@ -101,7 +101,7 @@ impl AuditContext<'_> {
 /// [`log`](Self::log) runs synchronously on the call's path, before the
 /// call goes on or fails, and returns nothing: the decision stands whatever
 /// it does. It must not block. Hand slow work to another task or thread.
-/// Loggers are `Send + Sync` because a policy is shared by every core.
+/// Loggers are `Send + Sync` because a policy is shared by every slot.
 pub trait AuditLogger: Send + Sync + 'static {
     /// Logs one decision.
     fn log(&self, context: &AuditContext<'_>);
@@ -147,7 +147,7 @@ impl StdoutAuditLogger {
 impl AuditLogger for StdoutAuditLogger {
     fn log(&self, context: &AuditContext<'_>) {
         let line = Self::line(context, crate::rt::system_time());
-        // One write of the whole line, so lines from several cores don't
+        // One write of the whole line, so lines from several slots don't
         // interleave. Nothing to do if stdout is gone.
         let _ = std::io::stdout().lock().write_all(line.as_bytes());
     }

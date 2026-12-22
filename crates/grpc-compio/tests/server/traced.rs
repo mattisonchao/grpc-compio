@@ -1,6 +1,6 @@
 //! What the server tells a `tracing` subscriber when it turns a client
-//! away: a connection past the core's limit, a call shed past the memory
-//! budget, a handler that panicked, a CONNECT to a core out of range. A
+//! away: a connection past the slot's limit, a call shed past the memory
+//! budget, a handler that panicked, a CONNECT to a slot out of range. A
 //! subscriber of the test's own, for its thread, keeps every event.
 
 use crate::common;
@@ -11,7 +11,7 @@ use std::time::Duration;
 use bytes::Bytes;
 use common::script::{open, path, script};
 use common::{call, connect, framed, request};
-use grpc_compio::routing::{Core, Lookup, Placement, RouteKey};
+use grpc_compio::routing::{Lookup, Placement, RouteKey, Slot};
 use grpc_compio::server::{Call, LoadShed, Server};
 use grpc_compio::{Code, Status, rt};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -93,7 +93,7 @@ fn echo() -> common::script::Script {
     })
 }
 
-/// A connection past the core's limit is refused with an event naming its
+/// A connection past the slot's limit is refused with an event naming its
 /// peer.
 #[test]
 fn a_refused_connection_is_logged_with_its_peer() {
@@ -113,7 +113,7 @@ fn a_refused_connection_is_logged_with_its_peer() {
     });
 }
 
-/// A call that arrives while the core holds its memory budget is shed with
+/// A call that arrives while the slot holds its memory budget is shed with
 /// an event naming its peer.
 #[test]
 fn a_call_shed_past_the_memory_budget_is_logged() {
@@ -131,7 +131,7 @@ fn a_call_shed_past_the_memory_budget_is_logged() {
         let mut two = connect(server.addr).await;
         let (held, mut tx) = open(&one, request(&path("Hold"), &[])).await;
         tx.send_data(framed(&[7; 95]), false).unwrap();
-        // The core holds the budget once the held call's bytes are read:
+        // The slot holds the budget once the held call's bytes are read:
         // calls before that run (and hold nothing past their deadline).
         let shed = rt::timeout(Duration::from_secs(10), async {
             loop {
@@ -165,7 +165,7 @@ fn a_handler_panic_is_logged_with_its_method() {
         let answer = call(&mut h2, request(&path("Boom"), &[]), framed(b"x")).await;
         assert_eq!(answer.code(), Code::Unknown);
         let event = capture.wait_for("a handler panicked").await;
-        assert!(event.contains("method=\"/e2e.Core/Boom\""), "{event}");
+        assert!(event.contains("method=\"/e2e.Slot/Boom\""), "{event}");
         assert!(event.contains("the handler gave up"), "{event}");
         assert!(event.contains("propagate=false"), "{event}");
         drop(h2);
@@ -173,7 +173,7 @@ fn a_handler_panic_is_logged_with_its_method() {
     });
 }
 
-/// Places every key on core 0.
+/// Places every key on slot 0.
 #[derive(Clone, Copy)]
 struct First;
 
@@ -183,20 +183,20 @@ impl Placement for First {
     }
 }
 
-/// A CONNECT to a core past the group is served where it arrives, with an
-/// event naming the core asked for and how many there are.
+/// A CONNECT to a slot past the group is served where it arrives, with an
+/// event naming the slot asked for and how many there are.
 #[test]
-fn a_connect_to_a_core_out_of_range_is_logged() {
+fn a_connect_to_a_slot_out_of_range_is_logged() {
     rt::test(|| async {
         let capture = Capture::default();
         let _default = tracing::subscriber::set_default(capture.clone());
-        let core = Core::group(2).next().unwrap();
+        let slot = Slot::group(2).next().unwrap();
         let server = Server::builder()
-            .core(&core)
+            .slot(&slot)
             .route_by(First, common::placements::shard_router);
         let server = common::start(echo(), server).await;
         let mut stream = rt::TcpStream::connect(server.addr).await.unwrap();
-        let target = format!("core-9:{}", server.addr.port());
+        let target = format!("slot-9:{}", server.addr.port());
         let head = format!("CONNECT {target} HTTP/1.1\r\nHost: {target}\r\n\r\n");
         stream.write_all(head.as_bytes()).await.unwrap();
         stream.flush().await.unwrap();
@@ -205,10 +205,10 @@ fn a_connect_to_a_core_out_of_range_is_logged() {
         while !reply.ends_with(b"\r\n\r\n") && stream.read(&mut byte).await.unwrap() == 1 {
             reply.push(byte[0]);
         }
-        assert_eq!(reply, b"HTTP/1.1 200 OK\r\nX-Core-Id: 0\r\n\r\n");
+        assert_eq!(reply, b"HTTP/1.1 200 OK\r\nX-Slot-Id: 0\r\n\r\n");
         let event = capture.wait_for("can't steer to").await;
         assert!(
-            event.contains("core=9") && event.contains("cores=2"),
+            event.contains("slot=9") && event.contains("slots=2"),
             "{event}"
         );
         drop(stream);

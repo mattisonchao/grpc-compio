@@ -1,11 +1,11 @@
-//! The core-local side: the nodes that own channelz entities, and the pump
+//! The slot-local side: the nodes that own channelz entities, and the pump
 //! that answers other threads' requests for their counters.
 //!
 //! Each top-level entity (a server or a top channel) makes a scope. The
 //! scope holds the counters of that entity and of everything under it, all
-//! on one core. Its mailbox is the only thing other threads touch: a reader
+//! on one slot. Its mailbox is the only thing other threads touch: a reader
 //! posts the ids it wants and waits; the scope's pump task, on the owning
-//! core, reads the counters and posts the answer. Nothing is published
+//! slot, reads the counters and posts the answer. Nothing is published
 //! unless someone asks.
 
 use std::cell::RefCell;
@@ -50,7 +50,7 @@ impl StateSource {
     }
 }
 
-/// The entities of one top-level entity, on its core.
+/// The entities of one top-level entity, on its slot.
 struct Scope {
     channelz: Channelz,
     mailbox: Arc<Mailbox>,
@@ -58,7 +58,7 @@ struct Scope {
 }
 
 impl Scope {
-    /// A new scope, with its pump running on this core.
+    /// A new scope, with its pump running on this slot.
     fn start(channelz: &Channelz) -> Rc<Scope> {
         let scope = Rc::new(Scope {
             channelz: channelz.clone(),
@@ -171,7 +171,7 @@ impl fmt::Debug for Node {
 /// from channelz when dropped.
 ///
 /// [`Server::channelz`](crate::server::Server::channelz) makes one for
-/// each core a server serves on: applications only need this for servers
+/// each slot a server serves on: applications only need this for servers
 /// of their own.
 pub struct ServerNode {
     node: Node,
@@ -356,7 +356,7 @@ impl ChannelNode {
     }
 
     /// Has channelz ask `state` for the connectivity state each time it
-    /// reports it. `state` runs on this core.
+    /// reports it. `state` runs on this slot.
     pub fn state_from(&self, state: impl Fn() -> ConnectivityState + 'static) {
         *self.state.0.borrow_mut() = Source::From(Box::new(state));
     }

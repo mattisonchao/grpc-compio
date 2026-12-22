@@ -91,7 +91,7 @@ impl ChannelCredentials {
     }
 
     /// Adds call credentials that `make` makes for each channel, on its
-    /// core: see
+    /// slot: see
     /// [`Endpoint::call_credentials_with`](crate::client::Endpoint::call_credentials_with).
     pub fn call_credentials_with<C, F>(mut self, make: F) -> Self
     where

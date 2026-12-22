@@ -2,12 +2,12 @@ use super::*;
 
 /// The task of one accepted connection: CONNECT steering when the server
 /// routes calls, then TLS when configured, then HTTP/2. `steered`: another
-/// core already steered it here. `ended` tells the core when the task is
+/// slot already steered it here. `ended` tells the slot when the task is
 /// over.
 pub(super) async fn connection_task(
     accepted: Accepted,
-    steered: Option<CoreId>,
-    routes: Rc<CoreRoutes>,
+    steered: Option<SlotId>,
+    routes: Rc<SlotRoutes>,
     config: Rc<Config>,
     goaway: Watch,
     ended: EndedGuard,
@@ -17,7 +17,7 @@ pub(super) async fn connection_task(
     // compio-sim's RPC faults (`rt::sim::fault`): the connection is closed,
     // held without a word, delayed, or told to go away once HTTP/2 starts.
     #[cfg(compio_sim)]
-    let (goaway, _core_goaway) = {
+    let (goaway, _slot_goaway) = {
         use crate::rt::sim::fault::{self, Act};
         match fault::server_connection() {
             None | Some(Act::Fail(_)) => (goaway, None),
@@ -34,7 +34,7 @@ pub(super) async fn connection_task(
                 (goaway, None)
             }
             Some(Act::GoAway) => {
-                // The core's watch stays, so its drain counts this connection.
+                // The slot's watch stays, so its drain counts this connection.
                 let gone = Shutdown::default();
                 let fired = gone.watch();
                 gone.fire();
@@ -49,16 +49,16 @@ pub(super) async fn connection_task(
         custom,
     } = accepted;
     // Only TCP connections the server accepted itself are steered.
-    let (mut stream, steered) = match (stream, routes.core.steering()) {
-        (Conn::Tcp(tcp), Some(core)) if steered.is_none() && !custom => {
-            match steering::steer(tcp, core, &goaway).await {
+    let (mut stream, steered) = match (stream, routes.slot.steering()) {
+        (Conn::Tcp(tcp), Some(slot)) if steered.is_none() && !custom => {
+            match steering::steer(tcp, slot, &goaway).await {
                 Steered::Here(stream, steered) => (stream, steered),
                 Steered::Gone => return,
             }
         }
         (stream, _) => (stream, steered),
     };
-    // Counted once, by the core that serves it (gRFC A80).
+    // Counted once, by the slot that serves it (gRFC A80).
     if let Conn::Tcp(tcp) = &mut stream {
         crate::transport::tcp_metrics::observe(tcp, &config.metrics);
     }
@@ -216,7 +216,7 @@ pub(super) async fn run_connection<I>(
     secured: Secured,
     security: Option<Security>,
     conn: PerConnection,
-    routes: Rc<CoreRoutes>,
+    routes: Rc<SlotRoutes>,
     config: Rc<Config>,
     goaway: Watch,
 ) where

@@ -10,11 +10,11 @@ impl Endpoint {
     /// server's `SETTINGS_MAX_CONCURRENT_STREAMS`. When every one is at its
     /// limit, the channel opens another, up to this many; past that, or if
     /// the dial fails, the call waits on the least busy connection for a
-    /// stream to end. Extra connections live on the channel's core, like the
+    /// stream to end. Extra connections live on the channel's slot, like the
     /// first one, and close when the channel does. In a balanced channel the
     /// limit applies to each address. In a
-    /// [`CoreAwareChannel`](super::super::CoreAwareChannel) it applies per address,
-    /// and per core for steered connections: each server core it steers to
+    /// [`SlotAwareChannel`](super::super::SlotAwareChannel) it applies per address,
+    /// and per slot for steered connections: each server slot it steers to
     /// gets up to this many.
     pub fn max_connections_per_address(mut self, max: impl Into<Option<usize>>) -> Self {
         self.max_connections = max

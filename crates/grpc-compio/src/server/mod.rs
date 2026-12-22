@@ -1,11 +1,11 @@
 //! The server side of gRPC: the [`Server`] builder and its [`Router`], the
 //! [`Listener`]s it serves on, connection and load limits ([`LoadShed`],
-//! [`ConnectionGate`]), serving on every core ([`PerCore`]), and the
+//! [`ConnectionGate`]), serving on every slot ([`PerSlot`]), and the
 //! traits generated services implement.
 //!
 //! `grpc-compio-build` generates a `FooServer<T>` that implements
 //! [`Service`] and [`NamedService`] by calling [`Grpc`]. Handlers run on the
-//! core that accepted the connection and need no `Send`.
+//! slot that accepted the connection and need no `Send`.
 //!
 //! tonic's paths name the same types: `transport::Server` and
 //! `transport::server::Router`.
@@ -29,10 +29,10 @@ mod linger;
 pub(crate) mod listener;
 pub(crate) mod load;
 mod owner;
-pub(crate) mod per_core;
+pub(crate) mod per_slot;
 mod ping_watch;
 pub(crate) mod redirect;
-// Moves a call's stream between cores for transports whose streams aren't
+// Moves a call's stream between slots for transports whose streams aren't
 // `Send` (HTTP/3).
 mod call_handle;
 #[cfg_attr(not(feature = "http3"), allow(dead_code))]
@@ -63,11 +63,11 @@ pub use self::gate::{
 };
 pub use self::grpc::Grpc;
 #[cfg(feature = "http3")]
-pub use self::http3::bind_http3_per_core;
+pub use self::http3::bind_http3_per_slot;
 pub use self::incoming::{Accepted, ExternalAcceptor, HandOverError};
 pub use self::listener::{Listener, ListenerOptions};
 pub use self::load::LoadShed;
-pub use self::per_core::{CoreStats, CpuPlacement, PerCore, PerCoreServer, PerCoreStats};
+pub use self::per_slot::{PerSlot, PerSlotServer, PerSlotStats, SlotPlacement, SlotStats};
 pub use self::requests::Requests;
 pub use self::responses::Responses;
 pub use self::routes::{Routes, RoutesBuilder};
@@ -88,7 +88,7 @@ pub trait NamedService {
 /// A gRPC service: something that serves the calls the router hands it.
 ///
 /// Generated `FooServer<T>` types implement this; it isn't `Send`, and the
-/// future it returns runs on the core that accepted the call. The future is
+/// future it returns runs on the slot that accepted the call. The future is
 /// dropped if the call ends first: the client resets it, its deadline
 /// passes, or a read or send fails.
 pub trait Service: 'static {

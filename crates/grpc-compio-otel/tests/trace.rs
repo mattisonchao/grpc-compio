@@ -34,7 +34,7 @@ impl IdGenerator for SeededIds {
     }
 }
 
-/// The exporter, behind a global subscriber installed once (core threads
+/// The exporter, behind a global subscriber installed once (slot threads
 /// need it too); the guard keeps the tests in turn.
 fn exporter() -> (InMemorySpanExporter, MutexGuard<'static, ()>) {
     static EXPORTER: OnceLock<InMemorySpanExporter> = OnceLock::new();

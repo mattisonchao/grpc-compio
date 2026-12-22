@@ -21,7 +21,7 @@ pub fn encode_timeout(timeout: Duration) -> String {
 /// The longest timeout [`decode_timeout`] returns.
 pub const LONGEST_TIMEOUT: Duration = crate::timeout::LONGEST;
 
-/// HTTP/3 steering: the core in a QUIC connection ID, and the socket a
+/// HTTP/3 steering: the slot in a QUIC connection ID, and the socket a
 /// reuseport group picks for a datagram.
 #[cfg(feature = "http3")]
 pub mod cid {
@@ -30,15 +30,15 @@ pub mod cid {
     /// The length of a steering connection ID.
     pub const CID_LEN: usize = cid::CID_LEN;
 
-    /// The index meaning "no core named".
-    pub const NO_CORE: u32 = cid::NO_CORE;
+    /// The index meaning "no slot named".
+    pub const NO_SLOT: u32 = cid::NO_SLOT;
 
-    /// A steering connection ID for `core`.
-    pub fn encode(core: u16, random: [u8; CID_LEN - 3]) -> [u8; CID_LEN] {
-        cid::encode(core, random)
+    /// A steering connection ID for `slot`.
+    pub fn encode(slot: u16, random: [u8; CID_LEN - 3]) -> [u8; CID_LEN] {
+        cid::encode(slot, random)
     }
 
-    /// The core a connection ID names.
+    /// The slot a connection ID names.
     pub fn decode(id: &[u8]) -> Option<u16> {
         cid::decode(id)
     }
@@ -53,12 +53,12 @@ pub mod cid {
         cid::socket_for(payload, sockets)
     }
 
-    /// Whether core `core`'s endpoint takes a short-header datagram for
+    /// Whether slot `slot`'s endpoint takes a short-header datagram for
     /// connection ID `id` (at most 20 bytes).
-    pub fn validate(core: u16, id: &[u8]) -> bool {
+    pub fn validate(slot: u16, id: &[u8]) -> bool {
         use compio::quic::ConnectionId;
         use compio::quic::ConnectionIdGenerator;
-        cid::CoreCids::new(core)
+        cid::SlotCids::new(slot)
             .validate(&ConnectionId::new(id))
             .is_ok()
     }
@@ -75,10 +75,10 @@ pub enum Steered {
         /// The bytes earlier looks took.
         bytes: Bytes,
     },
-    /// Steer to `core`; `rest` came after the head.
+    /// Steer to `slot`; `rest` came after the head.
     Steer {
-        /// The core asked for.
-        core: u32,
+        /// The slot asked for.
+        slot: u32,
         /// What came after the head.
         rest: Bytes,
     },
@@ -107,7 +107,7 @@ impl Steering {
         let steered = match decision {
             Decision::NeedMore => Steered::NeedMore,
             Decision::Plain { bytes } => Steered::Plain { bytes },
-            Decision::Steer { core, rest } => Steered::Steer { core, rest },
+            Decision::Steer { slot, rest } => Steered::Steer { slot, rest },
             Decision::Refuse { reply, .. } => Steered::Refuse { reply },
         };
         (taken, steered)

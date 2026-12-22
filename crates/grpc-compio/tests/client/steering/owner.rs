@@ -1,10 +1,10 @@
-//! Steered calls on routing per-core servers: they run on their owner core, over HTTP/2 and HTTP/3, and wait for ready while the core is not steered.
+//! Steered calls on routing per-slot servers: they run on their owner slot, over HTTP/2 and HTTP/3, and wait for ready while the slot is not steered.
 
 use super::*;
 
-/// Names the core that answered, on a routing per-core server.
+/// Names the slot that answered, on a routing per-slot server.
 struct Owner {
-    core: u32,
+    slot: u32,
 }
 
 impl NamedService for Owner {
@@ -13,56 +13,56 @@ impl NamedService for Owner {
 
 impl Service for Owner {
     async fn call(&self, call: Call) -> Status {
-        let core = self.core;
+        let slot = self.slot;
         Grpc::new(Codec::default())
             .unary(call, move |req: Request<Msg>| async move {
                 let port = req.remote_addr().map_or(0, |addr| addr.port());
                 Ok(Response::new(Msg {
                     value: i64::from(port),
-                    core,
+                    slot,
                 }))
             })
             .await
     }
 }
 
-/// Against grpc-compio's own steering server: `PerCore::serve` with
-/// `route_by`, all cores on one port.
+/// Against grpc-compio's own steering server: `PerSlot::serve` with
+/// `route_by`, all slots on one port.
 #[test]
-fn a_routing_per_core_server_serves_steered_calls_on_their_owner() {
+fn a_routing_per_slot_server_serves_steered_calls_on_their_owner() {
     use common::placements::{HashPlacement, shard_router};
-    use grpc_compio::routing::Core;
-    use grpc_compio::server::PerCore;
+    use grpc_compio::routing::Slot;
+    use grpc_compio::server::PerSlot;
 
     let n = 3u32;
     rt::test(|| {
-        common::with_cores(n as usize, async move {
-            let server = PerCore::new(n as usize)
-                .serve("127.0.0.1:0".parse().unwrap(), |core: Core| {
+        common::with_slots(n as usize, async move {
+            let server = PerSlot::new(n as usize)
+                .serve("127.0.0.1:0".parse().unwrap(), |slot: Slot| {
                     Server::builder()
-                        .core(&core)
-                        .route_by(HashPlacement::new(core.count()), shard_router)
+                        .slot(&slot)
+                        .route_by(HashPlacement::new(slot.count()), shard_router)
                         .add_service(Owner {
-                            core: core.id().get(),
+                            slot: slot.id().get(),
                         })
                 })
                 .unwrap();
             let addr = server.local_addr().unwrap();
             let placement = HashPlacement::new(n);
             let endpoint = Endpoint::from_shared(format!("http://{addr}")).unwrap();
-            let channel = CoreAwareChannel::new(endpoint).route_by(shard_router);
+            let channel = SlotAwareChannel::new(endpoint).route_by(shard_router);
             let c = Client::new(channel.clone());
             for owner in 0..n {
                 let key = placement.key_on(owner);
-                // The ordinary connection lands on whichever core the
+                // The ordinary connection lands on whichever slot the
                 // kernel picks: the call hops there unless that is its
                 // owner, and the answer names the owner either way.
                 let first = call(&c, key, 0).await.unwrap();
-                assert_eq!(first.core, owner);
+                assert_eq!(first.slot, owner);
                 assert_eq!(first.hint, Some(owner));
                 // Then its calls come on a connection steered to the owner.
                 let steered = until_steered(&c, key).await;
-                assert_eq!(steered.core, owner);
+                assert_eq!(steered.slot, owner);
                 assert_ne!(steered.conn, first.conn, "a connection of its own");
             }
             channel.shutdown();
@@ -73,13 +73,13 @@ fn a_routing_per_core_server_serves_steered_calls_on_their_owner() {
 }
 
 #[test]
-fn a_wait_for_ready_call_waits_on_the_ordinary_connection_while_its_core_is_not_steered() {
+fn a_wait_for_ready_call_waits_on_the_ordinary_connection_while_its_slot_is_not_steered() {
     use std::cell::Cell;
 
     use grpc_compio::client::service_config::ServiceConfig;
 
     rt::test(|| async {
-        // Core 1's steered connection never comes up.
+        // Slot 1's steered connection never comes up.
         let mut front = Front::start(2, plain, &[(1, Answer::Refuse)]).await;
         let config = r#"{"methodConfig": [
                 {"name": [{"service": "test.Steer"}], "waitForReady": true}
@@ -89,11 +89,11 @@ fn a_wait_for_ready_call_waits_on_the_ordinary_connection_while_its_core_is_not_
         let endpoint = Endpoint::from_shared(format!("http://{}", front.addr))
             .unwrap()
             .service_config(config);
-        let channel = CoreAwareChannel::new(endpoint).route_by(by_shard);
+        let channel = SlotAwareChannel::new(endpoint).route_by(by_shard);
         let c = Client::new(channel.clone());
-        // The channel learns that core 1 owns key 1.
+        // The channel learns that slot 1 owns key 1.
         assert_eq!(call(&c, 1, 0).await.unwrap().hint, Some(1));
-        // Core 0, behind the ordinary connection, goes away: nothing is
+        // Slot 0, behind the ordinary connection, goes away: nothing is
         // ready for key 1.
         let backend = front.backends.remove(0);
         let addr = backend.addr;
@@ -107,18 +107,18 @@ fn a_wait_for_ready_call_waits_on_the_ordinary_connection_while_its_core_is_not_
         });
         rt::sleep(Duration::from_millis(500)).await;
         assert!(!done.get(), "the call waits for ready, never failing fast");
-        // Core 0 comes back on its address, and the call goes through.
+        // Slot 0 comes back on its address, and the call goes through.
         let listener = front.ports[0].listener().await;
         let stop = common::Trigger::default();
         let mut server = Server::builder();
-        let router = server.add_service(Backend { core: 0 });
+        let router = server.add_service(Backend { slot: 0 });
         let serving = rt::spawn(router.serve_with_listener(listener, stop.clone().wait()));
         let answered = rt::timeout(Duration::from_secs(10), waiting)
             .await
-            .expect("the call ends once core 0 is back")
+            .expect("the call ends once slot 0 is back")
             .unwrap()
             .unwrap();
-        assert_eq!((answered.core, answered.hint), (0, Some(1)));
+        assert_eq!((answered.slot, answered.hint), (0, Some(1)));
         channel.shutdown();
         front.backends.insert(
             0,
@@ -132,35 +132,35 @@ fn a_wait_for_ready_call_waits_on_the_ordinary_connection_while_its_core_is_not_
     });
 }
 
-/// Over HTTP/3, against `PerCore::serve_http3` with `route_by`: the steered
-/// connection's first Initial names the owner core, which the server's
+/// Over HTTP/3, against `PerSlot::serve_http3` with `route_by`: the steered
+/// connection's first Initial names the owner slot, which the server's
 /// reuseport program routes it to.
 ///
 /// Linux only: the reuseport program is classic BPF on Linux. Elsewhere the
 /// server can't route datagrams by connection ID, so a steered connection
-/// lands on a hashed core and its calls hop (the documented fallback), and
+/// lands on a hashed slot and its calls hop (the documented fallback), and
 /// this test's "calls move to a steered connection" never holds.
 #[cfg(all(feature = "tls", feature = "http3", target_os = "linux"))]
 #[test]
-fn http3_calls_are_steered_to_their_owner_core() {
+fn http3_calls_are_steered_to_their_owner_slot() {
     use common::placements::{HashPlacement, shard_router};
-    use grpc_compio::server::PerCore;
+    use grpc_compio::server::PerSlot;
 
     let n = 3u32;
     rt::test(|| {
-        common::with_cores(n as usize, async move {
+        common::with_slots(n as usize, async move {
             // Made in the run: every run of a seed draws the same entropy.
             let pki = crate::certs::Pki::new();
             let tls = pki.server();
-            let server = PerCore::new(n as usize)
-                .serve_http3("127.0.0.1:0".parse().unwrap(), move |core| {
+            let server = PerSlot::new(n as usize)
+                .serve_http3("127.0.0.1:0".parse().unwrap(), move |slot| {
                     Server::builder()
                         .tls_config(tls.clone())
                         .unwrap()
-                        .core(&core)
-                        .route_by(HashPlacement::new(core.count()), shard_router)
+                        .slot(&slot)
+                        .route_by(HashPlacement::new(slot.count()), shard_router)
                         .add_service(Owner {
-                            core: core.id().get(),
+                            slot: slot.id().get(),
                         })
                 })
                 .unwrap();
@@ -171,17 +171,17 @@ fn http3_calls_are_steered_to_their_owner_core() {
                 .http3(true)
                 .tls_config(pki.client())
                 .unwrap();
-            let channel = CoreAwareChannel::new(endpoint).route_by(shard_router);
+            let channel = SlotAwareChannel::new(endpoint).route_by(shard_router);
             let c = Client::new(channel.clone());
             for owner in 0..n {
                 let key = placement.key_on(owner);
                 let first = call(&c, key, 0).await.unwrap();
-                assert_eq!((first.core, first.hint), (owner, Some(owner)));
+                assert_eq!((first.slot, first.hint), (owner, Some(owner)));
                 let steered = until_steered(&c, key).await;
-                assert_eq!(steered.core, owner);
+                assert_eq!(steered.slot, owner);
                 for _ in 0..5 {
                     let again = call(&c, key, 0).await.unwrap();
-                    assert_eq!((again.core, again.hint), (owner, None), "stays steered");
+                    assert_eq!((again.slot, again.hint), (owner, None), "stays steered");
                 }
             }
             channel.shutdown();

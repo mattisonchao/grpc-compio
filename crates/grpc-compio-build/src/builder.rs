@@ -369,7 +369,7 @@ impl Builder {
 
     /// Has the methods of the service traits take `self: Rc<Self>` instead
     /// of `&self`, so a handler can keep its service past the call, as in a
-    /// task it spawns. tonic's `use_arc_self`: handlers here run on one core
+    /// task it spawns. tonic's `use_arc_self`: handlers here run on one slot
     /// and need no `Send`, so the server shares the implementation through
     /// an `Rc`. Off by default.
     #[doc(alias = "use_arc_self")]

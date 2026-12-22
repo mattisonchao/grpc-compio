@@ -16,7 +16,7 @@ use tracing::{Instrument, Span};
 
 use super::connector::{ConnectorSource, DialTarget};
 use super::endpoint::{Endpoint, Target};
-use super::hints::parse_owner_core;
+use super::hints::parse_owner_slot;
 use super::http2::Http2;
 use super::owner::happy_eyeballs::{Family, Next, Race, interleave_by};
 use super::proxy::{self, Proxy};
@@ -128,11 +128,11 @@ async fn dial_in(
     #[cfg(feature = "http3")]
     if endpoint.is_http3() {
         {
-            // Steered: the first Initial names the core. With no answer to
-            // read, each dial tries the core again.
+            // Steered: the first Initial names the slot. With no answer to
+            // read, each dial tries the slot again.
             let steer = endpoint.steering().map(|to| {
                 to.redialed();
-                to.core()
+                to.slot()
             });
             let transport = super::http3::connect(endpoint, addresses, None, steer).await?;
             let remote = transport.peer().addr;

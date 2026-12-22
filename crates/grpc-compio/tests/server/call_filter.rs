@@ -1,6 +1,6 @@
 //! The server-wide call filter: a server accepts or refuses each new call
 //! from its head alone, before a call task starts, it is handed to another
-//! core, or any of its body is read. The observer sees refused calls start
+//! slot, or any of its body is read. The observer sees refused calls start
 //! and end, as every call the server answers.
 
 use crate::common;
@@ -14,7 +14,7 @@ use bytes::Bytes;
 use common::script::{path, script};
 use common::{call, connect, framed, read_answer, request, start};
 use grpc_compio::metadata::MetadataMap;
-use grpc_compio::routing::{Core, Route};
+use grpc_compio::routing::{Route, Slot};
 use grpc_compio::server::Server;
 use grpc_compio::server::{Admission, Call, CallFilter, IncomingCall, IncomingConnection};
 use grpc_compio::service::{CallInfo, CallObserver, CallSpan};
@@ -147,15 +147,15 @@ fn refused_before_the_body_is_read() {
 fn refused_before_the_hand_off() {
     rt::test(|| async {
         let counts = Counts::default();
-        // Two cores, but only core 0 serves: a call owned by core 1 would
-        // wait in its inbox. The filter refuses it on core 0 instead.
-        let core = Core::group(2).next().unwrap();
+        // Two slots, but only slot 0 serves: a call owned by slot 1 would
+        // wait in its inbox. The filter refuses it on slot 0 instead.
+        let slot = Slot::group(2).next().unwrap();
         let placement = HashPlacement::new(2);
         let owned_by_1 = placement.key_on(1);
         let key = counts.key.clone();
         let server = Server::builder()
             .observer(Observer(counts.clone()))
-            .core(&core)
+            .slot(&slot)
             .route_by(placement, move |path: &str, metadata: &MetadataMap| {
                 key.fetch_add(1, Ordering::SeqCst);
                 shard_router(path, metadata)
@@ -174,11 +174,11 @@ fn refused_before_the_hand_off() {
             ),
         )
         .await
-        .expect("refused without waiting for core 1");
+        .expect("refused without waiting for slot 1");
         assert_eq!(refused.code(), Code::PermissionDenied);
-        // Neither routed nor run: the observer saw it on core 0, and the
-        // answer names no owner core.
-        assert!(refused.headers.get("compio-owner-core").is_none());
+        // Neither routed nor run: the observer saw it on slot 0, and the
+        // answer names no owner slot.
+        assert!(refused.headers.get("compio-owner-slot").is_none());
         assert_eq!(counts.get(), [1, 0, 1, 0]);
         server.shutdown().await;
     });
@@ -191,11 +191,11 @@ fn refused_before_the_hand_off() {
 fn refused_calls_cost_one_filter_call_each() {
     rt::test(|| async {
         let counts = Counts::default();
-        let core = Core::group(1).next().unwrap();
+        let slot = Slot::group(1).next().unwrap();
         let key = counts.key.clone();
         let server = Server::builder()
             .observer(Observer(counts.clone()))
-            .core(&core)
+            .slot(&slot)
             .route_by(
                 HashPlacement::new(1),
                 move |_path: &str, _metadata: &MetadataMap| {

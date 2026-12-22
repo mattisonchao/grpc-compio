@@ -346,7 +346,7 @@ fn policy_file(test: &str, contents: &str) -> std::path::PathBuf {
     path
 }
 
-/// A watched policy file decides new calls on every server (core) that
+/// A watched policy file decides new calls on every server (slot) that
 /// serves with it; bad contents keep the last good policy; the servers
 /// read the file again themselves every interval.
 #[test]
@@ -363,7 +363,7 @@ fn a_watched_policy_file_changes_for_new_calls() {
             Server::builder().authorization_policy_watcher(watcher.clone()),
         )
         .await;
-        // As a second core: a clone of the same watcher.
+        // As a second slot: a clone of the same watcher.
         let second = start(
             svc.clone(),
             Server::builder().authorization_policy_watcher(watcher.clone()),
@@ -427,19 +427,19 @@ fn watched_and_fixed_policies_chain() {
     });
 }
 
-/// The core that reads a watched policy file stops (its runtime exits)
-/// while another core still serves: that core goes on reading the file.
+/// The slot that reads a watched policy file stops (its runtime exits)
+/// while another slot still serves: that slot goes on reading the file.
 /// Real runtimes on two threads.
 #[test]
-fn a_watched_policy_file_is_read_while_any_core_serves() {
+fn a_watched_policy_file_is_read_while_any_slot_serves() {
     use grpc_compio::authz::PolicyFileWatcher;
     use std::sync::mpsc;
     use std::time::Duration;
     let interval = Duration::from_millis(100);
-    let path = policy_file("first-core-stops", &allowing("/test.Svc/Get"));
+    let path = policy_file("first-slot-stops", &allowing("/test.Svc/Get"));
     let watcher = PolicyFileWatcher::new(&path, interval).unwrap();
 
-    // The first core serves first, so its runtime runs the refresh task.
+    // The first slot serves first, so its runtime runs the refresh task.
     let (started, wait_started) = mpsc::channel();
     let (stop, wait_stop) = mpsc::channel::<()>();
     let first = std::thread::spawn({
@@ -467,7 +467,7 @@ fn a_watched_policy_file_is_read_while_any_core_serves() {
         )
         .await;
         assert_eq!(call(second.addr, "/test.Svc/Get", &[]).await.unwrap(), 7);
-        // The first core stops, and its runtime with it.
+        // The first slot stops, and its runtime with it.
         stop.send(()).unwrap();
         first.join().unwrap();
 

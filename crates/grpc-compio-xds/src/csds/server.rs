@@ -17,7 +17,7 @@ use crate::pb::envoy::service::status::v3::{
     ClientConfig, ClientStatusRequest, ClientStatusResponse,
 };
 
-/// The CSDS service over some xDS clients of this core. Mount it with
+/// The CSDS service over some xDS clients of this slot. Mount it with
 /// [`into_server`](Self::into_server), on a server or among the admin
 /// services, like any other service.
 #[derive(Clone)]

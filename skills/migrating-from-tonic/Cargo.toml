@@ -1,6 +1,6 @@
 [package]
 name = "skill-migrating-from-tonic"
-description = "The complete examples of the migrating-from-tonic skill: TLS, streaming, layers, health, reflection and the per-core server (not published)"
+description = "The complete examples of the migrating-from-tonic skill: TLS, streaming, layers, health, reflection and the per-slot server (not published)"
 publish = false
 version.workspace = true
 edition.workspace = true

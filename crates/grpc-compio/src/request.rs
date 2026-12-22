@@ -163,7 +163,7 @@ pub(crate) struct Propagated {
 
 /// When the server took a call's request head: the start of its deadline
 /// and of its observed duration. The server puts this in each request's
-/// extensions, so it travels with a call handed to another core.
+/// extensions, so it travels with a call handed to another slot.
 #[derive(Debug, Clone, Copy)]
 #[cfg(feature = "server")]
 pub(crate) struct CallArrived(pub(crate) Instant);

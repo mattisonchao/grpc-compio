@@ -18,7 +18,7 @@ fn routes_by_service_name() {
             Status::ok("")
         }
     }
-    let mut routes = CoreRoutes::default();
+    let mut routes = SlotRoutes::default();
     routes.services.insert("pkg.Echo", Rc::new(Echo));
     assert!(routes.route(None, "/pkg.Echo/Say").is_some());
     assert!(routes.route(None, "/pkg.Echo/").is_some());
@@ -50,7 +50,7 @@ fn routes_by_host_before_the_host_less_services() {
             Status::ok("")
         }
     }
-    let mut routes = CoreRoutes::default();
+    let mut routes = SlotRoutes::default();
     let any: Rc<dyn DynService> = Rc::new(Echo);
     let beta: Rc<dyn DynService> = Rc::new(Echo);
     routes.services.insert("pkg.Echo", any.clone());
@@ -159,7 +159,7 @@ fn http3_steering_can_be_turned_off() {
 }
 
 /// A server and its router print their settings: the gate and filter by
-/// name, the core it serves, its services by name, sorted.
+/// name, the slot it serves, its services by name, sorted.
 #[test]
 fn servers_and_routers_print_their_settings() {
     struct Echo;
@@ -168,15 +168,15 @@ fn servers_and_routers_print_their_settings() {
             Status::ok("")
         }
     }
-    let core = crate::routing::Core::group(2).nth(1).unwrap();
+    let slot = crate::routing::Slot::group(2).nth(1).unwrap();
     let mut server = Server::builder()
         .connection_gate(|_: &super::super::IncomingConnection| super::super::Admission::serve())
         .call_filter(|_: &super::super::IncomingCall<'_>| Ok(()))
-        .core(&core);
+        .slot(&slot);
     let printed = format!("{server:?}");
     assert!(printed.contains("ConnectionGate"), "{printed}");
     assert!(printed.contains("CallFilter"), "{printed}");
-    assert!(printed.contains("cores: Some(2)"), "{printed}");
+    assert!(printed.contains("slots: Some(2)"), "{printed}");
     let router = server
         .add_service_named("pkg.B", Echo)
         .add_service_named("pkg.A", Echo)
@@ -189,7 +189,7 @@ fn servers_and_routers_print_their_settings() {
     assert!(printed.contains("fallback: true"), "{printed}");
 }
 
-/// A panic kept before the core polls is resumed on its first poll.
+/// A panic kept before the slot polls is resumed on its first poll.
 #[test]
 #[should_panic(expected = "kept")]
 fn a_panic_kept_before_the_first_poll_is_resumed() {

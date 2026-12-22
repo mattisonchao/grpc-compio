@@ -88,9 +88,9 @@ fn reload_takes_new_contents_and_keeps_the_last_good_policy() {
     remove(&path);
 }
 
-/// A core copies the policy again only when the version moved.
+/// A slot copies the policy again only when the version moved.
 #[test]
-fn a_core_copies_a_new_policy_once() {
+fn a_slot_copies_a_new_policy_once() {
     rt::test(|| async {
         let path = file("copies", &policy("v1"));
         let watcher = PolicyFileWatcher::new(&path, INTERVAL).unwrap();
@@ -150,7 +150,7 @@ fn one_refresh_task_per_watcher() {
         let watcher = PolicyFileWatcher::new(&path, INTERVAL).unwrap();
         watcher.start_refreshing();
         assert!(watcher.shared.refreshing.load(Ordering::Acquire));
-        // A second core (or server) finds it running, and starts none.
+        // A second slot (or server) finds it running, and starts none.
         watcher.clone().start_refreshing();
         assert!(watcher.shared.refreshing.load(Ordering::Acquire));
 
@@ -167,12 +167,12 @@ fn one_refresh_task_per_watcher() {
 }
 
 #[test]
-fn a_stopped_refresh_task_lets_another_core_take_over() {
+fn a_stopped_refresh_task_lets_another_slot_take_over() {
     rt::test(|| async {
         let path = file("take-over", &policy("v1"));
         let watcher = PolicyFileWatcher::new(&path, INTERVAL).unwrap();
         assert!(!watcher.shared.refreshing.swap(true, Ordering::AcqRel));
-        // As if the core running the task stopped its runtime.
+        // As if the slot running the task stopped its runtime.
         drop(rt::spawn(refresh(Arc::downgrade(&watcher.shared))));
         // compio drops the cancelled task's future before this task runs again;
         // compio-sim may run this task first, so wait a bounded few turns.
@@ -188,13 +188,13 @@ fn a_stopped_refresh_task_lets_another_core_take_over() {
 }
 
 #[test]
-fn a_core_checking_a_call_takes_over_from_a_stopped_task() {
+fn a_slot_checking_a_call_takes_over_from_a_stopped_task() {
     rt::test(|| async {
         let path = file("take-over-reads", &policy("v1"));
         let watcher = PolicyFileWatcher::new(&path, INTERVAL).unwrap();
         let mut policies = Policies::default();
         policies.push_watcher(watcher.clone());
-        // The core that ran the task stopped its runtime, dropping it.
+        // The slot that ran the task stopped its runtime, dropping it.
         assert!(!watcher.shared.refreshing.swap(true, Ordering::AcqRel));
         drop(rt::spawn(refresh(Arc::downgrade(&watcher.shared))));
         // compio drops the cancelled task's future before this task runs again;
@@ -207,7 +207,7 @@ fn a_core_checking_a_call_takes_over_from_a_stopped_task() {
         }
         assert!(!watcher.shared.refreshing.load(Ordering::Acquire));
 
-        // Another core checks a call: it reads the file at once, as the
+        // Another slot checks a call: it reads the file at once, as the
         // stopped task may have missed a change, then every interval.
         write(&path, policy("v2"));
         let Source::Watched(watched) = &policies.sources[0] else {

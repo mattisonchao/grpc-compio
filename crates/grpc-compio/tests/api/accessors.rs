@@ -217,14 +217,14 @@ fn runtime_errors_display() {
     assert_eq!(Elapsed.to_string(), "deadline has elapsed");
 }
 
-/// A core names its id, the size of its group and its CPU (none for a
+/// A slot names its id, the size of its group and its CPU (none for a
 /// group made by hand).
 #[cfg(feature = "server")]
 #[test]
-fn a_core_debugs_its_id_and_count() {
-    let cores: Vec<_> = grpc_compio::routing::Core::group(2).collect();
-    let debug = format!("{:?}", cores[1]);
-    assert!(debug.starts_with("Core { id: "), "{debug}");
+fn a_slot_debugs_its_id_and_count() {
+    let slots: Vec<_> = grpc_compio::routing::Slot::group(2).collect();
+    let debug = format!("{:?}", slots[1]);
+    assert!(debug.starts_with("Slot { id: "), "{debug}");
     assert!(debug.ends_with("count: 2, cpu: None }"), "{debug}");
-    assert_eq!(cores[1].cpu(), None);
+    assert_eq!(slots[1].cpu(), None);
 }

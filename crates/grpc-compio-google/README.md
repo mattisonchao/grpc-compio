@@ -23,6 +23,6 @@ let endpoint = Endpoint::from_static("https://pubsub.googleapis.com")
 # }
 ```
 
-Tokens are cached and shared across cores; a failed fetch fails the call with `Unavailable`.
+Tokens are cached and shared across slots; a failed fetch fails the call with `Unavailable`.
 
 License: Apache-2.0.

@@ -163,7 +163,7 @@ impl Channel {
     }
 
     /// Opens a call as [`GrpcService::call`] does, past this channel's
-    /// observers and layers (`CoreAwareChannel`'s channels have none). A
+    /// observers and layers (`SlotAwareChannel`'s channels have none). A
     /// call that fails before any of it was sent hands its request back,
     /// for [`resend`](Self::resend) on another channel.
     pub(crate) async fn call_or_hand_back(
@@ -186,7 +186,7 @@ impl Channel {
             {
                 return Err(Unsent::new(status, Some(request)));
             }
-        } // coverage: unreachable (invariant: only CoreAwareChannel calls this, and its channels come from one endpoint, so they always have credentials; only balance_list of no endpoints has none (#185))
+        } // coverage: unreachable (invariant: only SlotAwareChannel calls this, and its channels come from one endpoint, so they always have credentials; only balance_list of no endpoints has none (#185))
         let call = self.shared.call_or_hand_back(
             path,
             request,
@@ -213,7 +213,7 @@ impl Channel {
         let Some(request) = unsent.request else {
             return Err(unsent.status);
         };
-        // Invariant: `CoreAwareChannel` builds its base and steered
+        // Invariant: `SlotAwareChannel` builds its base and steered
         // channels with no observers (it holds them, so each call is
         // observed once), no layers (its own run outside) and no call
         // limits (it admits each call once, over all its connections). So

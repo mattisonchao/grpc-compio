@@ -34,14 +34,14 @@ struct Started {
     client_flags: Vec<String>,
 }
 
-/// Starts `e2e-server` on `cores` cores with `extra` flags.
+/// Starts `e2e-server` on `slots` slots with `extra` flags.
 fn start_server(
     scenario: &mut Scenario,
     transport: Transport,
-    cores: u32,
+    slots: u32,
     extra: &[&str],
 ) -> Started {
-    let mut args = vec!["--cores".to_owned(), cores.to_string()];
+    let mut args = vec!["--slots".to_owned(), slots.to_string()];
     let certs = scenario.dir().join("certs");
     if !matches!(transport, Transport::Plain) {
         std::fs::create_dir_all(&certs).expect("the certs directory can be made");
@@ -131,7 +131,7 @@ fn routing(name: &str, transport: Transport) {
     let server = start_server(&mut scenario, transport, 4, &["--route"]);
     let ok = scenario.run_ok(
         "client",
-        &client_args("routing", &server, &["--cores", "4", "--keys", "16"]),
+        &client_args("routing", &server, &["--slots", "4", "--keys", "16"]),
         &[],
     );
     assert!(ok.starts_with("OK routing"), "{ok}");
@@ -153,26 +153,26 @@ fn steering(name: &str, transport: Transport) {
     let server = start_server(&mut scenario, transport, 4, &["--route"]);
     let ok = scenario.run_ok(
         "client",
-        &client_args("steering", &server, &["--cores", "4", "--keys", "8"]),
+        &client_args("steering", &server, &["--slots", "4", "--keys", "8"]),
         &[],
     );
     assert!(ok.starts_with("OK steering"), "{ok}");
     scenario.stop_server(server.pid);
 }
 
-/// `CONNECT core-K` on plain TCP.
+/// `CONNECT slot-K` on plain TCP.
 #[test]
 fn steering_h2() {
     steering("steering_h2", Transport::Plain);
 }
 
-/// `CONNECT core-K` before the TLS handshake.
+/// `CONNECT slot-K` before the TLS handshake.
 #[test]
 fn steering_tls() {
     steering("steering_tls", Transport::Tls);
 }
 
-/// Connection IDs that name the core, and the kernel steering program.
+/// Connection IDs that name the slot, and the kernel steering program.
 #[test]
 fn steering_http3() {
     steering("steering_http3", Transport::Http3);

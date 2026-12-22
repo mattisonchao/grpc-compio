@@ -3,7 +3,7 @@
 //!
 //! Each handshake is one `DoHandshake` call. At most
 //! `max_concurrent_handshakes` handshakes per side (client, server) run at
-//! once on a core; the rest wait their turn in arrival order and start as
+//! once on a slot; the rest wait their turn in arrival order and start as
 //! slots free up. A handshake takes its slot when its call to the service
 //! starts: on the server, once the client's first bytes arrived.
 
@@ -139,7 +139,7 @@ enum Role {
     Server,
 }
 
-/// The handshakes in progress on this core for one side, and those waiting
+/// The handshakes in progress on this slot for one side, and those waiting
 /// for a slot.
 #[derive(Default)]
 struct Limiter {

@@ -18,7 +18,7 @@ use tracing::Instrument;
 
 use super::adapter::{Adapted, AdaptedStream, adapt};
 use super::builder::{
-    CallSource, Config, CoreRoutes, Malformed, PeerCerts, prepare, refuse_call, start_call,
+    CallSource, Config, Malformed, PeerCerts, SlotRoutes, prepare, refuse_call, start_call,
 };
 use super::commands::{CommandSender, Commands};
 use super::conn::Conn;
@@ -30,8 +30,8 @@ use super::linger;
 use super::listener::Listener;
 use super::load::Waiting;
 use super::owner::connection::{self as conn, ConnState, KeepAlive, Limits, PingPolicy};
-use super::owner::core::{self as core, ConnId, CoreState};
 use super::owner::queue::{CallQueue, Offer};
+use super::owner::slot::{self as slot, ConnId, SlotState};
 use super::ping_watch::PingWatch;
 use super::shutdown::{Shutdown, Watch};
 use super::steering::{self, Steered};
@@ -40,7 +40,7 @@ use crate::channelz::{Security, SocketNode};
 use crate::codec::Chunk;
 use crate::credentials::AuthInfo;
 use crate::request::ConnectInfo;
-use crate::routing::{Core, CoreId, Gauge};
+use crate::routing::{Gauge, Slot, SlotId};
 use crate::server::redirect::{Arrival, HandedOff, Hinted, Moving, Parcel, Placed, Routed};
 use crate::service::OverloadEvent;
 use crate::transport::BoxedIo;
@@ -50,16 +50,16 @@ use crate::transport::io::TrackedIo;
 use crate::transport::peer_settings::{Direction, PeerSettings};
 use crate::{Status, rt};
 
-/// What other tasks tell a core's driver.
+/// What other tasks tell a slot's driver.
 // Parcels are moved once through the queue; boxing them would cost an
 // allocation per handed call.
 #[allow(clippy::large_enum_variant)]
-enum CoreCommand {
+enum SlotCommand {
     /// A connection's task ended.
     Ended(ConnId),
-    /// Another core handed over a call.
+    /// Another slot handed over a call.
     Handed(Parcel),
-    /// Another core accepted a connection steered to this one.
+    /// Another slot accepted a connection steered to this one.
     Steered(Accepted),
 }
 
@@ -75,36 +75,36 @@ const CANCEL_MARGIN: Duration = Duration::from_secs(1);
 
 /// How long a connection told to shut down may stay open: the shutdown's
 /// grace and the margin after it, when it has a grace.
-fn close_limit(routes: &CoreRoutes) -> Option<Duration> {
+fn close_limit(routes: &SlotRoutes) -> Option<Duration> {
     routes.stop.grace().map(|grace| grace + CANCEL_MARGIN)
 }
 
-/// Tells the core a connection's task ended, however it ended.
-struct EndedGuard(ConnId, CommandSender<CoreCommand>);
+/// Tells the slot a connection's task ended, however it ended.
+struct EndedGuard(ConnId, CommandSender<SlotCommand>);
 
 impl Drop for EndedGuard {
     fn drop(&mut self) {
-        self.1.send(CoreCommand::Ended(self.0));
+        self.1.send(SlotCommand::Ended(self.0));
     }
 }
 
-/// Carries out the core state machine's answer to a new connection, the
-/// last of `actions`: `spawn` it (with the core it is steered to, if any),
+/// Carries out the slot state machine's answer to a new connection, the
+/// last of `actions`: `spawn` it (with the slot it is steered to, if any),
 /// `refuse` it, or drop it.
 fn serve_accepted(
     accepted: Accepted,
-    steered: Option<CoreId>,
-    actions: &mut Vec<core::Action>,
-    spawn: &impl Fn(Accepted, Option<CoreId>, ConnId),
+    steered: Option<SlotId>,
+    actions: &mut Vec<slot::Action>,
+    spawn: &impl Fn(Accepted, Option<SlotId>, ConnId),
     refuse: &impl Fn(&Accepted),
 ) {
     match actions.last().copied() {
-        Some(core::Action::Refuse) => {
+        Some(slot::Action::Refuse) => {
             actions.pop();
             // Dropping the stream closes it.
             refuse(&accepted);
         }
-        Some(core::Action::Spawn(id)) => {
+        Some(slot::Action::Spawn(id)) => {
             actions.pop();
             spawn(accepted, steered, id);
         }
@@ -147,27 +147,27 @@ fn is_temporary(error: &io::Error) -> bool {
     gone_before_taken || out_of_descriptors
 }
 
-/// Starts a call another core handed over: here, or sends it on.
-pub(super) fn start_handed(parcel: Parcel, routes: &Rc<CoreRoutes>) {
-    match routes.core.receive(parcel) {
+/// Starts a call another slot handed over: here, or sends it on.
+pub(super) fn start_handed(parcel: Parcel, routes: &Rc<SlotRoutes>) {
+    match routes.slot.receive(parcel) {
         Arrival::Run(call, hint) => run_handed(call, hint, routes),
         Arrival::Gone => {}
         Arrival::Resolve(parcel, resolve) => {
             let routes = routes.clone();
             rt::spawn(async move {
                 if let Arrival::Run(call, hint) =
-                    routes.core.receive_resolved(parcel, resolve).await
+                    routes.slot.receive_resolved(parcel, resolve).await
                 {
                     run_handed(call, hint, &routes);
-                } // coverage: unreachable (race: an accept meets a core that has taken the listener back)
+                } // coverage: unreachable (race: an accept meets a slot that has taken the listener back)
             })
             .detach();
         }
     }
 }
 
-/// Runs a handed call on this core.
-fn run_handed(mut call: Moving, hint: Option<CoreId>, routes: &Rc<CoreRoutes>) {
+/// Runs a handed call on this slot.
+fn run_handed(mut call: Moving, hint: Option<SlotId>, routes: &Rc<SlotRoutes>) {
     let ended = call.ended;
     call.head.extensions.insert(HandedOff);
     start_call(
@@ -190,8 +190,8 @@ fn run_handed(mut call: Moving, hint: Option<CoreId>, routes: &Rc<CoreRoutes>) {
 struct PerConnection {
     filter: Option<Rc<dyn CallFilter>>,
     drain: Option<Rc<DrainInner>>,
-    /// The core the connection is steered to (`CONNECT core-K`), if any.
-    steered: Option<CoreId>,
+    /// The slot the connection is steered to (`CONNECT slot-K`), if any.
+    steered: Option<SlotId>,
     /// Whether TLS (ALPN) settled on HTTP/1.1: `None` when it didn't say.
     #[cfg(feature = "http1")]
     alpn_http1: Option<bool>,
@@ -265,14 +265,14 @@ where
 }
 
 mod connection;
-mod core_task;
 mod h2_task;
 mod request;
+mod slot_task;
 
 use self::connection::*;
-pub(super) use self::core_task::*;
 use self::h2_task::*;
 use self::request::*;
+pub(super) use self::slot_task::*;
 
 #[cfg(test)]
 mod tests;

@@ -5,14 +5,14 @@
 //!
 //! ```text
 //! e2e-soak [--duration-secs 60] [--interval-secs 10] [--out DIR]
-//!          [--cores 2] [--workers 4] [--rate 50] [--no-thresholds]
+//!          [--slots 2] [--workers 4] [--rate 50] [--no-thresholds]
 //! ```
 //!
-//! - Servers, each with core routing by `shard-id` on `--cores` cores:
+//! - Servers, each with slot routing by `shard-id` on `--slots` slots:
 //!   `plain` (HTTP/2) and `tls` (HTTP/2 over TLS, and HTTP/3 on the same
 //!   port).
 //! - Clients, each `--workers` loops at `--rate` calls a second: `h2` and
-//!   `steer` (a `CoreAwareChannel`) on `plain`, `tls` and `h3` on `tls`.
+//!   `steer` (a `SlotAwareChannel`) on `plain`, `tls` and `h3` on `tls`.
 //! - Every `--interval-secs` it samples each process's resident memory and
 //!   descriptors from `/proc`; each client reports its interval's calls,
 //!   failures and unary p50, p99 and max.
@@ -161,7 +161,7 @@ fn run() -> Result<bool, Error> {
     let flags = Flags::from_env();
     let duration: u64 = flags.parse_or("duration-secs", 60)?;
     let interval: u64 = flags.parse_or("interval-secs", 10)?;
-    let cores: u32 = flags.parse_or("cores", 2)?;
+    let slots: u32 = flags.parse_or("slots", 2)?;
     let workers: u32 = flags.parse_or("workers", 4)?;
     let rate: u32 = flags.parse_or("rate", 50)?;
     if duration == 0 || interval == 0 {
@@ -177,11 +177,11 @@ fn run() -> Result<bool, Error> {
     let (tx, lines) = mpsc::channel();
     let mut pending = Vec::new();
     let mut procs = Vec::new();
-    let cores_s = cores.to_string();
+    let slots_s = slots.to_string();
     let server_args = |name: &str, tls: bool| {
         let mut args = vec![
-            "--cores".into(),
-            cores_s.clone(),
+            "--slots".into(),
+            slots_s.clone(),
             "--route".into(),
             "--name".into(),
             name.into(),
@@ -226,8 +226,8 @@ fn run() -> Result<bool, Error> {
 
     let ca = certs.join("ca.pem").display().to_string();
     let common = [
-        "--cores".to_owned(),
-        cores.to_string(),
+        "--slots".to_owned(),
+        slots.to_string(),
         "--duration-secs".to_owned(),
         duration.to_string(),
         "--interval-secs".to_owned(),

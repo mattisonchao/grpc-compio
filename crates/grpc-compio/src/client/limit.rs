@@ -3,7 +3,7 @@
 //! ([`Endpoint::rate_limit`]). A call past either waits, in the order calls
 //! came, until it may go or its deadline passes.
 //!
-//! Both are per channel (and its clones), on its one core: plain `Cell`s
+//! Both are per channel (and its clones), on its one slot: plain `Cell`s
 //! and an `Rc`'d queue, no locks.
 //!
 //! [`Endpoint::concurrency_limit`]: super::Endpoint::concurrency_limit

@@ -14,7 +14,7 @@ pub(crate) const MAX_FRAME_SIZE: usize = 1024 * 1024;
 /// The shortest key data accepted: the rekeying AES-128-GCM record
 /// protocol's key and nonce mask.
 pub(crate) const MIN_KEY_DATA_LEN: usize = 44;
-/// The default limit on handshakes in progress at once, per core and side.
+/// The default limit on handshakes in progress at once, per slot and side.
 pub(crate) const DEFAULT_MAX_CONCURRENT_HANDSHAKES: usize = 100;
 
 /// Settings for the client side of a handshake.
@@ -30,7 +30,7 @@ pub(crate) struct ClientOptions {
     pub(crate) record_protocols: Vec<String>,
     /// The largest record frame this side accepts.
     pub(crate) max_frame_size: usize,
-    /// Handshakes in progress at once on this core; more wait their turn.
+    /// Handshakes in progress at once on this slot; more wait their turn.
     pub(crate) max_concurrent_handshakes: usize,
 }
 
@@ -57,7 +57,7 @@ pub(crate) struct ServerOptions {
     pub(crate) record_protocols: Vec<String>,
     /// The largest record frame this side accepts.
     pub(crate) max_frame_size: usize,
-    /// Handshakes in progress at once on this core; more wait their turn.
+    /// Handshakes in progress at once on this slot; more wait their turn.
     pub(crate) max_concurrent_handshakes: usize,
 }
 

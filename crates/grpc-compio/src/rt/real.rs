@@ -104,7 +104,7 @@ fn run<F: Future>(runtime: &compio::runtime::Runtime, future: F) -> F::Output {
     output
 }
 
-/// Runs `future` as a task on this core.
+/// Runs `future` as a task on this slot.
 ///
 /// The task is cancelled when the handle is dropped, unless it was
 /// [detached](JoinHandle::detach).
@@ -258,7 +258,7 @@ mod wake_gate;
 pub use tcp::*;
 pub(crate) use wake_gate::{RemoteWaker, remote_waker};
 
-/// A UDP socket on this core; the simulated machine's on compio-sim.
+/// A UDP socket on this slot; the simulated machine's on compio-sim.
 #[derive(Debug)]
 pub struct UdpSocket(compio::net::UdpSocket);
 
@@ -289,7 +289,7 @@ impl UdpSocket {
 }
 
 /// The addresses of `host`, each with `port`. The lookup (`getaddrinfo`)
-/// runs on compio's blocking pool, not on the core.
+/// runs on compio's blocking pool, not on the slot.
 pub async fn lookup_host(host: &str, port: u16) -> io::Result<Vec<SocketAddr>> {
     use compio::net::ToSocketAddrsAsync;
     let addrs = (host, port).to_socket_addrs_async().await?;

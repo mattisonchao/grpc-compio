@@ -6,7 +6,7 @@ use super::*;
 /// Clones share one resolver: give one clone to
 /// [`Channel::balance_with`](super::super::Channel::balance_with) and keep another
 /// to push with. Only the latest push is kept until the channel takes it,
-/// as each resolver result replaces the one before. It belongs to the core
+/// as each resolver result replaces the one before. It belongs to the slot
 /// that made it.
 ///
 /// ```

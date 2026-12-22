@@ -10,7 +10,7 @@ describe them.
   CPU, memory, application utilization, QPS, EPS, request costs, named
   utilizations and named metrics on the call's `CallMetricRecorder`, and the
   report goes back in the `endpoint-load-metrics-bin` trailer.
-- **Server-wide metrics.** A `ServerMetricRecorder`, shared by every core,
+- **Server-wide metrics.** A `ServerMetricRecorder`, shared by every slot,
   holds the metrics of the whole server. They fill in what a call didn't
   record, and they are what the out-of-band service streams.
 - **Out-of-band reports.** `OrcaService` serves
@@ -24,9 +24,9 @@ describe them.
 ```rust,ignore
 use grpc_compio_orca::{BackendMetrics, CallMetricRecorder, OrcaService, ServerMetricRecorder};
 
-let server_metrics = ServerMetricRecorder::new(); // Send + Sync: share it with every core
+let server_metrics = ServerMetricRecorder::new(); // Send + Sync: share it with every slot
 
-// On each core:
+// On each slot:
 Server::builder()
     .add_service(BackendMetrics::new(GreeterServer::new(greeter)).server_metrics(&server_metrics))
     .add_service(OrcaService::new(&server_metrics).into_server())

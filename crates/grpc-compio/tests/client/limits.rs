@@ -7,7 +7,7 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use futures_util::future::join_all;
-use grpc_compio::client::{CoreAwareChannel, Endpoint, GrpcService};
+use grpc_compio::client::{Endpoint, GrpcService, SlotAwareChannel};
 use grpc_compio::{Code, Request, Status, rt};
 
 use crate::common::script::{Script, path, script};
@@ -181,7 +181,7 @@ fn a_call_waiting_for_the_rate_fails_at_its_deadline() {
 }
 
 #[test]
-fn a_core_aware_channel_keeps_its_endpoint_limits() {
+fn a_slot_aware_channel_keeps_its_endpoint_limits() {
     rt::test(|| async {
         let load = Rc::new(Load::default());
         let server = start(
@@ -192,7 +192,7 @@ fn a_core_aware_channel_keeps_its_endpoint_limits() {
         let endpoint = Endpoint::from_shared(format!("http://{}", server.addr))
             .unwrap()
             .concurrency_limit(1);
-        let channel = CoreAwareChannel::new(endpoint);
+        let channel = SlotAwareChannel::new(endpoint);
         let call = || finish(&channel, "Hold", Request::new(()));
         for result in join_all([call(), call(), call()]).await {
             result.unwrap();

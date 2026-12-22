@@ -2,8 +2,8 @@
 
 use super::*;
 
-/// A client that drops a stream mid-call ends it on the owner core, CANCELLED
-/// there. The relay on the accepting core ends with it: the connection
+/// A client that drops a stream mid-call ends it on the owner slot, CANCELLED
+/// there. The relay on the accepting slot ends with it: the connection
 /// carries on, and the server then shuts down promptly although the client
 /// keeps the connection open, so no call is left counted open.
 #[test]
@@ -38,12 +38,12 @@ fn http3_client_cancel_mid_stream_reaches_the_owner_and_frees_the_relay() {
         c
     });
     // The client stays connected (and, blocked here, can't close), and the
-    // owner core keeps serving: the accepting core drains and stops only
+    // owner slot keeps serving: the accepting slot drains and stops only
     // once the relay of the cancelled call has ended.
-    let took = cluster.stop_core_within(0, Duration::from_secs(10));
+    let took = cluster.stop_slot_within(0, Duration::from_secs(10));
     assert!(
         took < Duration::from_secs(5),
-        "core 0 took {took:?} to stop"
+        "slot 0 took {took:?} to stop"
     );
     drop(c);
     cluster.stop();
@@ -72,7 +72,7 @@ fn http3_unary_cancel_while_the_owner_waits_reaches_the_owner() {
     cluster.stop();
 }
 
-/// The client's `grpc-timeout` reaches the owner core's handler, and a call
+/// The client's `grpc-timeout` reaches the owner slot's handler, and a call
 /// that outlives it ends DEADLINE_EXCEEDED for the client, with the owner's
 /// handler dropped.
 #[test]
@@ -91,8 +91,8 @@ fn http3_deadline_crosses_the_hop_and_expires_on_the_owner() {
             .await
             .unwrap();
         assert_from(&reply.into_inner().text, 1);
-        let (core, left) = cluster.probe.deadline.lock().unwrap().take().unwrap();
-        assert_eq!(core, 1);
+        let (slot, left) = cluster.probe.deadline.lock().unwrap().take().unwrap();
+        assert_eq!(slot, 1);
         let left = left.expect("the owner's handler sees the deadline");
         assert!(
             left > Duration::from_secs(10) && left <= Duration::from_secs(20),
@@ -110,7 +110,7 @@ fn http3_deadline_crosses_the_hop_and_expires_on_the_owner() {
         assert!(rt::now() - start < Duration::from_secs(5));
         let ended = cluster.settled("/test.Shard/Sleep", 1).await;
         assert_eq!(ended.len(), 1);
-        assert_eq!(ended[0].0, 1, "ended on the owner core");
+        assert_eq!(ended[0].0, 1, "ended on the owner slot");
         assert!(
             matches!(ended[0].1, Code::DeadlineExceeded | Code::Cancelled),
             "{ended:?}"
@@ -135,10 +135,10 @@ fn http3_error_statuses_and_trailers_from_the_owner_cross_the_hop_intact() {
             .await
             .unwrap_err();
         assert_eq!(err.code(), Code::ResourceExhausted);
-        assert_eq!(err.message(), "core 1: 100% full \u{2014} retry");
+        assert_eq!(err.message(), "slot 1: 100% full \u{2014} retry");
         assert_eq!(err.details(), &[8, 0, 0xff, 7]);
         assert_trailers(err.metadata(), "fail");
-        assert_eq!(err.metadata().get("x-core").unwrap(), "1");
+        assert_eq!(err.metadata().get("x-slot").unwrap(), "1");
         assert_eq!(
             hint(err.metadata()),
             Some(1),

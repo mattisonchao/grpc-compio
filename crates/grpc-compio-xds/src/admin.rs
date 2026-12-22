@@ -1,8 +1,8 @@
 //! The admin services with CSDS: channelz and the xDS configuration dump,
 //! added to a server in one call (C++ `grpc::AddAdminServices`).
 //!
-//! C++ finds the process's xDS clients on its own. Here each core has its
-//! own clients, so the helpers take the core's [`CsdsService`].
+//! C++ finds the process's xDS clients on its own. Here each slot has its
+//! own clients, so the helpers take the slot's [`CsdsService`].
 //!
 //! ```no_run
 //! use grpc_compio::server::Server;
@@ -12,7 +12,7 @@
 //! use grpc_compio_xds::client::XdsClient;
 //! use grpc_compio_xds::csds::CsdsService;
 //!
-//! # async fn serve_one_core(channelz: Channelz) -> Result<(), Box<dyn std::error::Error>> {
+//! # async fn serve_one_slot(channelz: Channelz) -> Result<(), Box<dyn std::error::Error>> {
 //! let client = XdsClient::new(Bootstrap::from_env()?);
 //! add_admin_services(Server::builder(), &channelz, CsdsService::new([client]))
 //!     .serve("[::1]:50051".parse()?)
@@ -28,7 +28,7 @@ use grpc_compio_channelz::admin::AdminServices;
 use crate::csds::CsdsService;
 
 /// Channelz served from `channelz`, and CSDS served by `csds`. Add more
-/// admin services with [`AdminServices::add_service`]. Build one per core.
+/// admin services with [`AdminServices::add_service`]. Build one per slot.
 pub fn admin_services(channelz: &Channelz, csds: CsdsService) -> AdminServices {
     AdminServices::new(channelz).add_service(csds.into_server())
 }

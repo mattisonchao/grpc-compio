@@ -74,7 +74,7 @@ impl AltsServer {
         self
     }
 
-    /// How many handshakes run at once on a core; more wait their turn.
+    /// How many handshakes run at once on a slot; more wait their turn.
     /// Default 100, as gRPC C++; at least 1.
     pub fn max_concurrent_handshakes(mut self, handshakes: usize) -> Self {
         self.options.max_concurrent_handshakes = handshakes.max(1);

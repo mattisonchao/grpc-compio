@@ -16,12 +16,12 @@ Spans and events for logs are in [tracing](../tracing/SKILL.md).
 
 ```mermaid
 flowchart LR
-    subgraph server["server (per core)"]
+    subgraph server["server (per slot)"]
       obs["observer: OtelObserver or a log"] --> h["handler"]
       cz["channelz counters"]
       orca["BackendMetrics: load in trailers"]
     end
-    subgraph client["client (per core)"]
+    subgraph client["client (per slot)"]
       w["observers: OtelObserver, CallLog, BinaryLog; layers: LoadReportLayer"] --> ch["Channel"]
     end
     ch -- "calls" --> obs
@@ -35,7 +35,7 @@ Observers add up: each `observer(..)` on a server, a channel or an endpoint sees
 ```rust
 use grpc_compio_otel::OtelObserver;
 
-let meter = opentelemetry::global::meter("grpc-compio"); // shared by all cores
+let meter = opentelemetry::global::meter("grpc-compio"); // shared by all slots
 let server = Server::builder().observer(OtelObserver::new(&meter));
 let channel = channel.observer(OtelObserver::client(&meter, "dns:///greeter:50051"));
 let client = GreeterClient::new(channel);
@@ -53,7 +53,7 @@ let client = GreeterClient::new(channel);
 | `grpc.client.attempt.rcvd_total_compressed_message_size` | histogram | `By` | `grpc.method`, `grpc.target`, `grpc.status` |
 | `grpc.client.call.duration` | histogram | `s` | `grpc.method`, `grpc.target`, `grpc.status` |
 
-- **`grpc.method`** is `package.Service/Method`. Methods the server doesn't serve and generic client calls are recorded as `other`, unless `.record_all_methods(true)` is set. Each core keeps up to 1024 names, then uses `other`.
+- **`grpc.method`** is `package.Service/Method`. Methods the server doesn't serve and generic client calls are recorded as `other`, unless `.record_all_methods(true)` is set. Each slot keeps up to 1024 names, then uses `other`.
 - **`grpc.status`** is the code's name, or `CANCELLED` for calls reset or dropped first.
 - **`grpc.target`** is the target you pass to `OtelObserver::client`. A target without a scheme gets `dns:///`.
 - **Sizes** are bytes on the wire (compressed, without the 5-byte prefix).
@@ -72,11 +72,11 @@ let client = GreeterClient::new(channel);
 
   Each is a histogram recorded once per call, as it ends, with `grpc.method` and `grpc.target`. Without the OTel crate, your own client `CallObserver` gets the same numbers from `CallSpan::on_retry_stats`.
 - **Overload protection.** `OtelObserver` also counts what [overload protection](../server/SKILL.md#overload-protection) did, outside A66 and without attributes: `grpc_compio.server.connection.refused` (`{connection}`), `grpc_compio.server.call.queued`, `grpc_compio.server.call.shed`, `grpc_compio.server.call.over_memory_budget` and `grpc_compio.server.call.queued_cancelled` (a queued call the client cancelled before it started) (`{call}`). A shed call (or one failed past the memory budget) is also an ordinary A66 call with `grpc.status` `RESOURCE_EXHAUSTED`.
-- **Per core.** `OtelObserver` is `!Send`: build one per core, for the server and for each channel.
+- **Per slot.** `OtelObserver` is `!Send`: build one per slot, for the server and for each channel.
 
 ### Load-balancing, subchannel and xDS client metrics (gRFC A78, A91, A94)
 
-Policies and the xDS client record outside calls, through one `OtelMetrics` shared by every core. Each metric is experimental, so off until enabled by name:
+Policies and the xDS client record outside calls, through one `OtelMetrics` shared by every slot. Each metric is experimental, so off until enabled by name:
 
 ```rust
 use std::sync::Arc;
@@ -114,7 +114,7 @@ let channel = channel.observer(
 - **`grpc.lb.backend_service`** is the xDS cluster calls go to, or empty (gRFC A89). With `OtelObserver::optional_labels`, the attempt metrics carry it too.
 - **`grpc.client.call.custom`** (gRFC A108) is a label of your own per call: put `grpc_compio::client::TelemetryLabel::new("checkout")` in the request's extensions, and `OtelObserver::optional_labels(["grpc.client.call.custom"])` puts it on every client call, attempt and retry metric (empty for a call without one).
 - **TCP metrics** (gRFC A80) on Linux come from `TCP_INFO`, sampled about every 5 minutes when the connection reads or writes, and once when it closes: a connection with no I/O at all is sampled only at close. Elsewhere only the connection, read and write metrics are recorded (compio-sim simulates `TCP_INFO`, so simulated runs record them too).
-- **Gauges per core.** The xDS client's gauges are callback gauges (gRFC A79), read when the meter collects; each core's client reports its own view.
+- **Gauges per slot.** The xDS client's gauges are callback gauges (gRFC A79), read when the meter collects; each slot's client reports its own view.
 - **Other plugins.** Any `grpc_compio::metrics::MetricsRecorder` works; `grpc_compio::metrics::registry()` lists every metric with its unit and labels. A component can add its own metric with `metrics::register_metric` before plugins are built, and `metrics::register_recorder` gives every channel a recorder (`is_enabled_for_channel` picks which).
 
 ### Prometheus scraping and health probes
@@ -134,40 +134,40 @@ endpoint.set_ready(true);
 
 | Path | Answer |
 |---|---|
-| `/metrics` | Prometheus text (0.0.4). `?name[]=grpc_server_call_started_total` selects families; `?per_core=true` keeps the `grpc_core` label on every series |
+| `/metrics` | Prometheus text (0.0.4). `?name[]=grpc_server_call_started_total` selects families; `?per_slot=true` keeps the `grpc_slot` label on every series |
 | `/live` | 200 while the process runs |
 | `/ready` | 503 until `endpoint.set_ready(true)`, then 200 |
 
 - Nothing listens until you call `serve_metrics` (gRFC A38), and it binds only the address you give. Keep it on loopback or a private address: the examples use `127.0.0.1`, never `0.0.0.0`.
-- It runs on one thread of its own, never on a serving core. `GET` and `HEAD` are answered; other methods get 405, other paths 404.
+- It runs on one thread of its own, never on a serving slot. `GET` and `HEAD` are answered; other methods get 405, other paths 404.
 - Names follow OpenTelemetry's Prometheus rules: dots become underscores, the unit is appended (`grpc.server.call.duration` in seconds becomes `grpc_server_call_duration_seconds`), and counters end in `_total`. The output is sorted, so two scrapes of the same state are byte for byte equal.
 - Methods the server doesn't register are labelled `other` (gRFC A66), so a client can't create series at will.
 - An HTTP server of your own can serve the same text with `endpoint.render(&MetricsQuery::new())`.
 
-### Per-core metrics
+### Per-slot metrics
 
-A per-core server can report what each of its cores is doing, to show load imbalance and the traffic `route_by` moves between cores:
+A per-slot server can report what each of its slots is doing, to show load imbalance and the traffic `route_by` moves between slots:
 
 ```rust
-let server = PerCore::new(4).serve(addr, move |core| {
+let server = PerSlot::new(4).serve(addr, move |slot| {
     Server::builder()
-        .observer(OtelObserver::new(&meter).core(&core)) // opt in: grpc.core on the call metrics
+        .observer(OtelObserver::new(&meter).slot(&slot)) // opt in: grpc.slot on the call metrics
         .add_service(GreeterServer::new(MyGreeter::default()))
 })?;
 let metrics = OtelMetrics::builder().build(&meter);
-metrics.per_core(server.stats());
+metrics.per_slot(server.stats());
 ```
 
 | Metric | Prometheus | What |
 |---|---|---|
-| `grpc.server.core.connections` | `grpc_server_core_connections{grpc_core}` | connections each core serves |
-| `grpc.server.core.calls_in_flight` | `grpc_server_core_calls_in_flight{grpc_core}` | calls running on each core |
-| `grpc.server.core.routed_in`, `routed_out` | `grpc_server_core_routed_{in,out}_total{grpc_core}` | calls handed to and from each core |
-| `grpc.core.info` | `grpc_core_info{grpc_core, cpu} 1` | the CPU each core is pinned to; no `cpu` when unpinned |
+| `grpc.server.slot.connections` | `grpc_server_slot_connections{grpc_slot}` | connections each slot serves |
+| `grpc.server.slot.calls_in_flight` | `grpc_server_slot_calls_in_flight{grpc_slot}` | calls running on each slot |
+| `grpc.server.slot.routed_in`, `routed_out` | `grpc_server_slot_routed_{in,out}_total{grpc_slot}` | calls handed to and from each slot |
+| `grpc.slot.info` | `grpc_slot_info{grpc_slot, cpu} 1` | the CPU each slot is pinned to; no `cpu` when unpinned |
 
-- These always carry `grpc.core`: n series each. The CPU is named once, in `grpc_core_info`, not on every metric.
-- `OtelObserver::core(&core)` adds `grpc.core` to the server call metrics too. Each core records its own series, with no contention between cores. A scrape sums them into one series unless it asks `/metrics?per_core=true`.
-- `PerCoreServer::stats()` reads the same counts directly (`stats.cores()`), from any thread, also after the server stops.
+- These always carry `grpc.slot`: n series each. The CPU is named once, in `grpc_slot_info`, not on every metric.
+- `OtelObserver::slot(&slot)` adds `grpc.slot` to the server call metrics too. Each slot records its own series, with no contention between slots. A scrape sums them into one series unless it asks `/metrics?per_slot=true`.
+- `PerSlotServer::stats()` reads the same counts directly (`stats.slots()`), from any thread, also after the server stops.
 
 ## Channelz and the admin services
 
@@ -177,9 +177,9 @@ Channelz keeps live counters for servers, channels, subchannels and sockets, and
 use grpc_compio::channelz::Channelz;
 use grpc_compio_channelz::admin::AdminServices;
 
-let channelz = Channelz::new(); // Send + Sync: one registry shared by every core
+let channelz = Channelz::new(); // Send + Sync: one registry shared by every slot
 
-// Per core: register this server, and serve channelz beside your services.
+// Per slot: register this server, and serve channelz beside your services.
 AdminServices::new(&channelz)
     .add_to(Server::builder())
     .add_service(GreeterServer::new(MyGreeter::default()))
@@ -192,7 +192,7 @@ let channel = Endpoint::from_static("http://[::1]:50051").channelz(&channelz).co
 
 - **What is recorded.** Nothing is counted unless the server (`Server::channelz`) or endpoint (`Endpoint::channelz`) is registered. `AdminServices::add_to` registers the server for you.
 - **What it shows:**
-  - servers per core, with call counts and listen sockets;
+  - servers per slot, with call counts and listen sockets;
   - channels with their state, call counts and a trace of the latest events (4 KiB per node by default, `Channelz::max_trace_event_memory_per_node`);
   - one subchannel per address;
   - each socket's addresses, TLS session and certificates, streams, messages, keep-alives and GOAWAY.
@@ -209,7 +209,7 @@ let channel = Endpoint::from_static("http://[::1]:50051").channelz(&channelz).co
 use grpc_compio_logging::binarylog::{BinaryLog, Filter};
 
 let filter = Filter::from_env()?.unwrap_or_default(); // GRPC_BINARY_LOG_FILTER
-let log = BinaryLog::new(filter);                     // per core
+let log = BinaryLog::new(filter);                     // per slot
 let server = Server::builder().observer(log.clone());
 let client = GreeterClient::new(channel.observer(log.clone()));
 ```
@@ -344,7 +344,7 @@ use std::time::Duration;
 
 use grpc_compio_orca::{BackendMetrics, CallMetricRecorder, OrcaService, ServerMetricRecorder};
 
-// Server, per core. One ServerMetricRecorder (Send + Sync) can feed every core.
+// Server, per slot. One ServerMetricRecorder (Send + Sync) can feed every slot.
 Server::builder()
     .add_service(BackendMetrics::new(GreeterServer::new(greeter)).server_metrics(&server_metrics))
     .add_service(OrcaService::new(&server_metrics).min_report_interval(Duration::from_secs(10)).into_server())

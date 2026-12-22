@@ -11,8 +11,8 @@
 //! use grpc_compio::server::Server;
 //! use grpc_compio_channelz::ChannelzService;
 //!
-//! # async fn serve_one_core(channelz: Channelz) -> Result<(), grpc_compio::transport::Error> {
-//! // `channelz` is Send + Sync: make one, and share it with every core.
+//! # async fn serve_one_slot(channelz: Channelz) -> Result<(), grpc_compio::transport::Error> {
+//! // `channelz` is Send + Sync: make one, and share it with every slot.
 //! Server::builder()
 //!     .channelz(&channelz)
 //!     .add_service(ChannelzService::new(channelz).into_server())
@@ -23,7 +23,7 @@
 //!
 //! or, in one call, with [`admin::add_admin_services`].
 //!
-//! Every method answers for the whole registry, whichever core it runs on.
+//! Every method answers for the whole registry, whichever slot it runs on.
 //! The lists (`GetTopChannels`, `GetServers`, `GetServerSockets`) are paged
 //! by id: a page holds at most `max_results` entities (100 when 0) from the
 //! start id on, by ascending id, and `end` is set on the last one. An id

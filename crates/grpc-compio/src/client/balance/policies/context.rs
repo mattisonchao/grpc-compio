@@ -13,7 +13,7 @@ use crate::metrics::MetricsScope;
 
 /// Asks the channel to run its policy again, from work the policy started
 /// outside the channel (an RLS lookup, a timer of its own): cheap to clone,
-/// and belongs to the channel's core.
+/// and belongs to the channel's slot.
 ///
 /// A wake makes the channel's driver check the root policy's
 /// [`poll_timeout`](super::LoadBalancer::poll_timeout) at once, and call

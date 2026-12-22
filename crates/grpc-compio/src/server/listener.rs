@@ -1,4 +1,4 @@
-//! A per-core listener with socket options.
+//! A per-slot listener with socket options.
 
 use std::cell::RefCell;
 use std::fmt;
@@ -20,7 +20,7 @@ use crate::rt;
 use crate::transport::tcp::TcpOptions;
 
 /// The backlog of a listening socket: large, as Go's is, so bursts of
-/// connections aren't refused while a core is busy.
+/// connections aren't refused while a slot is busy.
 const BACKLOG: i32 = 4096;
 
 type Configure = Box<dyn FnOnce(&socket2::Socket) -> io::Result<()>>;
@@ -51,9 +51,9 @@ impl ListenerOptions {
         Self::default()
     }
 
-    /// Sets `SO_REUSEPORT`, so each core can bind its own socket on the same
+    /// Sets `SO_REUSEPORT`, so each slot can bind its own socket on the same
     /// port and the kernel spreads connections across them (Linux). Bind the
-    /// first core's socket before the others, so a port that is really in
+    /// first slot's socket before the others, so a port that is really in
     /// use still fails.
     pub fn reuse_port(mut self, enabled: bool) -> Self {
         self.reuse_port = enabled;
@@ -148,7 +148,7 @@ impl ListenerOptions {
     }
 }
 
-/// A listening socket on the current core: TCP, or a Unix domain socket.
+/// A listening socket on the current slot: TCP, or a Unix domain socket.
 #[derive(Debug)]
 pub struct Listener {
     inner: Inner,
@@ -170,7 +170,7 @@ enum Inner {
     Incoming(IncomingSource),
 }
 
-/// A stream of connections, taken one at a time by the core's driver.
+/// A stream of connections, taken one at a time by the slot's driver.
 struct IncomingSource(RefCell<BoxIncoming>);
 
 impl fmt::Debug for IncomingSource {
@@ -265,13 +265,13 @@ impl Listener {
     }
 
     /// An in-process listener, and the endpoint that dials it: a server and
-    /// its clients on the same core, connected without sockets.
+    /// its clients on the same slot, connected without sockets.
     ///
     /// Calls still run over HTTP/2, on in-memory pipes, so they behave as
     /// over TCP (flow control, deadlines, cancellation, graceful shutdown)
     /// but have no [`remote_addr`](crate::Request::remote_addr). Serve the
     /// listener as any other; the endpoint can be configured as any other.
-    /// Channels dial only from the thread (core) that made the listener;
+    /// Channels dial only from the thread (slot) that made the listener;
     /// elsewhere, and once the listener is gone, calls fail with
     /// `Unavailable`.
     ///
@@ -305,7 +305,7 @@ impl Listener {
     ///
     /// The server runs TLS (if it has a TLS config) and HTTP/2 on each, as
     /// on its own listener's connections; HTTP/3 needs UDP and is not
-    /// served from a stream. Every connection is served on the core that
+    /// served from a stream. Every connection is served on the slot that
     /// serves this listener.
     ///
     /// An error the stream yields is an accept error: one that clears up
@@ -345,7 +345,7 @@ impl Listener {
     /// A listener for connections the application accepts itself and hands
     /// over, one at a time, with the [`ExternalAcceptor`] that comes with
     /// it, as gRPC C++'s `AddExternalConnectionAcceptor`. Serve the
-    /// listener as any other, on the core the acceptor is used on.
+    /// listener as any other, on the slot the acceptor is used on.
     ///
     /// ```no_run
     /// # use grpc_compio::server::{Listener, Server};

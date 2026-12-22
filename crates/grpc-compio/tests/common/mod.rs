@@ -307,21 +307,21 @@ impl Refusing {
     pub fn release(self) {}
 }
 
-/// Runs `body` where `cores` cores can start: as it is, since each core is a
+/// Runs `body` where `slots` slots can start: as it is, since each slot is a
 /// thread.
-pub async fn with_cores<T: 'static>(_cores: usize, body: impl Future<Output = T> + 'static) -> T {
+pub async fn with_slots<T: 'static>(_slots: usize, body: impl Future<Output = T> + 'static) -> T {
     body.await
 }
 
-/// Runs `body` where [`on_another_core`] has another core (see
-/// [`with_cores`]).
-pub async fn with_another_core<T: 'static>(body: impl Future<Output = T> + 'static) -> T {
-    with_cores(2, body).await
+/// Runs `body` where [`on_another_slot`] has another slot (see
+/// [`with_slots`]).
+pub async fn with_another_slot<T: 'static>(body: impl Future<Output = T> + 'static) -> T {
+    with_slots(2, body).await
 }
 
-/// Runs the future `make` makes on another core and returns its output,
-/// while this core keeps running: on a new thread with its own runtime.
-pub async fn on_another_core<T, Fut>(make: impl FnOnce() -> Fut + Send + 'static) -> T
+/// Runs the future `make` makes on another slot and returns its output,
+/// while this slot keeps running: on a new thread with its own runtime.
+pub async fn on_another_slot<T, Fut>(make: impl FnOnce() -> Fut + Send + 'static) -> T
 where
     T: Send + 'static,
     Fut: Future<Output = T> + 'static,
@@ -330,7 +330,7 @@ where
     while !thread.is_finished() {
         rt::sleep(std::time::Duration::from_millis(5)).await;
     }
-    thread.join().expect("the other core's thread panicked")
+    thread.join().expect("the other slot's thread panicked")
 }
 
 /// `std::fs` on the real machine's disk, for files a test shares with the

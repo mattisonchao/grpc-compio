@@ -71,7 +71,7 @@ impl<T> CallQueue<T> {
 
     /// A new call, which must end by `deadline`. `room` says whether it may
     /// wait, as far as anything outside this connection is concerned (the
-    /// core's own queue bound).
+    /// slot's own queue bound).
     pub(crate) fn offer(&mut self, call: T, deadline: Option<Instant>, room: bool) -> Offer<T> {
         // Calls start in the order they came: none jumps the queue.
         if self.running < self.limit.running && self.waiting.is_empty() {

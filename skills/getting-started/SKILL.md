@@ -49,7 +49,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 ## 3. The server
 
-Handlers are plain `async fn` and can keep per-core state without `Send` or locks:
+Handlers are plain `async fn` and can keep per-slot state without `Send` or locks:
 
 ```rust
 use std::cell::Cell;
@@ -86,7 +86,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
-This serves on one core. To serve on every core, see the [server skill](../server/SKILL.md).
+This serves on one slot. To serve on every slot, see the [server skill](../server/SKILL.md).
 
 ## 4. The client
 
@@ -106,17 +106,17 @@ println!("{}", reply.into_inner().message);
 sequenceDiagram
     participant C as GreeterClient
     participant Ch as Channel
-    participant S as Server core
+    participant S as Server slot
     participant H as MyGreeter
     C->>Ch: say_hello(request)
     Ch->>S: HTTP/2 stream, headers and message
-    S->>H: say_hello on the accepting core
+    S->>H: say_hello on the accepting slot
     H-->>S: Ok(Response)
     S-->>Ch: headers, message, trailers with grpc-status
     Ch-->>C: Ok(Response)
 ```
 
-The channel connects on the first call and keeps the HTTP/2 connection for the next ones. On the server, the call runs as a task on the core that accepted the connection. An `Err(Status)` from the handler reaches the client as the same `Status`.
+The channel connects on the first call and keeps the HTTP/2 connection for the next ones. On the server, the call runs as a task on the slot that accepted the connection. An `Err(Status)` from the handler reaches the client as the same `Status`.
 
 ## Next
 

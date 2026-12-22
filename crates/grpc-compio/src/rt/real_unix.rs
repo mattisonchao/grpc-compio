@@ -13,7 +13,7 @@ use super::io::SocketIo;
 /// The backlog of a listening socket, as for TCP.
 const BACKLOG: i32 = 4096;
 
-/// A Unix domain socket listener on the current core.
+/// A Unix domain socket listener on the current slot.
 #[derive(Debug)]
 pub struct UnixListener {
     inner: compio::net::UnixListener,
@@ -147,7 +147,7 @@ impl UnixStream {
         #[cfg(not(compio_sim))]
         {
             // compio connects Unix sockets only, so the connect is the plain
-            // blocking call, on compio's blocking pool rather than the core.
+            // blocking call, on compio's blocking pool rather than the slot.
             let socket = socket2::Socket::new(socket2::Domain::VSOCK, socket2::Type::STREAM, None)?;
             let connected = compio::runtime::spawn_blocking(move || {
                 socket
@@ -257,7 +257,7 @@ pub async fn remove_unix_socket(path: &Path) -> io::Result<()> {
 
 /// Removes the socket file at `path` if it is a socket, from code that
 /// cannot wait (a `Drop`); errors are ignored. Under compio-sim, a task on
-/// this core removes it.
+/// this slot removes it.
 pub fn remove_unix_socket_later(path: &Path) {
     #[cfg(not(compio_sim))]
     {

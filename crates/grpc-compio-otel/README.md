@@ -11,14 +11,14 @@ use grpc_compio_otel::OtelObserver;
 
 let meter = opentelemetry::global::meter("my-service");
 
-// Server: an observer on each core's builder.
+// Server: an observer on each slot's builder.
 Server::builder()
     .observer(OtelObserver::new(&meter))
     .add_service(GreeterServer::new(MyGreeter::default()))
     .serve(addr)
     .await?;
 
-// Client: an observer on each core's channel; the target becomes the
+// Client: an observer on each slot's channel; the target becomes the
 // grpc.target attribute.
 let channel = channel.observer(OtelObserver::client(&meter, "dns:///greeter:50051"));
 let client = GreeterClient::new(channel);

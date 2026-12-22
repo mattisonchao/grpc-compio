@@ -176,8 +176,8 @@ pub struct Endpoint {
     local: bool,
     /// Metadata every call carries.
     call_credentials: crate::credentials::CallCredentialsList,
-    /// Steers each connection to one server core with `CONNECT core-K`
-    /// (a core-aware channel's per-core connections).
+    /// Steers each connection to one server slot with `CONNECT slot-K`
+    /// (a slot-aware channel's per-slot connections).
     steer: Option<super::steering::SteerTo>,
 }
 

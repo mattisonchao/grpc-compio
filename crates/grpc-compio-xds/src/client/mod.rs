@@ -1,7 +1,7 @@
 //! The xDS client: watches resources on the management servers of a
 //! bootstrap, over ADS.
 //!
-//! An [`XdsClient`] lives on one core (it is `!Send`). Each management
+//! An [`XdsClient`] lives on one slot (it is `!Send`). Each management
 //! server gets one ADS stream, run by a driver task that owns the protocol
 //! state (subscriptions, cache, versions and nonces, timers). Watches are
 //! cheap handles that receive [`WatchUpdate`]s; dropping the last watch of

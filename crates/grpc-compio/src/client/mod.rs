@@ -3,8 +3,8 @@
 //!
 //! A [`Channel`] holds one HTTP/2 connection to one server, dialed when the
 //! first call needs it and again after it ends, or, when balanced, a
-//! connection to each of several servers. It belongs to the core that made it
-//! (it is `!Send`); make one per core to call from several cores.
+//! connection to each of several servers. It belongs to the slot that made it
+//! (it is `!Send`); make one per slot to call from several slots.
 
 // HTTP/3 discovery through alt-svc; sans-IO, so tested on every runtime.
 #[cfg_attr(not(feature = "http3"), allow(dead_code))]
@@ -16,7 +16,6 @@ mod call;
 mod channel;
 mod config_selector;
 mod connector;
-mod core_aware;
 mod dial;
 mod endpoint;
 mod goaway_watch;
@@ -35,6 +34,7 @@ mod idle;
 pub mod lb;
 mod limit;
 mod observe;
+mod slot_aware;
 pub use self::observe::TelemetryLabel;
 mod owner;
 mod proxy;
@@ -56,11 +56,11 @@ pub use self::config_selector::{
     CallConfig, ConfigSelector, FilterRequest, FilterStart, RouteFilter, RouteFilterCall,
 };
 pub use self::connector::{Connector, DialTarget, TcpConnector};
-pub use self::core_aware::CoreAwareChannel;
 pub use self::endpoint::Endpoint;
 pub use self::grpc::Grpc;
 pub use self::handle::Channel;
 pub use self::proxy::{Proxy, ProxyError};
+pub use self::slot_aware::SlotAwareChannel;
 use crate::ConnectivityState;
 use crate::{Request, Status};
 

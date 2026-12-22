@@ -1,4 +1,4 @@
-//! A group of cores, each with an inbox other cores can send work to.
+//! A group of slots, each with an inbox other slots can send work to.
 
 use std::collections::VecDeque;
 use std::fmt;
@@ -6,25 +6,25 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::task::Poll;
 
-use super::cores::CoreId;
-use super::counters::CoreCounters;
+use super::counters::SlotCounters;
+use super::slots::SlotId;
 
-/// Work sent to a core. It runs on that core's runtime, so it may call
+/// Work sent to a slot. It runs on that slot's runtime, so it may call
 /// [`rt::spawn`](crate::rt::spawn) to start `!Send` tasks there.
 pub(crate) type Job = Box<dyn FnOnce() + Send + 'static>;
 
-/// `N` cores, each with an inbox, so one core can hand work to another.
+/// `N` slots, each with an inbox, so one slot can hand work to another.
 ///
-/// The group doesn't start threads. Each core takes its [`Inbox`] with
+/// The group doesn't start threads. Each slot takes its [`Inbox`] with
 /// [`take_inbox`](Self::take_inbox) and drains it on its own runtime,
 /// usually with `rt::spawn(inbox.run())` next to its server. Any thread can
-/// then send a core work through its [`CoreHandle`]. A server that serves
-/// as one of the cores ([`Core`](super::Core)) drains that core's inbox.
+/// then send a slot work through its [`SlotHandle`]. A server that serves
+/// as one of the slots ([`Slot`](super::Slot)) drains that slot's inbox.
 ///
-/// Cloning the group is cheap, and clones refer to the same cores. The group
+/// Cloning the group is cheap, and clones refer to the same slots. The group
 /// is `Send + Sync`.
 #[derive(Clone)]
-pub(crate) struct CoreGroup {
+pub(crate) struct SlotGroup {
     inner: Arc<Inner>,
 }
 
@@ -36,16 +36,16 @@ struct Mailbox {
     state: Mutex<MailState>,
     /// The [`Inbox`] has been taken.
     taken: AtomicBool,
-    /// A server serves as this core: a [`CoreClaim`] is alive.
+    /// A server serves as this slot: a [`SlotClaim`] is alive.
     served: AtomicBool,
-    /// What the core counts for per-core metrics.
-    counters: CoreCounters,
+    /// What the slot counts for per-slot metrics.
+    counters: SlotCounters,
 }
 
 #[derive(Default)]
 struct MailState {
     jobs: VecDeque<Job>,
-    /// The inbox's task, waiting for a job. Woken from other cores, so
+    /// The inbox's task, waiting for a job. Woken from other slots, so
     /// through its runtime's wake gate; kept across wakes, so a busy
     /// inbox doesn't make a new one for each job.
     waker: Option<crate::rt::RemoteWaker>,
@@ -75,52 +75,52 @@ impl Mailbox {
     }
 }
 
-impl CoreGroup {
-    /// A group of `cores` cores.
+impl SlotGroup {
+    /// A group of `slots` slots.
     ///
     /// # Panics
     ///
-    /// If `cores` is zero.
-    pub(crate) fn new(cores: u32) -> Self {
-        assert!(cores > 0, "a core group needs at least one core");
-        let mailboxes = (0..cores)
+    /// If `slots` is zero.
+    pub(crate) fn new(slots: u32) -> Self {
+        assert!(slots > 0, "a slot group needs at least one slot");
+        let mailboxes = (0..slots)
             .map(|_| Mailbox {
                 state: Mutex::new(MailState::default()),
                 taken: AtomicBool::new(false),
                 served: AtomicBool::new(false),
-                counters: CoreCounters::default(),
+                counters: SlotCounters::default(),
             })
             .collect();
-        CoreGroup {
+        SlotGroup {
             inner: Arc::new(Inner { mailboxes }),
         }
     }
 
-    /// The number of cores, `N`.
+    /// The number of slots, `N`.
     pub(crate) fn len(&self) -> u32 {
         self.inner.mailboxes.len() as u32
     }
 
-    /// A handle for sending work to core `id`.
+    /// A handle for sending work to slot `id`.
     ///
     /// # Panics
     ///
     /// If `id` is not below [`len`](Self::len).
-    pub(crate) fn handle(&self, id: CoreId) -> CoreHandle {
+    pub(crate) fn handle(&self, id: SlotId) -> SlotHandle {
         self.check(id);
-        CoreHandle {
+        SlotHandle {
             inner: self.inner.clone(),
             id,
         }
     }
 
-    /// Core `id`'s inbox, for that core to drain. `None` if it was taken
+    /// Slot `id`'s inbox, for that slot to drain. `None` if it was taken
     /// already.
     ///
     /// # Panics
     ///
     /// If `id` is not below [`len`](Self::len).
-    pub(crate) fn take_inbox(&self, id: CoreId) -> Option<Inbox> {
+    pub(crate) fn take_inbox(&self, id: SlotId) -> Option<Inbox> {
         self.check(id);
         let mailbox = &self.inner.mailboxes[id.index()];
         if mailbox.taken.swap(true, Ordering::AcqRel) {
@@ -132,41 +132,41 @@ impl CoreGroup {
         })
     }
 
-    /// Core `id`'s counters.
+    /// Slot `id`'s counters.
     ///
     /// # Panics
     ///
     /// If `id` is not below [`len`](Self::len).
-    pub(crate) fn counters(&self, id: CoreId) -> &CoreCounters {
+    pub(crate) fn counters(&self, id: SlotId) -> &SlotCounters {
         self.check(id);
         &self.inner.mailboxes[id.index()].counters
     }
 
-    /// Claims core `id` for one server: `None` while another server holds
-    /// it. The claim ends when the returned value is dropped, and the core
+    /// Claims slot `id` for one server: `None` while another server holds
+    /// it. The claim ends when the returned value is dropped, and the slot
     /// can then be claimed again.
     ///
     /// # Panics
     ///
     /// If `id` is not below [`len`](Self::len).
-    pub(crate) fn claim(&self, id: CoreId) -> Option<CoreClaim> {
+    pub(crate) fn claim(&self, id: SlotId) -> Option<SlotClaim> {
         self.check(id);
         let mailbox = &self.inner.mailboxes[id.index()];
         if mailbox.served.swap(true, Ordering::AcqRel) {
             return None;
         }
-        Some(CoreClaim {
+        Some(SlotClaim {
             inner: self.inner.clone(),
             id,
         })
     }
 
-    /// If a server holds core `id`'s claim now.
+    /// If a server holds slot `id`'s claim now.
     ///
     /// # Panics
     ///
     /// If `id` is not below [`len`](Self::len).
-    pub(crate) fn is_claimed(&self, id: CoreId) -> bool {
+    pub(crate) fn is_claimed(&self, id: SlotId) -> bool {
         self.check(id);
         self.inner.mailboxes[id.index()]
             .served
@@ -189,31 +189,31 @@ impl CoreGroup {
         Arc::as_ptr(&self.inner) as usize
     }
 
-    fn check(&self, id: CoreId) {
+    fn check(&self, id: SlotId) {
         assert!(
             id.get() < self.len(),
-            "core {id} is out of range (the group has {} cores)",
+            "slot {id} is out of range (the group has {} slots)",
             self.len()
         );
     }
 }
 
-impl fmt::Debug for CoreGroup {
+impl fmt::Debug for SlotGroup {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("CoreGroup")
-            .field("cores", &self.len())
+        f.debug_struct("SlotGroup")
+            .field("slots", &self.len())
             .finish()
     }
 }
 
-/// One server's hold on a core of a [`CoreGroup`], from
-/// [`CoreGroup::claim`], until dropped.
-pub(crate) struct CoreClaim {
+/// One server's hold on a slot of a [`SlotGroup`], from
+/// [`SlotGroup::claim`], until dropped.
+pub(crate) struct SlotClaim {
     inner: Arc<Inner>,
-    id: CoreId,
+    id: SlotId,
 }
 
-impl Drop for CoreClaim {
+impl Drop for SlotClaim {
     fn drop(&mut self) {
         self.inner.mailboxes[self.id.index()]
             .served
@@ -221,19 +221,19 @@ impl Drop for CoreClaim {
     }
 }
 
-/// Sends work to one core of a [`CoreGroup`]. Cheap to clone, and `Send +
-/// Sync`, so any core or thread can hold one.
+/// Sends work to one slot of a [`SlotGroup`]. Cheap to clone, and `Send +
+/// Sync`, so any slot or thread can hold one.
 #[derive(Clone)]
-pub(crate) struct CoreHandle {
+pub(crate) struct SlotHandle {
     inner: Arc<Inner>,
-    id: CoreId,
+    id: SlotId,
 }
 
-impl CoreHandle {
-    /// Queues `job` to run on this core.
+impl SlotHandle {
+    /// Queues `job` to run on this slot.
     ///
     /// Jobs from one sender run in the order they were sent. Fails, handing
-    /// the job back, if the group was closed or the core's [`Inbox`] was
+    /// the job back, if the group was closed or the slot's [`Inbox`] was
     /// dropped.
     pub(crate) fn send<F>(&self, job: F) -> Result<(), Job>
     where
@@ -264,19 +264,19 @@ impl CoreHandle {
     }
 }
 
-impl fmt::Debug for CoreHandle {
+impl fmt::Debug for SlotHandle {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_tuple("CoreHandle").field(&self.id).finish()
+        f.debug_tuple("SlotHandle").field(&self.id).finish()
     }
 }
 
-/// One core's queue of incoming jobs, drained on that core.
+/// One slot's queue of incoming jobs, drained on that slot.
 ///
 /// Dropping the inbox closes it: later sends fail, and queued jobs are
 /// dropped without running.
 pub(crate) struct Inbox {
     inner: Arc<Inner>,
-    id: CoreId,
+    id: SlotId,
 }
 
 impl Inbox {

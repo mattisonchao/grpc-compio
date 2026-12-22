@@ -12,7 +12,7 @@
 #
 # Settings (environment):
 #   ROUNDS=8           rounds (8: a regression needs at least 7 of them worse)
-#   THREADS=2          server cores, and client cores (each)
+#   THREADS=2          server slots, and client slots (each)
 #   DURATION=2         seconds measured per run
 #   WARMUP=0.5         seconds run before measuring
 #   WORKLOADS="rpc:size:concurrency:transport:routing ..." (default below)

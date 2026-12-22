@@ -22,7 +22,7 @@ impl Endpoint {
     /// setting from its first endpoint (or its template).
     ///
     /// The endpoint is `Send`, so `observer` must be too: channels on every
-    /// core share it. An observer that isn't `Send` goes on each core's
+    /// slot share it. An observer that isn't `Send` goes on each slot's
     /// channel with [`Channel::observer`](super::super::Channel::observer).
     pub fn observer(mut self, observer: impl crate::service::CallObserver + Send + Sync) -> Self {
         self.observers.push(observer);
@@ -57,7 +57,7 @@ impl Endpoint {
     }
 
     /// This endpoint without its concurrency and rate limits: for the
-    /// channels under a core-aware channel, which keeps the limits itself.
+    /// channels under a slot-aware channel, which keeps the limits itself.
     pub(crate) fn without_limits(mut self) -> Self {
         self.concurrency_limit = None;
         self.rate_limit = None;

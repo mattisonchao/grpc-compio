@@ -1,6 +1,6 @@
 [package]
 name = "grpc-compio"
-description = "A gRPC framework for compio's thread-per-core runtime: per-core !Send handlers over HTTP/2 and HTTP/3"
+description = "A gRPC framework for compio's thread-per-core runtime: per-slot !Send handlers over HTTP/2 and HTTP/3"
 readme = "../../README.md"
 version.workspace = true
 edition.workspace = true

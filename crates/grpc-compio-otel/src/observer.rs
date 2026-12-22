@@ -4,13 +4,13 @@ use std::time::Duration;
 
 use grpc_compio::Status;
 use grpc_compio::client::RetryStats;
-use grpc_compio::routing::Core;
+use grpc_compio::routing::Slot;
 use grpc_compio::service::{CallInfo, CallObserver, CallSpan, OverloadEvent};
 use opentelemetry::KeyValue;
 use opentelemetry::metrics::Meter;
 
 use crate::client::{self, ClientSpan, Enabled};
-use crate::per_core::core_attribute;
+use crate::per_slot::slot_attribute;
 use crate::server::{self, ServerSpan};
 
 /// Records [gRFC A66]'s metrics for every call a server serves
@@ -33,7 +33,7 @@ use crate::server::{self, ServerSpan};
 ///   services do: their [`Service::call_type`] knows them), and `other` for
 ///   the rest, as A66 asks, so that clients sending arbitrary paths can't
 ///   grow the metrics. [`record_all_methods`](Self::record_all_methods)
-///   names every method instead. A core keeps up to 1024 distinct names;
+///   names every method instead. A slot keeps up to 1024 distinct names;
 ///   past that, calls are recorded as `other`.
 /// - `grpc.status` is the code's name, as `OK` or `DEADLINE_EXCEEDED`: the
 ///   status the client was sent, or `CANCELLED` when the client reset the
@@ -119,8 +119,8 @@ use crate::server::{self, ServerSpan};
 ///
 /// # Building one
 ///
-/// Build one per core (it is `!Send`, as channels are), from a [`Meter`]
-/// shared by all cores:
+/// Build one per slot (it is `!Send`, as channels are), from a [`Meter`]
+/// shared by all slots:
 ///
 /// ```no_run
 /// use grpc_compio::client::{Endpoint, Grpc};
@@ -143,8 +143,8 @@ use crate::server::{self, ServerSpan};
 pub struct OtelObserver {
     side: Side,
     all_methods: bool,
-    /// The `grpc.core` attribute of a server's call metrics, when asked for.
-    core: Option<KeyValue>,
+    /// The `grpc.slot` attribute of a server's call metrics, when asked for.
+    slot: Option<KeyValue>,
     enabled: Enabled,
 }
 
@@ -170,7 +170,7 @@ impl OtelObserver {
         OtelObserver {
             side: Side::Server(Rc::new(server::Instruments::new(meter))),
             all_methods: false,
-            core: None,
+            slot: None,
             enabled: Enabled::default(),
         }
     }
@@ -181,7 +181,7 @@ impl OtelObserver {
         OtelObserver {
             side: Side::Client(Rc::new(client::Instruments::new(meter, target.into()))),
             all_methods: false,
-            core: None,
+            slot: None,
             enabled: Enabled::default(),
         }
     }
@@ -195,13 +195,13 @@ impl OtelObserver {
         self
     }
 
-    /// Records `core` as the `grpc.core` attribute of a server's call
+    /// Records `slot` as the `grpc.slot` attribute of a server's call
     /// metrics (`grpc.server.call.started` and the duration and size
-    /// histograms), for the observer of one core of a per-core server:
-    /// one series per core, which a Prometheus scrape sums unless it asks
-    /// `?per_core=true`. Off by default. A client observer ignores it.
-    pub fn core(mut self, core: &Core) -> Self {
-        self.core = Some(core_attribute(core.id()));
+    /// histograms), for the observer of one slot of a per-slot server:
+    /// one series per slot, which a Prometheus scrape sums unless it asks
+    /// `?per_slot=true`. Off by default. A client observer ignores it.
+    pub fn slot(mut self, slot: &Slot) -> Self {
+        self.slot = Some(slot_attribute(slot.id()));
         self
     }
 
@@ -259,7 +259,7 @@ impl CallObserver for OtelObserver {
                 instruments,
                 call,
                 self.all_methods,
-                self.core.clone(),
+                self.slot.clone(),
             )),
             Side::Client(instruments) => SpanSide::Client(ClientSpan::start(
                 instruments,

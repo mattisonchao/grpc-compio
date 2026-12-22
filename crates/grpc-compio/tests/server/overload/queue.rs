@@ -1,4 +1,4 @@
-//! Call limits per connection and per core: waiting calls, deadlines, full queues, pushback, shutdown and keepalive.
+//! Call limits per connection and per slot: waiting calls, deadlines, full queues, pushback, shutdown and keepalive.
 
 use super::*;
 
@@ -121,7 +121,7 @@ fn no_queue_sheds_every_call_past_the_limit() {
 }
 
 #[test]
-fn a_core_past_its_running_calls_sheds_with_pushback_then_recovers() {
+fn a_slot_past_its_running_calls_sheds_with_pushback_then_recovers() {
     rt::test(|| async {
         let (service, started) = counted_echo();
         let shed = LoadShed::new()
@@ -132,10 +132,10 @@ fn a_core_past_its_running_calls_sheds_with_pushback_then_recovers() {
         let mut two = connect(server.addr).await;
         let a = held(&one).await;
         rt::sleep(10 * MS).await;
-        // The limit is the core's: another connection is shed too.
+        // The limit is the slot's: another connection is shed too.
         let b = call(&mut two, request(&path("Echo"), &[]), framed(b"b")).await;
         assert_eq!(b.code(), Code::ResourceExhausted);
-        assert!(b.status().message().contains("server core"));
+        assert!(b.status().message().contains("server slot"));
         assert_eq!(b.grpc()["grpc-retry-pushback-ms"], "100");
         assert_eq!(started.get(), 1);
 
@@ -147,7 +147,7 @@ fn a_core_past_its_running_calls_sheds_with_pushback_then_recovers() {
 }
 
 #[test]
-fn a_core_past_its_waiting_calls_sheds() {
+fn a_slot_past_its_waiting_calls_sheds() {
     rt::test(|| async {
         let (service, started) = counted_echo();
         let server = Server::builder()
@@ -158,19 +158,19 @@ fn a_core_past_its_waiting_calls_sheds() {
         let two = connect(server.addr).await;
         let a = held(&one).await;
         let b = held(&one).await;
-        // B waits on the core before connection two sends anything.
+        // B waits on the slot before connection two sends anything.
         rt::sleep(10 * MS).await;
         let c = held(&two).await;
-        // Connection two has room in its own queue, but the core has none.
+        // Connection two has room in its own queue, but the slot has none.
         let d = held(&two).await.answer().await;
         assert_eq!(d.code(), Code::ResourceExhausted);
-        assert!(d.status().message().contains("server core"));
+        assert!(d.status().message().contains("server slot"));
         assert_eq!(started.get(), 2);
 
         assert_eq!(a.release(b"a").await.code(), Code::Ok);
         assert_eq!(b.release(b"b").await.code(), Code::Ok);
         assert_eq!(c.release(b"c").await.code(), Code::Ok);
-        // B left the core's queue: there is room again.
+        // B left the slot's queue: there is room again.
         let e = held(&two).await;
         let f = held(&two).await;
         assert_eq!(e.release(b"e").await.code(), Code::Ok);
@@ -254,11 +254,11 @@ fn keepalive_keeps_a_connection_with_waiting_calls() {
 #[test]
 fn routed_calls_count_on_the_connection_they_arrived_on() {
     rt::test(|| async {
-        // Every call is routed to core 1, so core 0 runs none itself.
-        let cores: Vec<Core> = Core::group(2).collect();
+        // Every call is routed to slot 1, so slot 0 runs none itself.
+        let slots: Vec<Slot> = Slot::group(2).collect();
         let key = RouteKey::from(HashPlacement::new(2).key_on(1));
         let route = |server: Server, me: usize| {
-            server.core(&cores[me]).route_by(
+            server.slot(&slots[me]).route_by(
                 HashPlacement::new(2),
                 move |_path: &str, _metadata: &MetadataMap| Route::Key(key),
             )
@@ -269,19 +269,19 @@ fn routed_calls_count_on_the_connection_they_arrived_on() {
         let limited = Server::builder()
             .observer(events.clone())
             .concurrency_limit_per_connection(1);
-        let core0 = common::start(zero, route(limited, 0)).await;
-        let core1 = common::start(one, route(Server::builder(), 1)).await;
-        let h2 = connect(core0.addr).await;
+        let slot0 = common::start(zero, route(limited, 0)).await;
+        let slot1 = common::start(one, route(Server::builder(), 1)).await;
+        let h2 = connect(slot0.addr).await;
         let a = held(&h2).await;
         let b = held(&h2).await;
-        // A runs on core 1 and B waits on core 0's connection.
-        until("A runs on core 1", || started_one.get() == 1).await;
-        until("B queued on core 0", || queued(&events) == 1).await;
+        // A runs on slot 1 and B waits on slot 0's connection.
+        until("A runs on slot 1", || started_one.get() == 1).await;
+        until("B queued on slot 0", || queued(&events) == 1).await;
         assert_eq!((started_zero.get(), started_one.get()), (0, 1));
         assert_eq!(a.release(b"a").await.code(), Code::Ok);
         assert_eq!(b.release(b"b").await.code(), Code::Ok);
         assert_eq!((started_zero.get(), started_one.get()), (0, 2));
-        core0.shutdown().await;
-        core1.shutdown().await;
+        slot0.shutdown().await;
+        slot1.shutdown().await;
     });
 }

@@ -1,9 +1,9 @@
-//! HTTP/3 steering on a per-core server (#27): `PerCore::serve_http3` gives
-//! every core its own UDP socket on one port, and the reuseport program
-//! sends each datagram to the core named in its connection ID. When the
+//! HTTP/3 steering on a per-slot server (#27): `PerSlot::serve_http3` gives
+//! every slot its own UDP socket on one port, and the reuseport program
+//! sends each datagram to the slot named in its connection ID. When the
 //! client's NAT rebinds, its datagrams come from a new address, which the
-//! kernel alone would hash to any core; steering keeps the connection on
-//! the core that owns it, so it carries on.
+//! kernel alone would hash to any slot; steering keeps the connection on
+//! the slot that owns it, so it carries on.
 
 use std::cell::Cell;
 use std::collections::HashSet;
@@ -16,29 +16,29 @@ use std::time::Duration;
 use compio_sim::machine;
 use compio_sim::net::{Group, Rebinding, rebind_nat};
 use compio_sim::process;
-use grpc_compio::client::{Channel, CoreAwareChannel, Endpoint, Grpc as Client};
+use grpc_compio::client::{Channel, Endpoint, Grpc as Client, SlotAwareChannel};
 use grpc_compio::codec::ProstCodec;
-use grpc_compio::routing::Core;
+use grpc_compio::routing::Slot;
 use grpc_compio::rt::sim::stress::{self, Kind, Stress};
 use grpc_compio::rt::{self};
-use grpc_compio::server::{Call, Grpc, NamedService, PerCore, Server, Service};
+use grpc_compio::server::{Call, Grpc, NamedService, PerSlot, Server, Service};
 use grpc_compio::transport::{ClientTlsConfig, ServerTlsConfig};
 use grpc_compio::{Code, Request, Response, Status};
 
 use crate::certs::Pki;
 use crate::placements::{HashPlacement, shard_router};
 
-/// The server's cores.
-const CORES: usize = 4;
+/// The server's slots.
+const SLOTS: usize = 4;
 
 /// The server's port.
 const PORT: u16 = 443;
 
 #[derive(Clone, PartialEq, prost::Message)]
 struct Msg {
-    /// The core that answered.
+    /// The slot that answered.
     #[prost(uint32, tag = "1")]
-    core: u32,
+    slot: u32,
     /// The client's address, as the handler saw it.
     #[prost(string, tag = "2")]
     peer: String,
@@ -46,9 +46,9 @@ struct Msg {
 
 type Codec = ProstCodec<Msg, Msg>;
 
-/// Answers with the core it runs on and the client's address.
+/// Answers with the slot it runs on and the client's address.
 struct Where {
-    core: u32,
+    slot: u32,
 }
 
 impl NamedService for Where {
@@ -57,11 +57,11 @@ impl NamedService for Where {
 
 impl Service for Where {
     async fn call(&self, call: Call) -> Status {
-        let core = self.core;
+        let slot = self.slot;
         Grpc::new(Codec::default())
             .unary(call, move |req: Request<Msg>| async move {
                 let peer = req.remote_addr().map(|a| a.to_string()).unwrap_or_default();
-                Ok(Response::new(Msg { core, peer }))
+                Ok(Response::new(Msg { slot, peer }))
             })
             .await
     }
@@ -108,7 +108,7 @@ fn counted_tls(pki: &Pki, handshakes: Arc<Handshakes>) -> ServerTlsConfig {
     ServerTlsConfig::from_rustls(Arc::new(config))
 }
 
-/// A per-core HTTP/3 server on its own machine, `CORES` cores, serving
+/// A per-slot HTTP/3 server on its own machine, `SLOTS` slots, serving
 /// [`Where`] and the stress service, steering as `steering` says, with
 /// owners placed by [`HashPlacement`]. Returns its address.
 fn start_server(pki: &Pki, handshakes: &Arc<Handshakes>, steering: bool) -> SocketAddr {
@@ -117,21 +117,21 @@ fn start_server(pki: &Pki, handshakes: &Arc<Handshakes>, steering: bool) -> Sock
     let tls = counted_tls(pki, handshakes.clone());
     process::Builder::new("h3")
         .machine(host)
-        .cores(CORES)
+        .cores(SLOTS)
         .spawn(move || {
             let tls = tls.clone();
             async move {
                 let addr = SocketAddr::from(([0, 0, 0, 0], PORT));
-                let server = PerCore::new(CORES)
-                    .serve_http3(addr, move |core: Core| {
+                let server = PerSlot::new(SLOTS)
+                    .serve_http3(addr, move |slot: Slot| {
                         Server::builder()
                             .tls_config(tls.clone())
                             .unwrap()
                             .http3_steering(steering)
-                            .core(&core)
-                            .route_by(HashPlacement::new(core.count()), shard_router)
+                            .slot(&slot)
+                            .route_by(HashPlacement::new(slot.count()), shard_router)
                             .add_service(Where {
-                                core: core.id().get(),
+                                slot: slot.id().get(),
                             })
                             .add_service(stress::service())
                     })
@@ -152,7 +152,7 @@ fn endpoint(pki: &Pki, addr: SocketAddr) -> Endpoint {
         .unwrap()
 }
 
-/// Which core answers a call on `client`, and the client address it saw.
+/// Which slot answers a call on `client`, and the client address it saw.
 async fn where_(client: &Client<Channel>) -> Result<Msg, Status> {
     let reply = client
         .unary(
@@ -193,19 +193,19 @@ async fn rebind() {
     rebind_nat(Group::outside(), how);
 }
 
-/// One connection, owned by whichever core the kernel hashed its first
+/// One connection, owned by whichever slot the kernel hashed its first
 /// Initial to, across NAT rebindings: every call succeeds, the client never
-/// redials, the owner core answers every call, and after each rebinding
+/// redials, the owner slot answers every call, and after each rebinding
 /// the handler sees the client's new address, the same for the whole round.
 #[test]
-fn a_connection_stays_on_its_accepting_core_across_nat_rebindings() {
+fn a_connection_stays_on_its_accepting_slot_across_nat_rebindings() {
     rt::test(|| async {
         let pki = Pki::new();
         let handshakes = Arc::new(Handshakes::default());
         let addr = start_server(&pki, &handshakes, true);
         let client = Client::new(endpoint(&pki, addr).connect_lazy());
         let first = first_answer(&client).await;
-        let (owner, mut peer) = (first.core, first.peer);
+        let (owner, mut peer) = (first.slot, first.peer);
         let connections = handshakes.count();
         assert!(connections >= 1, "the server saw the handshake");
         for round in 0..8 {
@@ -215,7 +215,7 @@ fn a_connection_stays_on_its_accepting_core_across_nat_rebindings() {
                 let answer = where_(&client)
                     .await
                     .unwrap_or_else(|status| panic!("round {round}, call {call}: {status:?}"));
-                assert_eq!(answer.core, owner, "round {round}: the owner core answers");
+                assert_eq!(answer.slot, owner, "round {round}: the owner slot answers");
                 match &seen {
                     None => {
                         assert_ne!(answer.peer, peer, "round {round}: a new client address");
@@ -235,8 +235,8 @@ fn a_connection_stays_on_its_accepting_core_across_nat_rebindings() {
 }
 
 /// Without steering, connection IDs are random and the kernel's hash spreads
-/// datagrams over the cores (`Server::http3_steering(false)`): after a NAT
-/// rebinding a connection's datagrams can land on a core that doesn't own
+/// datagrams over the slots (`Server::http3_steering(false)`): after a NAT
+/// rebinding a connection's datagrams can land on a slot that doesn't own
 /// it, and the connection is lost. The client recovers: a call that fails
 /// does so as `Unavailable`, and calls succeed again on a new connection.
 #[test]
@@ -269,7 +269,7 @@ fn without_steering_the_client_recovers_from_nat_rebindings() {
                 .await
                 .unwrap_or_else(|_| panic!("round {round}: never recovered"));
             // A new handshake if and only if a call was lost: a rebinding
-            // that lands on the owner core's socket (1 in `CORES`) loses
+            // that lands on the owner slot's socket (1 in `SLOTS`) loses
             // nothing.
             if lost == 0 {
                 assert_eq!(handshakes.count(), connections, "round {round}: no redial");
@@ -347,9 +347,9 @@ fn streams_in_flight_carry_on_across_nat_rebindings() {
     });
 }
 
-/// A call through a core-aware channel, for `key`: the core that answered,
+/// A call through a slot-aware channel, for `key`: the slot that answered,
 /// and the owner the server hinted, if it did.
-async fn routed(client: &Client<CoreAwareChannel>, key: u64) -> (u32, Option<u32>) {
+async fn routed(client: &Client<SlotAwareChannel>, key: u64) -> (u32, Option<u32>) {
     let mut req = Request::new(Msg::default());
     req.metadata_mut()
         .insert("shard-id", key.to_string().parse().unwrap());
@@ -359,20 +359,20 @@ async fn routed(client: &Client<CoreAwareChannel>, key: u64) -> (u32, Option<u32
         .unwrap();
     let hint = reply
         .metadata()
-        .get("compio-owner-core")
+        .get("compio-owner-slot")
         .map(|v| v.to_str().unwrap().parse().unwrap());
-    (reply.into_inner().core, hint)
+    (reply.into_inner().slot, hint)
 }
 
-/// A key that `placement` places on `core`.
-fn key_on(placement: &HashPlacement, core: u32) -> u64 {
+/// A key that `placement` places on `slot`.
+fn key_on(placement: &HashPlacement, slot: u32) -> u64 {
     (0..)
-        .find(|&key| placement.owner(key).get() == core)
+        .find(|&key| placement.owner(key).get() == slot)
         .unwrap()
 }
 
-/// A core-aware client steers each key's calls to a connection on its
-/// owner core, and they stay there across NAT rebindings.
+/// A slot-aware client steers each key's calls to a connection on its
+/// owner slot, and they stay there across NAT rebindings.
 #[test]
 fn steered_calls_stay_on_their_owner_across_nat_rebindings() {
     rt::test(|| async {
@@ -380,13 +380,13 @@ fn steered_calls_stay_on_their_owner_across_nat_rebindings() {
         let handshakes = Arc::new(Handshakes::default());
         let addr = start_server(&pki, &handshakes, true);
         first_answer(&Client::new(endpoint(&pki, addr).connect_lazy())).await;
-        let channel = CoreAwareChannel::new(endpoint(&pki, addr)).route_by(shard_router);
+        let channel = SlotAwareChannel::new(endpoint(&pki, addr)).route_by(shard_router);
         let client = Client::new(channel.clone());
-        let placement = HashPlacement::new(CORES as u32);
-        for owner in 0..CORES as u32 {
+        let placement = HashPlacement::new(SLOTS as u32);
+        for owner in 0..SLOTS as u32 {
             let key = key_on(&placement, owner);
-            let (core, _) = routed(&client, key).await;
-            assert_eq!(core, owner, "the owner answers, by a hop if need be");
+            let (slot, _) = routed(&client, key).await;
+            assert_eq!(slot, owner, "the owner answers, by a hop if need be");
             let steered = rt::timeout(Duration::from_secs(30), async {
                 loop {
                     if routed(&client, key).await == (owner, None) {
@@ -403,7 +403,7 @@ fn steered_calls_stay_on_their_owner_across_nat_rebindings() {
                     assert_eq!(
                         routed(&client, key).await,
                         (owner, None),
-                        "round {round}: stays steered to core {owner}"
+                        "round {round}: stays steered to slot {owner}"
                     );
                 }
             }

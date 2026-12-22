@@ -7,7 +7,7 @@
 
 <h2 align="center">grpc-compio</h2>
 
-A gRPC framework for [compio]'s thread-per-core runtime (io_uring on Linux). Handlers run on the core that accepted the call, with no `Send` bound, over HTTP/2 and HTTP/3.
+A gRPC framework for [compio]'s thread-per-core runtime (io_uring on Linux). Handlers run on the slot that accepted the call, with no `Send` bound, over HTTP/2 and HTTP/3.
 
 <p align="center">
   <a href="skills/README.md">Skills</a> | <a href="skills/getting-started/SKILL.md">Getting started</a> | <a href="skills/architecture/SKILL.md">Architecture</a> | <a href="https://docs.rs/grpc-compio">API</a> | <a href="https://github.com/mattisonchao/grpc-compio/releases">Releases</a>
@@ -22,11 +22,11 @@ A gRPC framework for [compio]'s thread-per-core runtime (io_uring on Linux). Han
 
 ### Why grpc-compio
 
-Thread-per-core services keep their state on each core and never share it across threads. Existing Rust gRPC stacks run on tokio, hyper and tower and require `Send` handlers, so they don't fit that model. grpc-compio is built for it, on compio and io_uring:
+Thread-per-core services keep their state on each slot and never share it across threads. Existing Rust gRPC stacks run on tokio, hyper and tower and require `Send` handlers, so they don't fit that model. grpc-compio is built for it, on compio and io_uring:
 
-- **Every core serves its own connections.** All cores listen on the same port (`SO_REUSEPORT`); a connection and its calls stay on the core that accepted it.
-- **Handlers are plain `async fn` with no `Send` bound.** Per-core state lives in `Rc` and `RefCell`, without locks or atomics on the request path.
-- **Core routing.** With `route_by`, the server runs each call on the core that owns its key (a shard, a tenant), using your own `Router` and `Placement`, and names that core in a `compio-owner-core` header. `CoreAwareChannel` learns it and opens a connection steered to that core, with `CONNECT core-K` on HTTP/2 or a connection ID naming the core on HTTP/3, so later calls skip the hop.
+- **Every slot serves its own connections.** All slots listen on the same port (`SO_REUSEPORT`); a connection and its calls stay on the slot that accepted it.
+- **Handlers are plain `async fn` with no `Send` bound.** Per-slot state lives in `Rc` and `RefCell`, without locks or atomics on the request path.
+- **Slot routing.** With `route_by`, the server runs each call on the slot that owns its key (a shard, a tenant), using your own `Router` and `Placement`, and names that slot in a `compio-owner-slot` header. `SlotAwareChannel` learns it and opens a connection steered to that slot, with `CONNECT slot-K` on HTTP/2 or a connection ID naming the slot on HTTP/3, so later calls skip the hop.
 - **Flow control stays with the application.** Window capacity is released only when a handler takes a message, so one slow stream never stalls the others on its connection.
 
 More in [the architecture overview](skills/architecture/SKILL.md).
@@ -44,13 +44,13 @@ What CI runs on each push to main (pull requests run Linux x86_64 only). `just p
 | Linux x86_64 | `ubuntu-latest` | every feature; compio's polling driver alone; the MSRV; the sim e2e scenarios (64 seeds per push, 10,000 nightly) and the workspace build on the simulator |
 | Linux arm64 | `ubuntu-24.04-arm` | every feature; the sim e2e scenarios (64 seeds) and the workspace build on the simulator |
 | macOS arm64 | `macos-latest` | every feature |
-| Windows | — | not supported yet: serving on every core relies on `SO_REUSEPORT`, and `unix:` targets are Unix-only |
+| Windows | — | not supported yet: serving on every slot relies on `SO_REUSEPORT`, and `unix:` targets are Unix-only |
 
 Linux only:
 
 - compio's io_uring driver (the `io-uring` feature). macOS uses polling (kqueue).
-- Spreading connections across the per-core listeners of `PerCore::serve`: Linux's `SO_REUSEPORT` balances them, macOS's doesn't.
-- HTTP/3 connection-ID steering (`bind_http3_per_core`, `PerCore::serve_http3`): the classic BPF program that sends each datagram to the core its connection ID names. Elsewhere datagrams are hashed, so an HTTP/3 connection doesn't survive its client's address changing, and a steering client can't pick its core.
+- Spreading connections across the per-slot listeners of `PerSlot::serve`: Linux's `SO_REUSEPORT` balances them, macOS's doesn't.
+- HTTP/3 connection-ID steering (`bind_http3_per_slot`, `PerSlot::serve_http3`): the classic BPF program that sends each datagram to the slot its connection ID names. Elsewhere datagrams are hashed, so an HTTP/3 connection doesn't survive its client's address changing, and a steering client can't pick its slot.
 
 ### Features
 
@@ -73,7 +73,7 @@ Linux only:
 | ✅ | HTTP/3 over QUIC | [G2] | grpc-compio |
 | ✅ | grpc-web for browsers, over HTTP/1.1 and HTTP/2, with CORS | — | grpc-compio-web |
 | ✅ | Interceptors, overload protection, custom transports | — | grpc-compio |
-| ⭐ | Core routing (server and client) | — | grpc-compio |
+| ⭐ | Slot routing (server and client) | — | grpc-compio |
 
 ✅ supported · ⭐ only in grpc-compio · [every gRFC, with notes](skills/reference/compatibility.md#grfcs)
 

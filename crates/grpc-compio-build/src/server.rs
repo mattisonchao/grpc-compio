@@ -195,7 +195,7 @@ fn handler_trait<S: Service>(
         .iter()
         .map(|m| handler_method(m, settings, names));
 
-    // Implementations run on one core and their futures are not `Send`, so
+    // Implementations run on one slot and their futures are not `Send`, so
     // `async fn` in this public trait is intended.
     quote! {
         #doc

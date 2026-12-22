@@ -150,7 +150,7 @@ struct Call {
     /// The call's final status, once known.
     status: Option<Status>,
     hooks: Vec<Hook>,
-    /// What sees the call's events: its observers, and the core-aware
+    /// What sees the call's events: its observers, and the slot-aware
     /// channel's hint reader.
     taps: Vec<Box<dyn Tap>>,
     /// The hooks layers attached to the call.

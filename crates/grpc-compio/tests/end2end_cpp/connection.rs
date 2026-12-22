@@ -1,4 +1,4 @@
-//! gRPC C++'s core end-to-end scenarios for connection lifetimes: keep-alive,
+//! gRPC C++'s slot end-to-end scenarios for connection lifetimes: keep-alive,
 //! and the server's age and idle limits, with grpc-compio's client. Each
 //! test names the C++ file it comes from, under
 //! grpc/test/core/end2end/tests. Runs on compio and under the deterministic
@@ -27,7 +27,7 @@ fn client(addr: std::net::SocketAddr) -> Client<Channel> {
     Client::new(endpoint.connect_lazy())
 }
 
-/// A unary call to `/e2e.Core/foo` with a `timeout`.
+/// A unary call to `/e2e.Slot/foo` with a `timeout`.
 async fn call_foo(client: &Client<Channel>, timeout: Duration) -> Result<(), Status> {
     let mut request = Request::new(Empty {});
     request.set_timeout(timeout);

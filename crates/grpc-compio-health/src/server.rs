@@ -1,16 +1,16 @@
-//! The reporter that owns the statuses and the per-core service that serves
+//! The reporter that owns the statuses and the per-slot service that serves
 //! them.
 //!
 //! All statuses sit in one table behind the [`HealthReporter`]. Every
 //! effective change swaps in a new copy of the table and advances an epoch
-//! counter. A core's [`HealthService`] keeps the copy it last saw and only
+//! counter. A slot's [`HealthService`] keeps the copy it last saw and only
 //! takes the lock again once the epoch moves, so `Check` and `List` are
 //! normally lock-free.
 //!
-//! `Watch` calls park on their own core. The first one on a core starts a
+//! `Watch` calls park on their own slot. The first one on a slot starts a
 //! small pump task that sleeps until the epoch moves and then wakes that
-//! core's parked watchers, so an update from another thread costs one
-//! cross-thread wakeup per core rather than one per watcher.
+//! slot's parked watchers, so an update from another thread costs one
+//! cross-thread wakeup per slot rather than one per watcher.
 
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, HashMap};
@@ -35,9 +35,9 @@ use crate::pb::{HealthCheckRequest, HealthCheckResponse, HealthListRequest, Heal
 const LIST_LIMIT: usize = 100;
 
 /// Builds a fresh [`HealthReporter`] together with a [`HealthServer`] that
-/// serves it on the calling core.
+/// serves it on the calling slot.
 ///
-/// Other cores get their own server from [`HealthReporter::service`].
+/// Other slots get their own server from [`HealthReporter::service`].
 pub fn health_reporter() -> (HealthReporter, HealthServer<HealthService>) {
     let reporter = HealthReporter::default();
     let server = reporter.service().into_server();
@@ -53,12 +53,12 @@ struct State {
     paused: bool,
 }
 
-/// What every core shares.
+/// What every slot shares.
 struct Registry {
     state: RwLock<State>,
     /// Advanced, with `state` write-locked, on every effective change.
     epoch: AtomicU64,
-    /// Pump tasks (at most one per core) waiting for the epoch to move.
+    /// Pump tasks (at most one per slot) waiting for the epoch to move.
     pumps: Mutex<Vec<Waker>>,
 }
 
@@ -107,7 +107,7 @@ impl Registry {
 /// Sets the statuses served by the health service.
 ///
 /// The reporter can be cloned cheaply and used from any thread; every
-/// [`HealthService`] made from it, on any core, sees each update. A new
+/// [`HealthService`] made from it, on any slot, sees each update. A new
 /// reporter already marks the server as a whole (the empty service name)
 /// as serving.
 #[derive(Clone)]
@@ -132,7 +132,7 @@ impl HealthReporter {
         }
     }
 
-    /// Makes a health service bound to the calling core. Serve it by
+    /// Makes a health service bound to the calling slot. Serve it by
     /// wrapping it in a [`HealthServer`].
     pub fn service(&self) -> HealthService {
         HealthService {
@@ -229,13 +229,13 @@ impl fmt::Debug for HealthReporter {
     }
 }
 
-/// The part of the health service that belongs to one core.
+/// The part of the health service that belongs to one slot.
 struct Local {
     registry: Arc<Registry>,
     /// The epoch of `table`.
     epoch: Cell<u64>,
     table: RefCell<Arc<Table>>,
-    /// Wakers of this core's `Watch` streams, by stream key (in the order
+    /// Wakers of this slot's `Watch` streams, by stream key (in the order
     /// the streams started).
     parked: RefCell<BTreeMap<u64, Waker>>,
     next_key: Cell<u64>,
@@ -256,7 +256,7 @@ impl Local {
         }
     }
 
-    /// This core's copy of the table, refreshed if it is out of date.
+    /// This slot's copy of the table, refreshed if it is out of date.
     fn table(&self) -> Arc<Table> {
         if self.registry.epoch.load(Ordering::Acquire) != self.epoch.get() {
             let (epoch, table) = self.registry.snapshot();
@@ -311,10 +311,10 @@ async fn run_pump(registry: Arc<Registry>, local: Weak<Local>, mut since: u64) {
     }
 } // coverage: unreachable (the loop only ends at the break above)
 
-/// One core's `grpc.health.v1.Health` implementation.
+/// One slot's `grpc.health.v1.Health` implementation.
 ///
-/// Get one from [`HealthReporter::service`]. It is tied to the core that
-/// made it and is not `Send`; clones share that core's state.
+/// Get one from [`HealthReporter::service`]. It is tied to the slot that
+/// made it and is not `Send`; clones share that slot's state.
 #[derive(Clone)]
 pub struct HealthService {
     local: Rc<Local>,

@@ -17,7 +17,7 @@ use crate::request::ConnectInfo;
 ///
 /// Set one with
 /// [`Server::connection_gate`](crate::server::Server::connection_gate). It runs on
-/// the core that accepted the connection, before any TLS handshake, so it
+/// the slot that accepted the connection, before any TLS handshake, so it
 /// sees only the addresses.
 pub trait ConnectionGate: 'static {
     /// How to serve `connection`, if at all.
@@ -118,7 +118,7 @@ impl Admission {
     }
 
     /// Check every call of the connection with `filter` before its handler
-    /// runs (and before core routing hands it elsewhere).
+    /// runs (and before slot routing hands it elsewhere).
     pub fn call_filter(mut self, filter: Rc<dyn CallFilter>) -> Self {
         self.filter = Some(filter);
         self
@@ -134,9 +134,9 @@ impl Admission {
 /// Accepts or refuses a call from its head alone, before anything else is
 /// spent on it.
 ///
-/// A filter runs on the core that accepted the call, as soon as its head
+/// A filter runs on the slot that accepted the call, as soon as its head
 /// has passed the protocol checks: before the call is handed to its owner
-/// core (see [`Server::route_by`](crate::server::Server::route_by)), and
+/// slot (see [`Server::route_by`](crate::server::Server::route_by)), and
 /// before a call task starts or any of its body is read. `Err(status)`
 /// answers the call with `status` at once, in one header block. The
 /// [observer](crate::service::CallObserver) sees a refused call start and
@@ -249,7 +249,7 @@ pub(crate) struct DrainInner {
 
 /// Drains the connections admitted with it: each sends GOAWAY, lets its
 /// calls finish (for at most the grace, when there is one), then closes.
-/// Others are untouched. Per core, like the connections.
+/// Others are untouched. Per slot, like the connections.
 #[derive(Clone, Default)]
 pub struct Drain(Rc<DrainInner>);
 

@@ -27,7 +27,7 @@ const MS: Duration = Duration::from_millis(1);
 /// connection.
 type Peers = Rc<RefCell<Vec<SocketAddr>>>;
 
-/// Serves `e2e.Core`: `Sleep` answers after a second, anything else at
+/// Serves `e2e.Slot`: `Sleep` answers after a second, anything else at
 /// once, all UNIMPLEMENTED.
 async fn serve(peers: &Peers) -> Running {
     let peers = peers.clone();

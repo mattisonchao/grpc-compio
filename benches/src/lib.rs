@@ -90,18 +90,18 @@ impl fmt::Display for Transport {
     }
 }
 
-/// How calls find their core (grpc-compio only; see `grpc_compio::routing`).
+/// How calls find their slot (grpc-compio only; see `grpc_compio::routing`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Routing {
-    /// No core routing: each call runs on the core that accepted its
+    /// No slot routing: each call runs on the slot that accepted its
     /// connection.
     None,
     /// The server routes each call by its `bench-key` to the key's owner
-    /// core, and a plain client sends it wherever its connection landed, so
-    /// most calls hop between server cores.
+    /// slot, and a plain client sends it wherever its connection landed, so
+    /// most calls hop between server slots.
     Hop,
-    /// The same server, with a `CoreAwareChannel` client that steers each
-    /// key's calls to its owner core: no hops once the channel has learned
+    /// The same server, with a `SlotAwareChannel` client that steers each
+    /// key's calls to its owner slot: no hops once the channel has learned
     /// where each key lives.
     Steer,
 }
@@ -132,7 +132,7 @@ impl fmt::Display for Routing {
 /// The metadata key that carries a call's routing key.
 pub const KEY_HEADER: &str = "bench-key";
 
-/// The core-routing router the benchmark server and the steering client
+/// The slot-routing router the benchmark server and the steering client
 /// share: the `bench-key` header's number is the key; a call without one
 /// runs where it arrived.
 pub fn key_router(
@@ -149,14 +149,14 @@ pub fn key_router(
     }
 }
 
-/// Key `k` lives on core `k % cores`.
+/// Key `k` lives on slot `k % slots`.
 #[derive(Debug, Clone, Copy)]
 pub struct ModuloPlacement(pub u32);
 
 impl grpc_compio::routing::Placement for ModuloPlacement {
     fn lookup(&self, key: grpc_compio::routing::RouteKey) -> grpc_compio::routing::Lookup {
-        use grpc_compio::routing::{CoreId, Lookup};
-        Lookup::Core(CoreId::new((key.get() % u64::from(self.0)) as u32))
+        use grpc_compio::routing::{Lookup, SlotId};
+        Lookup::Slot(SlotId::new((key.get() % u64::from(self.0)) as u32))
     }
 }
 
@@ -165,13 +165,13 @@ impl grpc_compio::routing::Placement for ModuloPlacement {
 pub struct Options {
     /// The server address.
     pub addr: SocketAddr,
-    /// Server: cores (threads) to serve on. Client: cores to send from.
+    /// Server: slots (threads) to serve on. Client: slots to send from.
     pub threads: usize,
     /// The kind of call (client only).
     pub rpc: Rpc,
     /// Payload size in bytes (client only).
     pub size: usize,
-    /// Calls or streams in flight at once, over all cores (client only).
+    /// Calls or streams in flight at once, over all slots (client only).
     pub concurrency: usize,
     /// How long to measure, after the warm-up (client only).
     pub duration: Duration,
@@ -179,9 +179,9 @@ pub struct Options {
     pub warmup: Duration,
     /// HTTP/2 or HTTP/3 (grpc-compio only).
     pub transport: Transport,
-    /// Core routing (grpc-compio only).
+    /// Slot routing (grpc-compio only).
     pub routing: Routing,
-    /// Client: connections per client core (default 1). More connections
+    /// Client: connections per client slot (default 1). More connections
     /// show the server's memory per connection.
     pub connections: usize,
     /// Where the HTTP/3 server writes its certificate (`cert.pem`) and the
@@ -235,31 +235,31 @@ impl Options {
         Ok(options)
     }
 
-    /// Client cores that get at least one worker.
+    /// Client slots that get at least one worker.
     pub fn client_threads(&self) -> usize {
         self.threads.min(self.concurrency)
     }
 
-    /// How many workers client core `core` runs: the concurrency spread
-    /// evenly over the client cores.
-    pub fn workers_on(&self, core: usize) -> usize {
+    /// How many workers client slot `slot` runs: the concurrency spread
+    /// evenly over the client slots.
+    pub fn workers_on(&self, slot: usize) -> usize {
         let threads = self.client_threads();
-        self.concurrency / threads + usize::from(core < self.concurrency % threads)
+        self.concurrency / threads + usize::from(slot < self.concurrency % threads)
     }
 
-    /// The first worker of client core `core`, counting over all cores: a
+    /// The first worker of client slot `slot`, counting over all slots: a
     /// worker's number is also its routing key, so keys spread evenly over
-    /// the server cores.
-    pub fn first_worker_on(&self, core: usize) -> usize {
-        (0..core).map(|c| self.workers_on(c)).sum()
+    /// the server slots.
+    pub fn first_worker_on(&self, slot: usize) -> usize {
+        (0..slot).map(|c| self.workers_on(c)).sum()
     }
 
-    /// Fails unless these are the h2 options without core routing, for
+    /// Fails unless these are the h2 options without slot routing, for
     /// `framework`'s binaries, which have neither.
     pub fn h2_without_routing(&self, framework: &str) -> Result<(), String> {
         if self.transport != Transport::H2 || self.routing != Routing::None {
             return Err(format!(
-                "{framework} runs h2 without core routing only (got {} with routing {})",
+                "{framework} runs h2 without slot routing only (got {} with routing {})",
                 self.transport, self.routing
             ));
         }
@@ -320,7 +320,7 @@ impl Window {
     }
 }
 
-/// Latencies seen by one worker or core, merged into one at the end.
+/// Latencies seen by one worker or slot, merged into one at the end.
 #[derive(Debug, Clone)]
 pub struct Recorder {
     histogram: Histogram<u64>,

@@ -49,7 +49,7 @@ use opentelemetry::metrics::{
 /// by name ([`OtelMetricsBuilder::enable_metrics`]). Optional labels are
 /// recorded only when asked for ([`OtelMetricsBuilder::optional_labels`]).
 ///
-/// One recorder serves every core (it is `Send + Sync` and cheap to clone):
+/// One recorder serves every slot (it is `Send + Sync` and cheap to clone):
 /// give it to the endpoints channels are made from and to the xDS client.
 ///
 /// ```no_run
@@ -78,7 +78,7 @@ pub struct OtelMetrics {
     instruments: Arc<HashMap<&'static str, Recorded>>,
     callbacks: Callbacks,
     /// The meter it was built in, for instruments added later
-    /// ([`per_core`](Self::per_core)).
+    /// ([`per_slot`](Self::per_slot)).
     pub(crate) meter: Meter,
     /// Callback instruments added later, held so their callbacks stay
     /// registered.
@@ -86,7 +86,7 @@ pub struct OtelMetrics {
 }
 
 /// Instruments [`OtelMetrics`] holds, never reads.
-// Added when a per-core server is given, never on a call's path: a lock is
+// Added when a per-slot server is given, never on a call's path: a lock is
 // fine.
 #[allow(clippy::disallowed_types)]
 pub(crate) type Held = Arc<Mutex<Vec<Box<dyn std::any::Any + Send + Sync>>>>;

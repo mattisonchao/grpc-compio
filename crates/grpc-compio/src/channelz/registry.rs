@@ -18,7 +18,7 @@ use crate::rt;
 /// The page size when a request asks for none.
 pub const DEFAULT_PAGE_SIZE: usize = 100;
 
-/// How long a reader waits for a core to answer. A core that doesn't
+/// How long a reader waits for a slot to answer. A slot that doesn't
 /// answer in time (stopped, or blocked) has its entities left out.
 const ANSWER_TIMEOUT: Duration = Duration::from_secs(5);
 
@@ -241,13 +241,13 @@ impl Channelz {
         self.shared.trace_memory.load(Ordering::Relaxed)
     }
 
-    /// Registers a server served on this core. Must be called on a
+    /// Registers a server served on this slot. Must be called on a
     /// runtime: it starts the task that answers for the server's counters.
     pub fn server(&self, name: impl Into<String>) -> ServerNode {
         ServerNode::new(self, name.into())
     }
 
-    /// Registers a top-level channel to `target`, on this core. Must be
+    /// Registers a top-level channel to `target`, on this slot. Must be
     /// called on a runtime, as [`server`](Self::server).
     pub fn channel(&self, target: impl Into<String>) -> ChannelNode {
         ChannelNode::new(self, target.into())
@@ -325,7 +325,7 @@ impl Channelz {
             .collect()
     }
 
-    /// Asks each plan's core for its stats; plans whose entity is gone are
+    /// Asks each plan's slot for its stats; plans whose entity is gone are
     /// left out.
     async fn resolve(plans: Vec<Plan>) -> Vec<(Plan, Stats)> {
         // One ask per scope, all sent before waiting on any.

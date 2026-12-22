@@ -99,30 +99,30 @@ fn a_server_restarts_on_its_port_right_after_serving() {
     });
 }
 
-/// `PerCore::serve` starts threads, so compio only.
+/// `PerSlot::serve` starts threads, so compio only.
 #[test]
-fn serving_per_core_binds_a_port_that_still_has_connections() {
-    use grpc_compio::server::PerCore;
+fn serving_per_slot_binds_a_port_that_still_has_connections() {
+    use grpc_compio::server::PerSlot;
 
     let (addr, _connection) = rt::block_on(port_with_a_live_connection());
-    let server = PerCore::new(2)
-        .serve(addr, |_core| Server::builder().add_service(Okay))
-        .expect("binding a port that still carries a connection, on every core");
+    let server = PerSlot::new(2)
+        .serve(addr, |_slot| Server::builder().add_service(Okay))
+        .expect("binding a port that still carries a connection, on every slot");
     server.shutdown();
     server.join().unwrap();
 }
 
 #[test]
-fn per_core_servers_start_on_a_port_that_still_has_connections() {
-    use grpc_compio::server::PerCore;
+fn per_slot_servers_start_on_a_port_that_still_has_connections() {
+    use grpc_compio::server::PerSlot;
 
     rt::test(|| async {
         let started = async {
             let (addr, _connection) = port_with_a_live_connection().await;
-            let server = PerCore::new(2)
-                .start(addr, |_core| Server::builder().add_service(Okay))
+            let server = PerSlot::new(2)
+                .start(addr, |_slot| Server::builder().add_service(Okay))
                 .await
-                .expect("binding a port that still carries a connection, on every core");
+                .expect("binding a port that still carries a connection, on every slot");
             server.shutdown();
             server.wait().await.unwrap();
         };

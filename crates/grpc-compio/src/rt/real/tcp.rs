@@ -43,7 +43,7 @@ impl SocketOptions {
     }
 }
 
-/// A listening TCP socket on this core.
+/// A listening TCP socket on this slot.
 #[derive(Debug)]
 pub struct TcpListener(compio::net::TcpListener);
 
@@ -172,11 +172,11 @@ pub struct TcpStream {
     io: SocketIo<compio::net::TcpStream>,
     local: SocketAddr,
     peer: SocketAddr,
-    /// Bytes read from the socket before it got here (on another core),
+    /// Bytes read from the socket before it got here (on another slot),
     /// served before the socket's own.
     replay: Bytes,
     /// The zero-copy threshold it was made with (`TcpOptions::tx_zerocopy`),
-    /// kept for a move to another core.
+    /// kept for a move to another slot.
     #[cfg_attr(any(compio_sim, not(feature = "server")), allow(dead_code))]
     tx_zerocopy: Option<usize>,
     /// Told about the socket's I/O, once [`observe`](Self::observe)d.
@@ -230,7 +230,7 @@ impl TcpStream {
 
     /// [`from_std`](Self::from_std), sending writes of at least
     /// `tx_zerocopy` bytes zero-copy: for a connection moved from another
-    /// core, which keeps the threshold it had there.
+    /// slot, which keeps the threshold it had there.
     pub(crate) fn from_std_with(
         stream: std::net::TcpStream,
         tx_zerocopy: Option<usize>,
@@ -344,7 +344,7 @@ impl TcpStream {
         };
     }
 
-    /// Takes the socket out of compio, to move it to another core.
+    /// Takes the socket out of compio, to move it to another slot.
     ///
     /// The caller must have consumed every byte it looked at, and have no
     /// read or write in flight: its last look consumed everything, and its

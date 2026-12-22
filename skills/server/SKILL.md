@@ -1,11 +1,11 @@
 ---
 name: server
-description: Configure and run a grpc-compio server: builder options, services, serving on every core, graceful shutdown, keep-alive, connection idle/age limits, resource limits and overload protection (connection limits, per-connection concurrency limits, load shedding). Use when building or tuning a server.
+description: Configure and run a grpc-compio server: builder options, services, serving on every slot, graceful shutdown, keep-alive, connection idle/age limits, resource limits and overload protection (connection limits, per-connection concurrency limits, load shedding). Use when building or tuning a server.
 ---
 
 # Server
 
-A server is a `Server::builder()`, one or more services, and a serve call. Everything runs on the core that serves it.
+A server is a `Server::builder()`, one or more services, and a serve call. Everything runs on the slot that serves it.
 
 ```rust
 use std::time::Duration;
@@ -60,7 +60,7 @@ let router = Server::builder().add_routes(builder.routes());
 
 ## Handlers that keep their service
 
-`grpc_compio_build::configure().use_rc_self(true)` (tonic's `use_arc_self`) generates service traits whose methods take `self: Rc<Self>`, so a handler can move its service into a task it spawns. Handlers run on one core and need no `Send`, so it's an `Rc`, not an `Arc`. Share an existing `Rc` with `FooServer::from_rc(rc)`.
+`grpc_compio_build::configure().use_rc_self(true)` (tonic's `use_arc_self`) generates service traits whose methods take `self: Rc<Self>`, so a handler can move its service into a task it spawns. Handlers run on one slot and need no `Send`, so it's an `Rc`, not an `Arc`. Share an existing `Rc` with `FooServer::from_rc(rc)`.
 
 ## Builder options
 
@@ -85,17 +85,17 @@ let router = Server::builder().add_routes(builder.routes());
 | `max_connection_idle` | off | GOAWAY after this long with no open calls |
 | `max_connection_age` | off | GOAWAY once the connection is this old, ±10% jitter |
 | `max_connection_age_grace` | unlimited | After the age GOAWAY, how long calls get before the connection closes |
-| `max_connections` | no limit | Most connections each core serves; past it, new ones are closed at accept ([overload](#overload-protection)) |
+| `max_connections` | no limit | Most connections each slot serves; past it, new ones are closed at accept ([overload](#overload-protection)) |
 | `concurrency_limit_per_connection` | no limit | Most calls each connection runs; the rest wait, deadlines running |
 | `queue_limit_per_connection` | the limit | Most calls waiting on one connection; past it, calls are shed |
-| `load_shed` | off | `LoadShed`: shed calls past a core's running or waiting calls, or its memory budget for request bytes, with `RESOURCE_EXHAUSTED` |
-| `tcp_nodelay` | on | `TCP_NODELAY` on each connection, when the server binds its own listener (`serve`, `PerCore::serve`); otherwise `ListenerOptions::tcp_nodelay` |
+| `load_shed` | off | `LoadShed`: shed calls past a slot's running or waiting calls, or its memory budget for request bytes, with `RESOURCE_EXHAUSTED` |
+| `tcp_nodelay` | on | `TCP_NODELAY` on each connection, when the server binds its own listener (`serve`, `PerSlot::serve`); otherwise `ListenerOptions::tcp_nodelay` |
 | `tcp_tx_zerocopy` | off (`None`) | Writes of at least this many bytes go zero-copy (io_uring `SEND_ZC`; C++ suggests 16 KiB), when the server binds its own listener. See [performance](../performance/SKILL.md#zero-copy-sends) |
 | `tcp_keepalive`, `tcp_keepalive_interval`, `tcp_keepalive_retries` | off | TCP keep-alive (idle time, probe interval, probe count; tonic's setters) on each connection, likewise; `ListenerOptions` takes the same three setters |
 | `tcp_user_timeout` | the `http2_keepalive_timeout` (20 s) while keep-alive PINGs are on | `TCP_USER_TIMEOUT` (gRFC A18, Linux only): how long sent data may go unacknowledged before the kernel drops the connection; `None` leaves it unset. `ListenerOptions::tcp_user_timeout` sets it per listener and wins |
 | `observer` | none | A `CallObserver` that sees every call start and end |
 | `tls_config` | plain h2c | Serve TLS (`tls` feature); clients must pick HTTP/2 with ALPN |
-| `core` / `route_by` | calls stay where they arrive | Run each call on the core that owns its key, with your own `Router` and `Placement` ([core-routing](../core-routing/SKILL.md)) |
+| `slot` / `route_by` | calls stay where they arrive | Run each call on the slot that owns its key, with your own `Router` and `Placement` ([slot-routing](../slot-routing/SKILL.md)) |
 
 Metadata limits follow gRPC C++: a call's metadata is measured as HTTP/2 measures a header list (each name and value plus 32 bytes). Over the hard limit a call always fails `RESOURCE_EXHAUSTED`, between the soft and the hard limit a random share does, so clients near the limit find out early. The server announces the hard limit, and response headers or trailers bigger than what a client announced fail the call `RESOURCE_EXHAUSTED` instead of going out. Over HTTP/3, h3 answers a request over the hard limit with HTTP 431 itself.
 
@@ -107,63 +107,63 @@ let svc = GreeterServer::new(MyGreeter::default())
     .max_encoding_message_size(16 << 20); // responses; default no limit
 ```
 
-## Serving on every core
+## Serving on every slot
 
-`serve` and `serve_with_shutdown` serve on the current core only. `PerCore::serve` starts one thread and one compio runtime per core, each with its own `SO_REUSEPORT` socket on the same port. The factory runs on each core, so services never cross threads and can hold `Rc`/`RefCell` state.
+`serve` and `serve_with_shutdown` serve on the current slot only. `PerSlot::serve` starts one thread and one compio runtime per slot, each with its own `SO_REUSEPORT` socket on the same port. The factory runs on each slot, so services never cross threads and can hold `Rc`/`RefCell` state.
 
 ```rust
-use grpc_compio::server::{PerCore, Server};
+use grpc_compio::server::{PerSlot, Server};
 
-let server = PerCore::new(4).serve("[::]:50051".parse()?, |_core| {
+let server = PerSlot::new(4).serve("[::]:50051".parse()?, |_slot| {
     Server::builder().add_service(GreeterServer::new(MyGreeter::default()))
 })?;
 println!("listening on {:?}", server.local_addr());
 // later, from any thread:
 server.shutdown(); // graceful, returns at once
-server.join()?;    // waits for every core; the first error wins
+server.join()?;    // waits for every slot; the first error wins
 ```
 
-- The first socket is bound before the threads start, so a port in use fails at once, and port 0 picks one port all cores share.
-- The kernel spreads connections across the sockets (Linux); a connection stays on the core that accepted it, and so do its calls.
-- To share state between cores, create it once outside the factory (`Arc<RwLock<..>>`, a `Mutex` or a concurrent map) and clone it into each core's service. To split state by a header key instead, give the factory's `Core` to `.core(&core).route_by(placement, router)`: see [core-routing](../core-routing/SKILL.md).
+- The first socket is bound before the threads start, so a port in use fails at once, and port 0 picks one port all slots share.
+- The kernel spreads connections across the sockets (Linux); a connection stays on the slot that accepted it, and so do its calls.
+- To share state between slots, create it once outside the factory (`Arc<RwLock<..>>`, a `Mutex` or a concurrent map) and clone it into each slot's service. To split state by a header key instead, give the factory's `Slot` to `.slot(&slot).route_by(placement, router)`: see [slot-routing](../slot-routing/SKILL.md).
 - To run your own threads, bind on each with `Listener::bind(addr, ListenerOptions::new().reuse_port(true))` and call `serve_with_listener`. `ListenerOptions::configure` sets any other socket option before bind.
-- `PerCore::new(cores).serve_with(|core| async move { Ok((router, listener)) })` serves a listener you make on each core (a Unix socket, an incoming stream, an external acceptor); it has no shared `local_addr`.
-- From async code, `PerCore::new(cores).start(addr, factory).await` does what `PerCore::serve` does but binds each core's socket on that core and returns once every core listens; `server.wait().await` waits for the cores without blocking the thread.
-- `server.stats()` gives each core's open connections and calls, and the calls `route_by` handed between cores; grpc-compio-otel exports them as per-core metrics ([observability](../observability/SKILL.md#per-core-metrics)).
-- `PerCore::serve`, `PerCore::serve_with` and `join` use OS threads, which compio-sim does not simulate. In a simulated test, call `PerCore::start` from a process with enough cores (`compio_sim::process::Builder::new(name).cores(n)`): its cores serve, and `wait` replaces `join`. See [testing](../testing/SKILL.md).
+- `PerSlot::new(slots).serve_with(|slot| async move { Ok((router, listener)) })` serves a listener you make on each slot (a Unix socket, an incoming stream, an external acceptor); it has no shared `local_addr`.
+- From async code, `PerSlot::new(slots).start(addr, factory).await` does what `PerSlot::serve` does but binds each slot's socket on that slot and returns once every slot listens; `server.wait().await` waits for the slots without blocking the thread.
+- `server.stats()` gives each slot's open connections and calls, and the calls `route_by` handed between slots; grpc-compio-otel exports them as per-slot metrics ([observability](../observability/SKILL.md#per-slot-metrics)).
+- `PerSlot::serve`, `PerSlot::serve_with` and `join` use OS threads, which compio-sim does not simulate. In a simulated test, call `PerSlot::start` from a process with enough cores (`compio_sim::process::Builder::new(name).cores(n)`): each of its cores serves as a slot, and `wait` replaces `join`. See [testing](../testing/SKILL.md).
 
-Other listeners: `Listener::bind_unix(path)` for Unix sockets, `Listener::in_process()` for a server and clients on the same core without sockets, and `Listener::from_incoming(stream)` or `Listener::external()` for connections you accept yourself ([transports](../transports/SKILL.md#custom-transports)).
+Other listeners: `Listener::bind_unix(path)` for Unix sockets, `Listener::in_process()` for a server and clients on the same slot without sockets, and `Listener::from_incoming(stream)` or `Listener::external()` for connections you accept yourself ([transports](../transports/SKILL.md#custom-transports)).
 
-### Pinning cores to CPUs
+### Pinning slots to CPUs
 
-By default the kernel schedules each core's thread on any CPU, and moves it when it likes. `cpu_placement` pins every core to a CPU of its own (checked on Linux, best effort elsewhere):
+By default the kernel schedules each slot's thread on any CPU, and moves it when it likes. `slot_placement` pins every slot to a CPU of its own (checked on Linux, best effort elsewhere):
 
 ```rust
-use grpc_compio::server::{CpuPlacement, PerCore, Server};
+use grpc_compio::server::{SlotPlacement, PerSlot, Server};
 
-let server = PerCore::new(6)
-    .cpu_placement(CpuPlacement::Spread)
-    .serve(addr, |core| {
-        // core.cpu() is Some(cpu) here
+let server = PerSlot::new(6)
+    .slot_placement(SlotPlacement::Spread)
+    .serve(addr, |slot| {
+        // slot.cpu() is Some(cpu) here
         Server::builder().add_service(GreeterServer::new(MyGreeter::default()))
     })?;
 println!("{:?}", server.cpus()); // [Some(0), Some(16), Some(1), ...]
 ```
 
-| Placement | Cores go to |
+| Placement | Slots go to |
 |---|---|
 | `Unpinned` (default) | any CPU; the kernel decides |
 | `Spread` | distinct physical cores, taking the NUMA nodes in turn: the most memory bandwidth |
 | `Pack` | distinct physical cores, filling as few NUMA nodes as possible: the cheapest `route_by` hops |
-| `Explicit(vec![..])` | core `i` on `cpus[i]` |
+| `Explicit(vec![..])` | slot `i` on `cpus[i]` |
 
 - CPUs come from the process's allowed set (`sched_getaffinity`), so a container's cpuset is respected. `Spread` and `Pack` read the topology from `/sys/devices/system/cpu` and use hyperthread siblings only once every physical core is taken, with a warning.
-- More cores than allowed CPUs, an `Explicit` CPU outside the allowed set, a duplicate, or a list whose length isn't the core count fail with `Error::Config` before anything binds. Under compio-sim placement does nothing and `cpus()` is all `None`.
-- Each core's runtime is built with compio's `RuntimeBuilder::thread_affinity`, which pins the thread before the io_uring driver exists, so the driver's kernel workers share the core's CPU on purpose. compio only logs a failed pin, so on Linux grpc-compio reads the affinity back: a thread that may run anywhere but its CPU stops its core with `Error::Io` (`start` returns it, and the core never binds); it never runs unpinned.
+- More slots than allowed CPUs, an `Explicit` CPU outside the allowed set, a duplicate, or a list whose length isn't the slot count fail with `Error::Config` before anything binds. Under compio-sim placement does nothing and `cpus()` is all `None`.
+- Each slot's runtime is built with compio's `RuntimeBuilder::thread_affinity`, which pins the thread before the io_uring driver exists, so the driver's kernel workers share the slot's CPU on purpose. compio only logs a failed pin, so on Linux grpc-compio reads the affinity back: a thread that may run anywhere but its CPU stops its slot with `Error::Io` (`start` returns it, and the slot never binds); it never runs unpinned.
 - Off Linux the plan takes CPUs `0..n` with no topology and nothing fails: compio pins as well as the platform allows (on macOS, an affinity hint).
-- The server logs one `info` line with the cores it pinned, and a `warn` when the cgroup CPU quota (`cpu.max`) is smaller than the allowed CPUs.
+- The server logs one `info` line with the slots it pinned, and a `warn` when the cgroup CPU quota (`cpu.max`) is smaller than the allowed CPUs.
 
-When to pin: dedicated CPUs or a cpuset, machines with several NUMA nodes, and HTTP/3 or reuseport steering, which assume core `i` serves on its own CPU. When not to: a container with only a CPU quota, or a shared or overloaded machine, where a pinned core waits for its one CPU instead of moving to an idle one. Pinning doesn't reserve a CPU: other processes still run there unless the CPUs are isolated (`isolcpus`, a cpuset). Leave a few CPUs to network interrupts with an `Explicit` list, and give the cores that `route_by` sends control work to CPUs of their own the same way.
+When to pin: dedicated CPUs or a cpuset, machines with several NUMA nodes, and HTTP/3 or reuseport steering, which assume slot `i` serves on its own CPU. When not to: a container with only a CPU quota, or a shared or overloaded machine, where a pinned slot waits for its one CPU instead of moving to an idle one. Pinning doesn't reserve a CPU: other processes still run there unless the CPUs are isolated (`isolcpus`, a cpuset). Leave a few CPUs to network interrupts with an `Explicit` list, and give the slots that `route_by` sends control work to CPUs of their own the same way.
 
 To measure the gain on your machine, run the benchmark server with `GRPC_COMPIO_BENCH_CPU_PLACEMENT=spread` (or `pack`, or a CPU list) and compare it with `unpinned`.
 
@@ -179,17 +179,17 @@ Server::builder()
     .await?;
 ```
 
-When the signal completes (or `PerCoreServer::shutdown` is called):
+When the signal completes (or `PerSlotServer::shutdown` is called):
 
 1. the listener closes, so new clients are refused,
 2. every serving connection sends GOAWAY: no new calls, calls in flight go on,
 3. a connection still in its handshake is closed,
 4. the serve call returns once every connection has ended.
 
-By default shutdown has no deadline of its own: calls in flight get as long as they need. `Server::shutdown_grace(Duration)` bounds it, as gRPC C++'s `Server::Shutdown(deadline)`: once the grace has passed, the calls still running are cancelled (their handlers are dropped, observers see `Cancelled`, the streams are reset with HTTP/2 `RST_STREAM` CANCEL or `H3_REQUEST_CANCELLED`, so clients get `Cancelled`), then the connections close. A connection whose client stopped reading is closed outright 1 s later. `PerCoreServer::shutdown_with_grace(grace)` overrides every core's grace for one shutdown; only the first shutdown counts.
+By default shutdown has no deadline of its own: calls in flight get as long as they need. `Server::shutdown_grace(Duration)` bounds it, as gRPC C++'s `Server::Shutdown(deadline)`: once the grace has passed, the calls still running are cancelled (their handlers are dropped, observers see `Cancelled`, the streams are reset with HTTP/2 `RST_STREAM` CANCEL or `H3_REQUEST_CANCELLED`, so clients get `Cancelled`), then the connections close. A connection whose client stopped reading is closed outright 1 s later. `PerSlotServer::shutdown_with_grace(grace)` overrides every slot's grace for one shutdown; only the first shutdown counts.
 
 ```rust
-let server = PerCore::new(4).serve(addr, |_core| Server::builder().add_service(svc()))?;
+let server = PerSlot::new(4).serve(addr, |_slot| Server::builder().add_service(svc()))?;
 server.shutdown_with_grace(Duration::from_secs(10)); // cancel what still runs after 10 s
 server.join()?;
 ```
@@ -235,20 +235,20 @@ flowchart LR
 
 ## Overload protection
 
-Three limits keep a busy server serving what it has instead of taking on more. All are off by default, and all are per core: a core counts only its own connections and calls, so no count crosses cores.
+Three limits keep a busy server serving what it has instead of taking on more. All are off by default, and all are per slot: a slot counts only its own connections and calls, so no count crosses slots.
 
 ```rust
 use std::time::Duration;
 use grpc_compio::server::{LoadShed, Server};
 
 Server::builder()
-    .max_connections(10_000)               // per core; more are closed at accept
+    .max_connections(10_000)               // per slot; more are closed at accept
     .concurrency_limit_per_connection(64)  // more calls wait on the connection
     .queue_limit_per_connection(64)   // more than that are shed
     .load_shed(
         LoadShed::new()
-            .concurrency_limit(2_000)          // running on the core
-            .queue_limit(1_000)   // waiting on the core's connections
+            .concurrency_limit(2_000)          // running on the slot
+            .queue_limit(1_000)   // waiting on the slot's connections
             .max_buffered_bytes(64 << 20) // request bytes held for handlers
             .retry_pushback(Duration::from_millis(100)),
     );
@@ -256,27 +256,27 @@ Server::builder()
 
 ```mermaid
 flowchart LR
-    c["new connection"] --> m{"core below max_connections?"}
+    c["new connection"] --> m{"slot below max_connections?"}
     m -->|no| x["closed at accept"]
     m -->|yes| s["served"]
     r["new call"] --> l{"connection below its limit?"}
-    l -->|yes| run{"core below concurrency_limit?"}
-    l -->|no| q{"room in the connection's queue and the core's?"}
+    l -->|yes| run{"slot below concurrency_limit?"}
+    l -->|no| q{"room in the connection's queue and the slot's?"}
     q -->|yes| w["waits; starts when a call ends, or its deadline ends it"]
     q -->|no| shed["RESOURCE_EXHAUSTED"]
     w --> run
-    run -->|yes| b{"core below max_buffered_bytes?"}
+    run -->|yes| b{"slot below max_buffered_bytes?"}
     b -->|yes| h["handler runs"]
     b -->|no| shed
     run -->|no| shed
 ```
 
-- **`max_connections`** is gRPC C++'s `GRPC_ARG_MAX_ALLOWED_INCOMING_CONNECTIONS`, per core. Past it a new connection is closed as soon as it is accepted, before TLS or HTTP/2, so its client fails fast (`UNAVAILABLE`) and can try another server. Every connection counts until it closes, draining ones too. With `PerCore::serve` and `n` cores, up to `n` times as many are served. HTTP/2 listeners only.
-- **`concurrency_limit_per_connection`** is tonic's: calls past the limit wait on their connection, first in, first out, and start as calls end. A waiting call's deadline runs; one that passes ends `DEADLINE_EXCEEDED` without its handler running. Unlike `max_concurrent_streams`, which the client enforces, this is the server's own limit: waiting calls are streams the client has open. Calls routed to another core count on the connection they arrived on. HTTP/2 only.
+- **`max_connections`** is gRPC C++'s `GRPC_ARG_MAX_ALLOWED_INCOMING_CONNECTIONS`, per slot. Past it a new connection is closed as soon as it is accepted, before TLS or HTTP/2, so its client fails fast (`UNAVAILABLE`) and can try another server. Every connection counts until it closes, draining ones too. With `PerSlot::serve` and `n` slots, up to `n` times as many are served. HTTP/2 listeners only.
+- **`concurrency_limit_per_connection`** is tonic's: calls past the limit wait on their connection, first in, first out, and start as calls end. A waiting call's deadline runs; one that passes ends `DEADLINE_EXCEEDED` without its handler running. Unlike `max_concurrent_streams`, which the client enforces, this is the server's own limit: waiting calls are streams the client has open. Calls routed to another slot count on the connection they arrived on. HTTP/2 only.
 - **Shed calls** end `RESOURCE_EXHAUSTED` at once (Trailers-Only), before authorization or the handler run; observers see them start and end. That is what gRPC C++ answers when its resource quota runs out, and what gRPC's status codes give a server out of resources (tonic's `load_shed` answers `UNAVAILABLE`; gRPC C++ wins where they differ). `queue_limit_per_connection(0)` sheds at the limit instead of waiting, as tonic's `load_shed` in front of its concurrency limit does.
 - **Retries.** A shed call was seen by the server, so clients never retry it transparently. A retry or hedging policy that lists `RESOURCE_EXHAUSTED` does; `retry_pushback` adds gRFC A6's `grpc-retry-pushback-ms`, and grpc-compio clients (and other gRPC clients) then wait that long instead of their backoff, or for hedging, send the next attempt then.
 - **Graceful shutdown and keep-alive** go on as usual: waiting calls are accepted streams, so after GOAWAY they still run, in turn; keep-alive pings a connection whose calls wait like any other.
-- **Memory budget.** `max_buffered_bytes` counts the request bytes the server has read from the transport and holds for handlers (the message a handler waits for, and those it hasn't asked for yet), per core; bytes still in the HTTP/2 or HTTP/3 flow-control window don't count. A message stops counting once its handler takes it, and a call's bytes once it ends, fails or is reset. While the core holds the budget or more, new calls are shed. A running call fails `RESOURCE_EXHAUSTED` when a message starts arriving whose missing bytes would take the core past the budget: it is checked once, as soon as its 5-byte prefix announces its length, so a large message fails before it arrives; a message that arrived whole is always handed over. gRPC C++ likewise turns new calls away while its resource quota is under memory pressure.
+- **Memory budget.** `max_buffered_bytes` counts the request bytes the server has read from the transport and holds for handlers (the message a handler waits for, and those it hasn't asked for yet), per slot; bytes still in the HTTP/2 or HTTP/3 flow-control window don't count. A message stops counting once its handler takes it, and a call's bytes once it ends, fails or is reset. While the slot holds the budget or more, new calls are shed. A running call fails `RESOURCE_EXHAUSTED` when a message starts arriving whose missing bytes would take the slot past the budget: it is checked once, as soon as its 5-byte prefix announces its length, so a large message fails before it arrives; a message that arrived whole is always handed over. gRPC C++ likewise turns new calls away while its resource quota is under memory pressure.
 - **Seeing it:** `CallObserver::on_overload` hears each refused connection, waiting call, shed call and call past the memory budget; `grpc-compio-otel` counts them (see [observability](../observability/SKILL.md)); channelz counts shed calls as failed.
 
 ## When a handler panics
@@ -286,18 +286,18 @@ A panic in a handler never reaches the client as success. The call ends `UNKNOWN
 ```rust
 use grpc_compio::server::{HandlerPanics, Server};
 
-// The default: the core goes on serving every other call.
+// The default: the slot goes on serving every other call.
 Server::builder().handler_panics(HandlerPanics::Answer);
 
-// Fail fast: after answering, the panic resumes on the core, so that
-// core's `serve` future panics with it. For state a panic may leave
+// Fail fast: after answering, the panic resumes on the slot, so that
+// slot's `serve` future panics with it. For state a panic may leave
 // half-updated.
 Server::builder().handler_panics(HandlerPanics::Propagate);
 ```
 
 - `Answer` keeps serving, as gRPC C++ and tonic do. grpc-go instead crashes the process, unless a recovery interceptor catches the panic.
-- With `Propagate`, run `serve` as the core's main future, and a panic stops that core with its connections. Catching it around `serve` (`AssertUnwindSafe(serve).catch_unwind()`) gets the handler's panic payload.
-- The same applies on HTTP/2 and HTTP/3, on every core, on compio and on compio-sim.
+- With `Propagate`, run `serve` as the slot's main future, and a panic stops that slot with its connections. Catching it around `serve` (`AssertUnwindSafe(serve).catch_unwind()`) gets the handler's panic payload.
+- The same applies on HTTP/2 and HTTP/3, on every slot, on compio and on compio-sim.
 - To answer with a status of your own instead, catch the panic in the handler (or in a wrapping `Service`) with `futures_util::FutureExt::catch_unwind`, and return that status.
 
 ## See also

@@ -35,7 +35,7 @@ const CLIENT_FEATURES: [&str; 2] = [
     "xds.config.resource-in-sotw",
 ];
 
-/// The xDS client of one core. Cloning it is cheap and shares the
+/// The xDS client of one slot. Cloning it is cheap and shares the
 /// connections and cache.
 #[derive(Clone)]
 pub struct XdsClient {

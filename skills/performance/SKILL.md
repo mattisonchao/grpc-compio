@@ -1,11 +1,11 @@
 ---
 name: performance
-description: Tune grpc-compio for throughput, latency and memory (cores, io_uring or polling, HTTP/2 windows and frames, read buffers, HTTP/3, core routing, limits), and measure the effect with the benchmarks. Use when a grpc-compio service is slower or larger than expected, or before changing a setting for speed.
+description: Tune grpc-compio for throughput, latency and memory (slots, io_uring or polling, HTTP/2 windows and frames, read buffers, HTTP/3, slot routing, limits), and measure the effect with the benchmarks. Use when a grpc-compio service is slower or larger than expected, or before changing a setting for speed.
 ---
 
 # Performance tuning
 
-Measure first, then change one setting at a time and measure again. The defaults suit a server with a few cores on a local network. Most services need only the first two sections.
+Measure first, then change one setting at a time and measure again. The defaults suit a server with a few slots on a local network. Most services need only the first two sections.
 
 ## Measure
 
@@ -15,13 +15,13 @@ Measure first, then change one setting at a time and measure again. The defaults
 
 Know your noise before you trust a number. Run the same build against itself (`just bench-regress DIR DIR`) and read the spread. On the shared 18-CPU VM the numbers below come from (load average 30 to 90), throughput in an A/A run spread from 0.93 to 1.08 of itself, and p99 from 0.70 to 1.27. A single run on a loaded machine can be off by a factor of two. Compare medians over paired rounds, never two single runs.
 
-## Cores
+## Slots
 
-A grpc-compio server runs one compio runtime per core and keeps each connection on the core that accepted it. Nothing crosses cores on the request path unless you route calls (below).
+A grpc-compio server runs one compio runtime per slot and keeps each connection on the slot that accepted it. Nothing crosses slots on the request path unless you route calls (below).
 
-- Serve with [`PerCore::new(n).serve(addr, factory)`](../server/SKILL.md): one thread, runtime and `SO_REUSEPORT` listener per core, and the kernel spreads new connections over them. Start with one core per physical CPU you give the service, and fewer when something else shares the machine.
-- Connections, not calls, are spread over cores. A server with fewer client connections than cores leaves cores idle: one client with one channel lands on one core. Clients that need more of the server open more channels (`--connections` in the benchmarks), or use a [`CoreAwareChannel`](../core-routing/SKILL.md).
-- Clients are per core too: make one `Channel` per client core and share it among that core's tasks. A `Channel` is `!Send` and never crosses threads.
+- Serve with [`PerSlot::new(n).serve(addr, factory)`](../server/SKILL.md): one thread, runtime and `SO_REUSEPORT` listener per slot, and the kernel spreads new connections over them. Start with one slot per physical CPU you give the service, and fewer when something else shares the machine.
+- Connections, not calls, are spread over slots. A server with fewer client connections than slots leaves slots idle: one client with one channel lands on one slot. Clients that need more of the server open more channels (`--connections` in the benchmarks), or use a [`SlotAwareChannel`](../slot-routing/SKILL.md).
+- Clients are per slot too: make one `Channel` per client slot and share it among that slot's tasks. A `Channel` is `!Send` and never crosses threads.
 
 ## io_uring or polling
 
@@ -34,8 +34,8 @@ With the default `io-uring` and `polling` features, compio uses io_uring on Linu
 
 On io_uring, connections read into the runtime's provided-buffer pool (an io_uring buffer ring) instead of a read buffer of their own, so an idle connection holds no read buffer.
 
-- Measured (2 server cores, unary 1 KiB, 16 calls in flight, 32 to 2048 connections): server memory grew 77.1 KiB per connection before the pool and 68.7 KiB after (-8.4 KiB). The pools cost about 1.8 MiB in all (2 cores × 128 × 8 KiB). Break-even is near 110 connections per core: below that, the pool is a small fixed cost.
-- Runtimes grpc-compio starts (`PerCore::serve`, `rt::block_on`) get 128 buffers of 8 KiB per core. A runtime you build yourself keeps compio's default of 8 buffers. That is enough for a client; for a server with many busy connections, size the pool with `ProactorBuilder::buffer_pool_size` (and `buffer_pool_buffer_len`). When the pool is empty, a read falls back to a buffer of its own, so a small pool costs allocations, never errors.
+- Measured (2 server slots, unary 1 KiB, 16 calls in flight, 32 to 2048 connections): server memory grew 77.1 KiB per connection before the pool and 68.7 KiB after (-8.4 KiB). The pools cost about 1.8 MiB in all (2 slots × 128 × 8 KiB). Break-even is near 110 connections per slot: below that, the pool is a small fixed cost.
+- Runtimes grpc-compio starts (`PerSlot::serve`, `rt::block_on`) get 128 buffers of 8 KiB per slot. A runtime you build yourself keeps compio's default of 8 buffers. That is enough for a client; for a server with many busy connections, size the pool with `ProactorBuilder::buffer_pool_size` (and `buffer_pool_buffer_len`). When the pool is empty, a read falls back to a buffer of its own, so a small pool costs allocations, never errors.
 - Most of the remaining per-connection memory is HTTP/2's: the windows (below) bound how much a peer may make a connection buffer, and `max_concurrent_streams` bounds the streams.
 
 ## HTTP/2 flow control and frames
@@ -47,24 +47,24 @@ On io_uring, connections read into the runtime's provided-buffer pool (an io_uri
 
 ## HTTP/3
 
-HTTP/3 (`http3` feature, `Endpoint::http3(true)`, `PerCore::serve_http3`) avoids TCP head-of-line blocking between streams and survives client address changes. QUIC always encrypts, in user space, packet by packet.
+HTTP/3 (`http3` feature, `Endpoint::http3(true)`, `PerSlot::serve_http3`) avoids TCP head-of-line blocking between streams and survives client address changes. QUIC always encrypts, in user space, packet by packet.
 
-- Measured on the shared VM over loopback (2 cores, 1 KiB messages, 16 in flight, 12 interleaved runs each, median and range): unary 57 k QPS over HTTP/3 (43 to 74 k) against 60 k over cleartext h2 (39 to 185 k), and ping-pong 117 k (49 to 152 k) against 98 k (57 to 211 k). Over loopback, no difference shows at this noise level. Encryption's cost and loss recovery show on real networks, so measure there before you choose.
+- Measured on the shared VM over loopback (2 slots, 1 KiB messages, 16 in flight, 12 interleaved runs each, median and range): unary 57 k QPS over HTTP/3 (43 to 74 k) against 60 k over cleartext h2 (39 to 185 k), and ping-pong 117 k (49 to 152 k) against 98 k (57 to 211 k). Over loopback, no difference shows at this noise level. Encryption's cost and loss recovery show on real networks, so measure there before you choose.
 - Use it for lossy or mobile networks and for clients that change address. Inside a data center, h2 is the simpler default.
-- HTTP/3 connection IDs name their core, so each connection stays on one core (on by default; `http3_steering`).
+- HTTP/3 connection IDs name their slot, so each connection stays on one slot (on by default; `http3_steering`).
 
-## Core routing
+## Slot routing
 
-Routing runs each call on the core that owns its key (`Server::core` and `route_by`), for state that must live on one core. A call that arrives on another core is handed over, which costs a hop.
+Routing runs each call on the slot that owns its key (`Server::slot` and `route_by`), for state that must live on one slot. A call that arrives on another slot is handed over, which costs a hop.
 
-- Measured (2 cores, unary, 256 in flight, keys spread over both cores, 16 runs): a plain client, whose calls hop when they land on the wrong core, got 61 k QPS with p99 14.0 ms. A [`CoreAwareChannel`](../core-routing/SKILL.md), which steers each key's calls to its owner core, got 79 k QPS (+31%) with p99 7.5 ms (about half).
-- So route only state that needs it, and give clients that send keyed calls a `CoreAwareChannel` running the server's router.
+- Measured (2 slots, unary, 256 in flight, keys spread over both slots, 16 runs): a plain client, whose calls hop when they land on the wrong slot, got 61 k QPS with p99 14.0 ms. A [`SlotAwareChannel`](../slot-routing/SKILL.md), which steers each key's calls to its owner slot, got 79 k QPS (+31%) with p99 7.5 ms (about half).
+- So route only state that needs it, and give clients that send keyed calls a `SlotAwareChannel` running the server's router.
 
 ## Limits that protect latency
 
 Overload makes every call slow. Limits make some calls fail fast instead.
 
-- `max_connections` caps connections per core, and `concurrency_limit_per_connection` with `queue_limit_per_connection` cap the calls running and waiting on each connection.
+- `max_connections` caps connections per slot, and `concurrency_limit_per_connection` with `queue_limit_per_connection` cap the calls running and waiting on each connection.
 - `load_shed(true)` answers calls past the limits with `RESOURCE_EXHAUSTED` at once instead of queueing them.
 - `max_concurrent_streams` is the HTTP/2 limit clients must respect: a client doesn't open a stream past it.
 - `timeout` on `Server` and on `Endpoint` bounds calls with no deadline of their own.
@@ -85,9 +85,9 @@ Overload makes every call slow. Limits make some calls fail fast instead.
 ## Checklist
 
 1. Get a baseline with `just bench` (or your own load), and read its noise with an A/A run.
-2. One `PerCore::serve` core per CPU the service owns, and enough client connections to reach every core.
+2. One `PerSlot::serve` slot per CPU the service owns, and enough client connections to reach every slot.
 3. Make sure the server runs on io_uring, not polling.
 4. For many connections, check memory per connection and the buffer pool's size.
 5. For large messages over long links, raise or adapt the windows.
-6. Route by key only where the state needs it, with `CoreAwareChannel` clients.
+6. Route by key only where the state needs it, with `SlotAwareChannel` clients.
 7. Set limits and load shedding before the load arrives.

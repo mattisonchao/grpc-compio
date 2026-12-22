@@ -13,9 +13,9 @@ pub(crate) const METHOD: &str = "grpc.method";
 pub(crate) const STATUS: &str = "grpc.status";
 /// The channel's target.
 pub(crate) const TARGET: &str = "grpc.target";
-/// The core of a per-core server a metric was recorded on (opt in with
-/// `OtelObserver::core`; always on the `grpc.server.core.*` metrics).
-pub(crate) const CORE: &str = "grpc.core";
+/// The slot of a per-slot server a metric was recorded on (opt in with
+/// `OtelObserver::slot`; always on the `grpc.server.slot.*` metrics).
+pub(crate) const SLOT: &str = "grpc.slot";
 /// The optional labels the client attempt metrics take when asked for
 /// (gRFC A66), as policies set them on their picks: the locality the
 /// attempt went to (gRFC A78), and its xDS backend service (gRFC A89).
@@ -118,7 +118,7 @@ pub(crate) fn canonical_target(target: String) -> String {
     }
 }
 
-/// The `grpc.method` values one core has seen, so that each call clones a
+/// The `grpc.method` values one slot has seen, so that each call clones a
 /// pointer instead of copying its method name.
 #[derive(Debug, Default)]
 pub(crate) struct Methods(RefCell<HashMap<Box<str>, StringValue>>);

@@ -30,15 +30,15 @@ impl Server {
         self
     }
 
-    /// Whether the HTTP/3 connection IDs this server issues name its core
-    /// (from [`core`](Self::core), or the core
-    /// [`PerCore::serve_http3`](crate::server::PerCore::serve_http3)
-    /// runs it on). On Linux, the per-core UDP sockets of
-    /// `PerCore::serve_http3` and
-    /// [`bind_http3_per_core`](crate::server::bind_http3_per_core) carry a
-    /// program that sends each datagram to the core its connection ID names,
-    /// so a connection stays on its core when the client's address changes
-    /// (NAT rebinding), and a steering client can pick its core. On by
+    /// Whether the HTTP/3 connection IDs this server issues name its slot
+    /// (from [`slot`](Self::slot), or the slot
+    /// [`PerSlot::serve_http3`](crate::server::PerSlot::serve_http3)
+    /// runs it on). On Linux, the per-slot UDP sockets of
+    /// `PerSlot::serve_http3` and
+    /// [`bind_http3_per_slot`](crate::server::bind_http3_per_slot) carry a
+    /// program that sends each datagram to the slot its connection ID names,
+    /// so a connection stays on its slot when the client's address changes
+    /// (NAT rebinding), and a steering client can pick its slot. On by
     /// default; `false` issues random IDs, and those datagrams are spread by
     /// the kernel's hash.
     #[cfg(feature = "http3")]
@@ -204,7 +204,7 @@ impl Server {
 
     /// Sets `TCP_NODELAY` on each connection (on by default), when the server
     /// binds its listener itself ([`serve`](Router::serve),
-    /// [`PerCore`](crate::server::PerCore)). A listener
+    /// [`PerSlot`](crate::server::PerSlot)). A listener
     /// passed to [`serve_with_listener`](Router::serve_with_listener) keeps
     /// its own [`ListenerOptions`].
     pub fn tcp_nodelay(mut self, enabled: bool) -> Self {
@@ -340,8 +340,8 @@ impl Server {
     /// Default (and `None`): as long as they need.
     ///
     /// The shutdown starts when the `serve*` method's signal completes, or
-    /// with [`PerCoreServer::shutdown`](crate::server::PerCoreServer::shutdown)
-    /// (which [`PerCoreServer::shutdown_with_grace`](crate::server::PerCoreServer::shutdown_with_grace)
+    /// with [`PerSlotServer::shutdown`](crate::server::PerSlotServer::shutdown)
+    /// (which [`PerSlotServer::shutdown_with_grace`](crate::server::PerSlotServer::shutdown_with_grace)
     /// overrides): the server stops accepting and sends GOAWAY. Calls
     /// that finish within the grace end normally. Once it has passed, the
     /// calls still running are cancelled: their handlers are dropped,

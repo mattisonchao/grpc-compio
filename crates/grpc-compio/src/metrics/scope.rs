@@ -7,7 +7,7 @@ use super::*;
 /// globally](register_recorder)) and the `grpc.target` of what records
 /// through them (a channel's policies and subchannels, an xDS client),
 /// which it puts first in every recording. Without a recorder it records
-/// nothing. Cheap to clone; it stays on its core.
+/// nothing. Cheap to clone; it stays on its slot.
 #[derive(Clone)]
 pub struct MetricsScope {
     pub(super) recorders: Rc<[Arc<dyn MetricsRecorder>]>,
@@ -163,7 +163,7 @@ impl MetricsScope {
     /// gauges `metrics` ([gRFC A79]): each time a plugin collects them, `f`
     /// reports their values, with the labels after `grpc.target`. Dropping
     /// the registration unregisters it. `f` runs on the plugin's thread, so
-    /// it reads shared state (atomics, a snapshot), not a core's.
+    /// it reads shared state (atomics, a snapshot), not a slot's.
     ///
     /// [gRFC A79]: https://github.com/grpc/proposal/blob/master/A79-non-per-call-metrics-architecture.md
     pub fn register_callback(

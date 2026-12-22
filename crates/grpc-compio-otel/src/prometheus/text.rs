@@ -7,8 +7,8 @@ use std::fmt::Write as _;
 use opentelemetry::KeyValue;
 use opentelemetry_sdk::metrics::data::{AggregatedMetrics, Metric, MetricData, ResourceMetrics};
 
-/// The attribute that names a core (#199), `grpc_core` in Prometheus.
-pub(super) const CORE_ATTRIBUTE: &str = crate::attributes::CORE;
+/// The attribute that names a slot (#199), `grpc_slot` in Prometheus.
+pub(super) const SLOT_ATTRIBUTE: &str = crate::attributes::SLOT;
 
 /// A metric family, by its Prometheus name.
 #[derive(Debug)]
@@ -92,9 +92,9 @@ impl Value {
 pub(super) struct Selection<'a> {
     /// Only these families (Prometheus names); all when empty.
     pub(super) names: &'a [String],
-    /// Keep the `grpc.core` label everywhere; otherwise series that differ
-    /// only in it are summed, except the per-core metrics themselves.
-    pub(super) per_core: bool,
+    /// Keep the `grpc.slot` label everywhere; otherwise series that differ
+    /// only in it are summed, except the per-slot metrics themselves.
+    pub(super) per_slot: bool,
 }
 
 /// `metrics` as Prometheus text.
@@ -102,7 +102,7 @@ pub(super) fn render(metrics: &ResourceMetrics, selection: &Selection<'_>) -> St
     let mut families: BTreeMap<String, Family> = BTreeMap::new();
     for scope in metrics.scope_metrics() {
         for metric in scope.metrics() {
-            add_metric(&mut families, metric, selection.per_core);
+            add_metric(&mut families, metric, selection.per_slot);
         }
     }
     let mut out = String::new();
@@ -116,7 +116,7 @@ pub(super) fn render(metrics: &ResourceMetrics, selection: &Selection<'_>) -> St
 }
 
 /// Adds `metric`'s points to their family.
-fn add_metric(families: &mut BTreeMap<String, Family>, metric: &Metric, per_core: bool) {
+fn add_metric(families: &mut BTreeMap<String, Family>, metric: &Metric, per_slot: bool) {
     let Some((kind, points)) = points(metric.data()) else {
         return;
     };
@@ -124,10 +124,10 @@ fn add_metric(families: &mut BTreeMap<String, Family>, metric: &Metric, per_core
     if kind == Kind::Counter {
         name.push_str("_total");
     }
-    // The per-core metrics keep their core whatever the scrape asks.
-    let keep_core = per_core
-        || metric.name().starts_with("grpc.server.core.")
-        || metric.name() == "grpc.core.info";
+    // The per-slot metrics keep their slot whatever the scrape asks.
+    let keep_slot = per_slot
+        || metric.name().starts_with("grpc.server.slot.")
+        || metric.name() == "grpc.slot.info";
     let family = families.entry(name).or_insert_with(|| Family {
         help: metric.description().to_owned(),
         kind,
@@ -139,14 +139,14 @@ fn add_metric(families: &mut BTreeMap<String, Family>, metric: &Metric, per_core
     }
     for (attributes, value) in points {
         let mut labels: Labels = attributes
-            .filter(|kv| keep_core || kv.key.as_str() != CORE_ATTRIBUTE)
+            .filter(|kv| keep_slot || kv.key.as_str() != SLOT_ATTRIBUTE)
             .map(|kv| (label_name(kv.key.as_str()), kv.value.as_str().into_owned()))
             .collect();
         labels.sort();
         labels.dedup_by(|a, b| a.0 == b.0);
         match family.samples.get_mut(&labels) {
             Some(existing) => {
-                // Histograms whose bounds differ stay apart, with the core.
+                // Histograms whose bounds differ stay apart, with the slot.
                 if !existing.add(&value) {
                     // coverage: unreachable (one instrument's points share their bounds)
                     continue;

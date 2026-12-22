@@ -107,7 +107,7 @@ impl Crl {
 /// connections then check against the new CRLs; connections already open
 /// aren't checked again.
 ///
-/// One provider serves every core, so it is `Send + Sync`. `crls` runs on
+/// One provider serves every slot, so it is `Send + Sync`. `crls` runs on
 /// the handshake path: keep it cheap, as [`StaticCrlProvider`] and
 /// [`DirectoryCrlProvider`] do.
 pub trait CrlProvider: Send + Sync + 'static {

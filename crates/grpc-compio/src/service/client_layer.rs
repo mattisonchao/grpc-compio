@@ -18,7 +18,7 @@ use crate::{Request, Status};
 /// messages, response headers and final status.
 ///
 /// Add one with [`Channel::layer`](crate::client::Channel::layer) or
-/// [`CoreAwareChannel::layer`](crate::client::CoreAwareChannel::layer). The
+/// [`SlotAwareChannel::layer`](crate::client::SlotAwareChannel::layer). The
 /// first layer added is the outermost: it sees the call first. Layers run
 /// before the channel's call credentials and its config selector, and
 /// above the choice of connection and transport (HTTP/2 or HTTP/3).

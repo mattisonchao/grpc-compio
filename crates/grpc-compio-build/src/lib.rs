@@ -28,7 +28,7 @@
 //!
 //! - `greeter_server`, with the trait `Greeter`, which has an `async fn`
 //!   per RPC, and `GreeterServer<T>`, which serves an implementation and is
-//!   what `Server::add_service` takes. Implementations run on one core, so
+//!   what `Server::add_service` takes. Implementations run on one slot, so
 //!   they need not be `Send` or `Sync` and can keep `Rc` or `RefCell`
 //!   state. An RPC that streams its responses has an associated stream
 //!   type, such as `type ListFeaturesStream: Stream<Item = Result<Feature,

@@ -95,7 +95,7 @@ async fn exchange(addr: std::net::SocketAddr, request: &[u8]) -> String {
 /// A request head for the translated call, with `framing` headers.
 fn web_request(framing: &str) -> Vec<u8> {
     format!(
-        "POST /e2e.Core/echo HTTP/1.1\r\nhost: test\r\ncontent-type: application/grpc-web+test\r\nconnection: close\r\n{framing}\r\n"
+        "POST /e2e.Slot/echo HTTP/1.1\r\nhost: test\r\ncontent-type: application/grpc-web+test\r\nconnection: close\r\n{framing}\r\n"
     )
     .into_bytes()
 }
@@ -175,7 +175,7 @@ fn an_idle_connection_times_out() {
         let mut tcp = rt::TcpStream::connect(server.addr).await.unwrap();
         let body = framed(b"once");
         let mut request = format!(
-            "POST /e2e.Core/echo HTTP/1.1\r\nhost: test\r\ncontent-type: application/grpc-web+test\r\ncontent-length: {}\r\n\r\n",
+            "POST /e2e.Slot/echo HTTP/1.1\r\nhost: test\r\ncontent-type: application/grpc-web+test\r\ncontent-length: {}\r\n\r\n",
             body.len()
         )
         .into_bytes();
@@ -198,7 +198,7 @@ fn a_shutdown_closes_an_idle_connection() {
         let mut tcp = rt::TcpStream::connect(server.addr).await.unwrap();
         let body = framed(b"once");
         let mut request = format!(
-            "POST /e2e.Core/echo HTTP/1.1\r\nhost: test\r\ncontent-type: application/grpc-web+test\r\ncontent-length: {}\r\n\r\n",
+            "POST /e2e.Slot/echo HTTP/1.1\r\nhost: test\r\ncontent-type: application/grpc-web+test\r\ncontent-length: {}\r\n\r\n",
             body.len()
         )
         .into_bytes();

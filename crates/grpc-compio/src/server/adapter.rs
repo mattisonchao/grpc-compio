@@ -23,7 +23,7 @@ use crate::codec::Chunk;
 /// every request, on every transport, before anything else looks at it.
 /// `grpc-compio-web` implements one for grpc-web.
 ///
-/// It runs on the core that accepted the request, so it needs no `Send`.
+/// It runs on the slot that accepted the request, so it needs no `Send`.
 ///
 /// ```
 /// use bytes::Bytes;
@@ -78,7 +78,7 @@ impl fmt::Debug for Adapt {
 ///
 /// The request body goes through [`request_data`](Self::request_data) on
 /// its way to the call; the response goes out through the other methods.
-/// It is `Send` because a call can be handed to another core (see
+/// It is `Send` because a call can be handed to another slot (see
 /// [`Server::route_by`](crate::server::Server::route_by)).
 pub trait BodyTranslator: Send + 'static {
     /// Turns a piece of the request body into gRPC-framed bytes (possibly

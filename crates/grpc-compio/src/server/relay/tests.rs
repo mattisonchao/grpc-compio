@@ -280,7 +280,7 @@ fn a_reset_reaches_the_owner() {
     });
 }
 
-/// The owner core's reset reaches the real stream on the accepting core,
+/// The owner slot's reset reaches the real stream on the accepting slot,
 /// with its code, and nothing goes out after it.
 #[test]
 fn the_owners_reset_reaches_the_stream() {

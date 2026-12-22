@@ -201,8 +201,8 @@ impl Endpoint {
     /// flight from when it opens until its status arrives or it is dropped.
     /// `0` counts as `1`. Default: no limit.
     ///
-    /// The limit is per channel, on its core: each core's channel has its
-    /// own. A [`CoreAwareChannel`](super::super::CoreAwareChannel) holds one limit
+    /// The limit is per channel, on its slot: each slot's channel has its
+    /// own. A [`SlotAwareChannel`](super::super::SlotAwareChannel) holds one limit
     /// over all of its connections. Calls wait before the channel's
     /// [layers](super::super::Channel::layer).
     ///

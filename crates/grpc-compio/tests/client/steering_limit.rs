@@ -1,21 +1,21 @@
-//! The connection limit on a `CoreAwareChannel`'s steered connections:
+//! The connection limit on a `SlotAwareChannel`'s steered connections:
 //! `Endpoint::max_connections_per_address` (gRFC A105) applies per
-//! (address, server core). Each server core is its own target: the channel
-//! keeps up to that many connections steered to core K, each one opening
-//! with `CONNECT core-K`, and opens the next only when every connection to K
+//! (address, server slot). Each server slot is its own target: the channel
+//! keeps up to that many connections steered to slot K, each one opening
+//! with `CONNECT slot-K`, and opens the next only when every connection to K
 //! is at the server's stream limit. The ordinary connection keeps the
 //! per-address limit on its own.
 //!
-//! There is no `connections_per_core` setting any more: it was removed in
-//! favour of the endpoint's limit, so `CoreAwareChannel::connections_per_core`
+//! There is no `connections_per_slot` setting any more: it was removed in
+//! favour of the endpoint's limit, so `SlotAwareChannel::connections_per_slot`
 //! doesn't compile. The tests below set the limit on the endpoint only.
 //!
 //! The server is a small steering front written in this file: it reads a
-//! connection's first bytes, answers `CONNECT core-K` with `200`, and pipes
-//! the connection to the backend that plays core K; a connection without
-//! `CONNECT` goes to core 0 (the ordinary connection). Backends allow two
-//! streams per connection, own the key equal to their core, and name the
-//! owner in `compio-owner-core` for other keys. Calls are held open
+//! connection's first bytes, answers `CONNECT slot-K` with `200`, and pipes
+//! the connection to the backend that plays slot K; a connection without
+//! `CONNECT` goes to slot 0 (the ordinary connection). Backends allow two
+//! streams per connection, own the key equal to their slot, and name the
+//! owner in `compio-owner-slot` for other keys. Calls are held open
 //! (bidirectional streams answering their first message at once), so the
 //! tests know exactly how many streams each connection carries.
 //!
@@ -31,7 +31,7 @@ use std::time::Duration;
 
 use common::Trigger;
 use futures_core::Stream;
-use grpc_compio::client::{CoreAwareChannel, Endpoint, Grpc as Client};
+use grpc_compio::client::{Endpoint, Grpc as Client, SlotAwareChannel};
 use grpc_compio::codec::{ProstCodec, Streaming};
 use grpc_compio::metadata::MetadataMap;
 use grpc_compio::routing::{Route, RouteKey};
@@ -47,21 +47,21 @@ const SETTLE: Duration = Duration::from_millis(300);
 
 #[derive(Clone, PartialEq, prost::Message)]
 struct Msg {
-    /// The reply: the answering core and the port the call came from at its
+    /// The reply: the answering slot and the port the call came from at its
     /// backend, which together name its connection (one ephemeral port can
     /// carry connections to two backends at once).
     #[prost(int64, tag = "1")]
     conn: i64,
-    /// The reply: the core that answered.
+    /// The reply: the slot that answered.
     #[prost(uint32, tag = "2")]
-    core: u32,
+    slot: u32,
 }
 
 type Codec = ProstCodec<Msg, Msg>;
 
-/// One backend: plays server core `core`, and owns key `core`.
+/// One backend: plays server slot `slot`, and owns key `slot`.
 struct Backend {
-    core: u32,
+    slot: u32,
 }
 
 impl NamedService for Backend {
@@ -74,20 +74,20 @@ fn shard(metadata: &MetadataMap) -> Option<u64> {
 
 impl Service for Backend {
     async fn call(&self, call: Call) -> Status {
-        let core = self.core;
+        let slot = self.slot;
         Grpc::new(Codec::default())
             .streaming(call, move |req: Request<Streaming<Msg>>| async move {
                 let owner = shard(req.metadata());
                 let port = i64::from(req.remote_addr().map_or(0, |addr| addr.port()));
-                let conn = (i64::from(core) << 16) | port;
+                let conn = (i64::from(slot) << 16) | port;
                 let requests = req.into_inner();
                 let replies =
-                    futures_util::StreamExt::map(requests, move |m| m.map(|_| Msg { conn, core }));
+                    futures_util::StreamExt::map(requests, move |m| m.map(|_| Msg { conn, slot }));
                 let mut reply = Response::new(replies);
-                if let Some(owner) = owner.filter(|&owner| owner != u64::from(core)) {
+                if let Some(owner) = owner.filter(|&owner| owner != u64::from(slot)) {
                     reply
                         .metadata_mut()
-                        .insert("compio-owner-core", owner.to_string().parse().unwrap());
+                        .insert("compio-owner-slot", owner.to_string().parse().unwrap());
                 }
                 Ok(reply)
             })
@@ -96,10 +96,10 @@ impl Service for Backend {
 }
 
 /// What the front saw. `None` is the ordinary connection, `Some(k)` a
-/// connection steered to core `k`.
+/// connection steered to slot `k`.
 #[derive(Default)]
 struct Seen {
-    /// The cores the CONNECTs asked for, in order.
+    /// The slots the CONNECTs asked for, in order.
     connects: Vec<u32>,
     /// Open connections.
     open: HashMap<Option<u32>, usize>,
@@ -116,11 +116,11 @@ struct Front {
 }
 
 impl Front {
-    async fn start(cores: u32) -> Front {
+    async fn start(slots: u32) -> Front {
         let mut backends = Vec::new();
-        for core in 0..cores {
+        for slot in 0..slots {
             let server = Server::builder().max_concurrent_streams(STREAMS);
-            backends.push(common::start(Backend { core }, server).await);
+            backends.push(common::start(Backend { slot }, server).await);
         }
         let addrs: Rc<Vec<SocketAddr>> = Rc::new(backends.iter().map(|b| b.addr).collect());
         let listener = rt::TcpListener::bind("127.0.0.1:0".parse().unwrap())
@@ -145,14 +145,14 @@ impl Front {
         }
     }
 
-    /// The cores the CONNECTs asked for, in order.
+    /// The slots the CONNECTs asked for, in order.
     fn connects(&self) -> Vec<u32> {
         self.seen.borrow().connects.clone()
     }
 
-    /// CONNECTs to `core` so far.
-    fn connects_to(&self, core: u32) -> usize {
-        self.connects().iter().filter(|&&k| k == core).count()
+    /// CONNECTs to `slot` so far.
+    fn connects_to(&self, slot: u32) -> usize {
+        self.connects().iter().filter(|&&k| k == slot).count()
     }
 
     fn open(&self, to: Option<u32>) -> usize {
@@ -215,20 +215,20 @@ async fn front(mut client: rt::TcpStream, backends: Rc<Vec<SocketAddr>>, seen: R
         let end = head.windows(4).position(|w| w == b"\r\n\r\n").unwrap() + 4;
         let rest = head.split_off(end);
         let line = String::from_utf8(head).unwrap();
-        let core: u32 = line
-            .strip_prefix("CONNECT core-")
+        let slot: u32 = line
+            .strip_prefix("CONNECT slot-")
             .and_then(|t| t.split(':').next())
             .and_then(|k| k.parse().ok())
             .expect("a steering request");
-        seen.borrow_mut().connects.push(core);
-        if (core as usize) >= backends.len() {
+        seen.borrow_mut().connects.push(slot);
+        if (slot as usize) >= backends.len() {
             return;
         }
-        let ok = format!("HTTP/1.1 200 OK\r\nX-Core-Id: {core}\r\n\r\n");
+        let ok = format!("HTTP/1.1 200 OK\r\nX-Slot-Id: {slot}\r\n\r\n");
         if client.write_all(ok.as_bytes()).await.is_err() {
             return;
         }
-        (Some(core), rest)
+        (Some(slot), rest)
     } else {
         (None, head)
     };
@@ -249,21 +249,21 @@ fn by_shard(_path: &str, metadata: &MetadataMap) -> Route {
     }
 }
 
-/// A core-aware channel to `front`; `limit` sets
+/// A slot-aware channel to `front`; `limit` sets
 /// `max_connections_per_address` (`None`: the default).
-fn channel(front: &Front, limit: Option<usize>) -> CoreAwareChannel {
+fn channel(front: &Front, limit: Option<usize>) -> SlotAwareChannel {
     let mut endpoint = Endpoint::from_shared(format!("http://{}", front.addr)).unwrap();
     if let Some(limit) = limit {
         endpoint = endpoint.max_connections_per_address(limit);
     }
-    CoreAwareChannel::new(endpoint).route_by(by_shard)
+    SlotAwareChannel::new(endpoint).route_by(by_shard)
 }
 
 /// Where a call went.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct On {
-    core: u32,
-    /// The owner core the reply named: `None` on a steered connection to
+    slot: u32,
+    /// The owner slot the reply named: `None` on a steered connection to
     /// the owner.
     hint: Option<u32>,
     /// Its connection.
@@ -298,7 +298,7 @@ fn one_then_wait(stop: Trigger) -> impl Stream<Item = Msg> {
 
 /// Opens a call for `key` (none: an unkeyed call) and waits for its first
 /// answer; it stays open until finished.
-async fn hold(c: &Client<CoreAwareChannel>, key: Option<u64>) -> Held {
+async fn hold(c: &Client<SlotAwareChannel>, key: Option<u64>) -> Held {
     let stop = Trigger::default();
     let mut req = Request::new(one_then_wait(stop.clone()));
     if let Some(key) = key {
@@ -311,7 +311,7 @@ async fn hold(c: &Client<CoreAwareChannel>, key: Option<u64>) -> Held {
         .unwrap();
     let hint = resp
         .metadata()
-        .get("compio-owner-core")
+        .get("compio-owner-slot")
         .map(|v| v.to_str().unwrap().parse().unwrap());
     let mut responses = resp.into_inner();
     let reply = responses.message().await.unwrap().unwrap();
@@ -319,7 +319,7 @@ async fn hold(c: &Client<CoreAwareChannel>, key: Option<u64>) -> Held {
         responses,
         stop,
         on: On {
-            core: reply.core,
+            slot: reply.slot,
             hint,
             conn: reply.conn,
         },
@@ -329,7 +329,7 @@ async fn hold(c: &Client<CoreAwareChannel>, key: Option<u64>) -> Held {
 /// Opens a call for `key` in a task of its own: it may wait for a stream.
 /// `started` is set once its first answer is in.
 fn hold_later(
-    c: &Client<CoreAwareChannel>,
+    c: &Client<SlotAwareChannel>,
     key: Option<u64>,
 ) -> (rt::JoinHandle<Held>, Rc<Cell<bool>>) {
     let started = Rc::new(Cell::new(false));
@@ -345,7 +345,7 @@ fn hold_later(
 }
 
 /// Calls for `key` until one comes on a connection steered to its owner.
-async fn until_steered(c: &Client<CoreAwareChannel>, key: u64) -> On {
+async fn until_steered(c: &Client<SlotAwareChannel>, key: u64) -> On {
     rt::timeout(Duration::from_secs(10), async {
         loop {
             let held = hold(c, Some(key)).await;
@@ -377,13 +377,13 @@ async fn finish_all(calls: Vec<Held>) {
 }
 
 #[test]
-fn by_default_one_steered_connection_per_core_however_many_calls() {
+fn by_default_one_steered_connection_per_slot_however_many_calls() {
     rt::test(|| async {
         let front = Front::start(2).await;
         let channel = channel(&front, None);
         let c = Client::new(channel.clone());
         let steered = until_steered(&c, 1).await;
-        assert_eq!(steered.core, 1);
+        assert_eq!(steered.slot, 1);
         // Many calls one after another: one connection.
         for _ in 0..20 {
             let held = hold(&c, Some(1)).await;
@@ -391,7 +391,7 @@ fn by_default_one_steered_connection_per_core_however_many_calls() {
             held.finish().await;
         }
         // Fill its streams: the next calls wait for a stream there rather
-        // than open another connection to core 1.
+        // than open another connection to slot 1.
         let mut calls = Vec::new();
         for _ in 0..STREAMS {
             calls.push(hold(&c, Some(1)).await);
@@ -402,7 +402,7 @@ fn by_default_one_steered_connection_per_core_however_many_calls() {
             waiting.iter().all(|(_, started)| !started.get()),
             "past the stream limit, calls wait for a stream"
         );
-        assert_eq!(front.connects(), [1], "one CONNECT, to core 1");
+        assert_eq!(front.connects(), [1], "one CONNECT, to slot 1");
         assert_eq!(front.peak(Some(1)), 1);
         // As streams end, the waiting calls go on the same connection, in
         // no set order: finish whichever got a stream.
@@ -436,7 +436,7 @@ fn by_default_one_steered_connection_per_core_however_many_calls() {
 }
 
 #[test]
-fn an_extra_steered_connection_opens_only_when_every_one_to_the_core_is_full() {
+fn an_extra_steered_connection_opens_only_when_every_one_to_the_slot_is_full() {
     rt::test(|| async {
         const LIMIT: usize = 3;
         let front = Front::start(2).await;
@@ -453,10 +453,10 @@ fn an_extra_steered_connection_opens_only_when_every_one_to_the_core_is_full() {
         assert_eq!(front.connects(), [1], "no extra before it is full");
         assert_eq!(front.open(Some(1)), 1);
         // Each further connection opens when every one before it is full,
-        // and steers to core 1 too.
+        // and steers to slot 1 too.
         for opened in 2..=LIMIT {
             let next = hold(&c, Some(1)).await;
-            assert_eq!((next.on.core, next.on.hint), (1, None), "lands on core 1");
+            assert_eq!((next.on.slot, next.on.hint), (1, None), "lands on slot 1");
             assert!(
                 calls.iter().all(|call| call.on.conn != next.on.conn),
                 "a new connection"
@@ -470,7 +470,7 @@ fn an_extra_steered_connection_opens_only_when_every_one_to_the_core_is_full() {
             assert_eq!(
                 front.connects(),
                 vec![1; opened],
-                "each sends CONNECT core-1"
+                "each sends CONNECT slot-1"
             );
             assert_eq!(front.open(Some(1)), opened);
         }
@@ -496,14 +496,14 @@ fn an_extra_steered_connection_opens_only_when_every_one_to_the_core_is_full() {
         calls.push(late);
         finish_all(calls).await;
         assert_eq!(front.peak(Some(1)), LIMIT);
-        assert_eq!(front.peak(Some(0)), 0, "nothing steered to core 0");
+        assert_eq!(front.peak(Some(0)), 0, "nothing steered to slot 0");
         channel.shutdown();
         front.stop().await;
     });
 }
 
 #[test]
-fn each_core_has_its_own_limit() {
+fn each_slot_has_its_own_limit() {
     rt::test(|| async {
         const LIMIT: usize = 2;
         let front = Front::start(3).await;
@@ -511,47 +511,47 @@ fn each_core_has_its_own_limit() {
         let c = Client::new(channel.clone());
         let on1 = until_steered(&c, 1).await;
         let on2 = until_steered(&c, 2).await;
-        assert_eq!((on1.core, on2.core), (1, 2));
-        // Fill core 1 to its limit: core 2 keeps its one connection.
-        let mut core1 = Vec::new();
+        assert_eq!((on1.slot, on2.slot), (1, 2));
+        // Fill slot 1 to its limit: slot 2 keeps its one connection.
+        let mut slot1 = Vec::new();
         for _ in 0..LIMIT * STREAMS as usize {
-            core1.push(hold(&c, Some(1)).await);
+            slot1.push(hold(&c, Some(1)).await);
         }
-        assert!(core1.iter().all(|call| call.on.core == 1));
+        assert!(slot1.iter().all(|call| call.on.slot == 1));
         rt::sleep(SETTLE).await;
         assert_eq!(front.open(Some(1)), LIMIT);
         assert_eq!(front.connects_to(1), LIMIT);
         assert_eq!(
             front.connects_to(2),
             1,
-            "filling core 1 opens nothing to core 2"
+            "filling slot 1 opens nothing to slot 2"
         );
         assert_eq!(front.peak(Some(2)), 1);
-        // Core 2 still grows to its own limit, though core 1 is at its
-        // limit: the limit is per (address, core), not shared.
-        let mut core2 = Vec::new();
+        // Slot 2 still grows to its own limit, though slot 1 is at its
+        // limit: the limit is per (address, slot), not shared.
+        let mut slot2 = Vec::new();
         for _ in 0..LIMIT * STREAMS as usize {
-            core2.push(hold(&c, Some(2)).await);
+            slot2.push(hold(&c, Some(2)).await);
         }
         assert!(
-            core2
+            slot2
                 .iter()
-                .all(|call| (call.on.core, call.on.hint) == (2, None))
+                .all(|call| (call.on.slot, call.on.hint) == (2, None))
         );
-        assert!(core2.iter().any(|call| call.on.conn == on2.conn));
-        let per = per_connection(&core2);
+        assert!(slot2.iter().any(|call| call.on.conn == on2.conn));
+        let per = per_connection(&slot2);
         assert_eq!(per.len(), LIMIT, "{per:?}");
         rt::sleep(SETTLE).await;
         assert_eq!(front.open(Some(2)), LIMIT);
         assert_eq!(front.connects_to(2), LIMIT);
-        // And core 1 didn't change.
+        // And slot 1 didn't change.
         assert_eq!(front.connects_to(1), LIMIT);
         assert_eq!(front.peak(Some(1)), LIMIT);
-        let conns1: BTreeSet<i64> = core1.iter().map(|call| call.on.conn).collect();
-        let conns2: BTreeSet<i64> = core2.iter().map(|call| call.on.conn).collect();
+        let conns1: BTreeSet<i64> = slot1.iter().map(|call| call.on.conn).collect();
+        let conns2: BTreeSet<i64> = slot2.iter().map(|call| call.on.conn).collect();
         assert!(conns1.is_disjoint(&conns2));
-        finish_all(core1).await;
-        finish_all(core2).await;
+        finish_all(slot1).await;
+        finish_all(slot2).await;
         channel.shutdown();
         front.stop().await;
     });
@@ -565,7 +565,7 @@ fn the_ordinary_connection_follows_the_per_address_limit_on_its_own() {
         let channel = channel(&front, Some(LIMIT));
         let c = Client::new(channel.clone());
         until_steered(&c, 1).await;
-        // Fill core 1's steered connections to the limit.
+        // Fill slot 1's steered connections to the limit.
         let mut steered = Vec::new();
         for _ in 0..LIMIT * STREAMS as usize {
             steered.push(hold(&c, Some(1)).await);
@@ -588,7 +588,7 @@ fn the_ordinary_connection_follows_the_per_address_limit_on_its_own() {
         assert!(
             ordinary
                 .iter()
-                .all(|call| (call.on.core, call.on.hint) == (0, None))
+                .all(|call| (call.on.slot, call.on.hint) == (0, None))
         );
         let per = per_connection(&ordinary);
         assert_eq!(per.len(), LIMIT, "{per:?}");
@@ -598,7 +598,7 @@ fn the_ordinary_connection_follows_the_per_address_limit_on_its_own() {
         rt::sleep(SETTLE).await;
         assert!(!started.get(), "past the limit, an unkeyed call waits");
         assert_eq!(front.peak(None), LIMIT);
-        // Steering to core 1 didn't change.
+        // Steering to slot 1 didn't change.
         assert_eq!(front.connects(), vec![1; LIMIT]);
         assert_eq!(front.peak(Some(1)), LIMIT);
         let freed = ordinary.remove(0);

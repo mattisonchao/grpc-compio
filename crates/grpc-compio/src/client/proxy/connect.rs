@@ -49,11 +49,11 @@ impl Handshake {
         Bytes::from(request)
     }
 
-    /// The request that steers a connection to server core `core`, through
-    /// `port`, the port dialed: `CONNECT core-<core>:<port>`, exactly as
-    /// the core-routing wire spec writes it.
-    pub(crate) fn steer_request(core: CoreId, port: u16) -> Bytes {
-        let target = format!("core-{core}:{port}");
+    /// The request that steers a connection to server slot `slot`, through
+    /// `port`, the port dialed: `CONNECT slot-<slot>:<port>`, exactly as
+    /// the slot-routing wire spec writes it.
+    pub(crate) fn steer_request(slot: SlotId, port: u16) -> Bytes {
+        let target = format!("slot-{slot}:{port}");
         Bytes::from(format!(
             "CONNECT {target} HTTP/1.1\r\nHost: {target}\r\n\r\n"
         ))

@@ -9,7 +9,7 @@
 //! HTTP/3 again only after a backoff that doubles with each failure.
 //!
 //! [`Http3Cache`] is the sans-IO state machine, with the time passed in;
-//! each core keeps one ([`with_cache`]).
+//! each slot keeps one ([`with_cache`]).
 
 use crate::util::later;
 use std::cell::RefCell;
@@ -155,11 +155,11 @@ impl Http3Cache {
 }
 
 thread_local! {
-    /// This core's view of which servers speak HTTP/3.
+    /// This slot's view of which servers speak HTTP/3.
     static CACHE: RefCell<Http3Cache> = RefCell::new(Http3Cache::default());
 }
 
-/// Runs `f` on this core's cache.
+/// Runs `f` on this slot's cache.
 pub(crate) fn with_cache<T>(f: impl FnOnce(&mut Http3Cache) -> T) -> T {
     // compio-sim runs each seed on a thread of its own, so a seed starts
     // with an empty cache, as a replay of it alone does.

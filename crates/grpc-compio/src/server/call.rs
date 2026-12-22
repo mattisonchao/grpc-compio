@@ -14,7 +14,7 @@
 //! that message's bytes is given back too, or a message larger than the
 //! window could never arrive.
 //!
-//! Memory: the bytes read and not yet taken count on the core's memory
+//! Memory: the bytes read and not yet taken count on the slot's memory
 //! budget, if it has one (see [`LoadShed::max_buffered_bytes`]). Each
 //! request message is checked once, when its prefix is here and some of it
 //! is still to come; one that doesn't fit fails the call, and the call's
@@ -75,13 +75,13 @@ struct Inbound {
     held: usize,
     /// The handler waiting for a message.
     reader: Option<Waker>,
-    /// What the bytes buffered count against, if the core has a budget.
+    /// What the bytes buffered count against, if the slot has a budget.
     budget: Option<Budget>,
     /// Why the call failed past the budget: every read fails with it.
     over_budget: Option<Status>,
 }
 
-/// A call's share of its core's memory budget.
+/// A call's share of its slot's memory budget.
 pub(crate) struct Budget {
     held: Buffered,
     /// The message at the front of the buffer was checked.
@@ -105,7 +105,7 @@ impl Budget {
 }
 
 impl Inbound {
-    /// Counts the bytes buffered on the core, and checks the message at the
+    /// Counts the bytes buffered on the slot, and checks the message at the
     /// front against the budget, once, when its prefix is here. `Err` when
     /// it doesn't fit.
     fn account(&mut self) -> Result<(), Status> {

@@ -31,9 +31,9 @@ pub enum ClusterError {
     /// [`ClusterBuilder::nodes`] was 0.
     #[error("a cluster needs at least one node")]
     NoNodes,
-    /// [`ClusterBuilder::cores`] was 0.
-    #[error("a node needs at least one core")]
-    NoCores,
+    /// [`ClusterBuilder::slots`] was 0.
+    #[error("a node needs at least one slot")]
+    NoSlots,
     /// [`ClusterBuilder::port`] was 0: clients need a known port.
     #[error("the nodes need a port to serve on, not 0")]
     NoPort,
@@ -64,7 +64,7 @@ pub struct ClusterBuilder {
     nodes: usize,
     name: String,
     port: u16,
-    cores: usize,
+    slots: usize,
     datacenters: u32,
 }
 
@@ -74,7 +74,7 @@ impl Default for ClusterBuilder {
             nodes: 3,
             name: "node".to_owned(),
             port: 50051,
-            cores: 1,
+            slots: 1,
             datacenters: 1,
         }
     }
@@ -101,11 +101,11 @@ impl ClusterBuilder {
         self
     }
 
-    /// The cores of each node's process. Defaults to 1. With more, each
-    /// core builds its own router and serves it on the node's port with
-    /// `SO_REUSEPORT`, as `PerCoreServer` does.
-    pub fn cores(mut self, cores: usize) -> Self {
-        self.cores = cores;
+    /// The slots of each node's process. Defaults to 1. With more, each
+    /// slot builds its own router and serves it on the node's port with
+    /// `SO_REUSEPORT`, as `PerSlotServer` does.
+    pub fn slots(mut self, slots: usize) -> Self {
+        self.slots = slots;
         self
     }
 
@@ -123,8 +123,8 @@ impl ClusterBuilder {
         if self.nodes == 0 {
             return Err(ClusterError::NoNodes);
         }
-        if self.cores == 0 {
-            return Err(ClusterError::NoCores);
+        if self.slots == 0 {
+            return Err(ClusterError::NoSlots);
         }
         if self.port == 0 {
             return Err(ClusterError::NoPort);
@@ -150,9 +150,9 @@ impl ClusterBuilder {
     /// Starts the cluster, and returns once every node serves.
     ///
     /// Each node is a process on a machine of its own. At every boot of a
-    /// node, `factory` runs on each of its cores and builds the router that
-    /// core serves, so a restarted node starts from fresh memory (its disk
-    /// keeps what was synced). The [`NodeCx`] says which node, core and
+    /// node, `factory` runs on each of its slots and builds the router that
+    /// slot serves, so a restarted node starts from fresh memory (its disk
+    /// keeps what was synced). The [`NodeCx`] says which node, slot and
     /// boot the router is for.
     ///
     /// Call it from the test body, outside any simulated process.
@@ -184,13 +184,13 @@ impl ClusterBuilder {
                     index,
                     names.clone(),
                     self.port,
-                    self.cores,
+                    self.slots,
                     machine,
                 ));
                 let main = node::main(state.clone(), factory.clone());
                 let process = process::Builder::new(name.clone())
                     .machine(machine)
-                    .cores(self.cores)
+                    .cores(self.slots)
                     .spawn(main);
                 state.set_process(process);
                 Node(state)
@@ -243,7 +243,7 @@ impl Index<usize> for Cluster {
 
 impl Cluster {
     /// A builder with the defaults: 3 nodes named `node-0` to `node-2`,
-    /// one core each, serving on port 50051, in one datacenter.
+    /// one slot each, serving on port 50051, in one datacenter.
     pub fn builder() -> ClusterBuilder {
         ClusterBuilder::default()
     }

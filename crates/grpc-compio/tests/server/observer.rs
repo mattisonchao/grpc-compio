@@ -328,17 +328,17 @@ fn deadline_ends_with_deadline_exceeded() {
 /// The observed duration counts from when the request head arrived, as the
 /// deadline does: a slow route key (run between the two) can't make a call
 /// that ran to its deadline look shorter than its timeout. The key blocks
-/// the core for 20 ms.
+/// the slot for 20 ms.
 #[test]
 fn deadline_duration_counts_from_the_request_head() {
     use crate::common::placements::HashPlacement;
     use grpc_compio::metadata::MetadataMap;
-    use grpc_compio::routing::{Core, Route, RouteKey};
+    use grpc_compio::routing::{Route, RouteKey, Slot};
     rt::test(|| async {
-        let core = Core::group(1).next().unwrap();
+        let slot = Slot::group(1).next().unwrap();
         let server = Server::builder()
             .timeout(Duration::from_millis(50))
-            .core(&core)
+            .slot(&slot)
             .route_by(
                 HashPlacement::new(1),
                 |_path: &str, _metadata: &MetadataMap| {
@@ -605,11 +605,11 @@ fn message_sizes_are_compressed_sizes() {
     });
 }
 
-/// Records, for each call it sees start, the core it runs on and whether it
-/// was handed off. Shared by every core of a routed server.
+/// Records, for each call it sees start, the slot it runs on and whether it
+/// was handed off. Shared by every slot of a routed server.
 #[derive(Clone)]
 struct HandOffs {
-    core: u32,
+    slot: u32,
     log: std::sync::Arc<std::sync::Mutex<Vec<(u32, bool)>>>,
 }
 
@@ -626,19 +626,19 @@ impl CallObserver for HandOffs {
         self.log
             .lock()
             .unwrap()
-            .push((self.core, call.is_handed_off()));
+            .push((self.slot, call.is_handed_off()));
         NoSpan
     }
 }
 
-/// `CallInfo::is_handed_off` is true on the owner core for a call another
-/// core accepted, and false for a call served on the core it arrived on.
-/// Each core serves on its own address (on compio, its own thread), so the
-/// test picks the accepting core by the address it connects to.
+/// `CallInfo::is_handed_off` is true on the owner slot for a call another
+/// slot accepted, and false for a call served on the slot it arrived on.
+/// Each slot serves on its own address (on compio, its own thread), so the
+/// test picks the accepting slot by the address it connects to.
 #[test]
-fn handed_off_calls_are_reported_on_their_owner_core() {
+fn handed_off_calls_are_reported_on_their_owner_slot() {
     use crate::common::placements::{HashPlacement, shard_router};
-    use grpc_compio::routing::Core;
+    use grpc_compio::routing::Slot;
     use grpc_compio::server::{Listener, ListenerOptions};
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::{Arc, Mutex};
@@ -648,25 +648,25 @@ fn handed_off_calls_are_reported_on_their_owner_core() {
         let stop = Arc::new(AtomicBool::new(false));
         let mut addrs = Vec::new();
         let mut runners = Vec::new();
-        for core in Core::group(n) {
-            let slot = Arc::new(Mutex::new(None));
-            let (log, stop, slot2) = (log.clone(), stop.clone(), slot.clone());
+        for slot in Slot::group(n) {
+            let addr_cell = Arc::new(Mutex::new(None));
+            let (log, stop, cell2) = (log.clone(), stop.clone(), addr_cell.clone());
             let serve = move || async move {
                 let listener =
                     Listener::bind("127.0.0.1:0".parse().unwrap(), ListenerOptions::new())
                         .await
                         .unwrap();
-                *slot2.lock().unwrap() = Some(listener.local_addr().unwrap());
-                let me = core.id().get();
+                *cell2.lock().unwrap() = Some(listener.local_addr().unwrap());
+                let me = slot.id().get();
                 let stopped = async move {
                     while !stop.load(Ordering::Acquire) {
                         rt::sleep(Duration::from_millis(5)).await;
                     }
                 };
                 Server::builder()
-                    .observer(HandOffs { core: me, log })
-                    .core(&core)
-                    .route_by(HashPlacement::new(core.count()), shard_router)
+                    .observer(HandOffs { slot: me, log })
+                    .slot(&slot)
+                    .route_by(HashPlacement::new(slot.count()), shard_router)
                     .add_service(Svc)
                     .serve_with_listener(listener, stopped)
                     .await
@@ -674,7 +674,7 @@ fn handed_off_calls_are_reported_on_their_owner_core() {
             };
             runners.push(std::thread::spawn(move || rt::block_on(serve())));
             loop {
-                if let Some(addr) = *slot.lock().unwrap() {
+                if let Some(addr) = *addr_cell.lock().unwrap() {
                     addrs.push(addr);
                     break;
                 }

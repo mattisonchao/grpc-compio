@@ -1,4 +1,4 @@
-//! A core-local command queue: how other tasks talk to an owner.
+//! A slot-local command queue: how other tasks talk to an owner.
 //!
 //! Senders push without waiting; the owner's driver drains everything
 //! queued on each wakeup. Pushing wakes the driver at most once until it

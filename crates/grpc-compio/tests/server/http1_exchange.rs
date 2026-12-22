@@ -18,7 +18,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 /// A translated request head with `extra` headers (each ending in CRLF).
 fn head(extra: &str) -> Vec<u8> {
     format!(
-        "POST /e2e.Core/x HTTP/1.1\r\nhost: test\r\ncontent-type: application/grpc-web+test\r\n{extra}\r\n"
+        "POST /e2e.Slot/x HTTP/1.1\r\nhost: test\r\ncontent-type: application/grpc-web+test\r\n{extra}\r\n"
     )
     .into_bytes()
 }

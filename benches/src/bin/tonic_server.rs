@@ -1,5 +1,5 @@
 //! The tonic benchmark server, as a baseline: tonic 0.14 on a tokio
-//! multi-thread runtime with one worker per core.
+//! multi-thread runtime with one worker per slot.
 //!
 //! ```text
 //! cargo run --release -p benches --features tonic --bin tonic-server -- --threads 4

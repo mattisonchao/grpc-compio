@@ -54,7 +54,7 @@ pub(crate) struct SubchannelConfig {
     pub(crate) backoff: BackoffConfig,
     /// Close every connection but the oldest after this long with no
     /// streams, growing only when every connection is full: for connections
-    /// steered to one server core.
+    /// steered to one server slot.
     pub(crate) idle_extras: Option<Duration>,
 }
 

@@ -3,15 +3,15 @@ use super::*;
 /// Dials the endpoint over QUIC and starts HTTP/3 on the connection: at
 /// `addresses` (else the endpoint's, resolved), racing them as over TCP; on
 /// `port` when given (the one the server advertised), else on the
-/// endpoint's. With `steer`, the connection is steered to that server core:
-/// its first Initial names the core in its destination connection ID
-/// (`transport::http3::cid`), which a per-core server's reuseport program
-/// routes to the core. Cores past the layout's 65,536 aren't steered.
+/// endpoint's. With `steer`, the connection is steered to that server slot:
+/// its first Initial names the slot in its destination connection ID
+/// (`transport::http3::cid`), which a per-slot server's reuseport program
+/// routes to the slot. Slots past the layout's 65,536 aren't steered.
 pub(crate) async fn connect(
     endpoint: &Endpoint,
     addresses: &[SocketAddr],
     port: Option<u16>,
-    steer: Option<CoreId>,
+    steer: Option<SlotId>,
 ) -> Result<Rc<dyn ClientTransport>, Status> {
     let uri = endpoint.uri();
     if !matches!(endpoint.target(), Target::Tcp) {
@@ -232,10 +232,10 @@ pub(super) async fn handshake(
     }))
 }
 
-/// Makes `config`'s connections start towards server core `steer`: their
+/// Makes `config`'s connections start towards server slot `steer`: their
 /// first Initial's destination connection ID names it.
-pub(super) fn steer_initial(config: &mut ClientConfig, steer: Option<CoreId>) {
-    if let Some(core) = steer.and_then(|core| u16::try_from(core.get()).ok()) {
-        config.initial_dst_cid_provider(Arc::new(move || cid::initial_dcid(core)));
+pub(super) fn steer_initial(config: &mut ClientConfig, steer: Option<SlotId>) {
+    if let Some(slot) = steer.and_then(|slot| u16::try_from(slot.get()).ok()) {
+        config.initial_dst_cid_provider(Arc::new(move || cid::initial_dcid(slot)));
     }
 }

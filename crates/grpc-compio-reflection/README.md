@@ -10,7 +10,7 @@ let reflection = grpc_compio_reflection::server::Builder::configure()
     .register_encoded_file_descriptor_set(MY_FILE_DESCRIPTOR_SET)
     .build()?; // Send + Sync: build once
 
-// On each core:
+// On each slot:
 Server::builder()
     .add_service(reflection.v1())
     .add_service(reflection.v1alpha())

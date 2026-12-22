@@ -24,7 +24,7 @@ pub fn grpc_compio_otel::MetricsEndpoint::fmt(&self, &mut core::fmt::Formatter<'
 impl grpc_compio_otel::MetricsQuery
 pub fn grpc_compio_otel::MetricsQuery::names<I, S>(self, I) -> Self where I: core::iter::traits::collect::IntoIterator<Item = S>, S: core::convert::Into<alloc::string::String>
 pub fn grpc_compio_otel::MetricsQuery::new() -> Self
-pub fn grpc_compio_otel::MetricsQuery::per_core(self, bool) -> Self
+pub fn grpc_compio_otel::MetricsQuery::per_slot(self, bool) -> Self
 impl core::clone::Clone for grpc_compio_otel::MetricsQuery
 pub fn grpc_compio_otel::MetricsQuery::clone(&self) -> Self
 impl core::default::Default for grpc_compio_otel::MetricsQuery
@@ -45,7 +45,7 @@ impl grpc_compio_otel::OtelMetrics
 pub fn grpc_compio_otel::OtelMetrics::builder() -> grpc_compio_otel::OtelMetricsBuilder
 pub fn grpc_compio_otel::OtelMetrics::is_enabled(&self, &str) -> bool
 impl grpc_compio_otel::OtelMetrics
-pub fn grpc_compio_otel::OtelMetrics::per_core(&self, grpc_compio::server::per_core::stats::PerCoreStats) -> &Self
+pub fn grpc_compio_otel::OtelMetrics::per_slot(&self, grpc_compio::server::per_slot::stats::PerSlotStats) -> &Self
 impl core::clone::Clone for grpc_compio_otel::OtelMetrics
 pub fn grpc_compio_otel::OtelMetrics::clone(&self) -> Self
 impl core::fmt::Debug for grpc_compio_otel::OtelMetrics
@@ -73,11 +73,11 @@ pub fn grpc_compio_otel::OtelMetricsBuilder::fmt(&self, &mut core::fmt::Formatte
 pub struct grpc_compio_otel::OtelObserver
 impl grpc_compio_otel::OtelObserver
 pub fn grpc_compio_otel::OtelObserver::client(&opentelemetry::metrics::meter::Meter, impl core::convert::Into<alloc::string::String>) -> Self
-pub fn grpc_compio_otel::OtelObserver::core(self, &grpc_compio::routing::cores::Core) -> Self
 pub fn grpc_compio_otel::OtelObserver::enable_metrics<'a>(self, impl core::iter::traits::collect::IntoIterator<Item = &'a str>) -> Self
 pub fn grpc_compio_otel::OtelObserver::new(&opentelemetry::metrics::meter::Meter) -> Self
 pub fn grpc_compio_otel::OtelObserver::optional_labels<'a>(self, impl core::iter::traits::collect::IntoIterator<Item = &'a str>) -> Self
 pub fn grpc_compio_otel::OtelObserver::record_all_methods(self, bool) -> Self
+pub fn grpc_compio_otel::OtelObserver::slot(self, &grpc_compio::routing::slots::Slot) -> Self
 pub fn grpc_compio_otel::OtelObserver::target(&self) -> core::option::Option<&str>
 impl core::clone::Clone for grpc_compio_otel::OtelObserver
 pub fn grpc_compio_otel::OtelObserver::clone(&self) -> Self

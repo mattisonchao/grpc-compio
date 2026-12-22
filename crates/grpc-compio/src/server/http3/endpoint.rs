@@ -7,12 +7,12 @@ pub(super) async fn run(
     socket: compio::net::UdpSocket,
     quic: ServerConfig,
     signal: impl Future<Output = Option<Duration>>,
-    routes: Rc<CoreRoutes>,
+    routes: Rc<SlotRoutes>,
     config: Rc<Config>,
 ) -> Result<(), Error> {
     let endpoint = Endpoint::new(
         socket,
-        endpoint_config(cid_core(&config, &routes)),
+        endpoint_config(cid_slot(&config, &routes)),
         Some(quic),
         None,
     )?;
@@ -103,7 +103,7 @@ pub(super) fn quic_config(config: &Config) -> Result<ServerConfig, Error> {
     // by a NAT rebinding or a move to another network, keeps its
     // connection; QUIC validates the new path before trusting it with more
     // than it received. Calls see the new address (`H3Quic::remote_address`),
-    // and steering keeps the connection on its core by connection ID.
+    // and steering keeps the connection on its slot by connection ID.
     quic.migration(true);
     Ok(quic)
 }

@@ -42,7 +42,7 @@ pub(crate) type SharedEnv = Arc<dyn Fn(&str) -> Option<OsString> + Send + Sync>;
 ///
 /// The subject token is read or fetched again for every exchange. Sends
 /// `authorization: Bearer <token>`, only over a secure connection. Clones
-/// share one token cache, across cores. `Debug` hides the client secret.
+/// share one token cache, across slots. `Debug` hides the client secret.
 ///
 /// ```no_run
 /// use grpc_compio::client::Endpoint;

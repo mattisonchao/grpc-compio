@@ -1,5 +1,5 @@
 //! A TCP stream's bytes put back: looked at before the socket's own, put
-//! back twice in order, and keeping the socket on its core.
+//! back twice in order, and keeping the socket on its slot.
 
 use std::future::poll_fn;
 
@@ -38,7 +38,7 @@ fn bytes_put_back_are_looked_at_first() {
     });
 }
 
-/// A stream with bytes put back can't leave its core: they would be lost.
+/// A stream with bytes put back can't leave its slot: they would be lost.
 #[cfg(not(compio_sim))]
 #[test]
 fn a_stream_with_bytes_put_back_stays() {

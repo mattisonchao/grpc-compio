@@ -1,10 +1,10 @@
-//! The token cache that clones of a credential share, across cores.
+//! The token cache that clones of a credential share, across slots.
 //!
 //! A token with less than [`REFRESH_BEFORE`] left is refreshed before use,
 //! and the call waits for it (gRPC C++'s threshold). From
 //! [`PREFETCH_BEFORE`] before expiry the cached token is still served while
 //! one background refresh runs. Only one fetch runs at a time; the calls
-//! waiting for it share its result. The fetch is a detached task on the core
+//! waiting for it share its result. The fetch is a detached task on the slot
 //! that starts it, so cancelling a call never strands the others.
 
 use std::fmt;

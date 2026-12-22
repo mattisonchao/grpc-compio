@@ -12,7 +12,7 @@ pub(super) async fn run_h2<I>(
     secured: Secured,
     security: Option<Security>,
     conn: PerConnection,
-    routes: Rc<CoreRoutes>,
+    routes: Rc<SlotRoutes>,
     config: Rc<Config>,
     goaway: Watch,
 ) -> bool
@@ -244,7 +244,7 @@ where
             }
             if let Some(queue) = &mut queue {
                 // A waiting call the client reset leaves at once, giving
-                // back its place on the connection and on the core. It never
+                // back its place on the connection and on the slot. It never
                 // started, so it ends unanswered and unobserved but for the
                 // event. Polling registers this task for each reset.
                 if !queue.is_empty() {
@@ -299,7 +299,7 @@ where
                                         let why = if room {
                                             "too many calls waiting on this connection"
                                         } else {
-                                            "too many calls waiting on this server core"
+                                            "too many calls waiting on this server slot"
                                         };
                                         tracing::debug!(why, "call shed");
                                         let peer = peer.info.remote;

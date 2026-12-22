@@ -1,14 +1,14 @@
-//! `CoreAwareChannel` steering: once a hint names a call's owner core K,
-//! the channel opens a connection with `CONNECT core-K` and sends K's calls
-//! there (see the core-routing wire spec).
+//! `SlotAwareChannel` steering: once a hint names a call's owner slot K,
+//! the channel opens a connection with `CONNECT slot-K` and sends K's calls
+//! there (see the slot-routing wire spec).
 //!
 //! The server here is a small steering front written in this file: it reads
-//! a connection's first bytes, answers `CONNECT core-K` as the test asks
-//! (accept, refuse, or name another core in `X-Core-Id`), and pipes the
-//! connection to the backend that plays core K. A connection that doesn't
-//! start with `CONNECT` goes to core 0, as the ordinary connection. Each
-//! backend owns the key equal to its core number, and names the owner in
-//! `compio-owner-core` when a call for another core's key reaches it, as a
+//! a connection's first bytes, answers `CONNECT slot-K` as the test asks
+//! (accept, refuse, or name another slot in `X-Slot-Id`), and pipes the
+//! connection to the backend that plays slot K. A connection that doesn't
+//! start with `CONNECT` goes to slot 0, as the ordinary connection. Each
+//! backend owns the key equal to its slot number, and names the owner in
+//! `compio-owner-slot` when a call for another slot's key reaches it, as a
 //! routing server does after a hand-off.
 //!
 //! The front, `channel`, `call` and `until_steered` are
@@ -27,11 +27,11 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::task::{Context, Poll};
 use std::time::Duration;
 
-use grpc_compio::client::{CoreAwareChannel, Endpoint, Grpc as Client};
+use grpc_compio::client::{Endpoint, Grpc as Client, SlotAwareChannel};
 use grpc_compio::codec::ProstCodec;
 use grpc_compio::credentials::{CallCredentials, RequestInfo};
 use grpc_compio::metadata::MetadataMap;
-use grpc_compio::routing::{CoreId, Route, RouteKey};
+use grpc_compio::routing::{Route, RouteKey, SlotId};
 use grpc_compio::server::{Call, Grpc, NamedService, Server, Service};
 use grpc_compio::{Request, Response, Status, rt};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, ReadBuf};
@@ -47,16 +47,16 @@ pub(crate) struct Msg {
     /// came from, which names its connection.
     #[prost(int64, tag = "1")]
     value: i64,
-    /// The reply: the core that answered.
+    /// The reply: the slot that answered.
     #[prost(uint32, tag = "2")]
-    core: u32,
+    slot: u32,
 }
 
 type Codec = ProstCodec<Msg, Msg>;
 
-/// One backend: plays server core `core`, and owns key `core`.
+/// One backend: plays server slot `slot`, and owns key `slot`.
 struct Backend {
-    core: u32,
+    slot: u32,
 }
 
 impl NamedService for Backend {
@@ -81,7 +81,7 @@ fn echoed(metadata: &MetadataMap) -> MetadataMap {
 
 impl Service for Backend {
     async fn call(&self, call: Call) -> Status {
-        let core = self.core;
+        let slot = self.slot;
         Grpc::new(Codec::default())
             .unary(call, move |req: Request<Msg>| async move {
                 let owner = shard(req.metadata());
@@ -94,13 +94,13 @@ impl Service for Backend {
                 }
                 let mut reply = Response::new(Msg {
                     value: i64::from(port),
-                    core,
+                    slot,
                 });
                 *reply.metadata_mut() = echoed;
-                if let Some(owner) = owner.filter(|&owner| owner != u64::from(core)) {
+                if let Some(owner) = owner.filter(|&owner| owner != u64::from(slot)) {
                     reply
                         .metadata_mut()
-                        .insert("compio-owner-core", owner.to_string().parse().unwrap());
+                        .insert("compio-owner-slot", owner.to_string().parse().unwrap());
                 }
                 Ok(reply)
             })
@@ -108,16 +108,16 @@ impl Service for Backend {
     }
 }
 
-/// How the front answers `CONNECT core-K` for one K.
+/// How the front answers `CONNECT slot-K` for one K.
 #[derive(Clone, Copy)]
 pub(crate) enum Answer {
-    /// Serves it on core K (the default).
+    /// Serves it on slot K (the default).
     Accept,
     /// `400` and close.
     Refuse,
     /// `204`, a 2xx other than the `200` the wire spec asks for, and close.
     NoContent,
-    /// Serves it on this core, and says so in `X-Core-Id`.
+    /// Serves it on this slot, and says so in `X-Slot-Id`.
     ServeOn(u32),
 }
 
@@ -126,9 +126,9 @@ pub(crate) enum Answer {
 pub(crate) struct Seen {
     /// The CONNECT request lines, in order.
     pub(crate) connects: Vec<String>,
-    /// Open connections steered to each core.
+    /// Open connections steered to each slot.
     pub(crate) open: HashMap<u32, usize>,
-    /// The most steered connections each core had open at once.
+    /// The most steered connections each slot had open at once.
     pub(crate) peak: HashMap<u32, usize>,
     /// Open ordinary connections.
     pub(crate) ordinary: usize,
@@ -146,19 +146,19 @@ pub(crate) struct Front {
 }
 
 impl Front {
-    /// A front over `cores` backends, each built with `server`, answering
-    /// CONNECT as `answers` says (accepting the cores it doesn't name).
+    /// A front over `slots` backends, each built with `server`, answering
+    /// CONNECT as `answers` says (accepting the slots it doesn't name).
     pub(crate) async fn start(
-        cores: u32,
+        slots: u32,
         server: fn() -> Server,
         answers: &[(u32, Answer)],
     ) -> Front {
         let (mut backends, mut ports) = (Vec::new(), Vec::new());
-        for core in 0..cores {
+        for slot in 0..slots {
             let port = common::HeldPort::new().await;
             backends.push(common::start_on(
                 port.listener().await,
-                Backend { core },
+                Backend { slot },
                 server(),
             ));
             ports.push(port);
@@ -189,7 +189,7 @@ impl Front {
         }
     }
 
-    /// The cores the CONNECTs it got asked for, in order.
+    /// The slots the CONNECTs it got asked for, in order.
     pub(crate) fn connects(&self) -> Vec<u32> {
         self.seen
             .borrow()
@@ -197,18 +197,18 @@ impl Front {
             .iter()
             .map(|line| {
                 let target = line.split(' ').nth(1).unwrap();
-                let core = target.strip_prefix("core-").unwrap();
-                core.split(':').next().unwrap().parse().unwrap()
+                let slot = target.strip_prefix("slot-").unwrap();
+                slot.split(':').next().unwrap().parse().unwrap()
             })
             .collect()
     }
 
-    pub(crate) fn open(&self, core: u32) -> usize {
-        self.seen.borrow().open.get(&core).copied().unwrap_or(0)
+    pub(crate) fn open(&self, slot: u32) -> usize {
+        self.seen.borrow().open.get(&slot).copied().unwrap_or(0)
     }
 
-    pub(crate) fn peak(&self, core: u32) -> usize {
-        self.seen.borrow().peak.get(&core).copied().unwrap_or(0)
+    pub(crate) fn peak(&self, slot: u32) -> usize {
+        self.seen.borrow().peak.get(&slot).copied().unwrap_or(0)
     }
 
     pub(crate) async fn stop(self) {
@@ -221,34 +221,34 @@ impl Front {
 /// Counts a connection as open while it lives.
 struct Counted {
     seen: Rc<RefCell<Seen>>,
-    /// The core it was steered to; `None` for an ordinary connection.
-    core: Option<u32>,
+    /// The slot it was steered to; `None` for an ordinary connection.
+    slot: Option<u32>,
 }
 
 impl Counted {
-    fn new(seen: Rc<RefCell<Seen>>, core: Option<u32>) -> Counted {
+    fn new(seen: Rc<RefCell<Seen>>, slot: Option<u32>) -> Counted {
         {
             let mut s = seen.borrow_mut();
-            match core {
-                Some(core) => {
-                    let open = s.open.entry(core).or_default();
+            match slot {
+                Some(slot) => {
+                    let open = s.open.entry(slot).or_default();
                     *open += 1;
                     let open = *open;
-                    let peak = s.peak.entry(core).or_default();
+                    let peak = s.peak.entry(slot).or_default();
                     *peak = (*peak).max(open);
                 }
                 None => s.ordinary += 1,
             }
         }
-        Counted { seen, core }
+        Counted { seen, slot }
     }
 }
 
 impl Drop for Counted {
     fn drop(&mut self) {
         let mut s = self.seen.borrow_mut();
-        match self.core {
-            Some(core) => *s.open.get_mut(&core).unwrap() -= 1,
+        match self.slot {
+            Some(slot) => *s.open.get_mut(&slot).unwrap() -= 1,
             None => s.ordinary -= 1,
         }
     }
@@ -314,20 +314,20 @@ async fn front(
             Ok(n) => head.extend_from_slice(&buf[..n]),
         }
     }
-    let (core, rest) = if head.starts_with(b"CONNECT ") {
+    let (slot, rest) = if head.starts_with(b"CONNECT ") {
         let end = head.windows(4).position(|w| w == b"\r\n\r\n").unwrap() + 4;
         let rest = head.split_off(end);
         let head = String::from_utf8(head).unwrap();
         let line = head.lines().next().unwrap().to_owned();
         seen.borrow_mut().connects.push(line.clone());
         let asked: u32 = line
-            .strip_prefix("CONNECT core-")
+            .strip_prefix("CONNECT slot-")
             .and_then(|t| t.split(':').next())
             .and_then(|k| k.parse().ok())
             .expect("a steering request");
         let served = match answers.get(&asked).copied().unwrap_or(Answer::Accept) {
             Answer::Accept => asked,
-            Answer::ServeOn(core) => core,
+            Answer::ServeOn(slot) => slot,
             Answer::Refuse => {
                 let refused = b"HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\n\r\n";
                 let _ = client.write_all(refused).await;
@@ -340,7 +340,7 @@ async fn front(
                 return;
             }
         };
-        let ok = format!("HTTP/1.1 200 OK\r\nX-Core-Id: {served}\r\n\r\n");
+        let ok = format!("HTTP/1.1 200 OK\r\nX-Slot-Id: {served}\r\n\r\n");
         if client.write_all(ok.as_bytes()).await.is_err() {
             return;
         }
@@ -348,7 +348,7 @@ async fn front(
     } else {
         (None, head)
     };
-    let Ok(mut server) = rt::TcpStream::connect(backends[core.unwrap_or(0) as usize]).await else {
+    let Ok(mut server) = rt::TcpStream::connect(backends[slot.unwrap_or(0) as usize]).await else {
         return;
     };
     if server.write_all(&rest).await.is_err() {
@@ -356,7 +356,7 @@ async fn front(
     }
     let mut client = Watched {
         io: client,
-        counted: Some(Counted::new(seen, core)),
+        counted: Some(Counted::new(seen, slot)),
     };
     let _ = tokio::io::copy_bidirectional(&mut client, &mut server).await;
 }
@@ -372,20 +372,20 @@ pub(crate) fn plain() -> Server {
     Server::builder()
 }
 
-/// A core-aware channel to `front`, keeping up to `connections` per
-/// address (and per core it steers to).
-pub(crate) fn channel(front: &Front, connections: usize) -> CoreAwareChannel {
+/// A slot-aware channel to `front`, keeping up to `connections` per
+/// address (and per slot it steers to).
+pub(crate) fn channel(front: &Front, connections: usize) -> SlotAwareChannel {
     let endpoint = Endpoint::from_shared(format!("http://{}", front.addr))
         .unwrap()
         .max_connections_per_address(connections);
-    CoreAwareChannel::new(endpoint).route_by(by_shard)
+    SlotAwareChannel::new(endpoint).route_by(by_shard)
 }
 
 /// What a call answered.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Answered {
-    pub(crate) core: u32,
-    /// The owner core the reply named.
+    pub(crate) slot: u32,
+    /// The owner slot the reply named.
     pub(crate) hint: Option<u32>,
     /// The port the call came from at its backend: its connection.
     pub(crate) conn: i64,
@@ -393,24 +393,24 @@ pub(crate) struct Answered {
 
 /// Calls for `key`, waiting `wait` ms at the server.
 pub(crate) async fn call(
-    c: &Client<CoreAwareChannel>,
+    c: &Client<SlotAwareChannel>,
     key: u64,
     wait: i64,
 ) -> Result<Answered, Status> {
     let mut req = Request::new(Msg {
         value: wait,
-        core: 0,
+        slot: 0,
     });
     req.metadata_mut()
         .insert("shard-id", key.to_string().parse().unwrap());
     let reply = c.unary(req, "/test.Steer/Call", Codec::default()).await?;
     let hint = reply
         .metadata()
-        .get("compio-owner-core")
+        .get("compio-owner-slot")
         .map(|v| v.to_str().unwrap().parse().unwrap());
     let reply = reply.into_inner();
     Ok(Answered {
-        core: reply.core,
+        slot: reply.slot,
         hint,
         conn: reply.value,
     })
@@ -418,7 +418,7 @@ pub(crate) async fn call(
 
 /// Calls for `key` until one comes on a connection steered to its owner,
 /// which answers without a hint.
-pub(crate) async fn until_steered(c: &Client<CoreAwareChannel>, key: u64) -> Answered {
+pub(crate) async fn until_steered(c: &Client<SlotAwareChannel>, key: u64) -> Answered {
     rt::timeout(Duration::from_secs(10), async {
         loop {
             let answered = call(c, key, 0).await.unwrap();

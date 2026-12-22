@@ -1,4 +1,4 @@
-//! gRPC C++'s core end-to-end scenarios for write buffering and the
+//! gRPC C++'s slot end-to-end scenarios for write buffering and the
 //! concurrent stream limit, ported to the server with a raw h2 client. Each
 //! test names the C++ file it comes from, under
 //! grpc/test/core/end2end/tests. Runs on compio and under the deterministic
@@ -75,7 +75,7 @@ fn cpp_write_buffering_at_end() {
     rt::test(|| write_buffering(None));
 }
 
-/// `/e2e.Core/foo` ends at once with UNIMPLEMENTED "xyz"; every other method
+/// `/e2e.Slot/foo` ends at once with UNIMPLEMENTED "xyz"; every other method
 /// waits for `go` first.
 fn held_until(seen: &Seen, go: &Trigger) -> Script {
     let seen = seen.clone();

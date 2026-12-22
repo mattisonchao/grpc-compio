@@ -1,4 +1,4 @@
-//! The in-process transport: a server and its clients on the same core,
+//! The in-process transport: a server and its clients on the same slot,
 //! connected by in-memory byte pipes that h2 runs over, so every call keeps
 //! its HTTP/2 semantics (flow control, resets, GOAWAY) without a socket.
 
@@ -18,16 +18,16 @@ use crate::rt::TryWithLocal;
 /// buffer.
 const PIPE_CAPACITY: usize = 256 * 1024;
 
-/// The in-process listeners of this core, by id: one map per thread, or per
-/// simulated core under compio-sim, whose cores all run on one thread.
-/// Ids are random, so another core's id never names one of these.
+/// The in-process listeners of this slot, by id: one map per thread, or per
+/// simulated core under compio-sim, whose slots all run on one thread.
+/// Ids are random, so another slot's id never names one of these.
 type Listeners = RefCell<HashMap<u64, Weak<Backlog>>>;
 
-crate::rt::core_local! {
+crate::rt::slot_local! {
     static LISTENERS: Listeners = RefCell::new(HashMap::new());
 }
 
-/// Forgets listener `id`, if this core still has its registry.
+/// Forgets listener `id`, if this slot still has its registry.
 fn forget(id: u64) {
     let _ = LISTENERS.try_with_local(|l| l.borrow_mut().remove(&id));
 }
@@ -87,14 +87,14 @@ impl Drop for InProcessListener {
     }
 }
 
-/// Connects to the in-process listener `id`, which must be on this core.
+/// Connects to the in-process listener `id`, which must be on this slot.
 pub(crate) fn connect(id: u64) -> io::Result<DuplexStream> {
     let backlog = LISTENERS
         .with(|l| l.borrow().get(&id).and_then(Weak::upgrade))
         .ok_or_else(|| {
             io::Error::new(
                 io::ErrorKind::ConnectionRefused,
-                "no in-process server listens on this core",
+                "no in-process server listens on this slot",
             )
         })?;
     let (client, server) = duplex();

@@ -5,14 +5,14 @@
 //!
 //! Hand the encoded `FileDescriptorSet` of every service you serve to a
 //! [`server::Builder`]. Building indexes them once into a
-//! [`server::Reflection`], which is `Send + Sync`; each core then adds the
+//! [`server::Reflection`], which is `Send + Sync`; each slot then adds the
 //! servers it makes:
 //!
 //! ```no_run
 //! use grpc_compio::server::Server;
 //! use grpc_compio_reflection::server::Builder;
 //!
-//! # async fn serve_one_core() -> Result<(), Box<dyn std::error::Error>> {
+//! # async fn serve_one_slot() -> Result<(), Box<dyn std::error::Error>> {
 //! let reflection = Builder::configure()
 //!     .register_encoded_file_descriptor_set(grpc_compio_health::pb::FILE_DESCRIPTOR_SET)
 //!     .build()?;

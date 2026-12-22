@@ -184,7 +184,7 @@ impl Inner {
 /// watcher stops asking. The stream closes when the last listener goes,
 /// and the watcher's task stops when the watcher is dropped.
 ///
-/// It lives on the core that made it, like the channel it uses.
+/// It lives on the slot that made it, like the channel it uses.
 ///
 /// ```no_run
 /// use std::time::Duration;

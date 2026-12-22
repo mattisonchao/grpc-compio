@@ -1,0 +1,174 @@
+//! A slot has one server at a time: it takes the slot's hand-offs and
+//! steered connections. A second server given a slot that is served now
+//! fails with `Error::Config` before it binds or accepts anything, and the
+//! first keeps serving. Once a server stops, a new one can serve as its slot.
+
+use bytes::Bytes;
+use grpc_compio::routing::Slot;
+use grpc_compio::server::{Call, Listener, ListenerOptions, Router, Server, Service};
+use grpc_compio::transport::Error;
+use grpc_compio::{Code, Status, rt};
+
+use crate::common::placements::{HashPlacement, shard_router};
+use crate::common::{Trigger, call, connect, request};
+
+/// Answers every call with OK.
+struct Okay;
+
+impl Service for Okay {
+    async fn call(&self, _call: Call) -> Status {
+        Status::ok("")
+    }
+}
+
+/// A server serving as `slot`, routing by hash or not.
+fn on_slot(slot: &Slot, routed: bool) -> Router {
+    let server = Server::builder().slot(slot);
+    let mut server = if routed {
+        server.route_by(HashPlacement::new(slot.count()), shard_router)
+    } else {
+        server
+    };
+    server.fallback(Okay)
+}
+
+async fn bind() -> Listener {
+    Listener::bind("127.0.0.1:0".parse().unwrap(), ListenerOptions::new())
+        .await
+        .unwrap()
+}
+
+fn assert_slot_taken(result: Result<(), Error>, slot: u32) {
+    match result {
+        Err(Error::Config(message)) => assert!(
+            message.contains(&format!("slot {slot} of this group already has a server")),
+            "the message names the slot: {message}"
+        ),
+        other => panic!("expected Error::Config, got {other:?}"),
+    }
+}
+
+/// Serves `router` on a new listener until the returned trigger fires.
+async fn serving(
+    router: Router,
+) -> (
+    std::net::SocketAddr,
+    Trigger,
+    rt::JoinHandle<Result<(), Error>>,
+) {
+    let listener = bind().await;
+    let addr = listener.local_addr().unwrap();
+    let stop = Trigger::default();
+    let task = rt::spawn(router.serve_with_listener(listener, stop.clone().wait()));
+    // Let it start serving, and so claim its slot.
+    rt::sleep(std::time::Duration::from_millis(10)).await;
+    (addr, stop, task)
+}
+
+async fn answers(addr: std::net::SocketAddr) {
+    let mut h2 = connect(addr).await;
+    let answer = call(&mut h2, request("/test.Any/Call", &[]), Bytes::new()).await;
+    assert_eq!(answer.code(), Code::Ok);
+}
+
+#[test]
+fn a_second_server_on_a_served_slot_fails_with_config_error() {
+    rt::test(|| async {
+        for routed in [false, true] {
+            let slots: Vec<Slot> = Slot::group(2).collect();
+            let (addr, stop, first) = serving(on_slot(&slots[1], routed)).await;
+            // Before binding: an address in use still gives the
+            // configuration error, not a bind error.
+            assert_slot_taken(on_slot(&slots[1], routed).serve(addr).await, 1);
+            assert_slot_taken(
+                on_slot(&slots[1].clone(), routed)
+                    .serve_with_shutdown(addr, std::future::ready(()))
+                    .await,
+                1,
+            );
+            assert_slot_taken(
+                on_slot(&slots[1], routed)
+                    .serve_with_listener(bind().await, std::future::ready(()))
+                    .await,
+                1,
+            );
+            // Another slot of the group is free.
+            on_slot(&slots[0], routed)
+                .serve_with_listener(bind().await, std::future::ready(()))
+                .await
+                .unwrap();
+            // The first server keeps serving.
+            answers(addr).await;
+            stop.fire();
+            first.await.unwrap().unwrap();
+        }
+    });
+}
+
+#[test]
+fn a_slot_is_free_again_once_its_server_stops() {
+    rt::test(|| async {
+        let slot = Slot::group(1).next().unwrap();
+        for _ in 0..3 {
+            let (addr, stop, server) = serving(on_slot(&slot, true)).await;
+            answers(addr).await;
+            stop.fire();
+            server.await.unwrap().unwrap();
+        }
+        // So is a slot whose second server was refused.
+        let (_, stop, first) = serving(on_slot(&slot, true)).await;
+        assert_slot_taken(
+            on_slot(&slot, true)
+                .serve_with_listener(bind().await, std::future::ready(()))
+                .await,
+            0,
+        );
+        stop.fire();
+        first.await.unwrap().unwrap();
+        let (addr, stop, again) = serving(on_slot(&slot, true)).await;
+        answers(addr).await;
+        stop.fire();
+        again.await.unwrap().unwrap();
+    });
+}
+
+/// The routers of `PerSlot::serve` serve through the same check: slots whose
+/// routers all name one slot that another server holds all fail.
+#[test]
+fn per_slot_servers_on_a_served_slot_fail_with_config_error() {
+    use grpc_compio::server::PerSlot;
+
+    rt::test(|| async {
+        let body = async {
+            let held = Slot::group(1).next().unwrap();
+            let (addr, stop, first) = serving(on_slot(&held, false)).await;
+            let shared = held.clone();
+            let per_slot = PerSlot::new(2)
+                .start("127.0.0.1:0".parse().unwrap(), move |_slot| {
+                    on_slot(&shared, false)
+                })
+                .await
+                .unwrap();
+            assert_slot_taken(per_slot.wait().await, 0);
+            answers(addr).await;
+            stop.fire();
+            first.await.unwrap().unwrap();
+        };
+        body.await;
+    });
+}
+
+/// HTTP/3 checks first too: before binding UDP, and before the missing TLS
+/// config would fail it with `Error::Tls`.
+#[cfg(feature = "http3")]
+#[test]
+fn http3_on_a_served_slot_fails_with_config_error() {
+    rt::test(|| async {
+        let slot = Slot::group(1).next().unwrap();
+        let (addr, stop, first) = serving(on_slot(&slot, true)).await;
+        assert_slot_taken(on_slot(&slot, true).serve_http3(addr).await, 0);
+        answers(addr).await;
+        stop.fire();
+        first.await.unwrap().unwrap();
+    });
+}

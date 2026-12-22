@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       threads:
-        description: Server cores, and client cores (each)
+        description: Server slots, and client slots (each)
         default: "2"
       duration:
         description: Seconds measured per workload

@@ -1,10 +1,10 @@
-//! CONNECT steering at its edges: targets out of range or not a core at all,
+//! CONNECT steering at its edges: targets out of range or not a slot at all,
 //! the 1 KiB and 5 s limits, heads split into tiny writes, bytes pipelined
 //! behind the head, connections that never say CONNECT, TLS after the
 //! reply, and many steered connections at once.
 //!
 //! The ordinary paths are in `steering.rs`. These run on compio only, where
-//! sockets really move to the core a CONNECT names.
+//! sockets really move to the slot a CONNECT names.
 
 use crate::common;
 
@@ -33,13 +33,13 @@ const REFUSED: &[u8] =
 /// The HTTP/2 connection preface and an empty SETTINGS frame.
 const H2_START: &[u8] = b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n\x00\x00\x00\x04\x00\x00\x00\x00\x00";
 
-fn accepted(core: u32) -> Vec<u8> {
-    format!("HTTP/1.1 200 OK\r\nX-Core-Id: {core}\r\n\r\n").into_bytes()
+fn accepted(slot: u32) -> Vec<u8> {
+    format!("HTTP/1.1 200 OK\r\nX-Slot-Id: {slot}\r\n\r\n").into_bytes()
 }
 
-/// `CONNECT core-<core>:<port>`, as the wire spec writes it.
-fn connect_head(addr: SocketAddr, core: u32) -> Vec<u8> {
-    let target = format!("core-{core}:{}", addr.port());
+/// `CONNECT slot-<slot>:<port>`, as the wire spec writes it.
+fn connect_head(addr: SocketAddr, slot: u32) -> Vec<u8> {
+    let target = format!("slot-{slot}:{}", addr.port());
     format!("CONNECT {target} HTTP/1.1\r\nHost: {target}\r\n\r\n").into_bytes()
 }
 
@@ -76,9 +76,9 @@ async fn send_head(addr: SocketAddr, head: &[u8]) -> (rt::TcpStream, Vec<u8>) {
     (stream, reply)
 }
 
-/// Steers a new connection to `addr` to `core`.
-async fn steer(addr: SocketAddr, core: u32) -> (rt::TcpStream, Vec<u8>) {
-    send_head(addr, &connect_head(addr, core)).await
+/// Steers a new connection to `addr` to `slot`.
+async fn steer(addr: SocketAddr, slot: u32) -> (rt::TcpStream, Vec<u8>) {
+    send_head(addr, &connect_head(addr, slot)).await
 }
 
 /// HTTP/2 on a connection, its task running on its own.
@@ -94,7 +94,7 @@ where
     send
 }
 
-/// Calls `Where` for `key`: the answering `core/thread`, and the owner core
+/// Calls `Where` for `key`: the answering `slot/thread`, and the owner slot
 /// the response names.
 async fn where_is(send: &mut h2::client::SendRequest<Bytes>, key: u64) -> (String, Option<u32>) {
     let key = key.to_string();
@@ -107,13 +107,13 @@ async fn where_is(send: &mut h2::client::SendRequest<Bytes>, key: u64) -> (Strin
     assert_eq!(answer.code(), Code::Ok, "{:?}", answer.status());
     let hint = answer
         .headers
-        .get("compio-owner-core")
+        .get("compio-owner-slot")
         .map(|v| v.to_str().unwrap().parse().unwrap());
     let text = answer.decoded::<Msg>().remove(0).text;
     (text, hint)
 }
 
-/// Checks that a call for core `k`'s key on `send` runs on core `k` without
+/// Checks that a call for slot `k`'s key on `send` runs on slot `k` without
 /// a hop (no hint), so the connection is served there.
 async fn assert_served_on(send: &mut h2::client::SendRequest<Bytes>, k: u32, n: u32) {
     let (text, hint) = where_is(send, HashPlacement::new(n).key_on(k)).await;

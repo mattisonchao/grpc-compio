@@ -6,7 +6,7 @@
 //! carries none. On Linux the kernel builds control messages when a datagram
 //! is read, so every datagram gets them once the options are on. On macOS
 //! and FreeBSD the kernel builds them when a datagram arrives: one that was
-//! queued before the options went on carries none, and the core that reads
+//! queued before the options went on carries none, and the slot that reads
 //! it panics. That happens when a client sends before the endpoint exists,
 //! for example when a server restarts on a fixed port that clients retry.
 //!

@@ -60,10 +60,10 @@ pub(super) async fn through_proxy(
     Ok(Dialed::new(secured, Some(local), Some(remote)))
 }
 
-/// Steers `io`, a new connection to the server through `port`, to the core
-/// `endpoint` steers to: sends `CONNECT core-K` and reads the reply up to
-/// the end of its head, then records the core the reply names
-/// (`X-Core-Id`). Gives back what the server sent after the head. Anything
+/// Steers `io`, a new connection to the server through `port`, to the slot
+/// `endpoint` steers to: sends `CONNECT slot-K` and reads the reply up to
+/// the end of its head, then records the slot the reply names
+/// (`X-Slot-Id`). Gives back what the server sent after the head. Anything
 /// but `200` fails the dial, which backs the connection off.
 pub(super) async fn steer<I>(io: &mut I, endpoint: &Endpoint, port: u16) -> Result<Bytes, Status>
 where
@@ -72,27 +72,27 @@ where
     let Some(to) = endpoint.steering() else {
         return Ok(Bytes::new()); // coverage: unreachable (callers steer only when the endpoint steers)
     };
-    let core = to.core();
-    let request = proxy::Handshake::steer_request(core, port);
+    let slot = to.slot();
+    let request = proxy::Handshake::steer_request(slot, port);
     let (rest, answer) = proxy::exchange(io, request)
         .await
-        .map_err(|why| unavailable(format!("steering to core {core}: {why}")))?;
+        .map_err(|why| unavailable(format!("steering to slot {slot}: {why}")))?;
     // The wire spec: anything but `200` is a failed connection.
     if answer.status() != Some(200) {
         return Err(unavailable(format!(
-            "steering to core {core}: the server answered {:?}, not 200",
+            "steering to slot {slot}: the server answered {:?}, not 200",
             answer.status()
         )));
     }
-    let served = answer.header("x-core-id").and_then(parse_owner_core);
+    let served = answer.header("x-slot-id").and_then(parse_owner_slot);
     to.served_by(served);
     match served {
-        Some(served) if served == core => tracing::debug!(%core, "steered"),
+        Some(served) if served == slot => tracing::debug!(%slot, "steered"),
         // coverage: unreachable (tracing arg: evaluated only when a subscriber takes the level)
         _ => tracing::debug!(
-            %core,
+            %slot,
             served = served.map(display),
-            "steered connection served by another core"
+            "steered connection served by another slot"
         ),
     }
     Ok(rest)

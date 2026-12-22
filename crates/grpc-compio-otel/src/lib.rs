@@ -26,7 +26,7 @@
 //!   the examples use `127.0.0.1`, never `0.0.0.0`.
 //!
 //! The metrics are built from an [`opentelemetry::metrics::Meter`]: the observers
-//! once per core, [`OtelMetrics`] once for every core.
+//! once per slot, [`OtelMetrics`] once for every slot.
 //! The call path takes no locks of its own: it records into the meter's
 //! instruments, which are the SDK's.
 //!
@@ -43,7 +43,7 @@ mod attributes;
 mod client;
 mod metrics;
 mod observer;
-mod per_core;
+mod per_slot;
 #[cfg(feature = "prometheus")]
 mod prometheus;
 mod propagator;

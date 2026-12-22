@@ -28,15 +28,15 @@ Use the recipes rather than raw cargo commands: the simulator needs `RUSTFLAGS` 
 - **Only the sim e2e scenarios run on compio-sim.** Unit tests (in the crate) and integration tests (real sockets) run on real compio only; under `--cfg compio_sim` they only have to build (`just sim-lint`). A behavior that needs seeds, faults or virtual time gets a black-box scenario in `tests/sim-e2e` (`grpc-compio-sim-e2e`: the public API and `rt::sim` only), with invariant expectations; don't port other tests to the simulator.
 - **A scenario's body goes through `grpc_compio::rt::test`**, which runs it once per seed on compio-sim. Library code reaches the runtime only through `grpc_compio::rt` (spawn, timers, the clock, sockets, `random_u64`, `on_the_real_disk`); its module docs say what each item does and which are settled. `rt` is `#[doc(hidden)]` and not a stable API.
 - **A failure prints its seed.** `just sim-replay <seed> <test>` reruns exactly that run. A replay mismatch (`COMPIO_SIM_CHECK_DETERMINISM`, which `sim-e2e` and `sim-shard` set) means something outside the seed decided the run: an escape to the real OS, a thread, or the wall clock.
-- **No escapes:** sockets and files through compio or `rt` (`std::net`, socket2 and `std::fs` reach the real machine and fail the run), host files through `rt::on_the_real_disk`, threads through `compio_sim::outside_simulation` or simulated cores (`PerCore::start`/`wait`, not `PerCore::serve`/`join`).
+- **No escapes:** sockets and files through compio or `rt` (`std::net`, socket2 and `std::fs` reach the real machine and fail the run), host files through `rt::on_the_real_disk`, threads through `compio_sim::outside_simulation` or simulated cores (`PerSlot::start`/`wait`, not `PerSlot::serve`/`join`).
 - **What compio-sim doesn't simulate yet** (threads, sockets made outside compio, kernel steering) is listed in [skills/testing](skills/testing/SKILL.md#known-gaps); a scenario stays clear of it.
 
 ## Code
 
 - **All code is our own.** Don't copy or translate code, comments or tests from other gRPC implementations or other projects. Specifications (gRFCs, the gRPC HTTP/2 protocol, proto files) and observed behaviour are fine. No third-party license headers.
 - **Every feature is tested on real compio** (unit and integration tests); behavior under faults, partitions, restarts and virtual time is covered by the sim e2e scenarios.
-- **Per-core, `!Send`.** Per-core types don't take `Send` bounds. Nothing on the request path takes a lock or crosses threads; cores talk only through their inboxes.
-- **One owner per piece of state.** Connection, channel and core state is owned by a sans-IO state machine (events and the current time in, actions out, `poll_timeout` for its next deadline), run by a thin driver task. Other tasks send it commands on a core-local queue or read a snapshot it publishes. No `Rc<RefCell<..>>` shared between tasks, and never hold a `RefCell` borrow across an `.await`.
+- **Per-slot, `!Send`.** Per-slot types don't take `Send` bounds. Nothing on the request path takes a lock or crosses threads; slots talk only through their inboxes.
+- **One owner per piece of state.** Connection, channel and slot state is owned by a sans-IO state machine (events and the current time in, actions out, `poll_timeout` for its next deadline), run by a thin driver task. Other tasks send it commands on a slot-local queue or read a snapshot it publishes. No `Rc<RefCell<..>>` shared between tasks, and never hold a `RefCell` borrow across an `.await`.
 - **The data path is direct:** handler, codec, HTTP/2 stream, with no extra queue in front of HTTP/2 flow control.
 - **Errors** use `thiserror`.
 - **Dependencies** are declared once in the root `Cargo.toml` under `[workspace.dependencies]`; crates inherit them with `{ workspace = true }`.
@@ -56,14 +56,14 @@ In short:
 - **Code:** write out the type for `.into()`, `.parse()` and long iterator chains; prefer `if let`/`let else` over check-then-unwrap; no `Iterator::for_each`; macros only when a function can't do it.
 
 Exceptions for grpc-compio, where its model needs them:
-- **`Rc` and `RefCell` are the norm for per-core state** (the guide says avoid them). Each core owns its state and shares it with its own tasks only, which is what keeps atomics and locks off the request path. `Arc` is for what crosses cores.
-- **Locks and atomics** appear only where state crosses cores (snapshots, core inboxes, registries read by admin services), each with an `#[allow]` and a comment saying why.
+- **`Rc` and `RefCell` are the norm for per-slot state** (the guide says avoid them). Each slot owns its state and shares it with its own tasks only, which is what keeps atomics and locks off the request path. `Arc` is for what crosses slots.
+- **Locks and atomics** appear only where state crosses slots (snapshots, slot inboxes, registries read by admin services), each with an `#[allow]` and a comment saying why.
 - **Time and sleeping go through `rt`**, never `std::time::Instant::now` or `std::thread::sleep`, so the simulator can control them. `rt` itself, and code that measures the real world (benchmarks), are the exceptions.
 - **`catch_unwind`** is used once: the simulator's runner catches a failing seed's panic to report the seed.
 - **Cargo's layout** (`src/`, `tests/`), not the guide's flat Chromium layout.
 - **Tests use `#[test]` and `grpc_compio::rt::test`**, not a codebase-specific framework.
 
-Our own rules, on top of the guide, are in [Code](#code): per-core `!Send` types, one owner per piece of state as a sans-IO state machine, a direct data path, and every feature tested on both runtimes.
+Our own rules, on top of the guide, are in [Code](#code): per-slot `!Send` types, one owner per piece of state as a sans-IO state machine, a direct data path, and every feature tested on both runtimes.
 
 ## Commits
 

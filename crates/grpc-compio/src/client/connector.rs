@@ -24,7 +24,7 @@ use crate::transport::tcp::TcpOptions;
 /// SOCKS or other tunnel, vsock, a socket made with options of your own, or
 /// a stream dialed before the channel existed.
 ///
-/// The channel calls [`connect`](Self::connect) on its own core each time
+/// The channel calls [`connect`](Self::connect) on its own slot each time
 /// it needs a connection (the first call, a reconnect, connection scaling),
 /// then runs TLS over the stream when the endpoint has a TLS config, and
 /// HTTP/2. A connector carries HTTP/2 only: HTTP/3 runs on UDP that
@@ -35,7 +35,7 @@ use crate::transport::tcp::TcpOptions;
 /// with the error's message, and the channel tries again after its connect
 /// backoff. The endpoint's connect timeout bounds each attempt.
 ///
-/// Connectors are per-core and need not be `Send`. A closure that takes the
+/// Connectors are per-slot and need not be `Send`. A closure that takes the
 /// [`DialTarget`] and returns a future of a stream is one:
 ///
 /// ```
@@ -246,8 +246,8 @@ impl<C: Connector> DynConnector for C {
 type Maker = Arc<dyn Fn() -> Rc<dyn DynConnector> + Send + Sync>;
 
 /// An endpoint's connector, kept so that the endpoint stays `Send`: a
-/// maker that builds one on each core that dials, or a connector of one
-/// core (its thread, or its simulated core), held in that core's registry.
+/// maker that builds one on each slot that dials, or a connector of one
+/// slot (its thread, or its simulated core), held in that slot's registry.
 #[derive(Clone)]
 pub(crate) enum ConnectorSource {
     Make(Maker),
@@ -257,22 +257,22 @@ pub(crate) enum ConnectorSource {
 impl fmt::Debug for ConnectorSource {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            ConnectorSource::Make(_) => f.write_str("Connector(per core)"),
+            ConnectorSource::Make(_) => f.write_str("Connector(per slot)"),
             ConnectorSource::Local(key) => write!(f, "Connector(local {})", key.id),
         }
     }
 }
 
-/// The connectors of this core's endpoints, by id: one map per thread, or
-/// per simulated core under compio-sim, whose cores all run on one thread.
-/// Ids are random, so another core's id never names one of these.
+/// The connectors of this slot's endpoints, by id: one map per thread, or
+/// per simulated core under compio-sim, whose slots all run on one thread.
+/// Ids are random, so another slot's id never names one of these.
 type Registry = RefCell<HashMap<u64, Rc<dyn DynConnector>>>;
 
-crate::rt::core_local! {
+crate::rt::slot_local! {
     static LOCAL: Registry = RefCell::new(HashMap::new());
 }
 
-/// Names a connector in the registry of the core that made it, and
+/// Names a connector in the registry of the slot that made it, and
 /// removes it once the last endpoint holding it is dropped there.
 pub(crate) struct LocalKey {
     id: u64,
@@ -280,14 +280,14 @@ pub(crate) struct LocalKey {
 
 impl Drop for LocalKey {
     fn drop(&mut self) {
-        // Dropped on another core, this removes nothing: the entry stays
-        // until its own core ends.
+        // Dropped on another slot, this removes nothing: the entry stays
+        // until its own slot ends.
         let _ = LOCAL.try_with_local(|local| local.borrow_mut().remove(&self.id));
     }
 }
 
 impl ConnectorSource {
-    /// A connector made by `make` on each core that dials.
+    /// A connector made by `make` on each slot that dials.
     pub(crate) fn make<C, F>(make: F) -> Self
     where
         C: Connector,
@@ -296,7 +296,7 @@ impl ConnectorSource {
         ConnectorSource::Make(Arc::new(move || Rc::new(make()) as Rc<dyn DynConnector>))
     }
 
-    /// `connector`, usable on this core only.
+    /// `connector`, usable on this slot only.
     pub(crate) fn local<C: Connector>(connector: C) -> Self {
         let id = crate::rt::random_u64();
         LOCAL.with(|local| {
@@ -307,7 +307,7 @@ impl ConnectorSource {
         ConnectorSource::Local(Arc::new(LocalKey { id }))
     }
 
-    /// The connector to dial with on this core.
+    /// The connector to dial with on this slot.
     pub(crate) fn get(&self) -> io::Result<Rc<dyn DynConnector>> {
         match self {
             ConnectorSource::Make(make) => Ok(make()),
@@ -317,7 +317,7 @@ impl ConnectorSource {
                     io::Error::new(
                         io::ErrorKind::Unsupported,
                         "the endpoint's connector belongs to another thread; \
-                         use Endpoint::connector_with to make one per core",
+                         use Endpoint::connector_with to make one per slot",
                     )
                 }),
         }

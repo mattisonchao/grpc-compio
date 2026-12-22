@@ -44,7 +44,7 @@
 //! |---|---|
 //! | [`test`] | Runs an async test body: once on compio; once per seed on compio-sim, naming the seed of a failure for replay |
 //! | [`block_on`] | Runs a future on a fresh compio runtime on this thread. Not simulated: inside a test, use [`test`] |
-//! | [`spawn`], [`JoinHandle`] | A task on this core; dropping the handle cancels it, [`JoinHandle::detach`] lets it run on |
+//! | [`spawn`], [`JoinHandle`] | A task on this slot; dropping the handle cancels it, [`JoinHandle::detach`] lets it run on |
 //! | [`sleep`], [`sleep_until`], [`timeout`], [`timeout_at`], [`now`] | Timers and the monotonic clock; virtual time on compio-sim, where a long sleep costs no wall time |
 //! | [`yield_now`] | Lets the other ready tasks run |
 //! | [`TcpListener`], [`TcpStream`] | TCP on compio, with tokio's I/O traits (which h2 takes); the simulated machine's sockets on compio-sim |
@@ -76,16 +76,16 @@
 
 use std::fmt;
 
-// Only the client keeps per-core statics today.
-#[cfg(feature = "client")]
-mod core_local;
-#[cfg(feature = "server")]
-mod cores;
+// Only the client keeps per-slot statics today.
 mod io;
 #[cfg(feature = "client")]
-pub(crate) use core_local::{TryWithLocal, core_local};
+mod slot_local;
 #[cfg(feature = "server")]
-pub(crate) use cores::{check_cores, spawn_core};
+mod slots;
+#[cfg(feature = "client")]
+pub(crate) use slot_local::{TryWithLocal, slot_local};
+#[cfg(feature = "server")]
+pub(crate) use slots::{check_slots, spawn_slot};
 mod real;
 pub use real::*;
 // `remote_waker` is for the server's cross-thread waits.

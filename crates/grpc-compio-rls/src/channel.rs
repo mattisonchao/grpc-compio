@@ -4,7 +4,7 @@
 //! The cache ([`Cache`]) has one owner, a task per `RlsChannel`. Calls
 //! never touch it: they read the snapshot it publishes (the entries and
 //! a child channel per target), route at once when their entry has an
-//! answer, and otherwise send the owner their keys on a core-local queue
+//! answer, and otherwise send the owner their keys on a slot-local queue
 //! and wait for the next snapshot. Lookups run on tasks of their own and
 //! hand their answers to the owner on the same queue.
 
@@ -148,7 +148,7 @@ impl<C: GrpcService> RlsChannel<C> {
     /// An RLS channel for calls to `host` (the name the channel was made
     /// for; it is the `host` extra key), with `connect` making the channel
     /// of each target and of the lookup service. Starts the cache's owner
-    /// task on this core.
+    /// task on this slot.
     pub fn from_connector(
         config: RouteLookup,
         host: impl Into<String>,

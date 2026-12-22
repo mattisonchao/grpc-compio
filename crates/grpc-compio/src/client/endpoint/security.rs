@@ -82,7 +82,7 @@ impl Endpoint {
     }
 
     /// Secures each connection this endpoint dials with a handshaker that
-    /// `make` makes on the core that dials, once for each connection: the
+    /// `make` makes on the slot that dials, once for each connection: the
     /// way to use transport security other than TLS, such as ALTS. See
     /// [`ClientHandshaker`](crate::transport::ClientHandshaker).
     ///
@@ -140,8 +140,8 @@ impl Endpoint {
     }
 
     /// Adds call credentials that `make` makes for each channel, on the
-    /// channel's core, when the channel is created: credentials that hold
-    /// per-core state (an `Rc`, a channel to a token service) need not be
+    /// channel's slot, when the channel is created: credentials that hold
+    /// per-slot state (an `Rc`, a channel to a token service) need not be
     /// `Send`. Otherwise as [`call_credentials`](Self::call_credentials).
     pub fn call_credentials_with<C, F>(mut self, make: F) -> Self
     where

@@ -34,7 +34,7 @@ pub(crate) const HANDLER_PANICKED: &str = "Unexpected error in RPC handling";
 ///
 /// An `Err` from a message hook ends the call with that status. A hook that
 /// panics ends the call `Unknown`, as a panicking handler does; the panic
-/// is logged and never reaches the connection or the core.
+/// is logged and never reaches the connection or the slot.
 ///
 /// Messages a caller compressed itself
 /// ([`Responses::send_compressed_message`](crate::server::Responses::send_compressed_message),

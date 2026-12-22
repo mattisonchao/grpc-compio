@@ -1,10 +1,10 @@
-//! Hops under load: flow control, many concurrent calls, and missed keys resolved once per core.
+//! Hops under load: flow control, many concurrent calls, and missed keys resolved once per slot.
 
 use super::*;
 
 #[test]
 fn flow_control_across_the_hop() {
-    // The owner core gives window back only as its handler reads, as for a
+    // The owner slot gives window back only as its handler reads, as for a
     // local call: a handler that doesn't read holds about one stream window,
     // and the rest arrives once it does.
     const WINDOW: u32 = 64 * 1024;
@@ -40,8 +40,8 @@ fn flow_control_across_the_hop() {
         assert_eq!(answer.code(), Code::Ok);
         let reply = &answer.decoded::<Msg>()[0];
         assert_eq!(reply.value, messages);
-        let (core, buffered) = reply.text.split_once('/').unwrap();
-        assert_eq!(core, "1");
+        let (slot, buffered) = reply.text.split_once('/').unwrap();
+        assert_eq!(slot, "1");
         let buffered: usize = buffered.parse().unwrap();
         assert!(
             buffered <= WINDOW as usize + 16 * 1024,
@@ -53,12 +53,12 @@ fn flow_control_across_the_hop() {
 }
 
 #[test]
-fn many_concurrent_calls_spread_over_cores() {
+fn many_concurrent_calls_spread_over_slots() {
     rt::test(|| async {
         let n = 4;
         let cluster = Cluster::hashed(n, plain).await;
         let placement = HashPlacement::new(n);
-        let clients: Vec<_> = (0..n).map(|core| cluster.client(core)).collect();
+        let clients: Vec<_> = (0..n).map(|slot| cluster.client(slot)).collect();
         let calls = 200u64;
         let replies = futures_util::future::join_all((0..calls).map(|key| {
             let c = &clients[(key % n as u64) as usize];
@@ -73,17 +73,17 @@ fn many_concurrent_calls_spread_over_cores() {
             }
         }))
         .await;
-        let mut per_core: HashMap<u32, usize> = HashMap::new();
+        let mut per_slot: HashMap<u32, usize> = HashMap::new();
         for (key, reply) in replies {
             assert_eq!(reply.value, key as i64);
             let owner = placement.owner(key).get();
             assert_from(&reply.text, owner);
-            *per_core.entry(owner).or_default() += 1;
+            *per_slot.entry(owner).or_default() += 1;
         }
         let ended = cluster.settled("/test.Shard/Where", calls as usize).await;
-        for core in 0..n {
-            let seen = ended.iter().filter(|(c, _)| *c == core).count();
-            assert_eq!(seen, per_core.get(&core).copied().unwrap_or(0));
+        for slot in 0..n {
+            let seen = ended.iter().filter(|(c, _)| *c == slot).count();
+            assert_eq!(seen, per_slot.get(&slot).copied().unwrap_or(0));
         }
         for c in clients {
             c.inner().close();
@@ -92,16 +92,16 @@ fn many_concurrent_calls_spread_over_cores() {
     });
 }
 
-/// A table placement misses on a key a core hasn't seen, resolves it
-/// (asynchronously) once on that core, and finds it with `lookup` after.
+/// A table placement misses on a key a slot hasn't seen, resolves it
+/// (asynchronously) once on that slot, and finds it with `lookup` after.
 #[test]
-fn a_missed_key_is_resolved_once_per_core() {
+fn a_missed_key_is_resolved_once_per_slot() {
     rt::test(|| async {
         let n = 3;
         let table = Table::new(n);
         let cluster = Cluster::start(n, Routing::Table(table.clone()), plain).await;
-        let clients: Vec<_> = (0..n).map(|core| cluster.client(core)).collect();
-        // Many calls for a few keys at once: every core accepts calls for
+        let clients: Vec<_> = (0..n).map(|slot| cluster.client(slot)).collect();
+        // Many calls for a few keys at once: every slot accepts calls for
         // every key.
         let keys = 6u64;
         let calls = futures_util::future::join_all((0..keys * u64::from(n) * 3).map(|i| {
@@ -109,27 +109,27 @@ fn a_missed_key_is_resolved_once_per_core() {
             async move { (i % keys, where_is(c, Some(i % keys)).await.unwrap()) }
         }))
         .await;
-        // Least loaded: 6 keys on 3 cores, 2 each.
+        // Least loaded: 6 keys on 3 slots, 2 each.
         let mut owners = HashMap::new();
         for key in 0..keys {
             owners.insert(key, table.place(RouteKey::from(key)).get());
         }
-        for core in 0..n {
-            assert_eq!(owners.values().filter(|c| **c == core).count(), 2);
+        for slot in 0..n {
+            assert_eq!(owners.values().filter(|c| **c == slot).count(), 2);
         }
         for (key, (text, hinted)) in calls {
             assert_from(&text, owners[&key]);
             assert_eq!(hinted, Some(owners[&key]));
         }
-        // Each core resolved each key once, however many calls for it it
-        // accepted at once, and whether it missed as the accepting core or
+        // Each slot resolved each key once, however many calls for it it
+        // accepted at once, and whether it missed as the accepting slot or
         // as the owner a call was handed to.
-        for core in 0..n {
+        for slot in 0..n {
             for key in 0..keys {
-                let resolves = table.resolves(core, key);
+                let resolves = table.resolves(slot, key);
                 assert_eq!(
                     resolves, 1,
-                    "core {core} resolved key {key} {resolves} times"
+                    "slot {slot} resolved key {key} {resolves} times"
                 );
             }
         }

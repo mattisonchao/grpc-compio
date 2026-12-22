@@ -91,7 +91,7 @@ while let Some(note) = replies.message().await? { /* ... */ }
 ```
 
 - A request stream can be wrapped in `Request::new(stream)` to add metadata.
-- In a bidi call the request stream is sent by its own task on the same core, so you can read replies while it sends. It stops when the response `Streaming` is dropped.
+- In a bidi call the request stream is sent by its own task on the same slot, so you can read replies while it sends. It stops when the response `Streaming` is dropped.
 - A streaming response's trailers come from `replies.trailers().await` once the messages have ended.
 
 ## Per-message options

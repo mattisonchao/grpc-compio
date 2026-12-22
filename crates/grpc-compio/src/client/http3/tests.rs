@@ -4,7 +4,7 @@ use crate::transport::{Certificate, ClientTlsConfig};
 
 /// The first datagram a dial to `steer` sends, read by a plain UDP socket
 /// standing in for the server (it never answers, so the dial times out).
-fn first_initial(steer: Option<CoreId>) -> Vec<u8> {
+fn first_initial(steer: Option<SlotId>) -> Vec<u8> {
     let server = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
     server
         .set_read_timeout(Some(Duration::from_secs(5)))
@@ -32,25 +32,25 @@ fn first_initial(steer: Option<CoreId>) -> Vec<u8> {
 }
 
 #[test]
-fn a_steered_dial_names_its_core_in_the_first_initial() {
-    for core in [0, 2, 513] {
-        let datagram = first_initial(Some(CoreId::new(core)));
-        assert_eq!(cid::select(&datagram), core, "{:02x?}", &datagram[..16]);
+fn a_steered_dial_names_its_slot_in_the_first_initial() {
+    for slot in [0, 2, 513] {
+        let datagram = first_initial(Some(SlotId::new(slot)));
+        assert_eq!(cid::select(&datagram), slot, "{:02x?}", &datagram[..16]);
     }
 }
 
 #[test]
-fn an_unsteered_dial_names_no_core() {
+fn an_unsteered_dial_names_no_slot() {
     let datagram = first_initial(None);
-    // quinn picks a random 20-byte ID: not our length, so no core.
+    // quinn picks a random 20-byte ID: not our length, so no slot.
     assert_ne!(datagram[5] as usize, cid::CID_LEN);
-    assert_eq!(cid::select(&datagram), cid::NO_CORE);
+    assert_eq!(cid::select(&datagram), cid::NO_SLOT);
 }
 
 #[test]
-fn cores_past_the_layout_are_not_steered() {
-    let datagram = first_initial(Some(CoreId::new(70_000)));
-    assert_eq!(cid::select(&datagram), cid::NO_CORE);
+fn slots_past_the_layout_are_not_steered() {
+    let datagram = first_initial(Some(SlotId::new(70_000)));
+    assert_eq!(cid::select(&datagram), cid::NO_SLOT);
 }
 
 // --- Calls against a raw h3 server ------------------------------------------

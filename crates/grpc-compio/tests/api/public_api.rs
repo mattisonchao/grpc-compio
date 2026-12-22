@@ -20,13 +20,13 @@ use grpc_compio::client::Channel as _;
 #[cfg(feature = "client")]
 use grpc_compio::client::ClientStream as _;
 #[cfg(feature = "client")]
-use grpc_compio::client::CoreAwareChannel as _;
-#[cfg(feature = "client")]
 use grpc_compio::client::Endpoint as _;
 #[cfg(feature = "client")]
 use grpc_compio::client::Grpc as _;
 #[cfg(feature = "client")]
 use grpc_compio::client::GrpcService as _;
+#[cfg(feature = "client")]
+use grpc_compio::client::SlotAwareChannel as _;
 #[cfg(feature = "client")]
 use grpc_compio::client::lb::Backend as _;
 #[cfg(feature = "client")]
@@ -123,14 +123,14 @@ use grpc_compio::metadata::errors::InvalidMetadataKey as _;
 use grpc_compio::metadata::errors::InvalidMetadataValue as _;
 use grpc_compio::metadata::errors::InvalidMetadataValueBytes as _;
 use grpc_compio::metadata::errors::ToStrError as _;
-#[cfg(feature = "server")]
-use grpc_compio::routing::Core as _;
-use grpc_compio::routing::CoreId as _;
 use grpc_compio::routing::Lookup as _;
 use grpc_compio::routing::Placement as _;
 use grpc_compio::routing::Route as _;
 use grpc_compio::routing::RouteKey as _;
 use grpc_compio::routing::Router as _;
+#[cfg(feature = "server")]
+use grpc_compio::routing::Slot as _;
+use grpc_compio::routing::SlotId as _;
 #[cfg(feature = "server")]
 use grpc_compio::server::Admission as _;
 #[cfg(feature = "server")]
@@ -158,9 +158,9 @@ use grpc_compio::server::LoadShed as _;
 #[cfg(feature = "server")]
 use grpc_compio::server::NamedService as _;
 #[cfg(feature = "server")]
-use grpc_compio::server::PerCore as _;
+use grpc_compio::server::PerSlot as _;
 #[cfg(feature = "server")]
-use grpc_compio::server::PerCoreServer as _;
+use grpc_compio::server::PerSlotServer as _;
 #[cfg(feature = "server")]
 use grpc_compio::server::Requests as _;
 #[cfg(feature = "server")]
@@ -222,15 +222,15 @@ use grpc_compio::client::TcpConnector as _;
 #[cfg(feature = "server")]
 use grpc_compio::server::Accepted as _;
 #[cfg(feature = "server")]
-use grpc_compio::server::CoreStats as _;
-#[cfg(feature = "server")]
-use grpc_compio::server::CpuPlacement as _;
-#[cfg(feature = "server")]
 use grpc_compio::server::ExternalAcceptor as _;
 #[cfg(feature = "server")]
 use grpc_compio::server::HandOverError as _;
 #[cfg(feature = "server")]
-use grpc_compio::server::PerCoreStats as _;
+use grpc_compio::server::PerSlotStats as _;
+#[cfg(feature = "server")]
+use grpc_compio::server::SlotPlacement as _;
+#[cfg(feature = "server")]
+use grpc_compio::server::SlotStats as _;
 use grpc_compio::transport::AsyncRead as _;
 use grpc_compio::transport::AsyncWrite as _;
 use grpc_compio::transport::CompioIo as _;

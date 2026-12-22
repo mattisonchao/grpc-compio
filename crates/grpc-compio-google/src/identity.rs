@@ -24,7 +24,7 @@ const IDENTITY_PATH: &str = "/computeMetadata/v1/instance/service-accounts/defau
 ///
 /// Sends `authorization: Bearer <token>`, only over a secure connection.
 /// The token's expiry is its JWT `exp` claim. Clones share one token cache,
-/// across cores.
+/// across slots.
 ///
 /// ```
 /// use grpc_compio::client::Endpoint;

@@ -28,7 +28,7 @@ path = "tests/scenarios/main.rs"
 workspace = true
 
 # Under `--cfg compio_sim`, the scenarios reach compio-sim itself (simulated
-# processes and cores, the network, randomness and the linearizability
+# processes and slots, the network, randomness and the linearizability
 # checker).
 [target.'cfg(compio_sim)'.dev-dependencies]
 compio-sim.workspace = true

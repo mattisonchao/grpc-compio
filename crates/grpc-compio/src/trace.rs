@@ -189,7 +189,7 @@ impl CallTrace {
     }
 
     /// The span of a server call to `path`. A call handed over from
-    /// another core names that core's span (its connection's) as `parent`;
+    /// another slot names that slot's span (its connection's) as `parent`;
     /// otherwise the span's parent is the current span. Its duration counts
     /// from `arrived`, when the request head arrived (as the deadline).
     #[cfg(feature = "server")]

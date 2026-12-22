@@ -65,7 +65,7 @@ offers `http/1.1` after `h2`. Without TLS, the server tells HTTP/1.1 from
 HTTP/2 by the first bytes. HTTP/1.1 carries only
 requests an `HttpAdapter` translates. Plain gRPC over HTTP/1.1 gets
 `505 HTTP Version Not Supported`. Each connection serves one request at a
-time and keeps the connection open between requests. Calls run on the core
+time and keeps the connection open between requests. Calls run on the slot
 that accepted the connection, even with `route_by`.
 
 ## Your own adapter

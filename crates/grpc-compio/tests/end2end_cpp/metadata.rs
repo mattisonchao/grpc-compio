@@ -1,4 +1,4 @@
-//! gRPC C++'s core end-to-end scenarios for metadata, ported to the server
+//! gRPC C++'s slot end-to-end scenarios for metadata, ported to the server
 //! with a raw h2 client. Each test names the C++ file it comes from, under
 //! grpc/test/core/end2end/tests. Runs on compio and under the deterministic
 //! runtime.
@@ -46,7 +46,7 @@ fn replying(seen: &Seen, reply: Reply) -> Script {
     })
 }
 
-/// A request for `/e2e.Core/foo` carrying `metadata`.
+/// A request for `/e2e.Slot/foo` carrying `metadata`.
 fn request_with(metadata: MetadataMap, timeout: &str) -> http::Request<()> {
     let mut req = request(&path("foo"), &[("grpc-timeout", timeout)]);
     req.headers_mut().extend(metadata.into_headers());
@@ -278,7 +278,7 @@ struct Answering {
 }
 
 impl NamedService for Answering {
-    const NAME: &'static str = "e2e.Core";
+    const NAME: &'static str = "e2e.Slot";
 }
 
 impl Service for Answering {

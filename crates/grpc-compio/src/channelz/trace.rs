@@ -1,5 +1,5 @@
 //! Channel traces: the recent interesting events of a channel, subchannel
-//! or server, kept by its core.
+//! or server, kept by its slot.
 
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
@@ -83,7 +83,7 @@ impl Event {
     }
 }
 
-/// The trace of one entity, written only by its core.
+/// The trace of one entity, written only by its slot.
 pub(crate) struct Trace {
     created: Instant,
     logged: Cell<u64>,

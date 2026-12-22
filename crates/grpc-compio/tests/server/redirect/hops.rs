@@ -7,18 +7,18 @@ fn the_default_router_keeps_calls_where_they_arrive() {
     rt::test(|| async {
         let n = 3;
         let cluster = Cluster::start(n, Routing::None, plain).await;
-        for core in 0..n {
-            let c = cluster.client(core);
+        for slot in 0..n {
+            let c = cluster.client(slot);
             for key in [None, Some(0), Some(1), Some(2)] {
                 let (text, hinted) = where_is(&c, key).await.unwrap();
-                assert_from(&text, core);
+                assert_from(&text, slot);
                 assert_eq!(hinted, None, "no hint without route_by");
             }
             c.inner().close();
         }
         let ended = cluster.settled("/test.Shard/Where", 4 * n as usize).await;
-        for core in 0..n {
-            assert_eq!(ended.iter().filter(|(c, _)| *c == core).count(), 4);
+        for slot in 0..n {
+            assert_eq!(ended.iter().filter(|(c, _)| *c == slot).count(), 4);
         }
         cluster.stop().await;
     });
@@ -40,7 +40,7 @@ fn a_rejected_call_is_answered_where_it_arrives_and_never_runs() {
         assert_eq!(answer.status().message(), "bad shard-id");
         // Trailers-Only, with no owner named.
         assert!(answer.trailers.is_none());
-        assert!(answer.headers.get("compio-owner-core").is_none());
+        assert!(answer.headers.get("compio-owner-slot").is_none());
         // A good call still runs, so its end is the only one observed.
         let key = HashPlacement::new(2).key_on(1).to_string();
         let answer = common::call(
@@ -62,35 +62,35 @@ fn a_rejected_call_is_answered_where_it_arrives_and_never_runs() {
 }
 
 #[test]
-fn owned_call_runs_where_it_arrives_and_names_its_core() {
+fn owned_call_runs_where_it_arrives_and_names_its_slot() {
     rt::test(|| async {
         let n = 4;
         let cluster = Cluster::hashed(n, plain).await;
         let placement = HashPlacement::new(n);
-        for core in 0..n {
-            let c = cluster.client(core);
-            let (text, hinted) = where_is(&c, Some(placement.key_on(core))).await.unwrap();
-            assert_from(&text, core);
+        for slot in 0..n {
+            let c = cluster.client(slot);
+            let (text, hinted) = where_is(&c, Some(placement.key_on(slot))).await.unwrap();
+            assert_from(&text, slot);
             // Ran where it arrived, and still names its owner, so a client
             // learns it.
-            assert_eq!(hinted, Some(core));
+            assert_eq!(hinted, Some(slot));
             // No key: runs where it arrived, and names no owner.
             let (text, hinted) = where_is(&c, None).await.unwrap();
-            assert_from(&text, core);
+            assert_from(&text, slot);
             assert_eq!(hinted, None);
             c.inner().close();
         }
         let ended = cluster.settled("/test.Shard/Where", 2 * n as usize).await;
-        for core in 0..n {
-            let on_core = ended.iter().filter(|(c, _)| *c == core).count();
-            assert_eq!(on_core, 2, "{ended:?}");
+        for slot in 0..n {
+            let on_slot = ended.iter().filter(|(c, _)| *c == slot).count();
+            assert_eq!(on_slot, 2, "{ended:?}");
         }
         cluster.stop().await;
     });
 }
 
 #[test]
-fn call_on_the_wrong_core_hops_to_its_owner() {
+fn call_on_the_wrong_slot_hops_to_its_owner() {
     rt::test(|| async {
         let n = 3;
         let cluster = Cluster::hashed(n, plain).await;
@@ -104,13 +104,13 @@ fn call_on_the_wrong_core_hops_to_its_owner() {
             }
             c.inner().close();
         }
-        // Each call was observed once, on its owner core.
+        // Each call was observed once, on its owner slot.
         let ended = cluster.settled("/test.Shard/Where", (n * n) as usize).await;
         assert_eq!(ended.len(), (n * n) as usize);
-        for core in 0..n {
-            let on_core: Vec<_> = ended.iter().filter(|(c, _)| *c == core).collect();
-            assert_eq!(on_core.len(), n as usize, "{ended:?}");
-            assert!(on_core.iter().all(|(_, code)| *code == Code::Ok));
+        for slot in 0..n {
+            let on_slot: Vec<_> = ended.iter().filter(|(c, _)| *c == slot).collect();
+            assert_eq!(on_slot.len(), n as usize, "{ended:?}");
+            assert!(on_slot.iter().all(|(_, code)| *code == Code::Ok));
         }
         cluster.stop().await;
     });
@@ -132,9 +132,9 @@ fn the_hint_is_in_the_first_header_block_only() {
         )
         .await;
         assert_eq!(ok.code(), Code::Ok);
-        assert_eq!(ok.headers.get("compio-owner-core").unwrap(), "1");
+        assert_eq!(ok.headers.get("compio-owner-slot").unwrap(), "1");
         let trailers = ok.trailers.as_ref().expect("trailers after the headers");
-        assert!(trailers.get("compio-owner-core").is_none());
+        assert!(trailers.get("compio-owner-slot").is_none());
 
         let failed = common::call(
             &mut send,
@@ -144,7 +144,7 @@ fn the_hint_is_in_the_first_header_block_only() {
         .await;
         assert_eq!(failed.code(), Code::NotFound);
         assert!(failed.trailers.is_none(), "a Trailers-Only response");
-        assert_eq!(failed.headers.get("compio-owner-core").unwrap(), "1");
+        assert_eq!(failed.headers.get("compio-owner-slot").unwrap(), "1");
         assert!(failed.status().message().starts_with("1/"));
         drop(h2);
 
@@ -183,7 +183,7 @@ fn deadline_across_the_hop() {
         assert!(rt::now() - start < Duration::from_secs(5));
         let ended = cluster.settled("/test.Shard/Sleep", 1).await;
         assert_eq!(ended.len(), 1);
-        assert_eq!(ended[0].0, 1, "ended on the owner core");
+        assert_eq!(ended[0].0, 1, "ended on the owner slot");
         assert!(
             matches!(ended[0].1, Code::DeadlineExceeded | Code::Cancelled),
             "{ended:?}"

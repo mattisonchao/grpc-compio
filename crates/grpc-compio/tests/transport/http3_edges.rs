@@ -16,7 +16,7 @@ use compio::quic::h3;
 use compio::quic::h3::error::Code as H3Code;
 use grpc_compio::codec::{ProstCodec, Streaming};
 use grpc_compio::metadata::MetadataMap;
-use grpc_compio::routing::{Core, Lookup, Placement, Route, RouteKey};
+use grpc_compio::routing::{Lookup, Placement, Route, RouteKey, Slot};
 use grpc_compio::rt;
 use grpc_compio::server::{Call, Grpc, IncomingCall, NamedService, Server, Service};
 use grpc_compio::transport::{Error, ServerTlsConfig};
@@ -352,11 +352,11 @@ fn a_stream_limit_and_keepalive_without_steering_serve_calls() {
     });
 }
 
-/// Per-core sockets share one port.
+/// Per-slot sockets share one port.
 #[test]
-fn per_core_sockets_share_a_port() {
+fn per_slot_sockets_share_a_port() {
     let sockets =
-        grpc_compio::server::bind_http3_per_core("127.0.0.1:0".parse().unwrap(), 2).unwrap();
+        grpc_compio::server::bind_http3_per_slot("127.0.0.1:0".parse().unwrap(), 2).unwrap();
     assert_eq!(sockets.len(), 2);
     assert_eq!(
         sockets[0].local_addr().unwrap().port(),
@@ -401,7 +401,7 @@ impl Placement for Unknown {
     }
 }
 
-/// Core routing over HTTP/3: a call the router rejects is answered with
+/// Slot routing over HTTP/3: a call the router rejects is answered with
 /// its status; one whose key the placement must resolve runs once it has.
 #[test]
 fn routing_rejects_and_resolves_http3_calls() {
@@ -410,11 +410,11 @@ fn routing_rejects_and_resolves_http3_calls() {
         let tls = pki.server();
         let pki = pki.clone();
         async move {
-            let core = Core::group(1).next().unwrap();
+            let slot = Slot::group(1).next().unwrap();
             let server = Server::builder()
                 .tls_config(tls)
                 .unwrap()
-                .core(&core)
+                .slot(&slot)
                 .route_by(Unknown, |_path: &str, metadata: &MetadataMap| {
                     if metadata.contains_key("x-reject") {
                         Route::Reject(Status::invalid_argument("rejected"))

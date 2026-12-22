@@ -26,7 +26,7 @@ pub(crate) use self::target::Target;
 /// Chooses the connection of each call among the ready ones, for
 /// [`Policy::custom`].
 ///
-/// It runs on the call path of one core, so it takes `&self`: keep any
+/// It runs on the call path of one slot, so it takes `&self`: keep any
 /// state in a `Cell`.
 ///
 /// ```

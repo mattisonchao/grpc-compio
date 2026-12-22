@@ -1,8 +1,8 @@
 //! Wakes from other threads that a runtime waits out before it is dropped.
 //!
-//! A task on one runtime can be woken from another thread: a server core
-//! telling [`PerCoreServer::wait`](crate::server::PerCoreServer::wait) it
-//! stopped, a shutdown reaching the cores, a job handed to another core, a
+//! A task on one runtime can be woken from another thread: a server slot
+//! telling [`PerSlotServer::wait`](crate::server::PerSlotServer::wait) it
+//! stopped, a shutdown reaching the slots, a job handed to another slot, a
 //! call cancelled from elsewhere. That wake can still be running on the
 //! other thread after the woken task has finished and the runtime is being
 //! dropped, and compio-executor 0.1.4 then frees state the wake still reads

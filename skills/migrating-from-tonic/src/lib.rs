@@ -9,7 +9,7 @@
 //! | [`layers`] | a server `Layer` and a client interceptor in place of a tower stack |
 //! | [`health`] | `HealthReporter` in place of `tonic_health::server::health_reporter()` |
 //! | [`reflection`] | the reflection service, from the descriptor set `build.rs` writes |
-//! | [`per_core`] | serving on every core: a factory instead of one `serve` on a multi-threaded runtime |
+//! | [`per_slot`] | serving on every slot: a factory instead of one `serve` on a multi-threaded runtime |
 //!
 //! Run them all with `cargo run -p skill-migrating-from-tonic`, or one by
 //! name (`cargo run -p skill-migrating-from-tonic -- tls`). The tests run
@@ -21,12 +21,12 @@ pub mod echo;
 pub mod health;
 pub mod layers;
 pub mod pb;
-pub mod per_core;
+pub mod per_slot;
 pub mod reflection;
 pub mod serve;
 pub mod streaming;
 pub mod tls;
 
 /// What every example returns: `Box<dyn Error>` needs no `Send` here, as
-/// nothing leaves the core.
+/// nothing leaves the slot.
 pub type Result<T = ()> = std::result::Result<T, Box<dyn std::error::Error>>;

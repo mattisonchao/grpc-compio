@@ -1,20 +1,20 @@
 //! CONNECT steering, server side: the first bytes of an accepted connection
-//! decide which core serves it, before TLS and HTTP/2 start.
+//! decide which slot serves it, before TLS and HTTP/2 start.
 //!
-//! A client that wants core `K` opens the connection with
+//! A client that wants slot `K` opens the connection with
 //!
 //! ```text
-//! CONNECT core-<K>:<port> HTTP/1.1\r\n<headers>\r\n
+//! CONNECT slot-<K>:<port> HTTP/1.1\r\n<headers>\r\n
 //! ```
 //!
-//! and the server answers [`accepted_reply`], then hands the socket to core
+//! and the server answers [`accepted_reply`], then hands the socket to slot
 //! `K`. Anything that doesn't start with `CONNECT ` (an HTTP/2 preface, a TLS
 //! record) is served here, unchanged. A CONNECT to any other target is
 //! refused with [`REFUSED_REPLY`]: the server is never an open proxy.
 //!
 //! [`Steering`] is the sans-IO parser: the driver shows it what the
 //! connection has buffered ([`Steering::look`]) and acts on its
-//! [`Decision`]. Checking `K` against the core count, and the
+//! [`Decision`]. Checking `K` against the slot count, and the
 //! [`READ_DEADLINE`], are the driver's job.
 
 use std::time::Duration;
@@ -37,15 +37,15 @@ pub(crate) const REFUSED_REPLY: &[u8] =
 /// The method, with its separator, that starts a steering request.
 const CONNECT: &[u8] = b"CONNECT ";
 
-/// The target's prefix: `core-<K>:<port>`.
-const TARGET_PREFIX: &[u8] = b"core-";
+/// The target's prefix: `slot-<K>:<port>`.
+const TARGET_PREFIX: &[u8] = b"slot-";
 
-/// The reply to an accepted CONNECT: `serving_core` is the core that serves
-/// the connection, which is the accepting core when the requested one is out
+/// The reply to an accepted CONNECT: `serving_slot` is the slot that serves
+/// the connection, which is the accepting slot when the requested one is out
 /// of range.
-pub(crate) fn accepted_reply(serving_core: u32) -> Bytes {
+pub(crate) fn accepted_reply(serving_slot: u32) -> Bytes {
     Bytes::from(format!(
-        "HTTP/1.1 200 OK\r\nX-Core-Id: {serving_core}\r\n\r\n"
+        "HTTP/1.1 200 OK\r\nX-Slot-Id: {serving_slot}\r\n\r\n"
     ))
 }
 
@@ -57,11 +57,11 @@ pub(crate) enum Decision {
     /// Not a CONNECT request: serve the connection here. `bytes` is
     /// everything read so far, to be served as if it were never read.
     Plain { bytes: Bytes },
-    /// A valid steering request for core `core`, which may be out of range.
-    /// Send [`accepted_reply`], then serve the connection on the chosen core.
+    /// A valid steering request for slot `slot`, which may be out of range.
+    /// Send [`accepted_reply`], then serve the connection on the chosen slot.
     /// `rest` came after the head (say, a pipelined TLS ClientHello) and goes
     /// with the socket.
-    Steer { core: u32, rest: Bytes },
+    Steer { slot: u32, rest: Bytes },
     /// A CONNECT that isn't a valid steering request: send `reply`, then
     /// close. `why` is for logs.
     Refuse {
@@ -95,10 +95,10 @@ impl Steering {
             Decided::Plain => Decision::Plain {
                 bytes: std::mem::take(&mut self.head).freeze(),
             },
-            Decided::Steer { core, head_len } => {
+            Decided::Steer { slot, head_len } => {
                 let rest = self.head.split_off(head_len).freeze();
                 self.head.clear();
-                Decision::Steer { core, rest }
+                Decision::Steer { slot, rest }
             }
             Decided::Refuse(why) => {
                 self.head.clear();
@@ -142,7 +142,7 @@ impl Steering {
                 let bytes = std::mem::take(&mut self.head).freeze();
                 (0, Decision::Plain { bytes })
             }
-            Decided::Steer { core, head_len } => {
+            Decided::Steer { slot, head_len } => {
                 // The head ends in `buffered`: an earlier look would have
                 // decided otherwise.
                 let rest = match held {
@@ -150,7 +150,7 @@ impl Steering {
                     _ => self.head.split_off(head_len).freeze(),
                 };
                 self.head.clear();
-                (all, Decision::Steer { core, rest })
+                (all, Decision::Steer { slot, rest })
             }
             Decided::Refuse(why) => {
                 self.head.clear();
@@ -165,7 +165,7 @@ impl Steering {
 enum Decided {
     NeedMore,
     Plain,
-    Steer { core: u32, head_len: usize },
+    Steer { slot: u32, head_len: usize },
     Refuse(&'static str),
 }
 
@@ -201,8 +201,8 @@ fn decide(buffer: &[u8]) -> Decided {
     }
     match end {
         Some(end) => match parse_head(&buffer[..end]) {
-            Ok(core) => Decided::Steer {
-                core,
+            Ok(slot) => Decided::Steer {
+                slot,
                 head_len: end,
             },
             Err(why) => Decided::Refuse(why),
@@ -213,7 +213,7 @@ fn decide(buffer: &[u8]) -> Decided {
 }
 
 /// Parses a complete head, which ends with `\r\n\r\n`, has no bare CR or LF
-/// and starts with `CONNECT `. Returns the requested core.
+/// and starts with `CONNECT `. Returns the requested slot.
 fn parse_head(head: &[u8]) -> Result<u32, &'static str> {
     let head = &head[..head.len() - 4];
     let mut lines = head.split(|&b| b == b'\n').map(|line| {
@@ -221,14 +221,14 @@ fn parse_head(head: &[u8]) -> Result<u32, &'static str> {
         line.strip_suffix(b"\r").unwrap_or(line)
     });
     let request_line = lines.next().unwrap_or_default();
-    let core = parse_request_line(request_line)?;
+    let slot = parse_request_line(request_line)?;
     for line in lines {
         check_header(line)?;
     }
-    Ok(core)
+    Ok(slot)
 }
 
-/// `CONNECT core-<K>:<port> HTTP/1.1`, with single spaces.
+/// `CONNECT slot-<K>:<port> HTTP/1.1`, with single spaces.
 fn parse_request_line(line: &[u8]) -> Result<u32, &'static str> {
     let mut parts = line.splitn(3, |&b| b == b' ');
     let (Some(b"CONNECT"), Some(target), Some(version)) =
@@ -240,18 +240,18 @@ fn parse_request_line(line: &[u8]) -> Result<u32, &'static str> {
         return Err("an unsupported HTTP version");
     }
     let Some(target) = target.strip_prefix(TARGET_PREFIX) else {
-        return Err("a CONNECT target other than core-<K>:<port>");
+        return Err("a CONNECT target other than slot-<K>:<port>");
     };
     let Some(colon) = target.iter().position(|&b| b == b':') else {
         return Err("a CONNECT target without a port");
     };
-    let core = parse_decimal(&target[..colon])
-        .and_then(|core| u32::try_from(core).ok())
-        .ok_or("a core number that isn't a decimal u32")?;
+    let slot = parse_decimal(&target[..colon])
+        .and_then(|slot| u32::try_from(slot).ok())
+        .ok_or("a slot number that isn't a decimal u32")?;
     parse_decimal(&target[colon + 1..])
         .and_then(|port| u16::try_from(port).ok())
         .ok_or("a port that isn't a decimal u16")?;
-    Ok(core)
+    Ok(slot)
 }
 
 /// A decimal number in its one spelling: ASCII digits only, no sign, no

@@ -1,6 +1,6 @@
-//! Core routing over HTTP/3 on one port (`PerCore::serve_http3`): calls hop to
-//! the core that owns their key wherever the kernel put the connection, and the
-//! owner core is named in the response, also when the response is Trailers-Only
+//! Slot routing over HTTP/3 on one port (`PerSlot::serve_http3`): calls hop to
+//! the slot that owns their key wherever the kernel put the connection, and the
+//! owner slot is named in the response, also when the response is Trailers-Only
 //! (an error before any message).
 
 use crate::certs;
@@ -16,15 +16,15 @@ use grpc_compio::{Code, Request, Response, Status};
 
 #[derive(Clone, PartialEq, prost::Message)]
 struct Msg {
-    /// The core that answered.
+    /// The slot that answered.
     #[prost(uint32, tag = "1")]
-    core: u32,
+    slot: u32,
 }
 
 type Codec = ProstCodec<Msg, Msg>;
 
 struct Shard {
-    core: u32,
+    slot: u32,
 }
 
 impl NamedService for Shard {
@@ -33,18 +33,18 @@ impl NamedService for Shard {
 
 impl Service for Shard {
     async fn call(&self, call: Call) -> Status {
-        let core = self.core;
+        let slot = self.slot;
         match call.path() {
             "/test.Shard/Where" => {
                 Grpc::new(Codec::default())
                     .unary(
                         call,
-                        move |_req| async move { Ok(Response::new(Msg { core })) },
+                        move |_req| async move { Ok(Response::new(Msg { slot })) },
                     )
                     .await
             }
             // Fails before any message: a Trailers-Only response.
-            "/test.Shard/Fail" => Status::failed_precondition(format!("core {core}")),
+            "/test.Shard/Fail" => Status::failed_precondition(format!("slot {slot}")),
             _ => Status::unimplemented("no such method"),
         }
     }
@@ -61,19 +61,19 @@ fn keyed(key: u64) -> Request<Msg> {
 fn http3_calls_hop_and_name_their_owner_even_when_trailers_only() {
     let n = 3;
     rt::test(|| {
-        common::with_cores(n, async move {
+        common::with_slots(n, async move {
             // Made in the run: every run of a seed draws the same entropy.
             let pki = certs::Pki::new();
             let tls = pki.server();
-            let server = server::PerCore::new(n)
-                .serve_http3("127.0.0.1:0".parse().unwrap(), move |core| {
+            let server = server::PerSlot::new(n)
+                .serve_http3("127.0.0.1:0".parse().unwrap(), move |slot| {
                     Server::builder()
                         .tls_config(tls.clone())
                         .unwrap()
-                        .core(&core)
+                        .slot(&slot)
                         .route_by(HashPlacement::new(n as u32), shard_router)
                         .add_service(Shard {
-                            core: core.id().get(),
+                            slot: slot.id().get(),
                         })
                 })
                 .unwrap();
@@ -91,17 +91,17 @@ fn http3_calls_hop_and_name_their_owner_even_when_trailers_only() {
                     .unary(keyed(key), "/test.Shard/Where", Codec::default())
                     .await
                     .unwrap();
-                let hint = reply.metadata().get("compio-owner-core").unwrap();
+                let hint = reply.metadata().get("compio-owner-slot").unwrap();
                 assert_eq!(hint.to_str().unwrap(), owner.to_string());
-                assert_eq!(reply.into_inner().core, owner, "ran on its owner");
+                assert_eq!(reply.into_inner().slot, owner, "ran on its owner");
 
                 let status = client
                     .unary(keyed(key), "/test.Shard/Fail", Codec::default())
                     .await
                     .unwrap_err();
                 assert_eq!(status.code(), Code::FailedPrecondition);
-                assert_eq!(status.message(), format!("core {owner}"));
-                let hint = status.metadata().get("compio-owner-core").unwrap();
+                assert_eq!(status.message(), format!("slot {owner}"));
+                let hint = status.metadata().get("compio-owner-slot").unwrap();
                 assert_eq!(hint.to_str().unwrap(), owner.to_string(), "Trailers-Only");
             }
             client.inner().close();

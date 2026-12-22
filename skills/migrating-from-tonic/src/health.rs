@@ -2,7 +2,7 @@
 //!
 //! | tonic-health | grpc-compio-health |
 //! |---|---|
-//! | `let (reporter, service) = tonic_health::server::health_reporter();` | `let reporter = HealthReporter::new();` and, on each core, `reporter.service().into_server()` |
+//! | `let (reporter, service) = tonic_health::server::health_reporter();` | `let reporter = HealthReporter::new();` and, on each slot, `reporter.service().into_server()` |
 //! | `reporter.set_serving::<EchoServer<S>>().await` | `reporter.set_serving::<EchoServer<S>>()` (not async; the reporter is `Send + Sync`, for any thread) |
 //! | `reporter.set_not_serving::<..>().await`, `set_service_status(name, status).await` | the same, not async |
 //! | `Check`, `Watch` | the same, plus `List`; and client-side health checks (gRFC A17) |

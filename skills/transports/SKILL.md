@@ -9,7 +9,7 @@ description: Serve and call over TCP, Unix domain sockets, the in-process transp
 flowchart LR
     tcp["http:// or https:// Endpoint<br/>Listener::bind"] --> t1["TCP"]
     unix["unix:path Endpoint<br/>Listener::bind_unix"] --> t2["Unix domain socket"]
-    inproc["Listener::in_process()"] --> t3["in-memory pipe, same core"]
+    inproc["Listener::in_process()"] --> t3["in-memory pipe, same slot"]
     custom["Endpoint::connector<br/>Listener::from_incoming / external"] --> t5["your byte stream"]
     h3["Endpoint .http3(true)<br/>Router::serve_http3"] --> t4["QUIC over UDP"]
     t1 --> tls{"TLS config?"}
@@ -68,7 +68,7 @@ let client = GreeterClient::connect("unix:/run/greeter.sock").await?;
 
 ## In-process
 
-A server and its clients on the same core, connected without sockets but still over HTTP/2:
+A server and its clients on the same slot, connected without sockets but still over HTTP/2:
 
 ```rust
 let (listener, endpoint) = Listener::in_process();
@@ -111,7 +111,7 @@ let channel = Endpoint::from_static("http://backend:50051")
     });
 ```
 
-- `Endpoint::connector(c)` keeps a `!Send` connector on its thread (a channel made elsewhere fails `UNAVAILABLE`); `connector_with(|| make())` makes one on each core that dials, once per connection attempt. `connect_with_connector(_lazy)` are tonic's names.
+- `Endpoint::connector(c)` keeps a `!Send` connector on its thread (a channel made elsewhere fails `UNAVAILABLE`); `connector_with(|| make())` makes one on each slot that dials, once per connection attempt. `connect_with_connector(_lazy)` are tonic's names.
 - A connector's error fails the dial: calls get `UNAVAILABLE` with the error's message, and the channel retries after its connect backoff. The connect timeout bounds each attempt.
 - `DialTarget` gives the URI, its host and port, and the addresses a balanced channel's resolver found. The endpoint's proxy and TCP options don't apply; `TcpConnector` is grpc-compio's own TCP dialing to build on.
 
@@ -128,7 +128,7 @@ acceptor.hand_over(Accepted::new(pipe).with_remote_addr(peer))?; // any stream
 - When the incoming stream ends (or every `ExternalAcceptor` is dropped), the server takes no more connections but serves those it has, and returns once they close.
 - Stream errors are accept errors: those that clear up (`ConnectionAborted`, `ConnectionReset`, `Interrupted`, `WouldBlock`, `TimedOut`) pause accepting briefly; any other ends serving with `Error::Accept`.
 - Custom streams have no addresses unless you give them (`with_remote_addr`, `with_local_addr`). Local credentials serve one only with a loopback remote address.
-- **Cores:** a connection is served on the core whose listener yielded it, for its whole life. The one exception is a server with `route_by`: a TCP connection that opens with `CONNECT core-K` is handed to core K before TLS and HTTP/2 start, and stays there ([core-routing](../core-routing/SKILL.md)). `PerCore::new(cores).serve_with(|core| async { Ok((router, listener)) })` runs one listener of your own per core; spreading connections across cores is up to how you feed them (calls can still move by route key with `route_by`).
+- **Slots:** a connection is served on the slot whose listener yielded it, for its whole life. The one exception is a server with `route_by`: a TCP connection that opens with `CONNECT slot-K` is handed to slot K before TLS and HTTP/2 start, and stays there ([slot-routing](../slot-routing/SKILL.md)). `PerSlot::new(slots).serve_with(|slot| async { Ok((router, listener)) })` runs one listener of your own per slot; spreading connections across slots is up to how you feed them (calls can still move by route key with `route_by`).
 - Custom streams carry HTTP/2 only. HTTP/3 runs on QUIC over UDP that grpc-compio opens itself: an endpoint with a connector and `.http3(true)` fails `UNAVAILABLE`, and never moves to HTTP/3 on an `alt-svc` advertisement.
 - The built-in TCP, Unix and in-process paths are unchanged and unboxed; only custom streams go through a box.
 
@@ -180,14 +180,14 @@ let channel = Endpoint::from_static("https://example.com:50051")
 ```
 
 - TLS is required on both sides: a server without `tls_config` fails with `Error::Tls`, a client without one fails calls `UNAVAILABLE`. The server must select ALPN `h3`.
-- `serve_http3_with_shutdown(addr, signal)` shuts down gracefully (GOAWAY, then in-flight calls finish); `serve_http3_with_socket(socket, signal)` serves a `std::net::UdpSocket` you bound, for example one per core with `SO_REUSEPORT`.
-- **Per core:** `PerCore::new(cores).serve_http3(addr, factory)` serves h2 and HTTP/3 on every core, on one port. On Linux its connection IDs name their core, and a classic BPF program on the UDP sockets sends each datagram to that core (no privileges needed), so a connection survives its client's address changing (NAT rebinding). It's on by default; `Server::http3_steering(false)` turns it off. To run your own threads, `bind_http3_per_core(addr, cores)` gives the sockets in core order with the program attached; serve socket `i` with `.core(&core_i)`. Sockets you bind yourself get no steering. The wire format is in [core-routing/wire.md](../core-routing/wire.md).
+- `serve_http3_with_shutdown(addr, signal)` shuts down gracefully (GOAWAY, then in-flight calls finish); `serve_http3_with_socket(socket, signal)` serves a `std::net::UdpSocket` you bound, for example one per slot with `SO_REUSEPORT`.
+- **Per slot:** `PerSlot::new(slots).serve_http3(addr, factory)` serves h2 and HTTP/3 on every slot, on one port. On Linux its connection IDs name their slot, and a classic BPF program on the UDP sockets sends each datagram to that slot (no privileges needed), so a connection survives its client's address changing (NAT rebinding). It's on by default; `Server::http3_steering(false)` turns it off. To run your own threads, `bind_http3_per_slot(addr, slots)` gives the sockets in slot order with the program attached; serve socket `i` with `.slot(&slot_i)`. Sockets you bind yourself get no steering. The wire format is in [slot-routing/wire.md](../slot-routing/wire.md).
 - **QUIC settings:** the windows (`initial_stream_window_size`, `initial_connection_window_size`), the server's `max_concurrent_streams` (QUIC's limit on bidirectional streams) and the keep-alive interval apply to QUIC as to HTTP/2. On top, `http3_idle_timeout(d)` (default 30 s; `None` never closes a quiet connection; QUIC uses the lower of both sides') and `http3_congestion_control(CongestionControl::Cubic | NewReno | Bbr)` (default CUBIC) are set on `Server` and `Endpoint` alike. The client pings every keep-alive interval, or without one every 15 s (half the idle timeout if that's shorter), so a quiet connection stays open.
-- **Connection migration:** the server follows a client whose address changes (a NAT rebinding, or a move to another network) on the same connection, after QUIC validates the new path; calls in flight keep running, and later calls see the new address in `Request::remote_addr`. Steering (above) keeps a migrated connection on its core. The client side can't migrate on purpose yet: it waits for compio-quic to be able to move an endpoint to a new socket.
+- **Connection migration:** the server follows a client whose address changes (a NAT rebinding, or a move to another network) on the same connection, after QUIC validates the new path; calls in flight keep running, and later calls see the new address in `Request::remote_addr`. Steering (above) keeps a migrated connection on its slot. The client side can't migrate on purpose yet: it waits for compio-quic to be able to move an endpoint to a new socket.
 - **0-RTT early data:** `Server::http3_early_data(true)` and `Endpoint::http3_early_data(true)` (both off by default) let a client that resumes a TLS session send calls before the handshake completes, saving a round trip. Early data can be replayed by an attacker, so only calls safe to repeat go early: the client sends early only calls marked `Request::set_idempotent(true)` (generated clients mark methods whose proto `idempotency_level` is `NO_SIDE_EFFECTS` or `IDEMPOTENT`), and the server runs early only methods its service reports through `Service::is_idempotent` (generated services follow the same option). Any other call waits for the handshake, which a replay never completes, so it never runs twice. An early call has no client certificates yet (`Request::peer_certs` is `None`). If the server turns the early data down (it can't resume the session), the calls sent in it are retried once after the handshake.
 - HTTP/3 runs over UDP only: `.http3(true)` on a `unix:` or in-process endpoint fails `UNAVAILABLE`.
 - On compio-sim, HTTP/3 runs over the simulated UDP network like the other transports, on the same std sockets as on compio.
-- With [core routing](../core-routing/SKILL.md), HTTP/3 calls hop to their owner core and carry the `compio-owner-core` hint, as on HTTP/2.
+- With [slot routing](../slot-routing/SKILL.md), HTTP/3 calls hop to their owner slot and carry the `compio-owner-slot` hint, as on HTTP/2.
 - Most other gRPC implementations don't speak HTTP/3 yet; use HTTP/2 to reach them.
 
 API: [`Connector`](https://docs.rs/grpc-compio/latest/grpc_compio/client/trait.Connector.html), [`Accepted`](https://docs.rs/grpc-compio/latest/grpc_compio/transport/struct.Accepted.html), [`Listener`](https://docs.rs/grpc-compio/latest/grpc_compio/transport/struct.Listener.html), [`Endpoint`](https://docs.rs/grpc-compio/latest/grpc_compio/client/struct.Endpoint.html).

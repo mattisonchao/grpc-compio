@@ -1,13 +1,13 @@
-//! Per-core UDP sockets on one port, with a classic BPF program that sends
-//! each datagram to the core its connection ID names.
+//! Per-slot UDP sockets on one port, with a classic BPF program that sends
+//! each datagram to the slot its connection ID names.
 //!
-//! The sockets join one `SO_REUSEPORT` group in core order, so a socket's
-//! index in the group is its core. The program
+//! The sockets join one `SO_REUSEPORT` group in slot order, so a socket's
+//! index in the group is its slot. The program
 //! (`SO_ATTACH_REUSEPORT_CBPF`, Linux only, no privileges needed) reads the
-//! destination connection ID and returns the core in it as the index, the
+//! destination connection ID and returns the slot in it as the index, the
 //! choice [`cid::select`] models. For anything else it returns an index past
 //! the group's end, and the kernel falls back to its 4-tuple hash: such
-//! datagrams are never dropped, and a call that lands on the wrong core is
+//! datagrams are never dropped, and a call that lands on the wrong slot is
 //! handed to its owner.
 //!
 //! Elsewhere (other systems, or an attach error) the sockets still share the
@@ -55,9 +55,9 @@ const fn jump(code: u16, k: u32, jt: u8, jf: u8) -> Insn {
     Insn { code, jt, jf, k }
 }
 
-/// Where the short-header DCID's core bytes start: after the first byte and
+/// Where the short-header DCID's slot bytes start: after the first byte and
 /// the CID's own first byte.
-const SHORT_CORE_AT: u32 = 2;
+const SHORT_SLOT_AT: u32 = 2;
 /// A short header needs its first byte and a whole CID.
 const SHORT_MIN_LEN: u32 = 1 + cid::CID_LEN as u32;
 /// Long header: first byte, version (4), DCID length (1), then the DCID.
@@ -68,7 +68,7 @@ const LONG_MIN_LEN: u32 = LONG_DCID_AT + cid::CID_LEN as u32;
 /// The program. The kernel runs it with the packet starting at the UDP
 /// payload; it returns the socket index. Each length is checked before the
 /// bytes are read, so a read never runs off the end (which would make
-/// classic BPF return 0, core 0).
+/// classic BPF return 0, slot 0).
 pub(crate) const PROGRAM: [Insn; 17] = [
     // 0: A = payload length; too short for any header of ours → hash.
     stmt(BPF_LD | BPF_W | BPF_LEN, 0),
@@ -79,7 +79,7 @@ pub(crate) const PROGRAM: [Insn; 17] = [
     // 4: short header: the DCID starts at byte 1.
     stmt(BPF_LD | BPF_B | BPF_ABS, 1),
     jump(BPF_JMP | BPF_JEQ | BPF_K, cid::FIRST_BYTE as u32, 0, 10), // → 16
-    stmt(BPF_LD | BPF_H | BPF_ABS, SHORT_CORE_AT),
+    stmt(BPF_LD | BPF_H | BPF_ABS, SHORT_SLOT_AT),
     stmt(BPF_RET | BPF_A, 0),
     // 8: long header: the DCID length byte, then the DCID.
     stmt(BPF_LD | BPF_W | BPF_LEN, 0),
@@ -91,36 +91,36 @@ pub(crate) const PROGRAM: [Insn; 17] = [
     stmt(BPF_LD | BPF_H | BPF_ABS, LONG_DCID_AT + 1),
     stmt(BPF_RET | BPF_A, 0),
     // 16: not ours: past any group's end, so the kernel hashes.
-    stmt(BPF_RET | BPF_K, cid::NO_CORE),
+    stmt(BPF_RET | BPF_K, cid::NO_SLOT),
 ];
 
-/// Binds `cores` UDP sockets on `addr` in one `SO_REUSEPORT` group, in core
-/// order: socket `i` is index `i` in the group, so it serves core `i`. With
+/// Binds `slots` UDP sockets on `addr` in one `SO_REUSEPORT` group, in slot
+/// order: socket `i` is index `i` in the group, so it serves slot `i`. With
 /// port 0, all take a port no UDP socket holds ([`unshared_port`]), probing
 /// again if another bind takes it first.
-pub(crate) fn bind(addr: SocketAddr, cores: usize) -> io::Result<Vec<UdpSocket>> {
+pub(crate) fn bind(addr: SocketAddr, slots: usize) -> io::Result<Vec<UdpSocket>> {
     match addr.port() {
-        0 => bind_unshared(addr, cores, || unshared_port(addr)),
-        _ => bind_group(addr, cores),
+        0 => bind_unshared(addr, slots, || unshared_port(addr)),
+        _ => bind_group(addr, slots),
     }
 }
 
 /// How many ports a port-0 group tries before it gives up.
 pub(crate) const PORT_ZERO_ATTEMPTS: u32 = 8;
 
-/// Binds a group of `cores` on the port `probe` finds. A port another bind
+/// Binds a group of `slots` on the port `probe` finds. A port another bind
 /// took after the probe fails the group with `AddrInUse`: then the group
 /// closes and binds again on a new probe, up to [`PORT_ZERO_ATTEMPTS`]
 /// times. Any other error, and the last `AddrInUse`, is returned.
 fn bind_unshared(
     addr: SocketAddr,
-    cores: usize,
+    slots: usize,
     mut probe: impl FnMut() -> io::Result<u16>,
 ) -> io::Result<Vec<UdpSocket>> {
     let mut attempt = 1;
     loop {
         let port = probe()?;
-        match bind_group(SocketAddr::new(addr.ip(), port), cores) {
+        match bind_group(SocketAddr::new(addr.ip(), port), slots) {
             Err(error)
                 if error.kind() == io::ErrorKind::AddrInUse && attempt < PORT_ZERO_ATTEMPTS =>
             {
@@ -136,14 +136,14 @@ fn bind_unshared(
     }
 }
 
-/// Binds `cores` sockets on `addr` in one group. On an error the sockets
+/// Binds `slots` sockets on `addr` in one group. On an error the sockets
 /// bound so far close.
-fn bind_group(addr: SocketAddr, cores: usize) -> io::Result<Vec<UdpSocket>> {
+fn bind_group(addr: SocketAddr, slots: usize) -> io::Result<Vec<UdpSocket>> {
     let first = bind_one(addr, true)?;
     let addr = first.local_addr()?;
-    let mut sockets = Vec::with_capacity(cores.max(1));
+    let mut sockets = Vec::with_capacity(slots.max(1));
     sockets.push(first);
-    for _ in 1..cores {
+    for _ in 1..slots {
         sockets.push(bind_one(addr, true)?);
     }
     Ok(sockets)
@@ -167,7 +167,7 @@ pub(crate) fn unshared_port(addr: SocketAddr) -> io::Result<u16> {
 }
 
 /// Attaches [`PROGRAM`] to the reuseport group of `socket` (any of them).
-/// Every core in the group must then issue connection IDs that name it.
+/// Every slot in the group must then issue connection IDs that name it.
 /// Returns whether it's attached: never on other systems, and a failure
 /// is logged once and leaves the sockets unsteered, not broken.
 pub(crate) fn steer(socket: &UdpSocket) -> bool {
@@ -178,7 +178,7 @@ pub(crate) fn steer(socket: &UdpSocket) -> bool {
                 addr = ?socket.local_addr().ok(),
                 %error,
                 "HTTP/3 connection-ID steering is off: the reuseport program didn't attach; \
-                 calls that land on another core are handed to their owner"
+                 calls that land on another slot are handed to their owner"
             );
             false
         }

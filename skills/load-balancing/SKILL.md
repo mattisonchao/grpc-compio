@@ -71,7 +71,7 @@ Here calls go to `primary` while any of its endpoints works, a quarter to target
 
 ## Writing your own policy
 
-`grpc_compio::client::lb` is the API the built-in policies use (unstable). A policy is a state machine on the channel's core: the channel tells it what happened, and it answers through an `Output`.
+`grpc_compio::client::lb` is the API the built-in policies use (unstable). A policy is a state machine on the channel's slot: the channel tells it what happened, and it answers through an `Output`.
 
 ```mermaid
 sequenceDiagram

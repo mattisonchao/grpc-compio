@@ -156,7 +156,7 @@ fn a_panic_in_a_layer_or_hook_ends_only_that_call() {
 }
 
 /// With `HandlerPanics::Propagate`, a hook's panic ends the call `Unknown`,
-/// then resumes on the serving core, as a handler's does.
+/// then resumes on the serving slot, as a handler's does.
 #[test]
 fn with_propagate_a_hook_panic_ends_the_call_then_serve_panics() {
     rt::test(|| async {

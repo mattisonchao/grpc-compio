@@ -1,4 +1,4 @@
-//! The command queue of an owner: anyone on its core pushes, its driver
+//! The command queue of an owner: anyone on its slot pushes, its driver
 //! drains everything queued on each wakeup.
 
 use std::cell::{Cell, RefCell};

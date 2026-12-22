@@ -27,17 +27,17 @@ fn the_first_byte_is_the_marker_and_the_length() {
 
 #[test]
 fn encode_and_decode_round_trip() {
-    for core in [0, 1, 7, 255, 256, 4095, u16::MAX] {
-        let cid = encode(core, [1, 2, 3, 4, 5]);
+    for slot in [0, 1, 7, 255, 256, 4095, u16::MAX] {
+        let cid = encode(slot, [1, 2, 3, 4, 5]);
         assert_eq!(cid[0], FIRST_BYTE);
-        assert_eq!(&cid[1..3], &core.to_be_bytes());
+        assert_eq!(&cid[1..3], &slot.to_be_bytes());
         assert_eq!(&cid[3..], &[1, 2, 3, 4, 5]);
-        assert_eq!(decode(&cid), Some(core));
+        assert_eq!(decode(&cid), Some(slot));
     }
 }
 
 #[test]
-fn other_ids_name_no_core() {
+fn other_ids_name_no_slot() {
     let mut cid = encode(3, [0; 5]);
     cid[0] = 0x07; // another marker
     assert_eq!(decode(&cid), None);
@@ -54,26 +54,26 @@ fn other_ids_name_no_core() {
 fn select_reads_short_headers() {
     assert_eq!(select(&short(&encode(5, [9; 5]))), 5);
     assert_eq!(select(&short(&encode(300, [9; 5]))), 300);
-    assert_eq!(select(&short(&[0x13; 8])), NO_CORE);
+    assert_eq!(select(&short(&[0x13; 8])), NO_SLOT);
 }
 
 #[test]
 fn select_reads_long_headers() {
     assert_eq!(select(&long(&encode(2, [7; 5]))), 2);
     // A generic client's random Initial DCID, usually 8 bytes or more.
-    assert_eq!(select(&long(&[0x13; 8])), NO_CORE);
-    assert_eq!(select(&long(&[0x47; 12])), NO_CORE, "not 8 bytes");
-    assert_eq!(select(&long(&[])), NO_CORE);
+    assert_eq!(select(&long(&[0x13; 8])), NO_SLOT);
+    assert_eq!(select(&long(&[0x47; 12])), NO_SLOT, "not 8 bytes");
+    assert_eq!(select(&long(&[])), NO_SLOT);
 }
 
 #[test]
-fn short_and_truncated_datagrams_name_no_core() {
-    assert_eq!(select(&[]), NO_CORE);
+fn short_and_truncated_datagrams_name_no_slot() {
+    assert_eq!(select(&[]), NO_SLOT);
     let datagram = short(&encode(1, [0; 5]));
     for len in 0..=CID_LEN {
         assert_eq!(
             select(&datagram[..len]),
-            NO_CORE,
+            NO_SLOT,
             "short header cut at {len}"
         );
     }
@@ -82,7 +82,7 @@ fn short_and_truncated_datagrams_name_no_core() {
     for len in 0..LONG_DCID_LEN_AT + 1 + CID_LEN {
         assert_eq!(
             select(&datagram[..len]),
-            NO_CORE,
+            NO_SLOT,
             "long header cut at {len}"
         );
     }
@@ -90,7 +90,7 @@ fn short_and_truncated_datagrams_name_no_core() {
 }
 
 #[test]
-fn the_kernel_hashes_cores_out_of_range() {
+fn the_kernel_hashes_slots_out_of_range() {
     let datagram = short(&encode(4, [0; 5]));
     assert_eq!(socket_for(&datagram, 8), Some(4));
     assert_eq!(socket_for(&datagram, 5), Some(4));
@@ -99,8 +99,8 @@ fn the_kernel_hashes_cores_out_of_range() {
 }
 
 #[test]
-fn a_core_issues_its_own_ids_and_accepts_only_them() {
-    let mut cids = CoreCids::new(6);
+fn a_slot_issues_its_own_ids_and_accepts_only_them() {
+    let mut cids = SlotCids::new(6);
     assert_eq!(cids.cid_len(), CID_LEN);
     let first = cids.generate_cid();
     let second = cids.generate_cid();

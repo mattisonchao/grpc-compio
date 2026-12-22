@@ -1,6 +1,6 @@
 //! The server's plumbing seen from a client: what a handler can read about
 //! its call, how `Grpc` refuses what a method can't take, serving on an
-//! address or listener of one's own, and how the core and its connections
+//! address or listener of one's own, and how the slot and its connections
 //! handle accept failures, handshakes that never finish, and queued calls
 //! for no service.
 
@@ -493,17 +493,17 @@ fn channelz_shows_a_tls_socket_and_its_keepalives() {
     });
 }
 
-/// Per-core HTTP/3 serves with steering turned off on its routers.
+/// Per-slot HTTP/3 serves with steering turned off on its routers.
 #[cfg(all(feature = "http3", not(compio_sim)))]
 #[test]
-fn per_core_http3_serves_without_steering() {
+fn per_slot_http3_serves_without_steering() {
     use crate::certs::Pki;
     use grpc_compio::client::{Endpoint, Grpc as Client};
     let pki = Pki::new();
     let tls = pki.server();
     let any = "127.0.0.1:0".parse().unwrap();
-    let server = grpc_compio::server::PerCore::new(2)
-        .serve_http3(any, move |_core| {
+    let server = grpc_compio::server::PerSlot::new(2)
+        .serve_http3(any, move |_slot| {
             Server::builder()
                 .tls_config(tls.clone())
                 .unwrap()

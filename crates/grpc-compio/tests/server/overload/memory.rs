@@ -69,7 +69,7 @@ fn all_over_budget(events: &Events) -> usize {
 }
 
 #[test]
-fn a_core_holding_its_memory_budget_sheds_new_calls_until_handlers_take_it() {
+fn a_slot_holding_its_memory_budget_sheds_new_calls_until_handlers_take_it() {
     rt::test(|| async {
         let (server, events, gate) = on_budget(100).await;
         let one = connect(server.addr).await;
@@ -88,7 +88,7 @@ fn a_core_holding_its_memory_budget_sheds_new_calls_until_handlers_take_it() {
         assert!(b.trailers.is_none(), "shed at once, Trailers-Only");
         assert_eq!(b.grpc()["grpc-retry-pushback-ms"], "100");
 
-        // A's handler takes its message: the core has room again.
+        // A's handler takes its message: the slot has room again.
         gate.set(true);
         let a = read_answer(a).await;
         assert_eq!(a.code(), Code::Ok);
@@ -157,7 +157,7 @@ fn a_reset_call_frees_its_bytes() {
 }
 
 // Bug hunt (server): a call cancelled while it waits must leave the queue
-// at once, giving back its connection's and its core's queue slot.
+// at once, giving back its connection's and its slot's queue place.
 
 #[test]
 fn a_call_cancelled_while_waiting_frees_its_connection_queue_slot() {
@@ -176,7 +176,7 @@ fn a_call_cancelled_while_waiting_frees_its_connection_queue_slot() {
         // The client gives up on B while it waits.
         b.tx.send_reset(h2::Reason::CANCEL);
         rt::sleep(10 * MS).await;
-        // B's slot is free: C waits instead of being shed.
+        // B's place is free: C waits instead of being shed.
         let c = held(&h2).await;
         rt::sleep(10 * MS).await;
         let shed = events
@@ -187,7 +187,7 @@ fn a_call_cancelled_while_waiting_frees_its_connection_queue_slot() {
             .count();
         assert_eq!(
             shed, 0,
-            "C was shed: cancelled B still holds the only queue slot"
+            "C was shed: cancelled B still holds the only queue place"
         );
         let cancelled = events
             .0
@@ -204,7 +204,7 @@ fn a_call_cancelled_while_waiting_frees_its_connection_queue_slot() {
 }
 
 #[test]
-fn a_call_cancelled_while_waiting_frees_its_core_queue_slot() {
+fn a_call_cancelled_while_waiting_frees_its_slot_queue_slot() {
     rt::test(|| async {
         let (service, _started) = counted_echo();
         let server = Server::builder()
@@ -218,13 +218,13 @@ fn a_call_cancelled_while_waiting_frees_its_core_queue_slot() {
         rt::sleep(10 * MS).await;
         b.tx.send_reset(h2::Reason::CANCEL);
         rt::sleep(10 * MS).await;
-        // Connection two: C runs, D waits in the core slot B gave back.
+        // Connection two: C runs, D waits in the slot's queue place B gave back.
         let c = held(&two).await;
         let mut d = held(&two).await;
         let early = rt::timeout(20 * MS, &mut d.response).await;
         assert!(
             early.is_err(),
-            "D was answered at once ({:?}): the core still counts cancelled B as waiting",
+            "D was answered at once ({:?}): the slot still counts cancelled B as waiting",
             early
                 .ok()
                 .map(|r| r.map(|r| r.headers().get("grpc-message").cloned()))

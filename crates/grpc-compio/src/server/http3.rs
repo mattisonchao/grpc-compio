@@ -1,4 +1,4 @@
-//! Serving calls over HTTP/3: a QUIC endpoint on the current core, its
+//! Serving calls over HTTP/3: a QUIC endpoint on the current slot, its
 //! connections, and their request streams.
 
 mod connection;
@@ -32,14 +32,14 @@ use self::stream::H3ServerStream;
 use crate::channelz::SocketNode;
 use crate::codec::Chunk;
 use crate::request::ConnectInfo;
-use crate::routing::CoreId;
+use crate::routing::SlotId;
 use crate::rt;
 use crate::server::adapter::{Adapted, adapt};
 use crate::server::builder::{
-    CallSource, Config, CoreRoutes, Malformed, PeerCerts, Router, no_override, prepare,
+    CallSource, Config, Malformed, PeerCerts, Router, SlotRoutes, no_override, prepare,
     refuse_call, start_call,
 };
-use crate::server::load::CoreLoad;
+use crate::server::load::SlotLoad;
 use crate::server::redirect::{Hinted, Placed, Routed};
 use crate::server::relay;
 use crate::server::shutdown::{Shutdown, Watch};
@@ -51,7 +51,7 @@ use crate::transport::http3::{cid, reuseport};
 const H3_NO_ERROR: u32 = 0x100;
 
 impl Router {
-    /// Serves over HTTP/3 on UDP `addr`, on the current core, until the
+    /// Serves over HTTP/3 on UDP `addr`, on the current slot, until the
     /// process ends.
     ///
     /// HTTP/3 runs over TLS only: it takes the server's
@@ -75,7 +75,7 @@ impl Router {
     }
 
     /// Serves over HTTP/3 on a UDP socket the application bound itself (for
-    /// example with `SO_REUSEPORT`, one per core), until `signal` completes.
+    /// example with `SO_REUSEPORT`, one per slot), until `signal` completes.
     ///
     /// Then it stops accepting connections, tells every client to open no
     /// more calls (GOAWAY), and returns once the calls in flight have ended.
@@ -91,7 +91,7 @@ impl Router {
     /// Serves over HTTP/3 on a compio UDP socket the application bound
     /// itself, until `signal` completes, as
     /// [`serve_http3_with_socket`](Self::serve_http3_with_socket) does. The
-    /// socket belongs to the current core's runtime.
+    /// socket belongs to the current slot's runtime.
     async fn serve_http3_with_compio_socket(
         self,
         socket: compio::net::UdpSocket,
@@ -100,15 +100,15 @@ impl Router {
         self.check_settings()?;
         let quic = quic_config(&self.config)?;
         let mut routes = self.routes;
-        routes.core.check();
+        routes.slot.check();
         routes.observer.serve(socket.local_addr().ok());
         routes.authz.serve();
-        routes.load = Rc::new(CoreLoad::new(self.config.load_shed));
+        routes.load = Rc::new(SlotLoad::new(self.config.load_shed));
         let routes = Rc::new(routes);
-        // Takes the calls other cores hand to this one, until serving ends.
+        // Takes the calls other slots hand to this one, until serving ends.
         let _handed = {
             let weak = Rc::downgrade(&routes);
-            routes.core.serve(move |parcel| {
+            routes.slot.serve(move |parcel| {
                 if let Some(routes) = weak.upgrade() {
                     crate::server::driver::start_handed(parcel, &routes);
                 } // coverage: unreachable (race: a handed parcel arrives after the server ended)
@@ -120,7 +120,7 @@ impl Router {
     }
 
     /// Serves h2 on TCP and HTTP/3 on UDP, both on `addr`'s port, with the
-    /// same services, on the current core, until the process ends. h2
+    /// same services, on the current slot, until the process ends. h2
     /// responses advertise HTTP/3 with `alt-svc`, so clients can move to it.
     ///
     /// HTTP/3 needs the server's
@@ -163,7 +163,7 @@ impl Router {
 
     /// Serves h2 on `listener` and HTTP/3 on a compio UDP `socket`, as
     /// [`serve_with_http3_listeners`](Self::serve_with_http3_listeners) does.
-    /// The socket belongs to the current core's runtime.
+    /// The socket belongs to the current slot's runtime.
     async fn serve_with_http3_compio_listeners(
         self,
         listener: Listener,
@@ -200,8 +200,8 @@ impl Router {
                 grace.get()
             }
         };
-        // h2's core driver takes the calls other cores hand this one.
-        let mut h2 = pin!(crate::server::driver::run_core(
+        // h2's slot driver takes the calls other slots hand this one.
+        let mut h2 = pin!(crate::server::driver::run_slot(
             listener,
             fired(stop.watch()),
             routes.clone(),
@@ -281,72 +281,72 @@ fn bind_udp(addr: SocketAddr) -> Result<compio::net::UdpSocket, Error> {
         .map_err(|source| Error::Bind { addr, source })
 }
 
-/// Takes over a std UDP socket on the current core.
+/// Takes over a std UDP socket on the current slot.
 pub(super) fn from_std(socket: std::net::UdpSocket) -> std::io::Result<compio::net::UdpSocket> {
     socket.set_nonblocking(true)?;
     // Where the kernel attaches control messages on arrival, a datagram
-    // queued before compio-quic turns them on panics the core that reads
+    // queued before compio-quic turns them on panics the slot that reads
     // it. See `udp`.
     #[cfg(any(target_vendor = "apple", target_os = "freebsd"))]
     udp::prime(&socket)?;
     compio::net::UdpSocket::from_std(socket)
 }
 
-/// Binds `cores` UDP sockets on `addr`, one per core, sharing the port with
+/// Binds `slots` UDP sockets on `addr`, one per slot, sharing the port with
 /// `SO_REUSEPORT` (with port 0, the port the first one got), for
-/// [`Router::serve_http3_with_socket`] on each core: socket `i` for the
-/// server of core `i`, which names that core with
-/// [`Server::core`](crate::server::Server::core).
+/// [`Router::serve_http3_with_socket`] on each slot: socket `i` for the
+/// server of slot `i`, which names that slot with
+/// [`Server::slot`](crate::server::Server::slot).
 ///
 /// On Linux the sockets carry a classic BPF program (no privileges needed)
-/// that sends each datagram to the core its QUIC connection ID names, so a
-/// connection stays on its core when the client's address changes (NAT
-/// rebinding), and a steering client can pick its core. Datagrams that name
-/// no core are spread by the kernel's hash. Elsewhere, or if the program
+/// that sends each datagram to the slot its QUIC connection ID names, so a
+/// connection stays on its slot when the client's address changes (NAT
+/// rebinding), and a steering client can pick its slot. Datagrams that name
+/// no slot are spread by the kernel's hash. Elsewhere, or if the program
 /// can't attach (logged once), every datagram is hashed, and a client
 /// whose address changes may lose its connection.
 ///
-/// Each core's server must name its core (with `core`) and keep
+/// Each slot's server must name its slot (with `slot`) and keep
 /// [`http3_steering`](crate::server::Server::http3_steering) on. Sockets
 /// bound any other way get no steering.
-/// [`PerCore::serve_http3`](crate::server::PerCore::serve_http3)
+/// [`PerSlot::serve_http3`](crate::server::PerSlot::serve_http3)
 /// does all of this.
-pub fn bind_http3_per_core(
+pub fn bind_http3_per_slot(
     addr: SocketAddr,
-    cores: usize,
+    slots: usize,
 ) -> Result<Vec<std::net::UdpSocket>, Error> {
-    let sockets = reuseport::bind(addr, cores).map_err(|source| Error::Bind { addr, source })?;
+    let sockets = reuseport::bind(addr, slots).map_err(|source| Error::Bind { addr, source })?;
     if let Some(first) = sockets.first() {
         reuseport::steer(first);
     } // coverage: unreachable (bind always returns at least one socket)
     Ok(sockets)
 }
 
-/// The QUIC endpoint of `core`: it issues connection IDs that name the core,
-/// so a reuseport program sends the connection's datagrams to this core's
+/// The QUIC endpoint of `slot`: it issues connection IDs that name the slot,
+/// so a reuseport program sends the connection's datagrams to this slot's
 /// socket whatever address the client sends from (`transport::http3::cid`).
-/// Without a core (or past the layout's 65,536), quinn's random IDs.
-fn endpoint_config(core: Option<CoreId>) -> EndpointConfig {
+/// Without a slot (or past the layout's 65,536), quinn's random IDs.
+fn endpoint_config(slot: Option<SlotId>) -> EndpointConfig {
     let mut config = EndpointConfig::default();
-    if let Some(core) = core.and_then(|core| u16::try_from(core.get()).ok()) {
-        config.cid_generator(move || Box::new(cid::CoreCids::new(core)));
+    if let Some(slot) = slot.and_then(|slot| u16::try_from(slot.get()).ok()) {
+        config.cid_generator(move || Box::new(cid::SlotCids::new(slot)));
     }
     config
 }
 
-/// The core this server's connection IDs name, if they name one.
-fn cid_core(config: &Config, routes: &CoreRoutes) -> Option<CoreId> {
+/// The slot this server's connection IDs name, if they name one.
+fn cid_slot(config: &Config, routes: &SlotRoutes) -> Option<SlotId> {
     if !config.http3_steering {
         return None;
     }
-    config.http3_core.or_else(|| routes.core.core_id())
+    config.http3_slot.or_else(|| routes.slot.slot_id())
 }
 
-/// This core, when a connection's first Initial named it: the client
+/// This slot, when a connection's first Initial named it: the client
 /// steered the connection here.
-fn steered_to(core: Option<CoreId>, original: &[u8]) -> Option<CoreId> {
-    let core = core?;
-    (cid::decode(original).map(u32::from) == Some(core.get())).then_some(core)
+fn steered_to(slot: Option<SlotId>, original: &[u8]) -> Option<SlotId> {
+    let slot = slot?;
+    (cid::decode(original).map(u32::from) == Some(slot.get())).then_some(slot)
 }
 
 use self::connection::*;

@@ -36,7 +36,7 @@ pub struct MethodStats {
 /// `next.run(call).await` would miss the last three, because they cut the
 /// layer's future short.
 ///
-/// Add it per core (it uses `Rc`, as everything per core may):
+/// Add it per slot (it uses `Rc`, as everything per slot may):
 ///
 /// ```
 /// use skill_interceptors_and_observers::CallMetrics;

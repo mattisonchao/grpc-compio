@@ -97,22 +97,22 @@ impl MetricsEndpoint {
             &metrics,
             &Selection {
                 names: &query.names,
-                per_core: query.per_core,
+                per_slot: query.per_slot,
             },
         )
     }
 }
 
-/// What a scrape asks for: `/metrics?name[]=a&name[]=b&per_core=true`.
+/// What a scrape asks for: `/metrics?name[]=a&name[]=b&per_slot=true`.
 #[derive(Clone, Debug, Default)]
 #[non_exhaustive]
 pub struct MetricsQuery {
     pub(super) names: Vec<String>,
-    pub(super) per_core: bool,
+    pub(super) per_slot: bool,
 }
 
 impl MetricsQuery {
-    /// Every metric, summed over cores.
+    /// Every metric, summed over slots.
     pub fn new() -> Self {
         Self::default()
     }
@@ -129,15 +129,15 @@ impl MetricsQuery {
         self
     }
 
-    /// Keeps the `grpc_core` label on every series, one per core, instead
-    /// of summing the series that differ only in it. The per-core metrics
-    /// (`grpc_server_core_*`, `grpc_core_info`) keep it either way.
-    pub fn per_core(mut self, per_core: bool) -> Self {
-        self.per_core = per_core;
+    /// Keeps the `grpc_slot` label on every series, one per slot, instead
+    /// of summing the series that differ only in it. The per-slot metrics
+    /// (`grpc_server_slot_*`, `grpc_slot_info`) keep it either way.
+    pub fn per_slot(mut self, per_slot: bool) -> Self {
+        self.per_slot = per_slot;
         self
     }
 
-    /// The query of a request's query string (`name[]=..`, `per_core=..`);
+    /// The query of a request's query string (`name[]=..`, `per_slot=..`);
     /// other parameters are ignored.
     pub(super) fn from_query_string(query: &str) -> Self {
         let mut out = Self::new();
@@ -146,7 +146,7 @@ impl MetricsQuery {
             let (key, value) = (percent_decode(key), percent_decode(value));
             match key.as_str() {
                 "name[]" | "name" => out.names.push(value),
-                "per_core" => out.per_core = matches!(value.as_str(), "true" | "1"),
+                "per_slot" => out.per_slot = matches!(value.as_str(), "true" | "1"),
                 _ => {}
             }
         }

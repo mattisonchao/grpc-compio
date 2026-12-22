@@ -1,5 +1,5 @@
 //! Steering through an HTTP CONNECT proxy (gRFC A1): the steered
-//! connection's `CONNECT core-K` runs inside the proxy's tunnel, to the
+//! connection's `CONNECT slot-K` runs inside the proxy's tunnel, to the
 //! port the tunnel goes to.
 
 use super::*;
@@ -81,15 +81,15 @@ fn a_steered_connection_goes_through_the_proxy() {
             .unwrap()
             .max_connections_per_address(1)
             .proxy(Proxy::new(&format!("http://{}", proxy.addr)).unwrap());
-        let channel = CoreAwareChannel::new(endpoint).route_by(by_shard);
+        let channel = SlotAwareChannel::new(endpoint).route_by(by_shard);
         let c = Client::new(channel.clone());
         let first = call(&c, 2, 0).await.unwrap();
-        assert_eq!((first.core, first.hint), (0, Some(2)));
+        assert_eq!((first.slot, first.hint), (0, Some(2)));
         let steered = until_steered(&c, 2).await;
-        assert_eq!(steered.core, 2);
+        assert_eq!(steered.slot, 2);
         assert_ne!(steered.conn, first.conn);
         // Both connections are tunnels to the server; the steered one asked
-        // for core 2 inside its tunnel.
+        // for slot 2 inside its tunnel.
         let connects = proxy.connects.borrow().clone();
         assert!(connects.len() >= 2, "{connects:?}");
         let to_front = format!("CONNECT {} HTTP/1.1", front.addr);

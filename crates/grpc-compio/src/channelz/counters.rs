@@ -1,4 +1,4 @@
-//! The counters a core keeps for its channelz entities, and the snapshots
+//! The counters a slot keeps for its channelz entities, and the snapshots
 //! read from them.
 
 use std::cell::Cell;
@@ -52,8 +52,8 @@ pub struct SocketStats {
 
 /// The call counters of one server, channel or subchannel.
 ///
-/// Only the core that owns the entity writes them, with plain `Cell`s: no
-/// atomics or locks. Channelz reads them by asking that core for a
+/// Only the slot that owns the entity writes them, with plain `Cell`s: no
+/// atomics or locks. Channelz reads them by asking that slot for a
 /// snapshot.
 #[derive(Debug, Default)]
 pub struct CallCounters {
@@ -93,7 +93,7 @@ impl CallCounters {
 
 /// The stream and message counters of one socket (connection).
 ///
-/// Written only by the core that owns the connection, as
+/// Written only by the slot that owns the connection, as
 /// [`CallCounters`].
 #[derive(Debug, Default)]
 pub struct SocketCounters {

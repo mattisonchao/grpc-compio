@@ -488,12 +488,12 @@ fn dropped_call_is_cancelled() {
 }
 
 #[test]
-fn core_aware_channel_observes_each_call_once() {
+fn slot_aware_channel_observes_each_call_once() {
     rt::test(|| async {
-        use grpc_compio::client::CoreAwareChannel;
+        use grpc_compio::client::SlotAwareChannel;
         let (server, endpoint) = setup().await;
         let ends = Ends::default();
-        let channel = CoreAwareChannel::new(endpoint.observer(ends.clone()));
+        let channel = SlotAwareChannel::new(endpoint.observer(ends.clone()));
         let c = Client::new(channel);
         c.unary(Request::new(num(1)), "/test.Svc/Echo", Codec::default())
             .await

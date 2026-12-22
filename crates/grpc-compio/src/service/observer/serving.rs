@@ -9,7 +9,7 @@ pub(crate) struct Observer {
 }
 
 /// Where a server reports to channelz: the registry, and once serving, its
-/// node on this core.
+/// node on this slot.
 #[cfg(feature = "server")]
 #[derive(Clone)]
 pub(super) struct ChannelzHook {
@@ -48,7 +48,7 @@ impl Observer {
         });
     }
 
-    /// The server starts serving on this core, listening on `local`:
+    /// The server starts serving on this slot, listening on `local`:
     /// registers it with channelz, if on.
     pub(crate) fn serve(&mut self, local: Option<SocketAddr>) {
         if let Some(hook) = &mut self.channelz {
@@ -98,7 +98,7 @@ impl Observer {
         }
         // From when the request head arrived, as the deadline: a call that
         // runs to its deadline lasts at least its timeout, however long it
-        // took to get here (routing, a hand-off to another core).
+        // took to get here (routing, a hand-off to another slot).
         let start = head
             .extensions
             .get::<CallArrived>()

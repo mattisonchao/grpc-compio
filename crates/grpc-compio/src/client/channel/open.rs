@@ -82,7 +82,7 @@ impl ChannelShared {
             (a, b) => a.or(b),
         };
         let deadline = deadline_of(&metadata, default_timeout, parent_deadline);
-        // A connection steered to one core never waits for ready, whatever
+        // A connection steered to one slot never waits for ready, whatever
         // the call or its config ask: its caller sends the call on the
         // ordinary connection instead.
         let steered = self

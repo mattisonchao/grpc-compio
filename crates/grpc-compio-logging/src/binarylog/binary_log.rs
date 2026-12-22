@@ -22,7 +22,7 @@ use crate::emit::{BINARYLOG_TARGET, Entry, Payload as Fields, kind_of};
 /// under the `grpc_compio::binarylog` target, each with its encoded
 /// `GrpcLogEntry` (see the [module docs](super)).
 ///
-/// Cheap to clone (an `Rc`) and `!Send`: build one per core.
+/// Cheap to clone (an `Rc`) and `!Send`: build one per slot.
 #[derive(Clone)]
 pub struct BinaryLog {
     pub(super) inner: Rc<Inner>,

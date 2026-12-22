@@ -1,4 +1,4 @@
-//! gRPC C++'s core end-to-end scenario for a channel's connectivity state
+//! gRPC C++'s slot end-to-end scenario for a channel's connectivity state
 //! (grpc/test/core/end2end/tests/connectivity.cc), with grpc-compio's
 //! `Channel::state` and `Channel::wait_for_state_change`.
 
@@ -23,7 +23,7 @@ use ConnectivityState::*;
 #[derive(Clone, PartialEq, prost::Message)]
 struct Empty {}
 
-/// Serves `e2e.Core` on the held `port`, answering every call UNIMPLEMENTED.
+/// Serves `e2e.Slot` on the held `port`, answering every call UNIMPLEMENTED.
 async fn serve_at(port: &common::HeldPort) -> Running {
     let addr = port.addr;
     let listener = port.listener().await;

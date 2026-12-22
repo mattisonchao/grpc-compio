@@ -117,7 +117,7 @@ struct Inner {
 ///   [`drain grace`](Self::drain_grace) to finish their calls; new routes
 ///   from RDS apply to open connections at once.
 ///
-/// It runs on one core, with that core's [`XdsClient`].
+/// It runs on one slot, with that slot's [`XdsClient`].
 ///
 /// [gRFC A36]: https://github.com/grpc/proposal/blob/master/A36-xds-for-servers.md
 pub struct XdsServer {

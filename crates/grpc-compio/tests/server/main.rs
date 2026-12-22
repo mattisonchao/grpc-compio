@@ -1,5 +1,5 @@
 //! Servers: unary and streaming handlers, trailers, connection scaling, serving
-//! per core, core-routing redirects and CONNECT steering, observers and
+//! per slot, slot-routing redirects and CONNECT steering, observers and
 //! interceptors.
 //!
 //! One test binary per area: fewer binaries build and link faster. Each module
@@ -33,10 +33,10 @@ mod interceptor;
 mod layers;
 mod observer;
 mod observer_events;
-mod one_core;
-mod one_server_per_core;
+mod one_server_per_slot;
+mod one_slot;
 mod overload;
-mod per_core;
+mod per_slot;
 mod ping_enforcement;
 mod plumbing;
 mod redirect;

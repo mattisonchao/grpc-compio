@@ -10,8 +10,8 @@ use super::config::{Fault, FaultConfig};
 
 /// Applies a [`FaultConfig`] to calls and counts the faults active.
 ///
-/// Cheap to clone; clones share the count. `!Send`: one per core, like
-/// the channels it serves, so `max_active_faults` holds per core.
+/// Cheap to clone; clones share the count. `!Send`: one per slot, like
+/// the channels it serves, so `max_active_faults` holds per slot.
 #[derive(Clone)]
 pub struct FaultInjector {
     config: FaultConfig,

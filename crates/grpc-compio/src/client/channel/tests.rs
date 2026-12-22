@@ -1,5 +1,5 @@
 //! A call that fails before any of it was sent hands its request back
-//! (`Channel::call_or_hand_back`), as it came, for `CoreAwareChannel` to
+//! (`Channel::call_or_hand_back`), as it came, for `SlotAwareChannel` to
 //! send on its ordinary connection instead.
 
 use std::net::SocketAddr;

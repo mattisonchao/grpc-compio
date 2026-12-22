@@ -17,17 +17,17 @@ impl Server {
         self
     }
 
-    /// The most connections each core serves at once, as gRPC C++'s
+    /// The most connections each slot serves at once, as gRPC C++'s
     /// `GRPC_ARG_MAX_ALLOWED_INCOMING_CONNECTIONS`. Past it, a new
     /// connection is closed as soon as it is accepted, before TLS or HTTP/2,
     /// so its client fails fast and can try another server. Every
     /// connection counts until it has closed: handshaking, serving and
     /// draining. Default: no limit.
     ///
-    /// The limit is per core: [`PerCore`](crate::server::PerCore)
-    /// with `n` cores serves up to `n` times as many. A connection is
-    /// served whole by the core that accepted it, so that core is the one
-    /// its cost lands on; calls [routed](Self::route_by) to other cores
+    /// The limit is per slot: [`PerSlot`](crate::server::PerSlot)
+    /// with `n` slots serves up to `n` times as many. A connection is
+    /// served whole by the slot that accepted it, so that slot is the one
+    /// its cost lands on; calls [routed](Self::route_by) to other slots
     /// count on the connection where it was accepted, not as connections
     /// elsewhere. Applies to the HTTP/2 listeners (TCP, Unix, in-process),
     /// not to HTTP/3.
@@ -49,7 +49,7 @@ impl Server {
     /// which the client must respect (it opens no stream past it), this
     /// limit is the server's own: waiting calls are open streams the
     /// client counts as in flight. Calls [routed](Self::route_by) to
-    /// another core count on the connection they arrived on, until they
+    /// another slot count on the connection they arrived on, until they
     /// end there. HTTP/2 only.
     pub fn concurrency_limit_per_connection(mut self, limit: impl Into<Option<usize>>) -> Self {
         self.config.concurrency_limit = limit.into();
@@ -66,7 +66,7 @@ impl Server {
         self
     }
 
-    /// When each core sheds load: turns new calls away at once, with
+    /// When each slot sheds load: turns new calls away at once, with
     /// `RESOURCE_EXHAUSTED`, past a number of running or waiting calls or a
     /// memory budget for request bytes. See
     /// [`LoadShed`]. Default: no limits.
@@ -119,13 +119,13 @@ impl Server {
         self
     }
 
-    /// Reports this server to `channelz`: the server on each core it
+    /// Reports this server to `channelz`: the server on each slot it
     /// serves on, with its calls, its listening socket, and its connections
     /// with their streams and messages. Serve channelz itself with
     /// `grpc-compio-channelz`. Without this, the server counts nothing.
     ///
-    /// Calls handed to another core (see [`route_by`](Self::route_by)) count
-    /// on the server of the core that runs them, but not on the connection
+    /// Calls handed to another slot (see [`route_by`](Self::route_by)) count
+    /// on the server of the slot that runs them, but not on the connection
     /// they came in on.
     pub fn channelz(mut self, channelz: &crate::channelz::Channelz) -> Self {
         self.observer.set_channelz(channelz);
@@ -156,7 +156,7 @@ impl Server {
     }
 
     /// Secures each accepted connection with a handshaker that `make` makes
-    /// on the core that accepted it, once for each connection: the way to
+    /// on the slot that accepted it, once for each connection: the way to
     /// serve transport security other than TLS, such as ALTS. See
     /// [`ServerHandshaker`](crate::transport::ServerHandshaker).
     ///
@@ -216,10 +216,10 @@ impl Server {
     }
 
     /// Accepts or refuses each new call from its head, before anything else
-    /// is spent on it: see [`CallFilter`]. It runs on the core that accepted
+    /// is spent on it: see [`CallFilter`]. It runs on the slot that accepted
     /// the call, after the connection's own filter (from a
     /// [`connection_gate`](Self::connection_gate)) and before the call is
-    /// handed to its owner core, on every transport. Replaces any earlier
+    /// handed to its owner slot, on every transport. Replaces any earlier
     /// filter.
     ///
     /// ```
@@ -259,7 +259,7 @@ impl Server {
     /// (gRFC A43's file watcher). The watcher's file is read again every
     /// refresh interval while the server serves; a new policy decides the
     /// calls that start after it is read. Clone the watcher into each
-    /// core's server: one of them reads the file for all.
+    /// slot's server: one of them reads the file for all.
     pub fn authorization_policy_watcher(
         mut self,
         watcher: crate::authz::PolicyFileWatcher,
@@ -273,7 +273,7 @@ impl Server {
     /// "Unexpected error in RPC handling"), the panic is logged with
     /// `tracing::error!` (method and message), and the server keeps serving.
     /// With [`HandlerPanics::Propagate`], the call ends the same way, then
-    /// the panic resumes on the core that served it, so that core's `serve`
+    /// the panic resumes on the slot that served it, so that slot's `serve`
     /// future panics with it: fail fast, for state the handler may have left
     /// half-updated.
     ///
@@ -332,7 +332,7 @@ impl Server {
     /// requests are answered `505 HTTP Version Not Supported`. A connection
     /// serves one request at a time, in order, and keeps the connection
     /// between them unless the client asks to close it. Calls run on the
-    /// core that accepted the connection, even with
+    /// slot that accepted the connection, even with
     /// [`route_by`](Self::route_by). An idle connection closes after the
     /// [`handshake_timeout`](Self::handshake_timeout); a server shutting
     /// down closes it once its call ends.

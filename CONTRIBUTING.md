@@ -4,7 +4,7 @@ Thanks for helping. Issues and pull requests are welcome: bugs, gRPC features
 other implementations have and grpc-compio lacks, docs and examples. For a
 large change, open an issue first so we can agree on the shape.
 
-The development rules (code, style, per-core design, tests on both runtimes)
+The development rules (code, style, per-slot design, tests on both runtimes)
 are in [AGENTS.md](AGENTS.md), for people and coding agents alike. User guides
 and examples live in [skills/](skills/README.md). Security issues go through
 the private flow in [SECURITY.md](SECURITY.md), never a public issue.
@@ -216,7 +216,7 @@ needs tests that Miri can run.
 ### End-to-end tests and soak
 
 `tests/e2e` (crate grpc-compio-e2e, not published) runs real server, client
-and control-plane processes over real sockets: every core, TLS, HTTP/3, core
+and control-plane processes over real sockets: every slot, TLS, HTTP/3, slot
 routing, steering, graceful shutdown and xDS. Linux only; `just test` runs
 them too.
 

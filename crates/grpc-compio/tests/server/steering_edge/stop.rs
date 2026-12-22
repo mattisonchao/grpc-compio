@@ -90,7 +90,7 @@ fn a_connect_head_held_open_does_not_stall_the_stop() {
         let cluster = Cluster::hashed(2, plain).await;
         let addr = cluster.addrs[0];
         let mut held = rt::TcpStream::connect(addr).await.unwrap();
-        held.write_all(format!("CONNECT core-1:{} HTTP/1.1\r\n", addr.port()).as_bytes())
+        held.write_all(format!("CONNECT slot-1:{} HTTP/1.1\r\n", addr.port()).as_bytes())
             .await
             .unwrap();
         held.flush().await.unwrap();
@@ -101,7 +101,7 @@ fn a_connect_head_held_open_does_not_stall_the_stop() {
 }
 
 /// Connections answered `200` that never start HTTP/2 (steered to the
-/// accepting core, to another core, and out of range) don't hold up a
+/// accepting slot, to another slot, and out of range) don't hold up a
 /// graceful stop.
 #[test]
 fn a_steered_connection_without_a_preface_does_not_stall_the_stop() {
@@ -353,7 +353,7 @@ mod tls {
             .unwrap()
     }
 
-    /// Calls `Where` for core `k`'s key on `c`: checks it ran on `k`, and
+    /// Calls `Where` for slot `k`'s key on `c`: checks it ran on `k`, and
     /// returns the hint.
     async fn call_on(c: &Client<grpc_compio::client::Channel>, k: u32, n: u32) -> Option<u32> {
         let reply = c
@@ -370,10 +370,10 @@ mod tls {
     }
 
     /// Steer first, read the `200`, then the TLS handshake: every call on
-    /// the connection runs on core K without a hop, from every accepting
-    /// core.
+    /// the connection runs on slot K without a hop, from every accepting
+    /// slot.
     #[test]
-    fn tls_after_connect_lands_on_core_k() {
+    fn tls_after_connect_lands_on_slot_k() {
         rt::test(|| async {
             let n = 3;
             let cluster = Cluster::hashed(n, with_tls).await;

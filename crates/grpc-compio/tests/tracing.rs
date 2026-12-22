@@ -1,9 +1,9 @@
 //! `tracing` spans and events: one span per call on each side, with its fields
 //! and final code, connection spans with their events, and handler events
-//! nested under the call's span, also across a core hand-off.
+//! nested under the call's span, also across a slot hand-off.
 //!
 //! A subscriber of the test's own captures everything. It is the global default
-//! (core threads need it too), so the tests take turns.
+//! (slot threads need it too), so the tests take turns.
 
 mod common;
 
@@ -21,7 +21,7 @@ use grpc_compio::client::service_config::ServiceConfig;
 use grpc_compio::client::{Channel, Endpoint, Grpc as Client};
 use grpc_compio::codec::{ProstCodec, Streaming};
 use grpc_compio::metadata::MetadataMap;
-use grpc_compio::routing::{Core, CoreId, Lookup, Placement, Route, RouteKey};
+use grpc_compio::routing::{Lookup, Placement, Route, RouteKey, Slot, SlotId};
 use grpc_compio::rt;
 use grpc_compio::server::{Call, Grpc, NamedService, Service};
 use grpc_compio::server::{Listener, ListenerOptions, Server};
@@ -193,17 +193,17 @@ impl Subscriber for Capture {
         rec.closed
     }
 
-    fn current_span(&self) -> tracing_core_current::Current {
+    fn current_span(&self) -> tracing_slot_current::Current {
         let state = self.state();
         match state.current() {
-            Some(id) => tracing_core_current::Current::new(Id::from_u64(id), state.spans[&id].meta),
-            None => tracing_core_current::Current::none(),
+            Some(id) => tracing_slot_current::Current::new(Id::from_u64(id), state.spans[&id].meta),
+            None => tracing_slot_current::Current::none(),
         }
     }
 }
 
 /// `tracing::span::Current`, by a shorter name.
-mod tracing_core_current {
+mod tracing_slot_current {
     pub use tracing_core::span::Current;
 }
 

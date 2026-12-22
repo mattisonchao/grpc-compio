@@ -1,12 +1,12 @@
-//! Calls that cross the HTTP/3 core-routing hop: the accepting core keeps the
-//! QUIC stream and relays it to the owner core (`server::relay`). Streaming
+//! Calls that cross the HTTP/3 slot-routing hop: the accepting slot keeps the
+//! QUIC stream and relays it to the owner slot (`server::relay`). Streaming
 //! both ways, messages far past the relay's bound and the stream windows,
 //! cancellation, deadlines and error statuses with their trailers all come
 //! through the relay as they would on a local call.
 //!
-//! Each core serves on its own UDP port, so a test picks the accepting core
-//! by the port it dials: every call here arrives on core 0 and is owned by
-//! core 1. On compio only: the deterministic runtime has no UDP (the relay's
+//! Each slot serves on its own UDP port, so a test picks the accepting slot
+//! by the port it dials: every call here arrives on slot 0 and is owned by
+//! slot 1. On compio only: the deterministic runtime has no UDP (the relay's
 //! own tests, in `src/server/relay/tests.rs`, run under both).
 
 use crate::certs;
@@ -25,7 +25,7 @@ use futures_util::StreamExt;
 use grpc_compio::client::{Channel, Endpoint, Grpc as Client};
 use grpc_compio::codec::{ProstCodec, Streaming};
 use grpc_compio::metadata::{MetadataMap, MetadataValue};
-use grpc_compio::routing::Core;
+use grpc_compio::routing::Slot;
 use grpc_compio::rt;
 use grpc_compio::server::Server;
 use grpc_compio::server::{Call, Grpc, NamedService, Service};
@@ -38,7 +38,7 @@ mod streams;
 
 #[derive(Clone, PartialEq, prost::Message)]
 struct Msg {
-    /// Who answered: `core/thread`.
+    /// Who answered: `slot/thread`.
     #[prost(string, tag = "1")]
     text: String,
     #[prost(int64, tag = "2")]
@@ -83,32 +83,32 @@ fn assert_trailers(trailers: &MetadataMap, tag: &str) {
     );
 }
 
-/// The answering core and thread.
-fn who(core: u32) -> String {
+/// The answering slot and thread.
+fn who(slot: u32) -> String {
     let thread = std::thread::current().name().unwrap_or("?").to_owned();
-    format!("{core}/{thread}")
+    format!("{slot}/{thread}")
 }
 
-/// Checks a `core/thread` answer came from `core`, on its own thread.
-fn assert_from(text: &str, core: u32) {
-    assert_eq!(text, format!("{core}/core-{core}"), "answered by {text}");
+/// Checks a `slot/thread` answer came from `slot`, on its own thread.
+fn assert_from(text: &str, slot: u32) {
+    assert_eq!(text, format!("{slot}/slot-{slot}"), "answered by {text}");
 }
 
-/// The owner core a response names, if any.
+/// The owner slot a response names, if any.
 fn hint(metadata: &MetadataMap) -> Option<u32> {
-    let value = metadata.get("compio-owner-core")?;
+    let value = metadata.get("compio-owner-slot")?;
     Some(value.to_str().unwrap().parse().unwrap())
 }
 
-/// What the handlers on every core report back to the test.
+/// What the handlers on every slot report back to the test.
 #[derive(Default)]
 struct Probe {
-    /// Every call an observer saw end: the core, the method and the code.
+    /// Every call an observer saw end: the slot, the method and the code.
     ended: Mutex<Vec<(u32, String, Code)>>,
     /// Handlers of `Sleep` that were dropped before they finished.
     sleepers_dropped: AtomicU32,
     /// The deadline `Deadline` saw, as the time left when it ran, and on
-    /// which core.
+    /// which slot.
     deadline: Mutex<Option<(u32, Option<Duration>)>>,
 }
 
@@ -122,9 +122,9 @@ impl Drop for Sleeper {
     }
 }
 
-/// The test service, built on each core; every answer names that core.
+/// The test service, built on each slot; every answer names that slot.
 struct Shard {
-    core: u32,
+    slot: u32,
     probe: Arc<Probe>,
 }
 
@@ -134,7 +134,7 @@ impl NamedService for Shard {
 
 impl Service for Shard {
     async fn call(&self, call: Call) -> Status {
-        let core = self.core;
+        let slot = self.slot;
         let mut grpc = Grpc::new(Codec::default())
             .max_decoding_message_size(LIMIT)
             .max_encoding_message_size(LIMIT);
@@ -142,19 +142,19 @@ impl Service for Shard {
             "/test.Shard/Where" => {
                 grpc.unary(call, move |_req| async move {
                     Ok(Response::new(Msg {
-                        text: who(core),
+                        text: who(slot),
                         ..Msg::default()
                     }))
                 })
                 .await
             }
-            // `value` messages, each naming the core, then trailers.
+            // `value` messages, each naming the slot, then trailers.
             "/test.Shard/Count" => {
                 grpc.server_streaming(call, move |req| async move {
                     let n = req.into_inner().value;
                     let items = (0..n).map(move |i| {
                         Ok(Msg {
-                            text: who(core),
+                            text: who(slot),
                             value: i,
                             pad: pattern(100, i as u8),
                         })
@@ -176,7 +176,7 @@ impl Service for Shard {
                     }
                     let intact = seen.iter().all(|&ok| ok);
                     let mut resp = Response::new(Msg {
-                        text: who(core),
+                        text: who(slot),
                         value: sum,
                         pad: vec![u8::from(intact); seen.len()],
                     });
@@ -185,7 +185,7 @@ impl Service for Shard {
                 })
                 .await
             }
-            // Each message back as it arrives, naming the core; an `Ok`
+            // Each message back as it arrives, naming the slot; an `Ok`
             // status with trailers ends the stream.
             "/test.Shard/Echo" => {
                 grpc.streaming(call, move |req| async move {
@@ -194,7 +194,7 @@ impl Service for Shard {
                     let echoes = s
                         .map(move |m| {
                             m.map(|m| Msg {
-                                text: who(core),
+                                text: who(slot),
                                 ..m
                             })
                         })
@@ -214,7 +214,7 @@ impl Service for Shard {
                         return Err(Status::data_loss(format!("{len} bytes, not the pattern")));
                     }
                     Ok(Response::new(Msg {
-                        text: who(core),
+                        text: who(slot),
                         value: len as i64,
                         pad: pattern(m.value as usize, len as u8),
                     }))
@@ -238,7 +238,7 @@ impl Service for Shard {
                         rt::sleep(Duration::from_millis(5)).await;
                         Some((
                             Ok(Msg {
-                                text: who(core),
+                                text: who(slot),
                                 value: i,
                                 pad: Vec::new(),
                             }),
@@ -256,9 +256,9 @@ impl Service for Shard {
                     let left = req
                         .deadline()
                         .map(|deadline| deadline.saturating_duration_since(rt::now()));
-                    *probe.deadline.lock().unwrap() = Some((core, left));
+                    *probe.deadline.lock().unwrap() = Some((slot, left));
                     Ok(Response::new(Msg {
-                        text: who(core),
+                        text: who(slot),
                         ..Msg::default()
                     }))
                 })
@@ -268,10 +268,10 @@ impl Service for Shard {
             // percent-encoding, details and custom metadata.
             "/test.Shard/Fail" => {
                 let mut metadata = trailers("fail");
-                metadata.insert("x-core", core.to_string().parse().unwrap());
+                metadata.insert("x-slot", slot.to_string().parse().unwrap());
                 Status::with_details_and_metadata(
                     Code::ResourceExhausted,
-                    format!("core {core}: 100% full \u{2014} retry"),
+                    format!("slot {slot}: 100% full \u{2014} retry"),
                     Bytes::from_static(&[8, 0, 0xff, 7]),
                     metadata,
                 )
@@ -280,7 +280,7 @@ impl Service for Shard {
             // trailers, not the response's, end the stream.
             "/test.Shard/FailStream" => {
                 grpc.server_streaming(call, move |_req| async move {
-                    let mut end = Status::aborted(format!("stopped on {core}"));
+                    let mut end = Status::aborted(format!("stopped on {slot}"));
                     end.metadata_mut()
                         .insert("x-why", MetadataValue::from_static("because"));
                     end.metadata_mut()
@@ -297,14 +297,14 @@ impl Service for Shard {
     }
 }
 
-/// Records every call's end on its core.
+/// Records every call's end on its slot.
 struct Recorder {
-    core: u32,
+    slot: u32,
     probe: Arc<Probe>,
 }
 
 struct Span {
-    core: u32,
+    slot: u32,
     method: String,
     probe: Arc<Probe>,
 }
@@ -313,7 +313,7 @@ impl CallObserver for Recorder {
     type Span = Span;
     fn on_start(&self, call: &CallInfo<'_>) -> Span {
         Span {
-            core: self.core,
+            slot: self.slot,
             method: call.path().to_owned(),
             probe: self.probe.clone(),
         }
@@ -326,16 +326,16 @@ impl CallSpan for Span {
             .ended
             .lock()
             .unwrap()
-            .push((self.core, self.method, status.code()));
+            .push((self.slot, self.method, status.code()));
     }
 }
 
-/// `n` cores on threads, each serving HTTP/3 on its own UDP port.
+/// `n` slots on threads, each serving HTTP/3 on its own UDP port.
 struct Cluster {
     addrs: Vec<SocketAddr>,
     client_tls: ClientTlsConfig,
     probe: Arc<Probe>,
-    /// Each core's stop signal.
+    /// Each slot's stop signal.
     stops: Vec<Arc<AtomicBool>>,
     threads: Vec<std::thread::JoinHandle<()>>,
 }
@@ -346,26 +346,26 @@ impl Cluster {
         let probe = Arc::new(Probe::default());
         let stops: Vec<_> = (0..n).map(|_| Arc::new(AtomicBool::new(false))).collect();
         let (tx, rx) = std::sync::mpsc::channel();
-        let threads = Core::group(n)
+        let threads = Slot::group(n)
             .map(|routed| {
-                let core = routed.id().get();
-                let stop = stops[core as usize].clone();
+                let slot = routed.id().get();
+                let stop = stops[slot as usize].clone();
                 let (tx, probe) = (tx.clone(), probe.clone());
                 let server_tls = pki.server();
                 std::thread::Builder::new()
-                    .name(format!("core-{core}"))
+                    .name(format!("slot-{slot}"))
                     .spawn(move || {
                         rt::block_on(async move {
                             let socket = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
-                            tx.send((core, socket.local_addr().unwrap())).unwrap();
+                            tx.send((slot, socket.local_addr().unwrap())).unwrap();
                             let mut server = configure(Server::builder())
                                 .tls_config(server_tls)
                                 .unwrap()
                                 .observer(Recorder {
-                                    core,
+                                    slot,
                                     probe: probe.clone(),
                                 })
-                                .core(&routed)
+                                .slot(&routed)
                                 .route_by(HashPlacement::new(n), shard_router);
                             let stopped = async {
                                 while !stop.load(Ordering::Relaxed) {
@@ -373,7 +373,7 @@ impl Cluster {
                                 }
                             };
                             server
-                                .add_service(Shard { core, probe })
+                                .add_service(Shard { slot, probe })
                                 .serve_http3_with_socket(socket, stopped)
                                 .await
                                 .unwrap();
@@ -384,8 +384,8 @@ impl Cluster {
             .collect();
         let mut addrs = vec![None; n as usize];
         for _ in 0..n {
-            let (core, addr) = rx.recv().unwrap();
-            addrs[core as usize] = Some(addr);
+            let (slot, addr) = rx.recv().unwrap();
+            addrs[slot as usize] = Some(addr);
         }
         Cluster {
             addrs: addrs.into_iter().map(Option::unwrap).collect(),
@@ -396,9 +396,9 @@ impl Cluster {
         }
     }
 
-    /// A client of core `core`, taking messages up to [`LIMIT`].
-    fn client(&self, core: u32) -> Client<Channel> {
-        let endpoint = Endpoint::from_shared(format!("https://{}", self.addrs[core as usize]))
+    /// A client of slot `slot`, taking messages up to [`LIMIT`].
+    fn client(&self, slot: u32) -> Client<Channel> {
+        let endpoint = Endpoint::from_shared(format!("https://{}", self.addrs[slot as usize]))
             .unwrap()
             .http3(true)
             .tls_config(self.client_tls.clone())
@@ -416,7 +416,7 @@ impl Cluster {
             .unwrap()
             .iter()
             .filter(|(_, m, _)| m == method)
-            .map(|&(core, _, code)| (core, code))
+            .map(|&(slot, _, code)| (slot, code))
             .collect()
     }
 
@@ -444,18 +444,18 @@ impl Cluster {
         }
     }
 
-    /// Stops core `core` alone, which must finish within `limit`, and how
-    /// long it took. The other cores keep serving, so a call they own runs
+    /// Stops slot `slot` alone, which must finish within `limit`, and how
+    /// long it took. The other slots keep serving, so a call they own runs
     /// on unless its cancel reached them. It blocks the calling thread
-    /// meanwhile, so a client on it can't close its connection: the core
+    /// meanwhile, so a client on it can't close its connection: the slot
     /// finishes only once no call is left open on that connection.
-    fn stop_core_within(&self, core: u32, limit: Duration) -> Duration {
+    fn stop_slot_within(&self, slot: u32, limit: Duration) -> Duration {
         let start = rt::now();
-        self.stops[core as usize].store(true, Ordering::Relaxed);
-        while !self.threads[core as usize].is_finished() {
+        self.stops[slot as usize].store(true, Ordering::Relaxed);
+        while !self.threads[slot as usize].is_finished() {
             assert!(
                 rt::now() - start < limit,
-                "core {core} did not stop within {limit:?}: a call is still open"
+                "slot {slot} did not stop within {limit:?}: a call is still open"
             );
             // Blocks the thread, and the client's runtime on it, on purpose.
             std::thread::sleep(Duration::from_millis(10));
@@ -471,7 +471,7 @@ fn keyed<T>(message: T, key: u64) -> Request<T> {
     req
 }
 
-/// The key every test uses: owned by core 1, while calls arrive on core 0.
+/// The key every test uses: owned by slot 1, while calls arrive on slot 0.
 fn owned_by_1() -> u64 {
     HashPlacement::new(2).key_on(1)
 }

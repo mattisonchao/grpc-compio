@@ -1,9 +1,9 @@
-//! Server-side core routing: each call runs on the core that owns its route
-//! key, whichever core accepted it, and its response names that core in
-//! `compio-owner-core`.
+//! Server-side slot routing: each call runs on the slot that owns its route
+//! key, whichever slot accepted it, and its response names that slot in
+//! `compio-owner-slot`.
 //!
-//! Every core is a thread with its own runtime and listener. Each core listens
-//! on its own address, so a test picks the accepting core by the address it
+//! Every slot is a thread with its own runtime and listener. Each slot listens
+//! on its own address, so a test picks the accepting slot by the address it
 //! connects to.
 
 use crate::common;
@@ -19,10 +19,10 @@ use bytes::Bytes;
 use common::placements::{HashPlacement, Table, TablePlacement, shard_router};
 use common::{connect, framed_msg, read_answer, request};
 use futures_util::StreamExt;
-use grpc_compio::client::{Channel, CoreAwareChannel, Endpoint, Grpc as Client};
+use grpc_compio::client::{Channel, Endpoint, Grpc as Client, SlotAwareChannel};
 use grpc_compio::codec::{ProstCodec, Streaming};
 use grpc_compio::metadata::MetadataMap;
-use grpc_compio::routing::{Core, CoreId, Lookup, Placement, RouteKey};
+use grpc_compio::routing::{Lookup, Placement, RouteKey, Slot, SlotId};
 use grpc_compio::rt;
 use grpc_compio::server::{Call, Grpc, NamedService, Service};
 use grpc_compio::server::{Listener, ListenerOptions, Server};
@@ -31,12 +31,12 @@ use grpc_compio::{Code, Request, Response, Status};
 
 mod hops;
 mod load;
-mod per_core;
+mod per_slot;
 mod placement;
 
 #[derive(Clone, PartialEq, prost::Message)]
 pub(super) struct Msg {
-    /// Who answered: `core/thread`.
+    /// Who answered: `slot/thread`.
     #[prost(string, tag = "1")]
     pub(super) text: String,
     #[prost(int64, tag = "2")]
@@ -54,30 +54,30 @@ pub(super) fn msg(value: i64) -> Msg {
 
 pub(super) type Codec = ProstCodec<Msg, Msg>;
 
-/// The test service, built on each core; every answer names that core.
+/// The test service, built on each slot; every answer names that slot.
 struct Shard {
-    core: u32,
+    slot: u32,
 }
 
 impl NamedService for Shard {
     const NAME: &'static str = "test.Shard";
 }
 
-/// The answering core and the thread it ran on.
-fn who(core: u32) -> String {
+/// The answering slot and the thread it ran on.
+fn who(slot: u32) -> String {
     let ran_on = std::thread::current().name().unwrap_or("?").to_owned();
-    format!("{core}/{ran_on}")
+    format!("{slot}/{ran_on}")
 }
 
 impl Service for Shard {
     async fn call(&self, call: Call) -> Status {
-        let core = self.core;
+        let slot = self.slot;
         let mut grpc = Grpc::new(Codec::default());
         match call.path() {
             "/test.Shard/Where" => {
                 grpc.unary(call, move |req| async move {
                     Ok(Response::new(Msg {
-                        text: who(core),
+                        text: who(slot),
                         value: req.into_inner().value,
                         pad: Vec::new(),
                     }))
@@ -97,7 +97,7 @@ impl Service for Shard {
                         rt::sleep(Duration::from_millis(5)).await;
                         Some((
                             Ok(Msg {
-                                text: who(core),
+                                text: who(slot),
                                 value: i,
                                 pad: Vec::new(),
                             }),
@@ -113,7 +113,7 @@ impl Service for Shard {
                     let s: Streaming<Msg> = req.into_inner();
                     Ok(Response::new(s.map(move |m| {
                         m.map(|m| Msg {
-                            text: who(core),
+                            text: who(slot),
                             ..m
                         })
                     })))
@@ -128,7 +128,7 @@ impl Service for Shard {
                         sum += m.value;
                     }
                     Ok(Response::new(Msg {
-                        text: who(core),
+                        text: who(slot),
                         value: sum,
                         pad: Vec::new(),
                     }))
@@ -147,7 +147,7 @@ impl Service for Shard {
                         read += 1;
                     }
                     Ok(Response::new(Msg {
-                        text: format!("{core}/{buffered}"),
+                        text: format!("{slot}/{buffered}"),
                         value: read,
                         pad: Vec::new(),
                     }))
@@ -157,7 +157,7 @@ impl Service for Shard {
             // Fails at once: a Trailers-Only response.
             "/test.Shard/Fail" => {
                 grpc.unary(call, move |_req: Request<Msg>| async move {
-                    Err::<Response<Msg>, _>(Status::not_found(who(core)))
+                    Err::<Response<Msg>, _>(Status::not_found(who(slot)))
                 })
                 .await
             }
@@ -166,17 +166,17 @@ impl Service for Shard {
     }
 }
 
-/// Every call any core's observer saw end: the core, the method and the
+/// Every call any slot's observer saw end: the slot, the method and the
 /// code.
 type Log = Arc<Mutex<Vec<(u32, String, Code)>>>;
 
 struct Recorder {
-    core: u32,
+    slot: u32,
     log: Log,
 }
 
 struct Span {
-    core: u32,
+    slot: u32,
     method: String,
     log: Log,
 }
@@ -185,7 +185,7 @@ impl CallObserver for Recorder {
     type Span = Span;
     fn on_start(&self, call: &CallInfo<'_>) -> Span {
         Span {
-            core: self.core,
+            slot: self.slot,
             method: call.path().to_owned(),
             log: self.log.clone(),
         }
@@ -197,7 +197,7 @@ impl CallSpan for Span {
         self.log
             .lock()
             .unwrap()
-            .push((self.core, self.method, status.code()));
+            .push((self.slot, self.method, status.code()));
     }
 }
 
@@ -229,12 +229,12 @@ impl Stop {
     }
 }
 
-/// How each core of a test cluster routes calls.
+/// How each slot of a test cluster routes calls.
 #[derive(Clone)]
 enum Routing {
     /// No `route_by`: the default router.
     None,
-    /// A hash over the cores.
+    /// A hash over the slots.
     Hash,
     /// A least-loaded table, resolved on a miss.
     Table(Arc<Table>),
@@ -244,12 +244,12 @@ enum Routing {
 
 type Runner = std::thread::JoinHandle<()>;
 
-/// `n` cores, each serving on its own address with its own placement.
+/// `n` slots, each serving on its own address with its own placement.
 pub(super) struct Cluster {
     n: u32,
     pub(super) addrs: Vec<SocketAddr>,
-    /// Each core, as its server was given it.
-    cores: Vec<Core>,
+    /// Each slot, as its server was given it.
+    slots: Vec<Slot>,
     log: Log,
     stops: Vec<Arc<Stop>>,
     runners: Vec<Option<Runner>>,
@@ -258,30 +258,30 @@ pub(super) struct Cluster {
 impl Cluster {
     async fn start(n: u32, routing: Routing, configure: fn(Server) -> Server) -> Self {
         let log = Log::default();
-        let mut slots = Vec::new();
+        let mut addr_cells = Vec::new();
         let mut stops = Vec::new();
         let mut runners = Vec::new();
         let mut given = Vec::new();
-        for core in Core::group(n) {
-            given.push(core.clone());
-            let slot = Arc::new(Mutex::new(None));
+        for slot in Slot::group(n) {
+            given.push(slot.clone());
+            let addr_cell = Arc::new(Mutex::new(None));
             let stop = Arc::new(Stop::default());
             let (log, routing) = (log.clone(), routing.clone());
-            let (slot2, stop2) = (slot.clone(), stop.clone());
-            let index = core.id().get();
-            let make = move || serve_core(core, routing, configure, log, slot2, stop2);
+            let (cell2, stop2) = (addr_cell.clone(), stop.clone());
+            let index = slot.id().get();
+            let make = move || serve_slot(slot, routing, configure, log, cell2, stop2);
             let runner = std::thread::Builder::new()
-                .name(format!("core-{index}"))
+                .name(format!("slot-{index}"))
                 .spawn(move || rt::block_on(make()))
                 .unwrap();
-            slots.push(slot);
+            addr_cells.push(addr_cell);
             stops.push(stop);
             runners.push(Some(runner));
         }
         let mut addrs = Vec::new();
-        for slot in slots {
+        for addr_cell in addr_cells {
             loop {
-                if let Some(addr) = *slot.lock().unwrap() {
+                if let Some(addr) = *addr_cell.lock().unwrap() {
                     addrs.push(addr);
                     break;
                 }
@@ -291,7 +291,7 @@ impl Cluster {
         Cluster {
             n,
             addrs,
-            cores: given,
+            slots: given,
             log,
             stops,
             runners,
@@ -308,9 +308,9 @@ impl Cluster {
         Cluster::start(n, Routing::Hash, configure).await
     }
 
-    fn client(&self, core: u32) -> Client<Channel> {
+    fn client(&self, slot: u32) -> Client<Channel> {
         let endpoint =
-            Endpoint::from_shared(format!("http://{}", self.addrs[core as usize])).unwrap();
+            Endpoint::from_shared(format!("http://{}", self.addrs[slot as usize])).unwrap();
         Client::new(endpoint.connect_lazy())
     }
 
@@ -321,7 +321,7 @@ impl Cluster {
             .unwrap()
             .iter()
             .filter(|(_, m, _)| m == method)
-            .map(|&(core, _, code)| (core, code))
+            .map(|&(slot, _, code)| (slot, code))
             .collect()
     }
 
@@ -340,12 +340,12 @@ impl Cluster {
         .expect("calls did not end")
     }
 
-    /// Stops core `core`'s server and waits for it.
-    pub(super) async fn stop_core(&mut self, core: u32) {
-        self.stops[core as usize].fire();
-        let runner = self.runners[core as usize].take().unwrap();
+    /// Stops slot `slot`'s server and waits for it.
+    pub(super) async fn stop_slot(&mut self, slot: u32) {
+        self.stops[slot as usize].fire();
+        let runner = self.runners[slot as usize].take().unwrap();
         {
-            // Join off this core, so its runtime keeps going meanwhile.
+            // Join off this slot, so its runtime keeps going meanwhile.
             while !runner.is_finished() {
                 rt::sleep(Duration::from_millis(1)).await;
             }
@@ -354,20 +354,20 @@ impl Cluster {
     }
 
     pub(super) async fn stop(mut self) {
-        for core in 0..self.n {
-            if self.runners[core as usize].is_some() {
-                self.stop_core(core).await;
+        for slot in 0..self.n {
+            if self.runners[slot as usize].is_some() {
+                self.stop_slot(slot).await;
             }
         }
     }
 }
 
-async fn serve_core(
-    core: Core,
+async fn serve_slot(
+    slot: Slot,
     routing: Routing,
     configure: fn(Server) -> Server,
     log: Log,
-    slot: Arc<Mutex<Option<SocketAddr>>>,
+    addr_cell: Arc<Mutex<Option<SocketAddr>>>,
     stop: Arc<Stop>,
 ) {
     let (bind, ip) = ("127.0.0.1:0", None);
@@ -378,29 +378,29 @@ async fn serve_core(
     if let Some(ip) = ip {
         addr.set_ip(ip);
     }
-    let me = core.id();
+    let me = slot.id();
     let server = configure(Server::builder())
         .observer(Recorder {
-            core: me.get(),
+            slot: me.get(),
             log,
         })
-        .core(&core);
+        .slot(&slot);
     let mut server = match routing {
         Routing::None => server,
-        Routing::Hash => server.route_by(HashPlacement::new(core.count()), shard_router),
+        Routing::Hash => server.route_by(HashPlacement::new(slot.count()), shard_router),
         Routing::Table(table) => server.route_by(TablePlacement::new(&table, me), shard_router),
         Routing::Views(stale) => server.route_by(View { stale, me }, shard_router),
     };
     let serving = server
-        .add_service(Shard { core: me.get() })
+        .add_service(Shard { slot: me.get() })
         .serve_with_listener(listener, stop.wait());
     let mut serving = std::pin::pin!(serving);
-    // The first poll claims the core for this server. Only then is the
-    // address published, so a test that starts another server on the core
+    // The first poll claims the slot for this server. Only then is the
+    // address published, so a test that starts another server on the slot
     // finds it served: published at bind, the other server could claim the
-    // core first, and this one fail (#196).
+    // slot first, and this one fail (#196).
     let first = std::future::poll_fn(|cx| Poll::Ready(serving.as_mut().poll(cx))).await;
-    *slot.lock().unwrap() = Some(addr);
+    *addr_cell.lock().unwrap() = Some(addr);
     match first {
         Poll::Ready(served) => served.unwrap(),
         Poll::Pending => serving.await.unwrap(),
@@ -418,21 +418,21 @@ pub(super) fn keyed<T>(message: T, key: u64) -> Request<T> {
     req
 }
 
-/// Checks a `core/thread` answer came from `core`, on its own thread.
-pub(super) fn assert_from(text: &str, core: u32) {
+/// Checks a `slot/thread` answer came from `slot`, on its own thread.
+pub(super) fn assert_from(text: &str, slot: u32) {
     let (answered, ran_on) = text.split_once('/').unwrap();
-    assert_eq!(answered, core.to_string(), "answered by {text}");
-    assert_eq!(ran_on, format!("core-{core}"), "answered by {text}");
+    assert_eq!(answered, slot.to_string(), "answered by {text}");
+    assert_eq!(ran_on, format!("slot-{slot}"), "answered by {text}");
 }
 
-/// The owner core a response names, if any.
+/// The owner slot a response names, if any.
 pub(super) fn hint(metadata: &MetadataMap) -> Option<u32> {
-    let value = metadata.get("compio-owner-core")?;
+    let value = metadata.get("compio-owner-slot")?;
     Some(value.to_str().unwrap().parse().unwrap())
 }
 
-/// Calls `Where` with `key` (if any): the answering core's `core/thread`,
-/// and the owner core the response names.
+/// Calls `Where` with `key` (if any): the answering slot's `slot/thread`,
+/// and the owner slot the response names.
 async fn where_is(c: &Client<Channel>, key: Option<u64>) -> Result<(String, Option<u32>), Status> {
     let req = match key {
         Some(key) => keyed(msg(0), key),
@@ -443,20 +443,20 @@ async fn where_is(c: &Client<Channel>, key: Option<u64>) -> Result<(String, Opti
     Ok((reply.into_inner().text, hinted))
 }
 
-/// A shared table of owners seen through per-core views. Core `stale`'s
+/// A shared table of owners seen through per-slot views. Slot `stale`'s
 /// view answers `lag` lookups with `wrong` before it catches up with the
 /// table; a key the table doesn't have runs where it is.
 struct Stale {
-    owners: Mutex<HashMap<RouteKey, CoreId>>,
-    stale: CoreId,
-    wrong: CoreId,
+    owners: Mutex<HashMap<RouteKey, SlotId>>,
+    stale: SlotId,
+    wrong: SlotId,
     lag: AtomicU32,
 }
 
 #[derive(Clone)]
 struct View {
     stale: Arc<Stale>,
-    me: CoreId,
+    me: SlotId,
 }
 
 impl Placement for View {
@@ -468,11 +468,11 @@ impl Placement for View {
             let lag = stale.lag.load(Ordering::SeqCst);
             if lag > 0 {
                 stale.lag.store(lag - 1, Ordering::SeqCst);
-                return Lookup::Core(stale.wrong);
+                return Lookup::Slot(stale.wrong);
             }
         }
         match owners.get(&key) {
-            Some(owner) => Lookup::Core(*owner),
+            Some(owner) => Lookup::Slot(*owner),
             None => Lookup::Here,
         }
     }

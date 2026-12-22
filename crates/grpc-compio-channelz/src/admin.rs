@@ -16,8 +16,8 @@ use crate::{ChannelzServer, ChannelzService};
 type AddService = Box<dyn FnOnce(Router) -> Router>;
 
 /// The admin services to add to a server: channelz, and any others given
-/// with [`add_service`](Self::add_service). Build one per core, as the services it holds
-/// belong to the core that serves them.
+/// with [`add_service`](Self::add_service). Build one per slot, as the services it holds
+/// belong to the slot that serves them.
 ///
 /// ```no_run
 /// use grpc_compio::server::Server;
@@ -28,7 +28,7 @@ type AddService = Box<dyn FnOnce(Router) -> Router>;
 /// # impl NamedService for Csds { const NAME: &'static str = "envoy.service.status.v3.ClientStatusDiscoveryService"; }
 /// # impl Service for Csds { async fn call(&self, _: Call) -> grpc_compio::Status { grpc_compio::Status::ok("") } }
 ///
-/// # async fn serve_one_core(channelz: Channelz) -> Result<(), grpc_compio::transport::Error> {
+/// # async fn serve_one_slot(channelz: Channelz) -> Result<(), grpc_compio::transport::Error> {
 /// AdminServices::new(&channelz)
 ///     .add_service(Csds)
 ///     .add_to(Server::builder())
@@ -97,7 +97,7 @@ impl AdminServices {
 /// use grpc_compio_channelz::Channelz;
 /// use grpc_compio_channelz::admin::add_admin_services;
 ///
-/// # async fn serve_one_core(channelz: Channelz) -> Result<(), grpc_compio::transport::Error> {
+/// # async fn serve_one_slot(channelz: Channelz) -> Result<(), grpc_compio::transport::Error> {
 /// add_admin_services(Server::builder(), &channelz)
 ///     .serve("[::1]:50051".parse().unwrap())
 ///     .await

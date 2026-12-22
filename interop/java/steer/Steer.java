@@ -1,18 +1,18 @@
 // The grpc-java side of the steering interop (scripts/interop/steer.sh): a
-// stock grpc-java client that steers calls to the core that owns them, with
-// the ProxyDetector and interceptor of skills/core-routing/generic-clients.md,
+// stock grpc-java client that steers calls to the slot that owns them, with
+// the ProxyDetector and interceptor of skills/slot-routing/generic-clients.md,
 // against grpc-compio's interop-steer-server.
 //
-//   java -cp 'deps/*' Steer.java --server_host=localhost --server_port=10000 --cores=4
+//   java -cp 'deps/*' Steer.java --server_host=localhost --server_port=10000 --slots=4
 //       [--use_tls --ca_file=ca.pem --server_host_override=foo.test.google.fr]
 //
-// For each key 0..2*cores-1: a call on the ordinary channel runs on the
-// key's owner and carries compio-owner-core naming it; the interceptor
+// For each key 0..2*slots-1: a call on the ordinary channel runs on the
+// key's owner and carries compio-owner-slot naming it; the interceptor
 // learns it; the same call on a channel steered to the owner (CONNECT
-// core-K, sent by grpc-java itself) runs there with no hint, and its
-// :authority is the channel's target (or the override), never core-K. A
-// channel steered past the server's cores still works, through the hop, and
-// its calls carry the hint (Java never sees X-Core-Id).
+// slot-K, sent by grpc-java itself) runs there with no hint, and its
+// :authority is the channel's target (or the override), never slot-K. A
+// channel steered past the server's slots still works, through the hop, and
+// its calls carry the hint (Java never sees X-Slot-Id).
 //
 // Prints OK and exits 0, or FAIL lines and exits 1.
 
@@ -61,13 +61,13 @@ public final class Steer {
           : server;
       return HttpConnectProxiedSocketAddress.newBuilder()
           .setProxyAddress(proxy)
-          .setTargetAddress(InetSocketAddress.createUnresolved("core-" + k, server.getPort()))
+          .setTargetAddress(InetSocketAddress.createUnresolved("slot-" + k, server.getPort()))
           .build();
     };
   }
 
   static final Metadata.Key<String> OWNER =
-      Metadata.Key.of("compio-owner-core", Metadata.ASCII_STRING_MARSHALLER);
+      Metadata.Key.of("compio-owner-slot", Metadata.ASCII_STRING_MARSHALLER);
   static final Metadata.Key<String> ROUTE_KEY =
       Metadata.Key.of("x-route-key", Metadata.ASCII_STRING_MARSHALLER);
 
@@ -108,7 +108,7 @@ public final class Steer {
       int owner;
       try { owner = Integer.parseUnsignedInt(value); } catch (NumberFormatException e) { return; }
       if (owner == steeredTo) markDown(steeredTo);  // steering didn't take
-      owners.put(key, owner);                        // your bounded key → core cache
+      owners.put(key, owner);                        // your bounded key → slot cache
     }
   }
 
@@ -142,7 +142,7 @@ public final class Steer {
     Metadata h = got.get();
     Metadata t = trailers.get();
     String hint = h.get(OWNER) != null ? h.get(OWNER) : (t == null ? null : t.get(OWNER));
-    return new Result(h.get(Metadata.Key.of("x-served-core", Metadata.ASCII_STRING_MARSHALLER)),
+    return new Result(h.get(Metadata.Key.of("x-served-slot", Metadata.ASCII_STRING_MARSHALLER)),
         h.get(Metadata.Key.of("x-authority", Metadata.ASCII_STRING_MARSHALLER)), hint);
   }
 
@@ -154,7 +154,7 @@ public final class Steer {
     }
     String host = flags.getOrDefault("server_host", "localhost");
     int port = Integer.parseInt(flags.getOrDefault("server_port", "10000"));
-    int cores = Integer.parseInt(flags.getOrDefault("cores", "4"));
+    int slots = Integer.parseInt(flags.getOrDefault("slots", "4"));
     boolean tls = Boolean.parseBoolean(flags.getOrDefault("use_tls", "false"));
     String override = flags.get("server_host_override");
     String target = host + ":" + port;
@@ -180,11 +180,11 @@ public final class Steer {
     ManagedChannel plain = build.apply(-1);
     Map<Integer, ManagedChannel> steered = new HashMap<>();
 
-    for (long key = 0; key < 2L * cores; key++) {
-      String owner = Long.toString(key % cores);
+    for (long key = 0; key < 2L * slots; key++) {
+      String owner = Long.toString(key % slots);
       try {
         Result r = call(plain, key);
-        if (!owner.equals(r.served())) fails.add("key " + key + ": ordinary call ran on core " + r.served() + ", want " + owner);
+        if (!owner.equals(r.served())) fails.add("key " + key + ": ordinary call ran on slot " + r.served() + ", want " + owner);
         if (!owner.equals(r.hint())) fails.add("key " + key + ": ordinary call's hint " + r.hint() + ", want " + owner);
         Integer learned = owners.get(key);
         if (learned == null || !owner.equals(learned.toString())) {
@@ -193,28 +193,28 @@ public final class Steer {
         }
         ManagedChannel cc = steered.computeIfAbsent(learned, build::apply);
         r = call(cc, key);
-        if (!owner.equals(r.served())) fails.add("key " + key + ": steered call ran on core " + r.served() + ", want " + owner);
+        if (!owner.equals(r.served())) fails.add("key " + key + ": steered call ran on slot " + r.served() + ", want " + owner);
         if (r.hint() != null) fails.add("key " + key + ": steered call carried hint " + r.hint());
         if (!authority.equals(r.authority())) fails.add("key " + key + ": steered call's :authority " + r.authority() + ", want " + authority);
-        if (down.containsKey(learned)) fails.add("key " + key + ": core " + learned + " marked down");
+        if (down.containsKey(learned)) fails.add("key " + key + ": slot " + learned + " marked down");
       } catch (RuntimeException e) {
         fails.add("key " + key + ": " + e);
       }
     }
 
-    // Past the server's cores: still served (through the hop), with a hint.
-    int past = cores + 5;
+    // Past the server's slots: still served (through the hop), with a hint.
+    int past = slots + 5;
     try {
       Result r = call(build.apply(past), 0);
-      if (!"0".equals(r.served())) fails.add("core " + past + ": call ran on core " + r.served() + ", want 0");
-      if (!"0".equals(r.hint())) fails.add("core " + past + ": hint " + r.hint() + ", want 0");
+      if (!"0".equals(r.served())) fails.add("slot " + past + ": call ran on slot " + r.served() + ", want 0");
+      if (!"0".equals(r.hint())) fails.add("slot " + past + ": hint " + r.hint() + ", want 0");
     } catch (RuntimeException e) {
-      fails.add("core " + past + ": " + e);
+      fails.add("slot " + past + ": " + e);
     }
 
     for (ManagedChannel c : channels) c.shutdownNow();
     for (String f : fails) System.out.println("FAIL " + f);
     if (!fails.isEmpty()) System.exit(1);
-    System.out.printf("OK grpc-java steered %d keys over %d cores (tls=%s)%n", 2 * cores, cores, tls);
+    System.out.printf("OK grpc-java steered %d keys over %d slots (tls=%s)%n", 2 * slots, slots, tls);
   }
 }

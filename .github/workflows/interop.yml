@@ -134,8 +134,8 @@ jobs:
             cat "${{ runner.temp }}/report.md" 2>/dev/null || echo "no report"
           } >> "$GITHUB_STEP_SUMMARY"
       # Steering (#26): stock grpc-go, grpc-java and grpc-js clients steer
-      # calls to their owner core with the recipes of
-      # skills/core-routing/generic-clients.md (Java and Node in Docker).
+      # calls to their owner slot with the recipes of
+      # skills/slot-routing/generic-clients.md (Java and Node in Docker).
       - name: Steering interop (grpc-go, grpc-java, grpc-js)
         if: ${{ !cancelled() }}
         run: |

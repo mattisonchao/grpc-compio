@@ -29,6 +29,6 @@ fn reflection() {
 }
 
 #[test]
-fn per_core() {
-    rt::test(|| async { skill_migrating_from_tonic::per_core::run().await.unwrap() });
+fn per_slot() {
+    rt::test(|| async { skill_migrating_from_tonic::per_slot::run().await.unwrap() });
 }

@@ -47,112 +47,112 @@ impl Server {
     pub(super) fn router(&self) -> Router {
         Router {
             config: self.config.clone(),
-            routes: CoreRoutes {
+            routes: SlotRoutes {
                 observer: self.observer.clone(),
                 layers: self.layers.clone(),
                 authz: self.authz.clone(),
                 call_filter: self.call_filter.clone(),
                 propagator: self.propagator.clone(),
-                core: self.core.clone(),
+                slot: self.slot.clone(),
                 handler_panics: self.handler_panics,
-                ..CoreRoutes::default()
+                ..SlotRoutes::default()
             },
         }
     }
 }
 
-/// Core routing: see [`routing`](crate::routing).
+/// Slot routing: see [`routing`](crate::routing).
 impl Server {
-    /// Serves as `core`, one of the cores of a server that serves on
-    /// several ([`PerCore`](crate::server::PerCore) passes
-    /// each core's closure its `Core`; [`Core::group`] makes them for cores
+    /// Serves as `slot`, one of the slots of a server that serves on
+    /// several ([`PerSlot`](crate::server::PerSlot) passes
+    /// each slot's closure its `Slot`; [`Slot::group`] makes them for slots
     /// you run yourself).
     ///
-    /// Other cores can then hand this server calls whose key it owns (see
+    /// Other slots can then hand this server calls whose key it owns (see
     /// [`route_by`](Self::route_by)). While it serves, the server takes
-    /// them from its core's inbox.
+    /// them from its slot's inbox.
     ///
     /// # Errors
     ///
-    /// A core has one server at a time: it takes the core's hand-offs and
-    /// steered connections. While a server serves as `core`, every
-    /// `serve*` method of another server given the same core returns
+    /// A slot has one server at a time: it takes the slot's hand-offs and
+    /// steered connections. While a server serves as `slot`, every
+    /// `serve*` method of another server given the same slot returns
     /// [`Error::Config`] before it binds or accepts anything. Give each
-    /// server its own core. Once a server stops serving, a new server can
-    /// serve as its core.
-    pub fn core(mut self, core: &Core) -> Self {
-        self.core.set_core(core);
-        self.config.routing.core = true;
+    /// server its own slot. Once a server stops serving, a new server can
+    /// serve as its slot.
+    pub fn slot(mut self, slot: &Slot) -> Self {
+        self.slot.set_slot(slot);
+        self.config.routing.slot = true;
         self
     }
 
-    /// Runs each call on the core that owns its key.
+    /// Runs each call on the slot that owns its key.
     ///
-    /// For each new call, on the core that accepted it, `router` gets the
+    /// For each new call, on the slot that accepted it, `router` gets the
     /// call's path (`/package.Service/Method`) and request metadata and
     /// finds its key ([`Route::Key`](crate::routing::Route::Key)); the
     /// body isn't read yet. [`Route::Here`](crate::routing::Route::Here)
     /// runs the call where it arrived, and
     /// [`Route::Reject`](crate::routing::Route::Reject) answers it with the
     /// router's status at once, without running its handler. `placement`
-    /// then names the key's owner core: from this core's copy, or, when
+    /// then names the key's owner slot: from this slot's copy, or, when
     /// that misses, by awaiting [`Placement::resolve`].
     ///
-    /// A call for another core is handed, unread, to that core, which runs
+    /// A call for another slot is handed, unread, to that slot, which runs
     /// it through its own services and observer, with the same deadline.
-    /// The connection stays on this core, which passes the call's frames
-    /// on. If the owner core no longer owns the key when the call arrives,
-    /// it gives the call back, and this core looks the owner up again, a
+    /// The connection stays on this slot, which passes the call's frames
+    /// on. If the owner slot no longer owns the key when the call arrives,
+    /// it gives the call back, and this slot looks the owner up again, a
     /// few times at most before failing the call with `Unavailable`. A call
-    /// whose owner core has stopped serving fails with `Unavailable`; one
+    /// whose owner slot has stopped serving fails with `Unavailable`; one
     /// whose owner hasn't started yet waits in its inbox.
     ///
-    /// Each call whose key has an owner core names it in the response's
-    /// `compio-owner-core` header (in its first header block), whether it
+    /// Each call whose key has an owner slot names it in the response's
+    /// `compio-owner-slot` header (in its first header block), whether it
     /// ran here or there, so a
-    /// [`CoreAwareChannel`](crate::client::CoreAwareChannel) running the
+    /// [`SlotAwareChannel`](crate::client::SlotAwareChannel) running the
     /// same router learns where each key lives.
     ///
-    /// Without `route_by`, every call runs on the core that accepted it.
+    /// Without `route_by`, every call runs on the slot that accepted it.
     ///
     /// ```
     /// use grpc_compio::metadata::MetadataMap;
-    /// use grpc_compio::routing::{Core, CoreId, Lookup, Placement, Route, RouteKey};
+    /// use grpc_compio::routing::{Slot, SlotId, Lookup, Placement, Route, RouteKey};
     /// use grpc_compio::server::Server;
     ///
-    /// /// Key `k` lives on core `k % count`.
+    /// /// Key `k` lives on slot `k % count`.
     /// #[derive(Clone)]
     /// struct Modulo(u32);
     ///
     /// impl Placement for Modulo {
     ///     fn lookup(&self, key: RouteKey) -> Lookup {
-    ///         Lookup::Core(CoreId::new((key.get() % u64::from(self.0)) as u32))
+    ///         Lookup::Slot(SlotId::new((key.get() % u64::from(self.0)) as u32))
     ///     }
     /// }
     ///
-    /// for core in Core::group(4) {
+    /// for slot in Slot::group(4) {
     ///     let server = Server::builder()
-    ///         .core(&core)
-    ///         .route_by(Modulo(core.count()), |_path: &str, metadata: &MetadataMap| {
+    ///         .slot(&slot)
+    ///         .route_by(Modulo(slot.count()), |_path: &str, metadata: &MetadataMap| {
     ///             match metadata.get("shard-id").and_then(|v| v.to_str().ok()?.parse::<u64>().ok()) {
     ///                 Some(shard) => Route::Key(RouteKey::from(shard)),
     ///                 None => Route::Here,
     ///             }
     ///         });
-    ///     // ... add services and serve, on that core's thread.
+    ///     // ... add services and serve, on that slot's thread.
     /// #   drop(server);
     /// }
     /// ```
     ///
     /// # Errors
     ///
-    /// Routing needs the core the server serves as: without
-    /// [`core`](Self::core), every `serve*` method returns
+    /// Routing needs the slot the server serves as: without
+    /// [`slot`](Self::slot), every `serve*` method returns
     /// [`Error::Config`] before it binds or accepts anything. So does a
-    /// server given a core another server serves as now (see
-    /// [`core`](Self::core)).
+    /// server given a slot another server serves as now (see
+    /// [`slot`](Self::slot)).
     pub fn route_by(mut self, placement: impl Placement, router: impl RouteRouter) -> Self {
-        self.core.set_route(placement, router);
+        self.slot.set_route(placement, router);
         self.config.routing.route_by = true;
         self
     }

@@ -20,7 +20,7 @@ pub(crate) const DEFAULT_PER_CHANNEL_LIMIT: usize = 16 * 1024 * 1024;
 
 /// The bytes buffered by all of one channel's calls, against its limit.
 ///
-/// Calls on the channel's core reserve and release bytes synchronously;
+/// Calls on the channel's slot reserve and release bytes synchronously;
 /// nothing is borrowed, so a plain counter is enough.
 #[derive(Clone)]
 pub(crate) struct BufferPool {

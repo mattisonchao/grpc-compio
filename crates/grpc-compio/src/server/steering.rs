@@ -1,21 +1,21 @@
 //! CONNECT steering on the server's connections: a client opens a TCP
-//! connection with `CONNECT core-K`, before TLS and HTTP/2, and the server
-//! serves it on core `K` (see the core-routing wire spec).
+//! connection with `CONNECT slot-K`, before TLS and HTTP/2, and the server
+//! serves it on slot `K` (see the slot-routing wire spec).
 //!
-//! The accepting core reads the connection's first bytes with the
+//! The accepting slot reads the connection's first bytes with the
 //! [`Steering`] parser. A connection that doesn't start with `CONNECT ` is
 //! served here, its bytes untouched in the socket's read buffer. A steering
-//! request for this core, or for a core out of range, is answered and served
-//! here. One for another core is answered here; then, with nothing left in
-//! flight on the socket, the socket leaves compio and goes to core `K`
+//! request for this slot, or for a slot out of range, is answered and served
+//! here. One for another slot is answered here; then, with nothing left in
+//! flight on the socket, the socket leaves compio and goes to slot `K`
 //! through its inbox, with whatever the client sent after the head, and
-//! core `K` serves it as if it had accepted it.
+//! slot `K` serves it as if it had accepted it.
 //!
 //! Only TCP connections are steered: Unix sockets, in-process connections,
 //! the application's own streams and HTTP/3 are served where they arrive.
 //!
 //! The same hand-over runs on compio-sim, which moves a simulated socket
-//! between the cores of its process as compio moves a real one.
+//! between the slots of its process as compio moves a real one.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -30,20 +30,20 @@ use super::incoming::Accepted;
 use super::linger;
 use super::shutdown::Watch;
 use crate::routing::steer::{Decision, READ_DEADLINE, Steering, accepted_reply};
-use crate::routing::{Core, CoreId};
+use crate::routing::{Slot, SlotId};
 use crate::rt;
 
 /// Where a steered connection is served.
 pub(super) enum Steered {
-    /// Here, steered to this core (`Some`) or not steered (`None`).
-    Here(Conn, Option<CoreId>),
-    /// Elsewhere: handed to another core, or closed.
+    /// Here, steered to this slot (`Some`) or not steered (`None`).
+    Here(Conn, Option<SlotId>),
+    /// Elsewhere: handed to another slot, or closed.
     Gone,
 }
 
-/// Reads the first bytes of `stream`, accepted on `core`, and serves it by
+/// Reads the first bytes of `stream`, accepted on `slot`, and serves it by
 /// what they ask for. Gives up, closing it, when `goaway` fires first.
-pub(super) async fn steer(mut stream: rt::TcpStream, core: &Core, goaway: &Watch) -> Steered {
+pub(super) async fn steer(mut stream: rt::TcpStream, slot: &Slot, goaway: &Watch) -> Steered {
     let mut looks = 0;
     let decided = goaway.until(rt::timeout(READ_DEADLINE, decide(&mut stream, &mut looks)));
     let decision = match decided.await {
@@ -61,7 +61,7 @@ pub(super) async fn steer(mut stream: rt::TcpStream, core: &Core, goaway: &Watch
             return Steered::Gone;
         }
     };
-    let me = core.id();
+    let me = slot.id();
     match decision {
         Decision::NeedMore => unreachable!("decide reads until it decides"), // coverage: unreachable (`decide` reads until it decides)
         Decision::Plain { bytes } => Steered::Here(unread(stream, bytes), None),
@@ -73,9 +73,9 @@ pub(super) async fn steer(mut stream: rt::TcpStream, core: &Core, goaway: &Watch
             linger::close(closing).await;
             Steered::Gone
         }
-        Decision::Steer { core: wanted, rest } => {
-            let to = CoreId::new(wanted);
-            let serving = if wanted < core.count() { to } else { me };
+        Decision::Steer { slot: wanted, rest } => {
+            let to = SlotId::new(wanted);
+            let serving = if wanted < slot.count() { to } else { me };
             // coverage: unreachable (race: the client resets while the CONNECT reply is written)
             if let Err(error) = reply(&mut stream, serving).await {
                 tracing::debug!(%error, "connection closed while answering CONNECT");
@@ -83,18 +83,18 @@ pub(super) async fn steer(mut stream: rt::TcpStream, core: &Core, goaway: &Watch
             }
             if serving != to {
                 tracing::debug!(
-                    core = wanted,
-                    cores = core.count(),
-                    "CONNECT to a core this server can't steer to: served here"
+                    slot = wanted,
+                    slots = slot.count(),
+                    "CONNECT to a slot this server can't steer to: served here"
                 );
                 return Steered::Here(unread(stream, rest), None);
             }
             if serving == me {
-                tracing::debug!(core = wanted, "connection steered to this core");
+                tracing::debug!(slot = wanted, "connection steered to this slot");
                 return Steered::Here(unread(stream, rest), Some(me));
             }
-            tracing::debug!(core = wanted, "connection steered to another core");
-            hand_over(stream, rest, core, to).await;
+            tracing::debug!(slot = wanted, "connection steered to another slot");
+            hand_over(stream, rest, slot, to).await;
             Steered::Gone
         }
     }
@@ -133,7 +133,7 @@ fn unread(mut stream: rt::TcpStream, bytes: Bytes) -> Conn {
 }
 
 /// Answers an accepted CONNECT: `serving` serves the connection.
-async fn reply(stream: &mut rt::TcpStream, serving: CoreId) -> io::Result<()> {
+async fn reply(stream: &mut rt::TcpStream, serving: SlotId) -> io::Result<()> {
     let reply = accepted_reply(serving.get());
     let written = async {
         stream.write_all(&reply).await?;
@@ -144,20 +144,20 @@ async fn reply(stream: &mut rt::TcpStream, serving: CoreId) -> io::Result<()> {
         .map_err(|_| io::Error::from(io::ErrorKind::TimedOut))? // coverage: unreachable (the reply is a few bytes; it can't fill the socket buffer and time out)
 }
 
-/// Sends `stream`, answered and with nothing in flight, to core `to`, with
+/// Sends `stream`, answered and with nothing in flight, to slot `to`, with
 /// `rest`, what the client sent after the CONNECT head. If `to` takes no
 /// more work, the socket is closed.
-async fn hand_over(stream: rt::TcpStream, rest: Bytes, core: &Core, to: CoreId) {
+async fn hand_over(stream: rt::TcpStream, rest: Bytes, slot: &Slot, to: SlotId) {
     let tx_zerocopy = stream.tx_zerocopy();
     let socket = match stream.into_std().await {
         Ok(socket) => socket,
-        // coverage: unreachable (os: the OS fails to move a socket between cores)
+        // coverage: unreachable (os: the OS fails to move a socket between slots)
         Err(error) => {
             tracing::debug!(%error, "connection closed: its socket could not be moved");
             return;
         }
     };
-    let group = core.core_group();
+    let group = slot.slot_group();
     let id = group.id();
     let moving = Moving {
         socket,
@@ -170,33 +170,33 @@ async fn hand_over(stream: rt::TcpStream, rest: Bytes, core: &Core, to: CoreId) 
         .is_err()
     {
         // The job, and the socket in it, are dropped: closed.
-        tracing::debug!(core = %to, "connection closed: the core takes no more work");
+        tracing::debug!(slot = %to, "connection closed: the slot takes no more work");
     }
 }
 
-/// A connection on its way to another core, out of the runtime so that it
+/// A connection on its way to another slot, out of the runtime so that it
 /// can cross threads.
 struct Moving {
     socket: std::net::TcpStream,
     rest: Bytes,
-    /// The connection's zero-copy threshold, which it keeps on its new core.
+    /// The connection's zero-copy threshold, which it keeps on its new slot.
     tx_zerocopy: Option<usize>,
 }
 
-/// Takes the connections steered to one core.
+/// Takes the connections steered to one slot.
 type Receiver = Rc<dyn Fn(Accepted)>;
 
 thread_local! {
     /// The servers on this thread that take steered connections, by group
-    /// and core.
-    static RECEIVERS: RefCell<HashMap<(usize, CoreId), Receiver>> =
+    /// and slot.
+    static RECEIVERS: RefCell<HashMap<(usize, SlotId), Receiver>> =
         RefCell::new(HashMap::new());
 }
 
-/// Runs on core `core`: gives the connection to the server there.
-fn arrive(group: usize, core: CoreId, moving: Moving) {
-    let Some(receiver) = RECEIVERS.with(|r| r.borrow().get(&(group, core)).cloned()) else {
-        tracing::debug!(%core, "steered connection closed: no server serves the core");
+/// Runs on slot `slot`: gives the connection to the server there.
+fn arrive(group: usize, slot: SlotId, moving: Moving) {
+    let Some(receiver) = RECEIVERS.with(|r| r.borrow().get(&(group, slot)).cloned()) else {
+        tracing::debug!(%slot, "steered connection closed: no server serves the slot");
         return;
     };
     match rt::TcpStream::from_std_with(moving.socket, moving.tx_zerocopy) {
@@ -208,24 +208,24 @@ fn arrive(group: usize, core: CoreId, moving: Moving) {
     }
 }
 
-/// Starts taking the connections steered to `core`, until the returned
+/// Starts taking the connections steered to `slot`, until the returned
 /// value is dropped.
-pub(super) fn serve(core: &Core, receiver: impl Fn(Accepted) + 'static) -> Serving {
-    let key = (core.core_group().id(), core.id());
+pub(super) fn serve(slot: &Slot, receiver: impl Fn(Accepted) + 'static) -> Serving {
+    let key = (slot.slot_group().id(), slot.id());
     let receiver: Receiver = Rc::new(receiver);
     RECEIVERS.with(|r| r.borrow_mut().insert(key, receiver.clone()));
     Serving {
-        _core: core.clone(),
+        _slot: slot.clone(),
         key,
         receiver,
     }
 }
 
-/// A server taking steered connections for its core, until dropped.
+/// A server taking steered connections for its slot, until dropped.
 pub(super) struct Serving {
     /// Keeps the group, and so its id, alive while registered.
-    _core: Core,
-    key: (usize, CoreId),
+    _slot: Slot,
+    key: (usize, SlotId),
     receiver: Receiver,
 }
 

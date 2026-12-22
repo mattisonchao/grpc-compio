@@ -1,50 +1,50 @@
 ---
 name: architecture
-description: How grpc-compio works inside, in diagrams: cores, the life of a server and a client call, flow control, deadlines and shutdown, the owner model and the crate map. Use when reasoning about behaviour or performance.
+description: How grpc-compio works inside, in diagrams: slots, the life of a server and a client call, flow control, deadlines and shutdown, the owner model and the crate map. Use when reasoning about behaviour or performance.
 ---
 
 # Architecture
 
 How grpc-compio works, and what you can rely on when you build on it.
 
-## Cores
+## Slots
 
 ```mermaid
 flowchart LR
-  subgraph core0["core 0: thread + compio runtime"]
+  subgraph slot0["slot 0: thread + compio runtime"]
     l0["SO_REUSEPORT listener"] --> c0["connections"] --> h0["handlers"]
   end
-  subgraph core1["core 1: thread + compio runtime"]
+  subgraph slot1["slot 1: thread + compio runtime"]
     l1["SO_REUSEPORT listener"] --> c1["connections"] --> h1["handlers"]
   end
   kernel["kernel spreads connections"] --> l0
   kernel --> l1
-  core0 <-->|"hand-off (core routing only)"| core1
+  slot0 <-->|"hand-off (slot routing only)"| slot1
 ```
 
-compio runs one runtime per thread, and `PerCore::serve` starts one thread per core, each binding its own socket on the same port with `SO_REUSEPORT` (Linux spreads connections across them; `ListenerOptions::reuse_port` does the same by hand). A connection stays on the core that serves it for its whole life (on a routed server, a connection that opens with `CONNECT core-K` is served on core K, chosen before TLS and HTTP/2 start): its HTTP/2 state, its calls and their handlers all run there. Handlers are plain `async fn` with no `Send` bound, so they can keep per-core state in `Rc` and `RefCell` without locks. Nothing on the request path is shared between cores; with `route_by` set, one core hands a call to another, and that is the only traffic between them. `Status` is still `Send + Sync`, so results can cross cores when your application wants. Details: [core routing](../core-routing/SKILL.md).
+compio runs one runtime per thread, and `PerSlot::serve` starts one thread per slot, each binding its own socket on the same port with `SO_REUSEPORT` (Linux spreads connections across them; `ListenerOptions::reuse_port` does the same by hand). A connection stays on the slot that serves it for its whole life (on a routed server, a connection that opens with `CONNECT slot-K` is served on slot K, chosen before TLS and HTTP/2 start): its HTTP/2 state, its calls and their handlers all run there. Handlers are plain `async fn` with no `Send` bound, so they can keep per-slot state in `Rc` and `RefCell` without locks. Nothing on the request path is shared between slots; with `route_by` set, one slot hands a call to another, and that is the only traffic between them. `Status` is still `Send + Sync`, so results can cross slots when your application wants. Details: [slot routing](../slot-routing/SKILL.md).
 
 ## Life of a call on the server
 
 ```mermaid
 sequenceDiagram
   participant C as Client
-  participant A as Accepting core
-  participant O as Owner core
+  participant A as Accepting slot
+  participant O as Owner slot
   participant H as Call task
   C->>A: TCP connect, TLS if set, HTTP/2 handshake
   C->>A: HEADERS of a new stream
   A->>A: check head, else Trailers-Only refusal
   A->>A: deadline = min of grpc-timeout and Server timeout
-  A-->>O: hand-off when route_by names another core
+  A-->>O: hand-off when route_by names another slot
   O->>O: find service by /package.Service/ path
-  O->>H: spawn the call on this core
+  O->>H: spawn the call on this slot
   H->>H: service checks grpc-encoding and method
   H->>C: response headers, then messages
   H->>C: trailers with grpc-status
 ```
 
-The head checks (`server/head.rs`) run in grpc-go's order, and a bad head gets the HTTP status and gRPC code grpc-go would give: more than one `host`, a missing or non-gRPC `content-type` (415), a malformed `grpc-timeout` or a `-bin` value that isn't base64, no `:authority` or `host`, a method other than `POST` (405), and a zero timeout (`DeadlineExceeded`). Then core routing may hand the call, unread, to the core that owns its key; the connection stays on the accepting core, which passes the frames on. On the core that runs it, an unknown service ends with `Unimplemented` at once; the generated service answers an unknown method with `Unimplemented` and an unsupported `grpc-encoding` itself. The call runs as its own task. A call that ends before sending a message gets one header block (Trailers-Only). Details: [server](../server/SKILL.md), [streaming](../streaming/SKILL.md).
+The head checks (`server/head.rs`) run in grpc-go's order, and a bad head gets the HTTP status and gRPC code grpc-go would give: more than one `host`, a missing or non-gRPC `content-type` (415), a malformed `grpc-timeout` or a `-bin` value that isn't base64, no `:authority` or `host`, a method other than `POST` (405), and a zero timeout (`DeadlineExceeded`). Then slot routing may hand the call, unread, to the slot that owns its key; the connection stays on the accepting slot, which passes the frames on. On the slot that runs it, an unknown service ends with `Unimplemented` at once; the generated service answers an unknown method with `Unimplemented` and an unsupported `grpc-encoding` itself. The call runs as its own task. A call that ends before sending a message gets one header block (Trailers-Only). Details: [server](../server/SKILL.md), [streaming](../streaming/SKILL.md).
 
 ## Life of a call on the client
 
@@ -66,7 +66,7 @@ sequenceDiagram
   N->>G: trailers become the Status
 ```
 
-A `client::Channel` is an `Rc` that belongs to its core (`!Send`); make one per core. Calls never wait on the channel's owner: they read the latest picker snapshot and pick synchronously, and wait only when it says to queue. A subchannel keeps connections to one address and opens more when every one is at the server's `SETTINGS_MAX_CONCURRENT_STREAMS`, up to `Endpoint::max_connections_per_address`. A stream the server refuses is retried transparently while the call has sent at most 64 KiB. Dropping a call resets its stream with `CANCEL`. Details: [client](../client/SKILL.md).
+A `client::Channel` is an `Rc` that belongs to its slot (`!Send`); make one per slot. Calls never wait on the channel's owner: they read the latest picker snapshot and pick synchronously, and wait only when it says to queue. A subchannel keeps connections to one address and opens more when every one is at the server's `SETTINGS_MAX_CONCURRENT_STREAMS`, up to `Endpoint::max_connections_per_address`. A stream the server refuses is retried transparently while the call has sent at most 64 KiB. Dropping a call resets its stream with `CANCEL`. Details: [client](../client/SKILL.md).
 
 ## Flow control
 
@@ -90,23 +90,23 @@ Request data is read off the connection as it arrives, but the HTTP/2 window goe
 ```mermaid
 sequenceDiagram
   participant App
-  participant Core as Server core
+  participant Slot as Server slot
   participant Conn as Each connection
-  App->>Core: shutdown future completes
-  Core->>Core: stop accepting
-  Core->>Conn: GOAWAY
+  App->>Slot: shutdown future completes
+  Slot->>Slot: stop accepting
+  Slot->>Conn: GOAWAY
   Conn->>Conn: calls in flight finish (or are cancelled at shutdown_grace)
-  Conn->>Core: connection ended
-  Core->>App: serve returns
+  Conn->>Slot: connection ended
+  Slot->>App: serve returns
 ```
 
-`serve_with_shutdown` and `serve_with_listener` take the shutdown future; `PerCoreServer::shutdown` fires it on every core and `join` waits. `Server::shutdown_grace` (or `PerCoreServer::shutdown_with_grace`) bounds the drain: past it, the handlers still running are dropped, their calls end `Cancelled`, and the connections close. A connection drained for `max_connection_age` gets at most `max_connection_age_grace` to finish its calls.
+`serve_with_shutdown` and `serve_with_listener` take the shutdown future; `PerSlotServer::shutdown` fires it on every slot and `join` waits. `Server::shutdown_grace` (or `PerSlotServer::shutdown_with_grace`) bounds the drain: past it, the handlers still running are dropped, their calls end `Cancelled`, and the connections close. A connection drained for `max_connection_age` gets at most `max_connection_age_grace` to finish its calls.
 
 ## The owner model
 
 ```mermaid
 flowchart LR
-  tasks["other tasks on the core"] -->|push| q["command queue"]
+  tasks["other tasks on the slot"] -->|push| q["command queue"]
   q --> drv["driver task"]
   io["I/O and timers"] --> drv
   drv -->|"events + now"| sm["sans-IO state machine"]
@@ -115,12 +115,12 @@ flowchart LR
   calls["calls"] -->|"read, no await"| snap
 ```
 
-Every piece of connection, core, channel and subchannel state has one owner. Its logic is a state machine with no I/O: events and the current time go in, actions come out, and one driver task does the waiting and carries the actions out. Other tasks reach an owner through a core-local command queue (push never waits), and client calls read the snapshots owners publish, so hot paths never wait on an owner. Because the machines never read the clock, their tests drive every case with fake time.
+Every piece of connection, slot, channel and subchannel state has one owner. Its logic is a state machine with no I/O: events and the current time go in, actions come out, and one driver task does the waiting and carries the actions out. Other tasks reach an owner through a slot-local command queue (push never waits), and client calls read the snapshots owners publish, so hot paths never wait on an owner. Because the machines never read the clock, their tests drive every case with fake time.
 
 | Owner | State it holds |
 |---|---|
 | `server/owner/connection.rs` | One server connection: handshaking, serving (keep-alive, idle and age limits), draining, closed |
-| `server/owner/core.rs` | One server core: accepting (with backoff on accept errors), the connection registry, the shutdown |
+| `server/owner/slot.rs` | One server slot: accepting (with backoff on accept errors), the connection registry, the shutdown |
 | `client/owner/channel.rs` | One channel: resolver results, subchannels, load-balancing policy; publishes the picker snapshot |
 | `client/owner/subchannel.rs` | One address: dialing with backoff, keep-alive PINGs, GOAWAY drain, extra connections |
 
@@ -145,7 +145,7 @@ flowchart TB
   end
 ```
 
-`server` holds the `Service` trait, the server builder, listeners, the connection drivers and the call engine; `transport` holds what both sides share (errors, TLS settings, I/O) and names the server and channel at tonic's paths (`transport::Server`, `transport::server::Router`, `transport::Channel`, `transport::Endpoint`); `client` holds `Channel`, `Endpoint` and balancing (it uses `transport` for TLS config and errors); `service` holds interceptors and call observers; `routing` is core routing; `codec` frames, compresses and encodes messages; `metadata` is `MetadataMap`. `rt` is the runtime seam (compio, simulated by compio-sim in tests) and is not stable API. Health and reflection are built with `grpc-compio-build`. The API follows tonic's names, and differs where the per-core model needs it: no `Send` bounds, native `async fn` in service traits, serving per core, and interceptors and observers instead of tower layers.
+`server` holds the `Service` trait, the server builder, listeners, the connection drivers and the call engine; `transport` holds what both sides share (errors, TLS settings, I/O) and names the server and channel at tonic's paths (`transport::Server`, `transport::server::Router`, `transport::Channel`, `transport::Endpoint`); `client` holds `Channel`, `Endpoint` and balancing (it uses `transport` for TLS config and errors); `service` holds interceptors and call observers; `routing` is slot routing; `codec` frames, compresses and encodes messages; `metadata` is `MetadataMap`. `rt` is the runtime seam (compio, simulated by compio-sim in tests) and is not stable API. Health and reflection are built with `grpc-compio-build`. The API follows tonic's names, and differs where the per-slot model needs it: no `Send` bounds, native `async fn` in service traits, serving per slot, and interceptors and observers instead of tower layers.
 
 HTTP/2 comes from `h2`, over TCP, TLS (rustls), Unix domain sockets or an in-process pipe. HTTP/3 over QUIC (gRFC G2) is the opt-in `http3` feature: `Router::serve_http3` and `Endpoint::http3(true)`. Calls work on internal stream traits, so the layers above don't know which transport carries them.
 

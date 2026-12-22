@@ -3,7 +3,7 @@
 //!
 //! Statuses are kept by a [`HealthReporter`]. The reporter is `Send + Sync`,
 //! so the code that knows whether a service is healthy can update it from
-//! any thread. Every core that serves health checks asks the reporter for
+//! any thread. Every slot that serves health checks asks the reporter for
 //! its own [`HealthService`] and turns it into a [`HealthServer`] with
 //! [`HealthService::into_server`]:
 //!
@@ -11,7 +11,7 @@
 //! use grpc_compio::server::Server;
 //! use grpc_compio_health::{HealthReporter, ServingStatus};
 //!
-//! # async fn serve_one_core(reporter: HealthReporter) -> Result<(), grpc_compio::transport::Error> {
+//! # async fn serve_one_slot(reporter: HealthReporter) -> Result<(), grpc_compio::transport::Error> {
 //! reporter.set_service_status("echo.Echo", ServingStatus::NotServing);
 //!
 //! Server::builder()

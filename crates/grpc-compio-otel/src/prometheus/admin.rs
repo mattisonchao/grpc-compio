@@ -26,7 +26,7 @@ const MAX_HEAD: usize = 16 * 1024;
 ///
 /// | Path | Answer |
 /// |---|---|
-/// | `/metrics` | the metrics in the Prometheus text format; `?name[]=..` selects families, `?per_core=true` keeps one series per core ([`MetricsQuery`]) |
+/// | `/metrics` | the metrics in the Prometheus text format; `?name[]=..` selects families, `?per_slot=true` keeps one series per slot ([`MetricsQuery`]) |
 /// | `/live` | 200 while the process runs |
 /// | `/ready` | 200 once [`set_ready(true)`](MetricsEndpoint::set_ready), 503 until then |
 ///
@@ -36,7 +36,7 @@ const MAX_HEAD: usize = 16 * 1024;
 /// of its own ([gRFC A38]). It binds only `addr`, so keep it on a
 /// loopback or private address (`127.0.0.1:9464`, not `0.0.0.0`) unless
 /// the network in front of it is trusted. It runs on one thread of its
-/// own, never on a serving core, and answers one request at a time.
+/// own, never on a serving slot, and answers one request at a time.
 ///
 /// # Errors
 ///

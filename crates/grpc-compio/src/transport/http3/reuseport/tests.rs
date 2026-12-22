@@ -83,14 +83,14 @@ fn every_jump_lands_inside_the_program() {
 }
 
 #[test]
-fn the_program_names_the_core_in_our_ids() {
-    for core in [0, 1, 3, 63, 64, 1000, u16::MAX] {
-        let id = cid::encode(core, [1, 2, 3, 4, 5]);
-        assert_eq!(run(&PROGRAM, &short(&id, 20)), u32::from(core));
-        assert_eq!(run(&PROGRAM, &long(&id, 1200)), u32::from(core));
+fn the_program_names_the_slot_in_our_ids() {
+    for slot in [0, 1, 3, 63, 64, 1000, u16::MAX] {
+        let id = cid::encode(slot, [1, 2, 3, 4, 5]);
+        assert_eq!(run(&PROGRAM, &short(&id, 20)), u32::from(slot));
+        assert_eq!(run(&PROGRAM, &long(&id, 1200)), u32::from(slot));
         // Nothing after the ID is needed.
-        assert_eq!(run(&PROGRAM, &short(&id, 0)), u32::from(core));
-        assert_eq!(run(&PROGRAM, &long(&id, 0)), u32::from(core));
+        assert_eq!(run(&PROGRAM, &short(&id, 0)), u32::from(slot));
+        assert_eq!(run(&PROGRAM, &long(&id, 0)), u32::from(slot));
     }
 }
 
@@ -109,7 +109,7 @@ fn the_program_hashes_everything_else() {
         long(&[], 1200),
     ];
     for payload in cases {
-        assert_eq!(run(&PROGRAM, &payload), cid::NO_CORE, "{payload:02x?}");
+        assert_eq!(run(&PROGRAM, &payload), cid::NO_SLOT, "{payload:02x?}");
     }
 }
 
@@ -140,7 +140,7 @@ fn the_program_matches_the_model() {
 }
 
 #[test]
-fn bind_gives_every_core_a_socket_on_one_port() {
+fn bind_gives_every_slot_a_socket_on_one_port() {
     let sockets = bind("127.0.0.1:0".parse().unwrap(), 4).unwrap();
     assert_eq!(sockets.len(), 4);
     let port = sockets[0].local_addr().unwrap().port();
@@ -151,15 +151,15 @@ fn bind_gives_every_core_a_socket_on_one_port() {
 }
 
 /// On Linux, the kernel runs the program: each datagram reaches the socket
-/// of the core its ID names, whatever port it comes from, and a datagram
-/// that names no core (or a core past the group) still arrives somewhere.
+/// of the slot its ID names, whatever port it comes from, and a datagram
+/// that names no slot (or a slot past the group) still arrives somewhere.
 #[cfg(target_os = "linux")]
 #[test]
 fn the_kernel_steers_by_connection_id() {
     use std::time::Duration;
 
-    const CORES: u16 = 4;
-    let sockets = bind("127.0.0.1:0".parse().unwrap(), usize::from(CORES)).unwrap();
+    const SLOTS: u16 = 4;
+    let sockets = bind("127.0.0.1:0".parse().unwrap(), usize::from(SLOTS)).unwrap();
     assert!(
         steer(&sockets[0]),
         "classic BPF attaches without privileges"
@@ -189,15 +189,15 @@ fn the_kernel_steers_by_connection_id() {
     for sender in 0..16 {
         // A new source port each time, as after a NAT rebinding.
         let from = UdpSocket::bind("127.0.0.1:0").unwrap();
-        for core in 0..CORES {
-            let id = cid::encode(core, [sender as u8; 5]);
+        for slot in 0..SLOTS {
+            let id = cid::encode(slot, [sender as u8; 5]);
             from.send_to(&short(&id, 30), to).unwrap();
-            assert_eq!(arrived_at(&sockets), [usize::from(core)], "short header");
+            assert_eq!(arrived_at(&sockets), [usize::from(slot)], "short header");
             from.send_to(&long(&id, 1200), to).unwrap();
-            assert_eq!(arrived_at(&sockets), [usize::from(core)], "long header");
+            assert_eq!(arrived_at(&sockets), [usize::from(slot)], "long header");
         }
         for payload in [
-            short(&cid::encode(CORES, [0; 5]), 30),
+            short(&cid::encode(SLOTS, [0; 5]), 30),
             short(&[0x13; 8], 30),
             long(&[0x13; 12], 1200),
             vec![0x40],

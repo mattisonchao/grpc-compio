@@ -37,7 +37,7 @@ pub type Outcomes = Rc<RefCell<Vec<(String, Code)>>>;
 ///
 /// A tower version needs a `Layer`, a `Service` with `poll_ready`, a
 /// boxed `Send` future and an `Arc<Mutex<..>>` for the record. Here the
-/// layer lives on one core, so the record is an `Rc<RefCell<..>>`.
+/// layer lives on one slot, so the record is an `Rc<RefCell<..>>`.
 #[derive(Debug, Clone)]
 pub struct RequireToken {
     token: &'static str,

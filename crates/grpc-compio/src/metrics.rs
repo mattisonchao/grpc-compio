@@ -318,7 +318,7 @@ pub enum MetricsError {
 }
 
 /// Records metrics that aren't per call: a stats plugin. It is shared by
-/// every core (`Send + Sync`), and should record without blocking, as
+/// every slot (`Send + Sync`), and should record without blocking, as
 /// OpenTelemetry's instruments do.
 ///
 /// `labels` are the values of the metric's

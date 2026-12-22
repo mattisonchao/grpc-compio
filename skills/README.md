@@ -8,19 +8,19 @@ Each skill is a folder with a `SKILL.md`: a short guide for one task, readable h
 |---|---|
 | [getting-started](getting-started/SKILL.md) | Install grpc-compio and run a first server and client (the helloworld example) |
 | [streaming](streaming/SKILL.md) | Write the four kinds of call and understand flow control (the routeguide example) |
-| [migrating-from-tonic](migrating-from-tonic/SKILL.md) | Port a tonic program: features, codegen, the per-core model, layers instead of tower, and complete examples (TLS, streaming, layers, health, reflection, every core) |
+| [migrating-from-tonic](migrating-from-tonic/SKILL.md) | Port a tonic program: features, codegen, the per-slot model, layers instead of tower, and complete examples (TLS, streaming, layers, health, reflection, every slot) |
 
 ## Build services and clients
 
 | Skill | Use it to |
 |---|---|
-| [server](server/SKILL.md) | Configure the server, serve on every core, shut down, set keep-alive and limits |
+| [server](server/SKILL.md) | Configure the server, serve on every slot, shut down, set keep-alive and limits |
 | [client](client/SKILL.md) | Configure endpoints and channels, balance load, resolve names, follow connectivity, set deadlines |
 | [health-and-reflection](health-and-reflection/SKILL.md) | Serve health checks and reflection, and have balanced clients skip unhealthy servers (gRFC A17) |
 | [retries-and-service-config](retries-and-service-config/SKILL.md) | Give a channel a service config, retry and hedge failed calls, throttle retries, and hook calls with call filters |
 | [load-balancing](load-balancing/SKILL.md) | Spread calls with a policy from service config (ring hash, weighted round robin, least request, priority, ...), or write and register your own |
-| [core-routing](core-routing/SKILL.md) | Run each call on the core that owns its key: `route_by` with your own Router and Placement, the hop and the `compio-owner-core` hint, and steering with CoreAwareChannel |
-| [performance](performance/SKILL.md) | Tune for throughput, latency and memory: cores, io_uring or polling, buffer pools, HTTP/2 windows and frames, HTTP/3, core routing and limits, with measured numbers |
+| [slot-routing](slot-routing/SKILL.md) | Run each call on the slot that owns its key: `route_by` with your own Router and Placement, the hop and the `compio-owner-slot` hint, and steering with SlotAwareChannel |
+| [performance](performance/SKILL.md) | Tune for throughput, latency and memory: slots, io_uring or polling, buffer pools, HTTP/2 windows and frames, HTTP/3, slot routing and limits, with measured numbers |
 | [errors-and-metadata](errors-and-metadata/SKILL.md) | Return statuses and rich error details, read and write metadata and trailers |
 | [interceptors-and-observers](interceptors-and-observers/SKILL.md) | Check or add metadata on every call, and observe calls for metrics |
 | [tls](tls/SKILL.md) | Serve and call over TLS and mutual TLS |
@@ -36,7 +36,7 @@ Each skill is a folder with a `SKILL.md`: a short guide for one task, readable h
 
 | Skill | Use it to |
 |---|---|
-| [architecture](architecture/SKILL.md) | Understand cores, the life of a call, flow control, the owner model and the crates |
+| [architecture](architecture/SKILL.md) | Understand slots, the life of a call, flow control, the owner model and the crates |
 | [testing](testing/SKILL.md) | Test on compio-sim (seeds, replay and faults), run interop and benchmarks |
 
 ## Reference

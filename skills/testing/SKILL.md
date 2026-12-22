@@ -71,7 +71,7 @@ fn says_hello() {
 Run it with `RUSTFLAGS="--cfg compio_sim" cargo test`. Your crate must build on the compio that compio-sim runs: take `compio` under `[target.'cfg(not(compio_sim))'.dependencies]` and `compio-dst` (same version, `-dst.2`) under `[target.'cfg(compio_sim)'.dependencies]`, as grpc-compio's manifests do, with `compio-sim` as a dev-dependency there. It should declare the cfg with `[lints.rust] unexpected_cfgs = { level = "warn", check-cfg = ["cfg(compio_sim)"] }`. Tips:
 
 - Sockets from compio, `std::net`, socket2 and `grpc_compio::rt` are all the simulated machine's (from compio-sim 0.3), so a test binds them the way an application does: `ListenerOptions::configure` runs, and an HTTP/3 server takes a std socket through `serve_http3_with_socket`. A blocking call that waits for another task (a std `connect` to a listener on the same thread) is an escape: hand the socket to compio with `from_std` first. `std::fs` reaches the real machine. Files that belong to the host (certificates, bootstrap files, key and binary logs) go through `rt::on_the_real_disk`, which runs them outside the simulation.
-- compio-sim runs no OS threads. Run per-core work on the cores of a simulated process (`compio_sim::process::Builder::new(name).cores(n)` and `process::spawn_on_core`). Run a thread that must stay through `compio_sim::outside_simulation`, and join it there. For per-core servers, call `PerCore::start` (not `PerCore::serve`) inside such a process, and `wait` (not `join`).
+- compio-sim runs no OS threads. Run per-slot work on the cores of a simulated process, one slot per core (`compio_sim::process::Builder::new(name).cores(n)` and `process::spawn_on_core`). Run a thread that must stay through `compio_sim::outside_simulation`, and join it there. For per-slot servers, call `PerSlot::start` (not `PerSlot::serve`) inside such a process, and `wait` (not `join`).
 - compio buffers writes: flush after writing to an `rt::TcpStream` by hand, as h2 does.
 - Machines: `compio_sim::process::spawn(name, main)` starts a process on a machine of its own. Read its address with `process.machine().ip()`; its name resolves in DNS. `compio_sim::net::add_host` and `remove_host` change DNS answers.
 - Faults: `compio_sim::net::partition(a, b)`, `heal`, `reset` and `add_latency` act on machines; `process::kill` and `restart`, and `machine::kill` and `reboot`, crash and restart them.
@@ -109,7 +109,7 @@ rt::test(|| async {
     let cluster = Cluster::builder()
         .nodes(3)          // node-0..node-2 unless .name("kv")
         .start(|node| async move {
-            // Runs at every boot of the node, once per core: fresh memory, same disk.
+            // Runs at every boot of the node, once per slot: fresh memory, same disk.
             Server::builder().add_service(KvServer::new(Kv::open(node.index()).await))
         })
         .await
@@ -126,9 +126,9 @@ rt::test(|| async {
 });
 ```
 
-- `Node` also has `power_off`/`power_on` (power loss: unsynced writes are lost, sockets vanish without a FIN), `wipe` (a new, empty disk), `boots()`, `is_up()` and `is_serving()`. The factory's `NodeCx` has the node's `index`, `name`, `addr`, `peers`, `peer_uri(i)`, `core` and `boot`.
+- `Node` also has `power_off`/`power_on` (power loss: unsynced writes are lost, sockets vanish without a FIN), `wipe` (a new, empty disk), `boots()`, `is_up()` and `is_serving()`. The factory's `NodeCx` has the node's `index`, `name`, `addr`, `peers`, `peer_uri(i)`, `slot` and `boot`.
 - `cluster.spawn_client(name, future)` runs a client on a machine of its own, so it can be partitioned from the nodes (`cluster.partition(&client, &cluster[0])`); `isolate_from_clients` cuts a node off from the test body and the clients.
-- `.cores(n)` gives each node n cores, each serving its own router on the node's port with `SO_REUSEPORT`; `.datacenters(n)` spreads the nodes over datacenters.
+- `.slots(n)` gives each node n slots, each serving its own router on the node's port with `SO_REUSEPORT`; `.datacenters(n)` spreads the nodes over datacenters.
 - For compio-sim's `TestSpec`, where the seed draws the cluster and fault workloads break it: `sim::serve(port, |member| async { router })` is a `ClusterSpec::class` main, and `sim::channel_to(&peers, port)` a round-robin channel for a workload.
 
 #### RPC faults
@@ -261,7 +261,7 @@ flowchart LR
 
 What compio-sim doesn't simulate yet, and the tests that stay on real compio because of it:
 
-- **OS threads.** `PerCore::serve`, `PerCore::serve_with` and `PerCoreServer::join`, and any test that runs two real runtimes on two threads (a restart through `PerCore::serve`, the authorization file watcher across cores, health shared by two cores). Use `PerCore::start` and `wait` on simulated cores instead where you can.
+- **OS threads.** `PerSlot::serve`, `PerSlot::serve_with` and `PerSlotServer::join`, and any test that runs two real runtimes on two threads (a restart through `PerSlot::serve`, the authorization file watcher across slots, health shared by two slots). Use `PerSlot::start` and `wait` on simulated cores instead where you can.
 - **HTTP/3 steering tests, not ported yet.** compio-sim 0.3 runs `SO_REUSEPORT` steering programs (`SO_ATTACH_REUSEPORT_CBPF`) and NAT rebinding of a UDP peer, but the HTTP/3 rebinding tests still run on OS threads, so they run on compio only until they are ported (#27).
 - **Unix peer credentials.** compio-sim's Unix sockets carry none, so `Request::peer_cred()` is `None` under the cfg; the test checks the real uid and pid on compio only.
 - **Abstract Unix sockets and vsock.** compio-sim has neither, so binding or dialing them fails with `Unsupported` under the cfg; their call tests run on compio only (vsock where the host has it).
@@ -294,6 +294,6 @@ The matrix covers unary and every streaming kind, empty and large messages, meta
 
 `just bench` runs `benches/run.sh`: unary, server streaming and ping-pong at several message sizes and concurrencies, against tonic on the same machine, and writes [benches/RESULTS.md](../../benches/RESULTS.md) (QPS, p50/p99/p999 latency, server peak memory). Tune it with environment variables such as `THREADS=4`, `DURATION=1`, `RPCS="unary ping-pong"`, `SIZES`, `CONCURRENCY` and `FRAMEWORKS`.
 
-The grpc-compio binaries also take `--transport h3` (HTTP/3, with a self-signed certificate the server writes to `--tls-dir`), `--routing hop|steer` (core routing by a `bench-key` header: `hop` with a plain `Channel`, so most calls hop between server cores, `steer` with a `CoreAwareChannel`) and `--connections N` (channels per client core, for memory per connection).
+The grpc-compio binaries also take `--transport h3` (HTTP/3, with a self-signed certificate the server writes to `--tls-dir`), `--routing hop|steer` (slot routing by a `bench-key` header: `hop` with a plain `Channel`, so most calls hop between server slots, `steer` with a `SlotAwareChannel`) and `--connections N` (channels per client slot, for memory per connection).
 
 `just bench-regress BASE_BIN HEAD_BIN` runs `benches/regress.sh`, which compares two builds of `compio-server` and `compio-client` in paired, interleaved rounds on one machine (`ROUNDS=8` by default). It flags a workload when the median head/base ratio is past the threshold (throughput 10% lower, or p99 25% higher) and a one-sided sign test over the rounds agrees (p <= 0.05: at least 7 of 8 rounds worse). Pairing inside a round cancels most of a shared machine's drift. Still, on a loaded machine, read the spread of an A/A run (the same build on both sides) before trusting a verdict. The nightly workflow (`bench-nightly.yml`) runs it on a GitHub runner, from the last night's head to today's, along with `just bench` and the C++ scenarios (`just bench-qps`). It appends the results to the `bench-data` branch and opens an issue labeled `performance-regression` when a workload regresses.

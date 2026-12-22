@@ -1,17 +1,17 @@
 //! A steered grpc-compio server for the steering interop
 //! (scripts/interop/steer.sh): `grpc.testing.TestService/EmptyCall` on
-//! several cores, routed by the `x-route-key` header (key `k` lives on core
-//! `k % cores`), so stock clients can learn the owner from the
-//! `compio-owner-core` hint and steer with `CONNECT core-K`.
+//! several slots, routed by the `x-route-key` header (key `k` lives on slot
+//! `k % slots`), so stock clients can learn the owner from the
+//! `compio-owner-slot` hint and steer with `CONNECT slot-K`.
 //!
-//! interop-steer-server --port=10000 [--cores=4] [--use_tls --test_certs_dir=DIR]
+//! interop-steer-server --port=10000 [--slots=4] [--use_tls --test_certs_dir=DIR]
 //!
 //! Every response says, in its headers, where the call ran and what the
 //! client sent:
 //!
-//! - `x-served-core`: the core that ran the handler (the key's owner);
+//! - `x-served-slot`: the slot that ran the handler (the key's owner);
 //! - `x-authority`: the call's `:authority`, which a steered client must
-//!   keep as the server's real name, never `core-K`.
+//!   keep as the server's real name, never `slot-K`.
 //!
 //! Other methods answer `UNIMPLEMENTED`.
 
@@ -19,9 +19,9 @@ use std::net::SocketAddr;
 
 use grpc_compio::codec::ProstCodec;
 use grpc_compio::metadata::{MetadataMap, MetadataValue};
-use grpc_compio::routing::{Core, CoreId, Lookup, Placement, Route, RouteKey};
+use grpc_compio::routing::{Lookup, Placement, Route, RouteKey, Slot, SlotId};
 use grpc_compio::server::{Call, Grpc, NamedService, Service};
-use grpc_compio::server::{PerCore, Server};
+use grpc_compio::server::{PerSlot, Server};
 use grpc_compio::transport::{Identity, ServerTlsConfig};
 use grpc_compio::{Request, Response, Status};
 use grpc_compio_interop::pb::Empty;
@@ -30,15 +30,15 @@ use grpc_compio_interop::{Flags, test_cert};
 /// The request header that carries a call's route key.
 const KEY_HEADER: &str = "x-route-key";
 
-/// Key `k` lives on core `k % cores`, so a test knows each key's owner.
+/// Key `k` lives on slot `k % slots`, so a test knows each key's owner.
 #[derive(Clone, Copy)]
 struct Modulo(u32);
 
 impl Placement for Modulo {
     fn lookup(&self, key: RouteKey) -> Lookup {
-        let core = key.get() % u64::from(self.0);
-        Lookup::Core(CoreId::new(
-            u32::try_from(core).expect("below the core count"),
+        let slot = key.get() % u64::from(self.0);
+        Lookup::Slot(SlotId::new(
+            u32::try_from(slot).expect("below the slot count"),
         ))
     }
 }
@@ -58,7 +58,7 @@ fn by_key(_path: &str, metadata: &MetadataMap) -> Route {
 
 /// `TestService` with `EmptyCall` only, answering where it ran.
 struct Steered {
-    core: u32,
+    slot: u32,
 }
 
 impl NamedService for Steered {
@@ -70,13 +70,13 @@ impl Service for Steered {
         if call.path() != "/grpc.testing.TestService/EmptyCall" {
             return Status::unimplemented(format!("{} is not served here", call.path()));
         }
-        let core = self.core;
+        let slot = self.slot;
         let authority = call.authority().unwrap_or_default().to_owned();
         Grpc::new(ProstCodec::<Empty, Empty>::default())
             .unary(call, move |_request: Request<Empty>| async move {
                 let mut response = Response::new(Empty {});
                 let metadata = response.metadata_mut();
-                metadata.insert("x-served-core", MetadataValue::from(core));
+                metadata.insert("x-served-slot", MetadataValue::from(slot));
                 if let Ok(value) = MetadataValue::try_from(authority.as_str()) {
                     metadata.insert("x-authority", value);
                 }
@@ -89,9 +89,9 @@ impl Service for Steered {
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let flags = Flags::from_env()?;
     let port: u16 = flags.num("port", 10000)?;
-    let cores: usize = flags.num("cores", 4)?;
-    if cores == 0 {
-        return Err("--cores must be at least 1".into());
+    let slots: usize = flags.num("slots", 4)?;
+    if slots == 0 {
+        return Err("--slots must be at least 1".into());
     }
     let tls = if flags.bool("use_tls", false) {
         let identity = Identity::from_pem(
@@ -103,21 +103,21 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         None
     };
     let addr: SocketAddr = format!("[::]:{port}").parse()?;
-    let server = PerCore::new(cores).serve(addr, move |core: Core| {
+    let server = PerSlot::new(slots).serve(addr, move |slot: Slot| {
         let mut builder = Server::builder()
-            .core(&core)
-            .route_by(Modulo(core.count()), by_key);
+            .slot(&slot)
+            .route_by(Modulo(slot.count()), by_key);
         if let Some(tls) = &tls {
             builder = builder
                 .tls_config(tls.clone())
                 .expect("the interop test certificate is valid");
         }
         builder.add_service(Steered {
-            core: core.id().get(),
+            slot: slot.id().get(),
         })
     })?;
     eprintln!(
-        "grpc-compio steer server listening on {} ({cores} cores{})",
+        "grpc-compio steer server listening on {} ({slots} slots{})",
         server
             .local_addr()
             .map_or_else(|| format!("[::]:{port}"), |addr| addr.to_string()),

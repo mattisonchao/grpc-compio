@@ -7,7 +7,7 @@ description: Point a grpc-compio client at an xDS control plane (Istio, Traffic 
 
 `grpc-compio-xds` lets a channel get its servers, routes and load-balancing policy from an xDS management server, as gRPC's other implementations do (gRFCs A27, A28 and the ones they build on). Point a channel at `xds:///my-service` and the management server decides where each call goes.
 
-Everything here is per core and `!Send`, like the rest of grpc-compio: build one `XdsClient` per core and share it between that core's channels.
+Everything here is per slot and `!Send`, like the rest of grpc-compio: build one `XdsClient` per slot and share it between that slot's channels.
 
 ## The flow
 

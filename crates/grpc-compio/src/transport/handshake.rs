@@ -148,7 +148,7 @@ impl<H: super::ServerHandshaker> DynServerHandshaker for H {
     }
 }
 
-/// The handshakers of an endpoint or a server: made on the core that needs
+/// The handshakers of an endpoint or a server: made on the slot that needs
 /// one, once for each connection, so only the maker needs to be `Send`.
 /// `auth` is what the handshakers' connections get.
 pub(crate) struct HandshakerSource<D: ?Sized> {

@@ -59,7 +59,7 @@ fn feed(input: &[u8], chunk: usize) -> Steered {
     let join = |bytes: &Bytes| Bytes::from([bytes.as_ref(), &buffer].concat());
     match decision {
         Steered::Plain { bytes } => Steered::Plain { bytes: join(&bytes) },
-        Steered::Steer { core, rest } => Steered::Steer { core, rest: join(&rest) },
+        Steered::Steer { slot, rest } => Steered::Steer { slot, rest: join(&rest) },
         other => other,
     }
 }

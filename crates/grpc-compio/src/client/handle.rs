@@ -18,8 +18,8 @@ use crate::{Request, Status};
 /// when balanced, connections to several servers that calls are spread
 /// across.
 ///
-/// Cheap to clone (an `Rc`), and `!Send`: it belongs to the core that made
-/// it. A balanced channel on each core resolves, connects and balances on
+/// Cheap to clone (an `Rc`), and `!Send`: it belongs to the slot that made
+/// it. A balanced channel on each slot resolves, connects and balances on
 /// its own, with no locks on the call path.
 #[derive(Clone)]
 pub struct Channel {

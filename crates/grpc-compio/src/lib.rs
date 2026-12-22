@@ -1,9 +1,9 @@
 //! A gRPC framework for the [compio] runtime.
 //!
 //! grpc-compio is built for compio's model: one runtime and one thread per
-//! core. Handlers are plain `async fn` with no `Send` bound and run on the
-//! core that accepted the call. The protocol comes from [`h2`], and the API is
-//! similar to [tonic]'s, changed where the per-core model needs it. See
+//! slot. Handlers are plain `async fn` with no `Send` bound and run on the
+//! slot that accepted the call. The protocol comes from [`h2`], and the API is
+//! similar to [tonic]'s, changed where the per-slot model needs it. See
 //! the README, and the guides in the repository's `skills/` folder.
 //!
 //! # Cargo features
@@ -11,7 +11,7 @@
 //! | Feature | Default | Enables |
 //! |---|---|---|
 //! | `client` | yes | [`client`]: channels, endpoints, load balancing, generated clients |
-//! | `server` | yes | [`server`] and the server side of [`transport`]: the builder, listeners, serving on every core |
+//! | `server` | yes | [`server`] and the server side of [`transport`]: the builder, listeners, serving on every slot |
 //! | `prost` | yes | The protobuf codec, on prost |
 //! | `io-uring`, `polling` | yes | compio's drivers: io_uring on Linux, with polling where io_uring is unavailable |
 //! | `tls` | no | TLS and mutual TLS on rustls (ring provider), with ALPN `h2` |
@@ -81,8 +81,8 @@
 //!   `grpc.message`.
 //! - **Nesting.** A server handler runs inside its call's span, so the
 //!   handler's own events and spans nest under it, also when
-//!   [core routing](crate::routing) runs the call on another core. A server
-//!   call's span is a child of its connection's span (the accepting core's,
+//!   [slot routing](crate::routing) runs the call on another slot. A server
+//!   call's span is a child of its connection's span (the accepting slot's,
 //!   for a handed call). On the client, [`Grpc`](client::Grpc) runs the
 //!   call in its span until the response's head arrives; a response stream
 //!   is read outside it, and the span closes when the call is dropped.

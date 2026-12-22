@@ -85,13 +85,13 @@ fn routes_by_the_key_header() {
     metadata.insert(KEY_HEADER, "x".parse().unwrap());
     assert!(matches!(key_router("/p", &metadata), Route::Here));
     match ModuloPlacement(3).lookup(RouteKey::from(7)) {
-        Lookup::Core(core) => assert_eq!(core.get(), 1),
-        _ => panic!("modulo placement always names a core"),
+        Lookup::Slot(slot) => assert_eq!(slot.get(), 1),
+        _ => panic!("modulo placement always names a slot"),
     }
 }
 
 #[test]
-fn spreads_workers_over_cores() {
+fn spreads_workers_over_slots() {
     let o = parse(&["--threads", "3", "--concurrency", "16"]).unwrap();
     assert_eq!(o.client_threads(), 3);
     let workers: Vec<_> = (0..3).map(|c| o.workers_on(c)).collect();

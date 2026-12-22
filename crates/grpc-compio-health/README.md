@@ -8,10 +8,10 @@ and a client.
 ```rust,ignore
 use grpc_compio_health::HealthReporter;
 
-let reporter = HealthReporter::new(); // Send + Sync: share it with every core
+let reporter = HealthReporter::new(); // Send + Sync: share it with every slot
 reporter.set_serving::<GreeterServer<MyGreeter>>();
 
-// On each core:
+// On each slot:
 Server::builder()
     .add_service(reporter.service().into_server())
     .add_service(GreeterServer::new(MyGreeter::default()))

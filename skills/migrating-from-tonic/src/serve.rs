@@ -1,4 +1,4 @@
-//! Runs a server and a client side by side on one core, for the examples
+//! Runs a server and a client side by side on one slot, for the examples
 //! and their tests.
 
 use std::cell::RefCell;
@@ -13,7 +13,7 @@ use grpc_compio::server::{Listener, ListenerOptions, Router};
 ///
 /// tonic code would `tokio::spawn` the server and stop it through a
 /// `oneshot` channel. Here the client is the shutdown signal itself, and
-/// both run on the current core.
+/// both run on the current slot.
 ///
 /// # Errors
 ///

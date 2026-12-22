@@ -44,7 +44,7 @@ fn lock(report: &Mutex<OrcaLoadReport>) -> MutexGuard<'_, OrcaLoadReport> {
 ///
 /// It is cheap to clone, and clones record into the same report. It is
 /// `Send` only because request extensions must be; it is meant to be used
-/// on the call's core.
+/// on the call's slot.
 ///
 /// [`from_request`]: CallMetricRecorder::from_request
 #[derive(Clone, Default)]
@@ -141,7 +141,7 @@ impl fmt::Debug for CallMetricRecorder {
     }
 }
 
-/// What every core shares: the server's metrics and the version they are
+/// What every slot shares: the server's metrics and the version they are
 /// at.
 #[derive(Default)]
 struct Shared {
@@ -150,7 +150,7 @@ struct Shared {
     epoch: AtomicU64,
 }
 
-/// The metrics of the whole server, shared by every core: CPU, memory and
+/// The metrics of the whole server, shared by every slot: CPU, memory and
 /// application utilization, QPS, EPS and named utilizations.
 ///
 /// They are what [`OrcaService`](crate::OrcaService) streams out of band,
@@ -160,7 +160,7 @@ struct Shared {
 ///
 /// The recorder is `Send + Sync` and cheap to clone, so whatever samples
 /// the server's load can update it from any thread. Values out of range
-/// are ignored. Each core keeps the last version it read and only locks
+/// are ignored. Each slot keeps the last version it read and only locks
 /// again once it changes.
 #[derive(Clone, Default)]
 pub struct ServerMetricRecorder {
@@ -280,7 +280,7 @@ impl ServerMetricRecorder {
         )
     }
 
-    /// A reader of the metrics for the calling core.
+    /// A reader of the metrics for the calling slot.
     pub(crate) fn local(&self) -> Rc<LocalMetrics> {
         let (epoch, report) = self.snapshot();
         Rc::new(LocalMetrics {
@@ -299,7 +299,7 @@ impl fmt::Debug for ServerMetricRecorder {
     }
 }
 
-/// One core's copy of the server's metrics, refreshed when the version
+/// One slot's copy of the server's metrics, refreshed when the version
 /// moves.
 pub(crate) struct LocalMetrics {
     recorder: ServerMetricRecorder,
@@ -309,7 +309,7 @@ pub(crate) struct LocalMetrics {
 
 impl LocalMetrics {
     /// The server's metrics as they stand, without locking unless they
-    /// changed since the last read on this core.
+    /// changed since the last read on this slot.
     pub(crate) fn get(&self) -> Arc<OrcaLoadReport> {
         if self.recorder.shared.epoch.load(Ordering::Acquire) != self.epoch.get() {
             let (epoch, report) = self.recorder.snapshot();

@@ -172,7 +172,7 @@ impl CallObserver for Calls {
 
 const STREAM_CORE_METRICS: &str = "/xds.service.orca.v3.OpenRcaService/StreamCoreMetrics";
 
-/// Serves the router `build` makes on this core, on a free port, counting
+/// Serves the router `build` makes on this slot, on a free port, counting
 /// calls into `calls`.
 async fn start(calls: &Calls, build: impl FnOnce(Server) -> Router) -> Running {
     let listener = Listener::bind("127.0.0.1:0".parse().unwrap(), ListenerOptions::new())

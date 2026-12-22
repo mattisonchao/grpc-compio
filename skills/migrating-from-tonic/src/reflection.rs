@@ -4,7 +4,7 @@
 //! |---|---|
 //! | `tonic_build::configure().file_descriptor_set_path(..)` | `grpc_compio_build::configure().file_descriptor_set_path(..)` (see `build.rs`) |
 //! | `tonic::include_file_descriptor_set!("echo_descriptor")` | `include_bytes!(concat!(env!("OUT_DIR"), "/echo_descriptor.bin"))` (see `pb.rs`) |
-//! | `Builder::configure().register_encoded_file_descriptor_set(..).build_v1()?` | the same; or `.build()?` once for both versions, `Send + Sync`, shared by every core |
+//! | `Builder::configure().register_encoded_file_descriptor_set(..).build_v1()?` | the same; or `.build()?` once for both versions, `Send + Sync`, shared by every slot |
 
 use futures_util::stream;
 use grpc_compio::Request;

@@ -19,8 +19,8 @@ use crate::service::CallType;
 /// with [`Layered`]. The first layer added is the outermost: it sees the
 /// call first and its status last.
 ///
-/// A layer runs on the core that runs the call's handler (the one a call is
-/// handed to, with core routing), after the server's
+/// A layer runs on the slot that runs the call's handler (the one a call is
+/// handed to, with slot routing), after the server's
 /// [call filters](crate::server::CallFilter), its observer's start and its
 /// authorization policies, and before the service. Calls refused before
 /// that (by a call filter, the policies, or for an unknown method) don't reach

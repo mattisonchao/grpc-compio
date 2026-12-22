@@ -15,7 +15,7 @@ pub(in crate::server) fn refuse_call<S: ServerStream>(
     mut stream: S,
     content_type: HeaderValue,
     status: Status,
-    routes: &Rc<CoreRoutes>,
+    routes: &Rc<SlotRoutes>,
 ) {
     let path = head.uri.path();
     let call_type = routes
@@ -40,7 +40,7 @@ pub(in crate::server) fn start_call<S: ServerStream, G: 'static>(
     mut stream: S,
     content_type: HeaderValue,
     deadline: Option<Instant>,
-    routes: &Rc<CoreRoutes>,
+    routes: &Rc<SlotRoutes>,
     from: CallSource<'_>,
     open: impl FnOnce() -> G,
 ) {
@@ -65,7 +65,7 @@ pub(in crate::server) fn start_call<S: ServerStream, G: 'static>(
         Some(Act::Wait(None)) => return stall(stream, deadline),
         Some(Act::Wait(delay)) => delay,
     };
-    // An overloaded core sheds the call before spending anything on it.
+    // An overloaded slot sheds the call before spending anything on it.
     let running = match routes.load.run() {
         Ok(running) => running,
         Err(status) => {
@@ -75,7 +75,7 @@ pub(in crate::server) fn start_call<S: ServerStream, G: 'static>(
             return refuse_call(head, stream, content_type, status, routes);
         }
     };
-    // So does a core that holds its memory budget of request bytes.
+    // So does a slot that holds its memory budget of request bytes.
     let buffered = match routes.load.buffer() {
         Ok(buffered) => buffered,
         Err(status) => {
@@ -144,7 +144,7 @@ pub(in crate::server) fn start_call<S: ServerStream, G: 'static>(
                 state,
                 (deadline, cancel),
                 panics,
-                (open, running, routes.core.open(Gauge::Calls)),
+                (open, running, routes.slot.open(Gauge::Calls)),
             );
             #[cfg(compio_sim)]
             let task = async move {

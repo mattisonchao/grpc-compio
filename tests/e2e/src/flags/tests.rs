@@ -20,7 +20,7 @@ fn parses_commands_values_and_bare_flags() {
     assert!(flags.has("tls"));
     assert!(flags.has("http3"));
     assert!(!flags.has("route"));
-    assert_eq!(flags.parse_or("cores", 1usize).expect("the default"), 1);
+    assert_eq!(flags.parse_or("slots", 1usize).expect("the default"), 1);
 }
 
 #[test]

@@ -98,13 +98,13 @@ fn samples<'a>(body: &'a str, family: &str, labels: &str) -> Vec<(&'a str, f64)>
         .collect()
 }
 
-/// A per-core server's metrics: per-core gauges and `grpc_core_info` on
-/// every scrape, and the call metrics' per-core series summing to the
+/// A per-slot server's metrics: per-slot gauges and `grpc_slot_info` on
+/// every scrape, and the call metrics' per-slot series summing to the
 /// totals a plain scrape gives.
 #[test]
-fn per_core_series_sum_to_the_totals() {
-    use grpc_compio::routing::Core;
-    use grpc_compio::server::PerCore;
+fn per_slot_series_sum_to_the_totals() {
+    use grpc_compio::routing::Slot;
+    use grpc_compio::server::PerSlot;
     use grpc_compio_otel::{MetricsQuery, OtelMetrics};
 
     let endpoint = MetricsEndpoint::new();
@@ -114,20 +114,20 @@ fn per_core_series_sum_to_the_totals() {
     let meter = provider.meter("grpc-compio");
     let factory = {
         let meter = meter.clone();
-        move |core: Core| {
+        move |slot: Slot| {
             Server::builder()
-                .observer(OtelObserver::new(&meter).core(&core))
+                .observer(OtelObserver::new(&meter).slot(&slot))
                 .add_service(Svc)
         }
     };
-    let server = PerCore::new(2)
+    let server = PerSlot::new(2)
         .serve("127.0.0.1:0".parse().unwrap(), factory)
         .unwrap();
     let metrics = OtelMetrics::builder().build(&meter);
-    metrics.per_core(server.stats());
+    metrics.per_slot(server.stats());
     let addr = server.local_addr().unwrap();
     rt::block_on(async move {
-        // A connection per call, so the kernel spreads them over the cores.
+        // A connection per call, so the kernel spreads them over the slots.
         for i in 0..20 {
             let endpoint = Endpoint::from_shared(format!("http://{addr}")).unwrap();
             let client = Client::new(endpoint.connect_lazy());
@@ -143,29 +143,29 @@ fn per_core_series_sum_to_the_totals() {
 
     let totals = endpoint.render(&MetricsQuery::new());
     let total = samples(&totals, started, echo);
-    assert_eq!(total.len(), 1, "one series without grpc_core: {totals}");
+    assert_eq!(total.len(), 1, "one series without grpc_slot: {totals}");
     assert_eq!(total[0].1, 20.0, "{totals}");
-    for core in ["0", "1"] {
-        let core = format!("grpc_core=\"{core}\"");
+    for slot in ["0", "1"] {
+        let slot = format!("grpc_slot=\"{slot}\"");
         assert_eq!(
-            samples(&totals, "grpc_core_info", &core).len(),
+            samples(&totals, "grpc_slot_info", &slot).len(),
             1,
             "{totals}"
         );
         assert_eq!(
-            samples(&totals, "grpc_server_core_connections", &core).len(),
+            samples(&totals, "grpc_server_slot_connections", &slot).len(),
             1,
             "{totals}"
         );
         assert_eq!(
-            samples(&totals, "grpc_server_core_calls_in_flight", &core).len(),
+            samples(&totals, "grpc_server_slot_calls_in_flight", &slot).len(),
             1,
             "{totals}"
         );
         assert_eq!(
-            samples(&totals, "grpc_server_core_routed_in_total", &core),
+            samples(&totals, "grpc_server_slot_routed_in_total", &slot),
             [(
-                format!("grpc_server_core_routed_in_total{{{core}}}").as_str(),
+                format!("grpc_server_slot_routed_in_total{{{slot}}}").as_str(),
                 0.0
             )],
             "nothing routes: {totals}"
@@ -174,51 +174,51 @@ fn per_core_series_sum_to_the_totals() {
     // Unpinned: no cpu label.
     assert!(!totals.contains("cpu="), "{totals}");
 
-    let per_core = endpoint.render(&MetricsQuery::new().per_core(true));
-    let series = samples(&per_core, started, echo);
+    let per_slot = endpoint.render(&MetricsQuery::new().per_slot(true));
+    let series = samples(&per_slot, started, echo);
     assert!(
-        series.iter().all(|(name, _)| name.contains("grpc_core=")),
-        "{per_core}"
+        series.iter().all(|(name, _)| name.contains("grpc_slot=")),
+        "{per_slot}"
     );
     let sum: f64 = series.iter().map(|(_, value)| value).sum();
-    assert_eq!(sum, 20.0, "{per_core}");
-    let durations: f64 = samples(&per_core, "grpc_server_call_duration_seconds_count", echo)
+    assert_eq!(sum, 20.0, "{per_slot}");
+    let durations: f64 = samples(&per_slot, "grpc_server_call_duration_seconds_count", echo)
         .iter()
         .map(|(_, value)| value)
         .sum();
-    assert_eq!(durations, 20.0, "{per_core}");
+    assert_eq!(durations, 20.0, "{per_slot}");
 
     server.shutdown();
     server.join().unwrap();
 }
 
-/// `grpc_core_info` names the CPU a pinned core runs on.
+/// `grpc_slot_info` names the CPU a pinned slot runs on.
 #[cfg(target_os = "linux")]
 #[test]
-fn core_info_names_the_pinned_cpu() {
-    use grpc_compio::server::{CpuPlacement, PerCore};
+fn slot_info_names_the_pinned_cpu() {
+    use grpc_compio::server::{PerSlot, SlotPlacement};
     use grpc_compio_otel::{MetricsQuery, OtelMetrics};
 
     let endpoint = MetricsEndpoint::new();
     let provider = SdkMeterProvider::builder()
         .with_reader(endpoint.reader())
         .build();
-    let server = PerCore::new(1)
-        .cpu_placement(CpuPlacement::Spread)
-        .serve("127.0.0.1:0".parse().unwrap(), |_core| {
+    let server = PerSlot::new(1)
+        .slot_placement(SlotPlacement::Spread)
+        .serve("127.0.0.1:0".parse().unwrap(), |_slot| {
             Server::builder().add_service(Svc)
         })
         .unwrap();
     let cpu = server.cpus()[0].expect("pinned");
     let metrics = OtelMetrics::builder().build(&provider.meter("grpc-compio"));
-    metrics.per_core(server.stats());
-    let body = endpoint.render(&MetricsQuery::new().names(["grpc_core_info"]));
+    metrics.per_slot(server.stats());
+    let body = endpoint.render(&MetricsQuery::new().names(["grpc_slot_info"]));
     assert_eq!(
         body,
         format!(
-            "# HELP grpc_core_info The CPU each core of a per-core server is pinned to.\n\
-             # TYPE grpc_core_info gauge\n\
-             grpc_core_info{{cpu=\"{cpu}\",grpc_core=\"0\"}} 1\n"
+            "# HELP grpc_slot_info The CPU each slot of a per-slot server is pinned to.\n\
+             # TYPE grpc_slot_info gauge\n\
+             grpc_slot_info{{cpu=\"{cpu}\",grpc_slot=\"0\"}} 1\n"
         )
     );
     server.shutdown();

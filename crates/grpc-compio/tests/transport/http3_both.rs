@@ -31,7 +31,7 @@ type Codec = ProstCodec<Num, Num>;
 #[derive(Clone, Default)]
 struct Svc {
     calls: Rc<Cell<i64>>,
-    /// The `Sleep` calls that reached a handler, on any core.
+    /// The `Sleep` calls that reached a handler, on any slot.
     sleeping: std::sync::Arc<std::sync::atomic::AtomicU32>,
 }
 
@@ -409,19 +409,19 @@ fn the_shutdown_grace_cancels_calls_on_both_transports() {
     });
 }
 
-/// `PerCore::serve_http3`'s cores serve both transports; a shutdown with a
+/// `PerSlot::serve_http3`'s slots serve both transports; a shutdown with a
 /// grace cancels the calls still running on each.
 #[test]
-fn shutdown_with_grace_cancels_calls_on_per_core_http3() {
-    use grpc_compio::server::PerCore;
+fn shutdown_with_grace_cancels_calls_on_per_slot_http3() {
+    use grpc_compio::server::PerSlot;
     let grace = Duration::from_millis(200);
     let pki = certs::Pki::new();
     let tls = pki.server();
     let svc = Svc::default();
     let sleeping = svc.sleeping.clone();
-    let server = PerCore::new(2)
-        .serve_http3("127.0.0.1:0".parse().unwrap(), move |_core| {
-            // Each core has its own instance; they share the count of sleeps.
+    let server = PerSlot::new(2)
+        .serve_http3("127.0.0.1:0".parse().unwrap(), move |_slot| {
+            // Each slot has its own instance; they share the count of sleeps.
             let svc = Svc {
                 sleeping: sleeping.clone(),
                 ..Svc::default()

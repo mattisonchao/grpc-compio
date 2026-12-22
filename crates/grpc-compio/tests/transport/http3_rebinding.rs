@@ -1,10 +1,10 @@
 //! QUIC connection migration on the server: a client's address changes (a
 //! NAT rebinding, or a client moving to a new network) and the connection
 //! follows it, as quinn validates the new path, with each call seeing the
-//! client's address of the moment. On a per-core server every core serves
+//! client's address of the moment. On a per-slot server every slot serves
 //! its own UDP socket on one port (`SO_REUSEPORT`); the kernel would hash
-//! the new address to any core's socket, so the steering program sends the
-//! datagrams to the core named in their connection ID instead. Linux only
+//! the new address to any slot's socket, so the steering program sends the
+//! datagrams to the slot named in their connection ID instead. Linux only
 //! (the program is Linux's).
 
 #![cfg(target_os = "linux")]
@@ -24,7 +24,7 @@ use std::time::Duration;
 use compio::net::UdpSocket;
 use grpc_compio::client::{Endpoint, Grpc as Client};
 use grpc_compio::codec::ProstCodec;
-use grpc_compio::routing::Core;
+use grpc_compio::routing::Slot;
 use grpc_compio::rt;
 use grpc_compio::server::{self, Server};
 use grpc_compio::server::{Call, Grpc, NamedService, Service};
@@ -32,9 +32,9 @@ use grpc_compio::{Request, Response, Status};
 
 #[derive(Clone, PartialEq, prost::Message)]
 struct Msg {
-    /// The core that answered.
+    /// The slot that answered.
     #[prost(uint32, tag = "1")]
-    core: u32,
+    slot: u32,
     /// The client port the handler saw.
     #[prost(uint32, tag = "2")]
     port: u32,
@@ -42,9 +42,9 @@ struct Msg {
 
 type Codec = ProstCodec<Msg, Msg>;
 
-/// Answers with the core it runs on and the client's port.
+/// Answers with the slot it runs on and the client's port.
 struct Where {
-    core: u32,
+    slot: u32,
 }
 
 impl NamedService for Where {
@@ -53,38 +53,38 @@ impl NamedService for Where {
 
 impl Service for Where {
     async fn call(&self, call: Call) -> Status {
-        let core = self.core;
+        let slot = self.slot;
         Grpc::new(Codec::default())
             .unary(call, move |req| async move {
                 let port = req.remote_addr().map_or(0, |addr| u32::from(addr.port()));
-                Ok(Response::new(Msg { core, port }))
+                Ok(Response::new(Msg { slot, port }))
             })
             .await
     }
 }
 
-/// `n` cores serving HTTP/3 on one UDP port, one `SO_REUSEPORT` socket each,
+/// `n` slots serving HTTP/3 on one UDP port, one `SO_REUSEPORT` socket each,
 /// each on its own thread.
-struct PerCore {
+struct PerSlot {
     addr: SocketAddr,
     stop: Arc<AtomicBool>,
     threads: Vec<std::thread::JoinHandle<()>>,
 }
 
-impl PerCore {
-    fn start(n: u32, pki: &certs::Pki) -> PerCore {
+impl PerSlot {
+    fn start(n: u32, pki: &certs::Pki) -> PerSlot {
         let sockets =
-            server::bind_http3_per_core("127.0.0.1:0".parse().unwrap(), n as usize).unwrap();
+            server::bind_http3_per_slot("127.0.0.1:0".parse().unwrap(), n as usize).unwrap();
         let addr = sockets[0].local_addr().unwrap();
         let stop = Arc::new(AtomicBool::new(false));
         let threads = sockets
             .into_iter()
-            .zip(Core::group(n))
-            .map(|(socket, core)| {
+            .zip(Slot::group(n))
+            .map(|(socket, slot)| {
                 let stop = stop.clone();
                 let tls = pki.server();
                 std::thread::Builder::new()
-                    .name(format!("core-{}", core.id().get()))
+                    .name(format!("slot-{}", slot.id().get()))
                     .spawn(move || {
                         rt::block_on(async move {
                             let stopped = async {
@@ -95,9 +95,9 @@ impl PerCore {
                             Server::builder()
                                 .tls_config(tls)
                                 .unwrap()
-                                .core(&core)
+                                .slot(&slot)
                                 .add_service(Where {
-                                    core: core.id().get(),
+                                    slot: slot.id().get(),
                                 })
                                 .serve_http3_with_socket(socket, stopped)
                                 .await
@@ -107,7 +107,7 @@ impl PerCore {
                     .unwrap()
             })
             .collect();
-        PerCore {
+        PerSlot {
             addr,
             stop,
             threads,
@@ -122,7 +122,7 @@ impl PerCore {
     }
 }
 
-/// A NAT in front of the client, run by tasks on this core: it forwards the
+/// A NAT in front of the client, run by tasks on this slot: it forwards the
 /// client's datagrams to the server from an outside socket, and the server's
 /// replies back. `rebind` moves it to a new outside socket (a new source
 /// port), dropping the old mapping, as a NAT whose mapping expired does.
@@ -259,7 +259,7 @@ impl NatState {
 }
 
 /// Calls `addr` through a NAT that moves to a new source port 16 times, and
-/// checks every call runs on the core the first one ran on, over the one
+/// checks every call runs on the slot the first one ran on, over the one
 /// connection (QUIC migrates it to each new address), with its handler
 /// seeing the client's address of the moment.
 async fn calls_survive_rebinding(addr: SocketAddr, pki: &certs::Pki) {
@@ -293,7 +293,7 @@ async fn calls_survive_rebinding(addr: SocketAddr, pki: &certs::Pki) {
         let reply = call()
             .await
             .unwrap_or_else(|e| panic!("call after rebinding {rebinding} failed: {e:?}"));
-        assert_eq!(reply.core, first.core, "the connection moved cores");
+        assert_eq!(reply.slot, first.slot, "the connection moved slots");
         assert_ne!(
             reply.port, port,
             "the handler sees the client's new address"
@@ -304,35 +304,35 @@ async fn calls_survive_rebinding(addr: SocketAddr, pki: &certs::Pki) {
     assert_eq!(nat.stop().await, 1, "one connection, never dialed again");
 }
 
-/// Sockets from `bind_http3_per_core`, each served by hand on its core: a
+/// Sockets from `bind_http3_per_slot`, each served by hand on its slot: a
 /// client behind a NAT keeps its connection across 16 rebindings, and its
-/// calls keep running on the core that accepted the connection. compio
-/// only: `PerCore` starts threads.
+/// calls keep running on the slot that accepted the connection. compio
+/// only: `PerSlot` starts threads.
 #[test]
-fn http3_survives_nat_rebinding_on_a_per_core_server() {
+fn http3_survives_nat_rebinding_on_a_per_slot_server() {
     rt::test(|| async {
         let pki = certs::Pki::new();
-        let server = PerCore::start(4, &pki);
+        let server = PerSlot::start(4, &pki);
         calls_survive_rebinding(server.addr, &pki).await;
         server.stop();
     });
 }
 
-/// The same through `PerCore::serve_http3`, which steers by default.
+/// The same through `PerSlot::serve_http3`, which steers by default.
 #[test]
-fn serve_per_core_http3_survives_nat_rebinding() {
+fn serve_per_slot_http3_survives_nat_rebinding() {
     rt::test(|| {
-        common::with_cores(4, async {
+        common::with_slots(4, async {
             // Made in the run: every run of a seed draws the same entropy.
             let pki = certs::Pki::new();
             let tls = pki.server();
-            let server = server::PerCore::new(4)
-                .serve_http3("127.0.0.1:0".parse().unwrap(), move |core| {
+            let server = server::PerSlot::new(4)
+                .serve_http3("127.0.0.1:0".parse().unwrap(), move |slot| {
                     Server::builder()
                         .tls_config(tls.clone())
                         .unwrap()
                         .add_service(Where {
-                            core: core.id().get(),
+                            slot: slot.id().get(),
                         })
                 })
                 .unwrap();
@@ -363,7 +363,7 @@ fn a_single_socket_server_follows_a_migrating_client() {
         let router = Server::builder()
             .tls_config(pki.server())
             .unwrap()
-            .add_service(Where { core: 0 });
+            .add_service(Where { slot: 0 });
         let socket = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
         let addr = socket.local_addr().unwrap();
         let serving = rt::spawn(router.serve_http3_with_socket(socket, stopped));

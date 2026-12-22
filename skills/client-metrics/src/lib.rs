@@ -16,7 +16,7 @@
 //! | `grpc_client_handled_total` | counter | same, and `grpc_code` |
 //! | `grpc_client_handling_seconds` | histogram | `grpc_type`, `grpc_service`, `grpc_method` |
 //!
-//! The store is plain and per core, to keep the example free of a metrics
+//! The store is plain and per slot, to keep the example free of a metrics
 //! library; with one (such as the `prometheus` crate), record into its
 //! counters and histograms at the same points instead.
 
@@ -55,7 +55,7 @@ struct Store {
     handling: BTreeMap<Labels, Histogram>,
 }
 
-/// The client metrics of one core. Cheap to clone: clones share the store.
+/// The client metrics of one slot. Cheap to clone: clones share the store.
 #[derive(Clone, Default)]
 pub struct ClientMetrics {
     store: Rc<RefCell<Store>>,

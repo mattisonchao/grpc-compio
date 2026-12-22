@@ -33,7 +33,7 @@ use super::transport::{
 };
 use crate::codec::Chunk;
 use crate::request::Idempotent;
-use crate::routing::CoreId;
+use crate::routing::SlotId;
 use crate::transport::http3::cid;
 use crate::{Code, Status, rt};
 

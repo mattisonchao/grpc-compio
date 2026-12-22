@@ -15,7 +15,7 @@ use crate::emit::{CALLLOG_TARGET, Entry, Payload, kind_of};
 /// Use it as an observer: on a server for the calls it serves, and on a
 /// channel ([`Channel::observer`](grpc_compio::client::Channel::observer))
 /// for the calls made on it. Cheap to clone (an `Rc`) and `!Send`: build
-/// one per core.
+/// one per slot.
 #[derive(Clone)]
 pub struct CallLog {
     pub(super) inner: Rc<Inner>,

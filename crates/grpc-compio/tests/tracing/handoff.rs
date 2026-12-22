@@ -1,8 +1,8 @@
-//! Calls handed to another core nest under their span, and a call dropped while opening ends its span.
+//! Calls handed to another slot nest under their span, and a call dropped while opening ends its span.
 
 use super::*;
 
-// Core routing: a call handed to another core.
+// Slot routing: a call handed to another slot.
 
 struct Handed;
 
@@ -21,7 +21,7 @@ impl Service for Handed {
     }
 }
 
-/// Every key belongs to core 1; with `miss`, each lookup misses and
+/// Every key belongs to slot 1; with `miss`, each lookup misses and
 /// resolving says so.
 #[derive(Clone, Copy)]
 struct AllOnOne {
@@ -33,14 +33,14 @@ impl Placement for AllOnOne {
         if self.miss {
             Lookup::Miss
         } else {
-            Lookup::Core(CoreId::new(1))
+            Lookup::Slot(SlotId::new(1))
         }
     }
 
-    fn resolve(&self, _key: RouteKey) -> Pin<Box<dyn Future<Output = Option<CoreId>>>> {
+    fn resolve(&self, _key: RouteKey) -> Pin<Box<dyn Future<Output = Option<SlotId>>>> {
         Box::pin(async {
             rt::sleep(Duration::from_millis(1)).await;
-            Some(CoreId::new(1))
+            Some(SlotId::new(1))
         })
     }
 }
@@ -49,9 +49,9 @@ fn key(_method: &str, _metadata: &MetadataMap) -> Route {
     Route::Key(RouteKey::from(0))
 }
 
-/// Serves as `core` on a listener of its own, until `stop`.
-async fn serve_core(
-    core: Core,
+/// Serves as `slot` on a listener of its own, until `stop`.
+async fn serve_slot(
+    slot: Slot,
     placement: AllOnOne,
     addr: Arc<Mutex<Option<SocketAddr>>>,
     stop: Arc<Mutex<bool>>,
@@ -66,7 +66,7 @@ async fn serve_core(
         }
     };
     Server::builder()
-        .core(&core)
+        .slot(&slot)
         .route_by(placement, key)
         .add_service(Handed)
         .serve_with_listener(listener, stopped)
@@ -79,7 +79,7 @@ fn handed_call_nests_under_its_span() {
     handed_call_nests(AllOnOne { miss: false });
 }
 
-/// Also when the accepting core awaited the placement first.
+/// Also when the accepting slot awaited the placement first.
 #[test]
 fn resolved_handed_call_nests_under_its_span() {
     handed_call_nests(AllOnOne { miss: true });
@@ -94,12 +94,12 @@ fn handed_call_nests(placement: AllOnOne) {
             let stop = Arc::new(Mutex::new(false));
             let mut addrs = Vec::new();
             let mut runners = Vec::new();
-            for core in Core::group(2) {
+            for slot in Slot::group(2) {
                 let addr = Arc::new(Mutex::new(None));
                 addrs.push(addr.clone());
                 let make = {
                     let stop = stop.clone();
-                    move || serve_core(core, placement, addr, stop)
+                    move || serve_slot(slot, placement, addr, stop)
                 };
                 runners.push(std::thread::spawn(move || rt::block_on(make())));
             }
@@ -114,7 +114,7 @@ fn handed_call_nests(placement: AllOnOne) {
                 }
             }
 
-            // Accepted on core 0, run on core 1.
+            // Accepted on slot 0, run on slot 1.
             let c = client(ready[0]);
             c.unary(Request::new(num(3)), "/test.Handed/Echo", Codec::default())
                 .await
@@ -124,7 +124,7 @@ fn handed_call_nests(placement: AllOnOne) {
             let handler = cap.events("handed handler");
             assert_eq!(handler.len(), 1);
             assert_eq!(handler[0].span, Some(call_id));
-            // Its parent is the connection, on the accepting core.
+            // Its parent is the connection, on the accepting slot.
             let conn = cap.span(call.parent.expect("a parent"));
             assert_eq!(conn.name, "grpc.server.connection");
             assert_eq!(field(&conn, "local"), ready[0].to_string());

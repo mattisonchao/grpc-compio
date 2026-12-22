@@ -25,7 +25,7 @@ pub mod routeguide {
 mod data;
 
 /// The route guide. Its notes live in an `Rc<RefCell<..>>`: the service
-/// runs on one core and needs no `Arc` or locks.
+/// runs on one slot and needs no `Arc` or locks.
 struct RouteGuideService {
     features: Vec<Feature>,
     notes: Rc<RefCell<HashMap<Point, Vec<RouteNote>>>>,

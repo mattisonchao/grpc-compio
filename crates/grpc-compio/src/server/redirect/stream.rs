@@ -1,18 +1,18 @@
 use super::*;
 
-/// A call's stream whose response names the core that owns the call's key:
-/// `compio-owner-core` in its first header block, which is the
+/// A call's stream whose response names the slot that owns the call's key:
+/// `compio-owner-slot` in its first header block, which is the
 /// Trailers-Only block when the call ends at once. The handler's own
 /// response metadata is untouched; trailers that follow headers get
 /// nothing.
 pub(crate) struct Hinted<S> {
     pub(crate) inner: S,
-    /// The owner core, until the first header block is out.
-    pub(crate) hint: Option<CoreId>,
+    /// The owner slot, until the first header block is out.
+    pub(crate) hint: Option<SlotId>,
 }
 
 impl<S> Hinted<S> {
-    pub(crate) fn new(inner: S, hint: Option<CoreId>) -> Self {
+    pub(crate) fn new(inner: S, hint: Option<SlotId>) -> Self {
         Hinted { inner, hint }
     }
 }
@@ -33,7 +33,7 @@ impl<S: ServerStream> ServerStream for Hinted<S> {
     fn send_headers(&mut self, mut head: Response<()>, end: bool) -> Result<(), StreamGone> {
         if let Some(owner) = self.hint.take() {
             head.headers_mut()
-                .insert(OWNER_CORE, HeaderValue::from(owner.get()));
+                .insert(OWNER_SLOT, HeaderValue::from(owner.get()));
         }
         self.inner.send_headers(head, end)
     }
@@ -50,7 +50,7 @@ impl<S: ServerStream> ServerStream for Hinted<S> {
         self.inner.send_trailers(trailers)
     }
 
-    // coverage: unreachable (`finish_body` is called only by the HTTP adapter, whose calls aren't handed across cores)
+    // coverage: unreachable (`finish_body` is called only by the HTTP adapter, whose calls aren't handed across slots)
     fn finish_body(&mut self) -> Result<(), StreamGone> {
         self.inner.finish_body()
     }
@@ -94,7 +94,7 @@ impl ServerStream for Box<dyn ServerStream + Send> {
         (**self).send_trailers(trailers)
     }
 
-    // coverage: unreachable (`finish_body` is called only by the HTTP adapter, whose calls aren't handed across cores)
+    // coverage: unreachable (`finish_body` is called only by the HTTP adapter, whose calls aren't handed across slots)
     fn finish_body(&mut self) -> Result<(), StreamGone> {
         (**self).finish_body()
     }
@@ -109,7 +109,7 @@ impl ServerStream for Box<dyn ServerStream + Send> {
     }
 }
 
-/// The accepting core's view of a call that moved: ready once it has ended.
+/// The accepting slot's view of a call that moved: ready once it has ended.
 pub(crate) struct Ended(Arc<Mutex<EndState>>);
 
 /// Ends the call for [`Ended`] when dropped.

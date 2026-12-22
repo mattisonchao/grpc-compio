@@ -1,17 +1,17 @@
 #!/usr/bin/env bash
 # Steering interop (#26): stock grpc-go, grpc-java and @grpc/grpc-js clients
-# steer calls to the core that owns them on grpc-compio's
-# interop-steer-server, with the code of skills/core-routing/generic-clients.md
+# steer calls to the slot that owns them on grpc-compio's
+# interop-steer-server, with the code of skills/slot-routing/generic-clients.md
 # (a dialer, a ProxyDetector, channel options) and nothing forked.
 #
-#   scripts/interop/steer.sh [--clients go,java,node] [--cores N] [--base-port PORT]
+#   scripts/interop/steer.sh [--clients go,java,node] [--slots N] [--base-port PORT]
 #
 # Each client, over plaintext and over TLS, checks for keys 0..2N-1 that an
-# ordinary call runs on the key's owner core and carries compio-owner-core
-# naming it, and that the same call on a connection steered to that core
-# (CONNECT core-K before TLS and HTTP/2) runs there with no hint and keeps
+# ordinary call runs on the key's owner slot and carries compio-owner-slot
+# naming it, and that the same call on a connection steered to that slot
+# (CONNECT slot-K before TLS and HTTP/2) runs there with no hint and keeps
 # the server's real name as :authority. A connection steered past the
-# server's cores still serves, through the hop.
+# server's slots still serves, through the hop.
 #
 # Over TLS, Java and Node dial foo.test.google.fr (the test certificate's
 # name, mapped to 127.0.0.1 in their containers) with no override, so the TLS
@@ -25,12 +25,12 @@ set -uo pipefail
 . "$(dirname "$0")/lib.sh"
 
 clients="go,java,node"
-cores=4
+slots=4
 port=10700
 while (($#)); do
   case "$1" in
     --clients) clients="$2"; shift 2 ;;
-    --cores) cores="$2"; shift 2 ;;
+    --slots) slots="$2"; shift 2 ;;
     --base-port) port="$2"; shift 2 ;;
     -h|--help) sed -n '2,/^set -uo/{/^set -uo/d;s/^# \{0,1\}//;p}' "$0"; exit 0 ;;
     *) die "unknown option: $1 (see --help)" ;;
@@ -70,9 +70,9 @@ wait_port() {
 
 plain_port=$((port + 1))
 tls_port=$((port + 2))
-"${SERVER}" --port="${plain_port}" --cores="${cores}" >"${logs}/steer-server-plain.log" 2>&1 &
+"${SERVER}" --port="${plain_port}" --slots="${slots}" >"${logs}/steer-server-plain.log" 2>&1 &
 pids+=($!)
-"${SERVER}" --port="${tls_port}" --cores="${cores}" --use_tls=true --test_certs_dir="${certs}" \
+"${SERVER}" --port="${tls_port}" --slots="${slots}" --use_tls=true --test_certs_dir="${certs}" \
   >"${logs}/steer-server-tls.log" 2>&1 &
 pids+=($!)
 if ! { wait_port "${plain_port}" && wait_port "${tls_port}"; }; then
@@ -89,7 +89,7 @@ docker_run() { # image args...
 run_client() { # client tls
   local c="$1" tls="$2" p="${plain_port}"
   [[ "${tls}" == tls ]] && p="${tls_port}"
-  local common=(--server_port="${p}" --cores="${cores}")
+  local common=(--server_port="${p}" --slots="${slots}")
   case "${c}/${tls}" in
     go/plain) "${GO_CLIENT}" --server_host=localhost "${common[@]}" ;;
     go/tls) "${GO_CLIENT}" --server_host=localhost "${common[@]}" --use_tls \

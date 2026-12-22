@@ -24,14 +24,14 @@ impl Endpoint {
     ///
     /// The connector stays on this thread: channels made from the endpoint
     /// on another thread fail their calls with `UNAVAILABLE`. For channels
-    /// on several cores, use [`connector_with`](Self::connector_with).
+    /// on several slots, use [`connector_with`](Self::connector_with).
     pub fn connector<C: super::super::Connector>(mut self, connector: C) -> Self {
         self.target = Target::Custom(super::super::connector::ConnectorSource::local(connector));
         self
     }
 
-    /// Dials with a connector that `make` makes on the core that dials,
-    /// once for each connection attempt: for channels on several cores,
+    /// Dials with a connector that `make` makes on the slot that dials,
+    /// once for each connection attempt: for channels on several slots,
     /// since only `make` needs to be `Send`. Otherwise as
     /// [`connector`](Self::connector).
     pub fn connector_with<C, F>(mut self, make: F) -> Self
@@ -150,7 +150,7 @@ impl Endpoint {
         })
     }
 
-    /// Steers each connection to one server core (`CONNECT core-K`).
+    /// Steers each connection to one server slot (`CONNECT slot-K`).
     pub(crate) fn steer(mut self, to: super::super::steering::SteerTo) -> Self {
         self.steer = Some(to);
         self

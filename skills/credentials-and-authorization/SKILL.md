@@ -38,7 +38,7 @@ let channel = Endpoint::from_static("https://api.example.com")
 ```
 
 - `ChannelCredentials::tls(config)`, `::local()` or `::insecure()`, then `.call_credentials(c)` as many times as needed (composite credentials). `Endpoint::credentials` **replaces** any earlier TLS setting and **adds** the call credentials.
-- `Endpoint::call_credentials(c)` adds call credentials alone. `call_credentials_with(|| make())` builds them on the channel's core, so they need not be `Send`.
+- `Endpoint::call_credentials(c)` adds call credentials alone. `call_credentials_with(|| make())` builds them on the channel's slot, so they need not be `Send`.
 - **`BearerToken::new(token)`** sends `authorization: Bearer <token>`, marked sensitive. It fails with `TokenError` if the token is empty or not visible ASCII.
 - **Your own credentials.** Implement `CallCredentials`. Its `metadata(&RequestInfo)` is async and returns the metadata to add. `RequestInfo` gives `service_url()` (`https://host/pkg.Service`), `method_name()` (the bare `Method`) and `security_level()`.
 - **Local credentials** only dial Unix sockets, in-process transports or loopback addresses. Any other address fails with `Unavailable`.
@@ -137,7 +137,7 @@ flowchart LR
 - The check runs before the method lookup, so a denied call to an unknown method still gets `PermissionDenied` ("unauthorized RPC request rejected").
 - The rule that denied the call is logged at `DEBUG`, never sent to the client.
 
-**Reloading from a file.** `PolicyFileWatcher::new(path, refresh_interval)` reads and parses the file (an invalid file is an error), then `Server::authorization_policy_watcher(watcher.clone())` checks calls against it. While the server serves, the file is read again every interval: new contents that parse decide the calls that start afterwards, on every core; contents that don't parse are logged at `WARN` and the last good policy stays. Clone one watcher into each core's server; one core reads the file for all, and `watcher.reload()` reads it at once (for a signal handler). Reading stops once every clone of the watcher is dropped.
+**Reloading from a file.** `PolicyFileWatcher::new(path, refresh_interval)` reads and parses the file (an invalid file is an error), then `Server::authorization_policy_watcher(watcher.clone())` checks calls against it. While the server serves, the file is read again every interval: new contents that parse decide the calls that start afterwards, on every slot; contents that don't parse are logged at `WARN` and the last good policy stays. Clone one watcher into each slot's server; one slot reads the file for all, and `watcher.reload()` reads it at once (for a signal handler). Reading stops once every clone of the watcher is dropped.
 
 **Building in code.** `AuthorizationPolicy::new(name).deny_rule(rule).allow_rule(rule)` with `Rule::new(name).principal(..).permission(..)` builds the same policies. `Principal` and `Permission` also cover source and destination IPs (`Cidr`), ports, and `And`/`Or`/`Not`. A rule matches when any of its principals and any of its permissions match.
 
@@ -152,7 +152,7 @@ let policy = AuthorizationPolicy::from_json(r#"{
   "audit_logging_options": {"audit_condition": "ON_DENY", "audit_loggers": [{"name": "stdout_logger"}]}
 }"#)?;
 
-// In code, with a logger of your own (Send + Sync: policies are shared by every core).
+// In code, with a logger of your own (Send + Sync: policies are shared by every slot).
 struct Counter;
 impl AuditLogger for Counter {
     fn log(&self, c: &AuditContext<'_>) {

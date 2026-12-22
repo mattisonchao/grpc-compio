@@ -1,11 +1,11 @@
 ---
 name: migrating-from-tonic
-description: Port a tonic program to grpc-compio. Covers Cargo features, codegen (tonic-build to grpc-compio-build), types and builders that keep their names, the per-core !Send model (Rc and Cell instead of Arc and Mutex, one Channel per core), serving on every core, layers instead of a tower stack, the runtime (tokio to compio), what has no equivalent, and complete examples for TLS, streaming, layers, health, reflection and the per-core server. Use when moving code from tonic, or when you know tonic and want the grpc-compio way.
+description: Port a tonic program to grpc-compio. Covers Cargo features, codegen (tonic-build to grpc-compio-build), types and builders that keep their names, the per-slot !Send model (Rc and Cell instead of Arc and Mutex, one Channel per slot), serving on every slot, layers instead of a tower stack, the runtime (tokio to compio), what has no equivalent, and complete examples for TLS, streaming, layers, health, reflection and the per-slot server. Use when moving code from tonic, or when you know tonic and want the grpc-compio way.
 ---
 
 # Migrating from tonic
 
-grpc-compio keeps tonic's names wherever tonic has the item: `Request`, `Response`, `Status`, `Code`, `MetadataMap`, `Streaming`, `Endpoint`, `Channel`, `Server::builder()`, the generated `FooClient` and `FooServer`, and most builder methods. Porting usually means changing the imports, the runtime and the code that relies on `Send`. The design is what differs: each core runs its own compio runtime, and a call stays on the core that accepted its connection. Nothing needs to be `Send`, and nothing is shared between cores unless you share it.
+grpc-compio keeps tonic's names wherever tonic has the item: `Request`, `Response`, `Status`, `Code`, `MetadataMap`, `Streaming`, `Endpoint`, `Channel`, `Server::builder()`, the generated `FooClient` and `FooServer`, and most builder methods. Porting usually means changing the imports, the runtime and the code that relies on `Send`. The design is what differs: each slot runs its own compio runtime, and a call stays on the slot that accepted its connection. Nothing needs to be `Send`, and nothing is shared between slots unless you share it.
 
 The complete examples live next to this guide in `skills/migrating-from-tonic` (crate `skill-migrating-from-tonic`). Each one is a tonic program ported, with its server and client in one `run()` that checks what the client gets. Each module's docs open with a tonic → grpc-compio table.
 
@@ -16,7 +16,7 @@ The complete examples live next to this guide in `skills/migrating-from-tonic` (
 | [`layers`](src/layers.rs) | a server `Layer` with a `CallHook`, a client interceptor, and an interceptor as a channel layer, in place of a tower stack |
 | [`health`](src/health.rs) | `HealthReporter` in place of `tonic_health::server::health_reporter()` |
 | [`reflection`](src/reflection.rs) | the reflection service, from the descriptor set `build.rs` writes |
-| [`per_core`](src/per_core.rs) | serving on every core: a factory instead of one `serve` on a multi-threaded runtime |
+| [`per_slot`](src/per_slot.rs) | serving on every slot: a factory instead of one `serve` on a multi-threaded runtime |
 
 The service they all serve is [`echo.rs`](src/echo.rs). To run them:
 
@@ -74,7 +74,7 @@ The generated code differs from tonic's in three ways that matter when you port 
 
 - **The service trait uses `async fn`.** Remove `#[tonic::async_trait]`. The trait has no `Send + Sync + 'static` bound, and its futures don't need to be `Send`.
 - **Stream types need not be `Send`.** `type FooStream = Pin<Box<dyn Stream<..> + Send>>` becomes any `'static` stream: `LocalBoxStream<'static, Result<T, Status>>` and `.boxed_local()`, or a concrete type ([`echo.rs`](src/echo.rs) shows both).
-- **`use_arc_self(true)` is `use_rc_self(true)`** (`use_arc_self` is its doc alias). Generated methods take `self: Rc<Self>` instead of `self: Arc<Self>`, since handlers run on one core and need no `Send`. Replace `Arc` with `std::rc::Rc` in the impl, and `FooServer::from_arc(arc)` with `FooServer::from_rc(rc)`.
+- **`use_arc_self(true)` is `use_rc_self(true)`** (`use_arc_self` is its doc alias). Generated methods take `self: Rc<Self>` instead of `self: Arc<Self>`, since handlers run on one slot and need no `Send`. Replace `Arc` with `std::rc::Rc` in the impl, and `FooServer::from_arc(arc)` with `FooServer::from_rc(rc)`.
 - **Generated client methods take `&self`,** not `&mut self`. You don't clone a client per call, and several calls can run at once from one client.
 
 ## Types
@@ -140,23 +140,23 @@ Server::builder().add_routes(builder.routes()).serve(addr).await?;
 
 What `Routes` doesn't have is the axum side (`into_axum_router`, `prepare`, `into_router`): see [What has no equivalent](#what-has-no-equivalent). [server](../server/SKILL.md#routes-built-apart) has the rest.
 
-## The per-core, `!Send` model
+## The per-slot, `!Send` model
 
 This changes the most code when you port.
 
 | tonic | grpc-compio |
 |---|---|
-| a service is `Send + Sync + 'static`; state in `Arc<Mutex<..>>`, atomics | a service lives on one core; per-core state in `Cell`/`RefCell` |
-| one `Channel` (`Send + Clone`), made in `main` and cloned into every task | a `Channel` is `!Send`: make one per core, or use a `CoreAwareChannel` |
-| `tokio::spawn` needs `Send` futures | `compio::runtime::spawn` (or `grpc_compio::rt::spawn`) runs `!Send` futures on the current core |
+| a service is `Send + Sync + 'static`; state in `Arc<Mutex<..>>`, atomics | a service lives on one slot; per-slot state in `Cell`/`RefCell` |
+| one `Channel` (`Send + Clone`), made in `main` and cloned into every task | a `Channel` is `!Send`: make one per slot, or use a `SlotAwareChannel` |
+| `tokio::spawn` needs `Send` futures | `compio::runtime::spawn` (or `grpc_compio::rt::spawn`) runs `!Send` futures on the current slot |
 | interceptors are `FnMut` | interceptors are `Fn`: keep counters in a `Cell` |
-| `Box<dyn Error + Send + Sync>` | `Box<dyn Error>` is enough when nothing leaves the core |
+| `Box<dyn Error + Send + Sync>` | `Box<dyn Error>` is enough when nothing leaves the slot |
 
-State that every core shares still goes in an `Arc` (an atomic, a `Mutex`, a cache). Make it once, outside the per-core factory, and clone it in, as [`per_core.rs`](src/per_core.rs) does. Anything that is per connection or per call stays local to its core and needs no lock.
+State that every slot shares still goes in an `Arc` (an atomic, a `Mutex`, a cache). Make it once, outside the per-slot factory, and clone it in, as [`per_slot.rs`](src/per_slot.rs) does. Anything that is per connection or per call stays local to its slot and needs no lock.
 
-## Serving on every core
+## Serving on every slot
 
-`Router::serve(addr)` serves on the current core. To use every core, give `PerCore::serve` (from synchronous code) or `PerCore::start` (from async code) a factory. Both return a `PerCoreServer` handle: `shutdown()` stops it gracefully, and `join()` or `wait().await` waits for every core. The factory runs on each core and builds that core's services. Every core listens on the same port with `SO_REUSEPORT`, and the kernel spreads connections across them.
+`Router::serve(addr)` serves on the current slot. To use every slot, give `PerSlot::serve` (from synchronous code) or `PerSlot::start` (from async code) a factory. Both return a `PerSlotServer` handle: `shutdown()` stops it gracefully, and `join()` or `wait().await` waits for every slot. The factory runs on each slot and builds that slot's services. Every slot listens on the same port with `SO_REUSEPORT`, and the kernel spreads connections across them.
 
 ```rust
 // tonic
@@ -168,7 +168,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
 
 // grpc-compio
 fn main() -> Result<(), Box<dyn Error>> {
-    let server = PerCore::new(cores).serve(addr, |_core| {
+    let server = PerSlot::new(slots).serve(addr, |_slot| {
         Server::builder().add_service(EchoServer::new(EchoService::default()))
     })?;
     server.join()?; // until `server.shutdown()`, from any thread
@@ -176,7 +176,7 @@ fn main() -> Result<(), Box<dyn Error>> {
 }
 ```
 
-To keep related calls on one core (a shard, a session), see [core-routing](../core-routing/SKILL.md). [server](../server/SKILL.md#serving-on-every-core) covers shutdown and the per-core handle.
+To keep related calls on one slot (a shard, a session), see [slot-routing](../slot-routing/SKILL.md). [server](../server/SKILL.md#serving-on-every-slot) covers shutdown and the per-slot handle.
 
 ## Layers instead of a tower stack
 
@@ -193,7 +193,7 @@ grpc-compio isn't built on tower or hyper. A tower `Layer` + `Service` pair, wit
 
 | tokio | compio / grpc-compio |
 |---|---|
-| `#[tokio::main]` | `#[compio::main]` (one core), or `PerCore::serve` |
+| `#[tokio::main]` | `#[compio::main]` (one slot), or `PerSlot::serve` |
 | `tokio::spawn` | `compio::runtime::spawn(..).detach()` |
 | `tokio::time::{sleep, timeout}` | `compio::time::{sleep, timeout}` |
 | `tokio::sync::mpsc` + `ReceiverStream` | `futures_channel::mpsc` (the receiver is a `Stream`) |
@@ -205,7 +205,7 @@ In tests, use `grpc_compio::rt` (`spawn`, `sleep`, `timeout`) so the same test c
 ## What has no equivalent
 
 - **grpc-web.** Planned as a companion crate ([#85](https://github.com/mattisonchao/grpc-compio/issues/85)).
-- **axum and tower glue:** `Routes::into_axum_router`, `prepare` and `into_router`, and serving gRPC and plain HTTP routes from one axum app. grpc-compio isn't built on tower or hyper, and its handlers are `!Send` and per core. There are two ways to port. Serve the HTTP endpoints (health pages, metrics, REST) on another port with any HTTP server, and keep gRPC on its own port. Or, if the axum app only caught extra gRPC paths (a proxy, a gateway), use `Router::fallback(service)` or `Routes::fallback(service)`: it takes every call no service takes, and `call.path()` says which.
+- **axum and tower glue:** `Routes::into_axum_router`, `prepare` and `into_router`, and serving gRPC and plain HTTP routes from one axum app. grpc-compio isn't built on tower or hyper, and its handlers are `!Send` and per slot. There are two ways to port. Serve the HTTP endpoints (health pages, metrics, REST) on another port with any HTTP server, and keep gRPC on its own port. Or, if the axum app only caught extra gRPC paths (a proxy, a gateway), use `Router::fallback(service)` or `Routes::fallback(service)`: it takes every call no service takes, and `call.path()` says which.
 - **`tls-aws-lc`**, the `Send` client (`Channel` across threads) and tower middleware: see above.
 
 What grpc-compio adds that tonic lacks (name resolution, load-balancing policies, service config with retries and hedging, wait-for-ready, call credentials, RBAC, channelz, ORCA, xDS, HTTP/3) is in the [skills index](../README.md).
@@ -213,5 +213,5 @@ What grpc-compio adds that tonic lacks (name resolution, load-balancing policies
 ## See also
 
 - [getting-started](../getting-started/SKILL.md): a first server and client.
-- [architecture](../architecture/SKILL.md): cores, the life of a call, and why nothing is `Send`.
+- [architecture](../architecture/SKILL.md): slots, the life of a call, and why nothing is `Send`.
 - [compatibility](../reference/compatibility.md): the interop matrix, including tonic.

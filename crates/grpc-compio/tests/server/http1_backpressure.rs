@@ -33,7 +33,7 @@ fn reads_on(go: &Trigger) -> Script {
 fn head(len: usize, close: bool) -> Vec<u8> {
     let close = if close { "connection: close\r\n" } else { "" };
     format!(
-        "POST /e2e.Core/x HTTP/1.1\r\nhost: test\r\ncontent-type: application/grpc-web+test\r\ncontent-length: {len}\r\n{close}\r\n"
+        "POST /e2e.Slot/x HTTP/1.1\r\nhost: test\r\ncontent-type: application/grpc-web+test\r\ncontent-length: {len}\r\n{close}\r\n"
     )
     .into_bytes()
 }

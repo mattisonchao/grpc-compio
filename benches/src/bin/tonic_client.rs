@@ -1,5 +1,5 @@
 //! The tonic load generator, as a baseline: a tokio multi-thread runtime
-//! with one worker per core, and one `Channel` (connection) per core, with
+//! with one worker per slot, and one `Channel` (connection) per slot, with
 //! the workers spread over them.
 //!
 //! ```text

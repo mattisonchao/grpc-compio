@@ -4,7 +4,7 @@
 //!
 //! The connection task owns the socket. It puts the request body in, and
 //! takes the encoded response out to write; the stream does the opposite.
-//! Both sides are on one core and never hold a borrow across an `.await`.
+//! Both sides are on one slot and never hold a borrow across an `.await`.
 
 use std::cell::RefCell;
 use std::collections::VecDeque;

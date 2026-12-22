@@ -60,7 +60,7 @@ sim-check-default:
 lint:
     cargo clippy --workspace --all-targets --all-features -- -D warnings
 
-# Report style-guide findings (Google's Rust style guide plus our per-core rules;
+# Report style-guide findings (Google's Rust style guide plus our per-slot rules;
 # see AGENTS.md). Report-only for now: it never fails, and `just check` doesn't run it.
 style:
     -CLIPPY_CONF_DIR=style cargo clippy --workspace --all-targets --all-features -- \
@@ -439,7 +439,7 @@ interop-proxy *args: interop-build
     scripts/interop/proxy.sh {{args}}
 
 # Steering interop: stock grpc-go, grpc-java and grpc-js clients steer calls
-# to their owner core on interop-steer-server (Go, and Docker for Java and Node).
+# to their owner slot on interop-steer-server (Go, and Docker for Java and Node).
 interop-steer *args: interop-build
     scripts/interop/build-go.sh
     scripts/interop/build-steer.sh

@@ -75,7 +75,7 @@ impl Running {
     }
 }
 
-/// Serves channelz with the admin helper, on this core, on a free port.
+/// Serves channelz with the admin helper, on this slot, on a free port.
 async fn start_admin(channelz: &Channelz) -> Running {
     start(add_admin_services(Server::builder(), channelz)).await
 }
@@ -496,17 +496,17 @@ fn a_server_without_channelz_reports_nothing() {
     });
 }
 
-/// Every core of a per-core server reports its own server, and any core
+/// Every slot of a per-slot server reports its own server, and any slot
 /// answers for all of them.
 #[test]
-fn per_core_servers_answer_across_cores() {
-    use grpc_compio::server::PerCore;
+fn per_slot_servers_answer_across_slots() {
+    use grpc_compio::server::PerSlot;
 
     let channelz = Channelz::new();
-    let cores = 2;
+    let slots = 2;
     let factory_channelz = channelz.clone();
-    let running = PerCore::new(cores)
-        .serve("127.0.0.1:0".parse().unwrap(), move |_core| {
+    let running = PerSlot::new(slots)
+        .serve("127.0.0.1:0".parse().unwrap(), move |_slot| {
             add_admin_services(Server::builder(), &factory_channelz)
         })
         .unwrap();
@@ -514,7 +514,7 @@ fn per_core_servers_answer_across_cores() {
     rt::block_on(async {
         let endpoint = Endpoint::from_shared(target.clone()).unwrap();
         let client = ChannelzClient::new(channelz.track(target.clone(), endpoint.connect_lazy()));
-        // The cores register as they start.
+        // The slots register as they start.
         let mut servers = Vec::new();
         for _ in 0..200 {
             servers = client
@@ -523,12 +523,12 @@ fn per_core_servers_answer_across_cores() {
                 .unwrap()
                 .into_inner()
                 .server;
-            if servers.len() == cores {
+            if servers.len() == slots {
                 break;
             }
             rt::sleep(std::time::Duration::from_millis(5)).await;
         }
-        assert_eq!(servers.len(), cores);
+        assert_eq!(servers.len(), slots);
         let started: i64 = servers
             .iter()
             .map(|s| s.data.as_ref().unwrap().calls_started)
@@ -544,7 +544,7 @@ fn per_core_servers_answer_across_cores() {
     running.shutdown();
     running.join().unwrap();
     let after = rt::block_on(channelz.servers(0, 0));
-    assert!(after.items.is_empty(), "stopped cores leave nothing behind");
+    assert!(after.items.is_empty(), "stopped slots leave nothing behind");
 }
 
 #[path = "channelz/admin.rs"]

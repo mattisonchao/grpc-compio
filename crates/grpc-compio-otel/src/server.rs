@@ -72,7 +72,7 @@ impl Instruments {
             refused: meter
                 .u64_counter("grpc_compio.server.connection.refused")
                 .with_description(
-                    "Connections closed at accept: their core served its most connections.",
+                    "Connections closed at accept: their slot served its most connections.",
                 )
                 .with_unit("{connection}")
                 .build(),
@@ -86,7 +86,7 @@ impl Instruments {
             ),
             over_budget: calls(
                 "grpc_compio.server.call.over_memory_budget",
-                "Calls shed or failed with RESOURCE_EXHAUSTED past their core's memory budget for request messages.",
+                "Calls shed or failed with RESOURCE_EXHAUSTED past their slot's memory budget for request messages.",
             ),
             queued_cancelled: calls(
                 "grpc_compio.server.call.queued_cancelled",
@@ -115,8 +115,8 @@ impl Instruments {
 pub(crate) struct ServerSpan {
     instruments: Rc<Instruments>,
     method: KeyValue,
-    /// `grpc.core`, when the observer records it.
-    core: Option<KeyValue>,
+    /// `grpc.slot`, when the observer records it.
+    slot: Option<KeyValue>,
     sent: Cell<u64>,
     received: Cell<u64>,
 }
@@ -126,21 +126,21 @@ impl ServerSpan {
         instruments: &Rc<Instruments>,
         call: &CallInfo<'_>,
         all_methods: bool,
-        core: Option<KeyValue>,
+        slot: Option<KeyValue>,
     ) -> Self {
         let method = if all_methods || call.call_type().is_some() {
             instruments.methods.get(call.path())
         } else {
             attributes::other_method()
         };
-        match &core {
-            Some(core) => instruments.started.add(1, &[method.clone(), core.clone()]),
+        match &slot {
+            Some(slot) => instruments.started.add(1, &[method.clone(), slot.clone()]),
             None => instruments.started.add(1, std::slice::from_ref(&method)),
         }
         ServerSpan {
             instruments: instruments.clone(),
             method,
-            core,
+            slot,
             sent: Cell::new(0),
             received: Cell::new(0),
         }
@@ -164,8 +164,8 @@ impl ServerSpan {
             instruments.sent.record(self.sent.get(), attributes);
             instruments.rcvd.record(self.received.get(), attributes);
         };
-        match &self.core {
-            Some(core) => record(&[self.method.clone(), status, core.clone()]),
+        match &self.slot {
+            Some(slot) => record(&[self.method.clone(), status, slot.clone()]),
             None => record(&[self.method.clone(), status]),
         }
     }

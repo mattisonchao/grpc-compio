@@ -37,7 +37,7 @@ The example in this folder, `skill-client-metrics`, records [go-grpc-prometheus]
 ```rust
 use skill_client_metrics::ClientMetrics;
 
-let metrics = ClientMetrics::new(); // per core
+let metrics = ClientMetrics::new(); // per slot
 let client = MyServiceClient::new(channel.observer(metrics.clone()));
 // ... serve metrics.render() on /metrics
 ```
@@ -52,7 +52,7 @@ let client = MyServiceClient::new(channel.observer(metrics.clone()));
 
 All carry `grpc_type` (`unary`, `client_stream`, `server_stream`, `bidi_stream`), `grpc_service` and `grpc_method`; a call not made by a generated client has `grpc_type="unknown"`. A call that fails before it opens (no connection, say) counts as started and handled.
 
-The example keeps its counters in a plain per-core store and renders the Prometheus text format itself, to stay free of a metrics library. With one, record into its counters and histograms at the same points: the hooks run inline on the call's core, so a recorder should only record.
+The example keeps its counters in a plain per-slot store and renders the Prometheus text format itself, to stay free of a metrics library. With one, record into its counters and histograms at the same points: the hooks run inline on the call's slot, so a recorder should only record.
 
 The whole observer is `src/lib.rs`; `tests/metrics.rs` runs each kind of call against it, on compio and on compio-sim:
 

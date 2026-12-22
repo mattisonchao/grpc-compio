@@ -11,7 +11,7 @@ An `XdsServer` serves your services the way the management server's listener for
 use grpc_compio::server::{Listener, ListenerOptions, Server};
 use grpc_compio_xds::server::XdsServer;
 
-let xds = XdsServer::new(client)            // an XdsClient on this core
+let xds = XdsServer::new(client)            // an XdsClient on this slot
     .xds_credentials(true)                  // take TLS from the filter chains
     .on_serving_status(|name, status| println!("{name}: {status:?}"));
 let mut server = xds.configure(Server::builder()); // your fallback TLS, limits...

@@ -20,7 +20,7 @@ use crate::rt;
 use crate::server::CallFilter;
 use crate::server::adapter::{Adapted, adapt};
 use crate::server::builder::{
-    CallSource, Config, CoreRoutes, Malformed, PeerCerts, prepare, refuse_call, start_call,
+    CallSource, Config, Malformed, PeerCerts, SlotRoutes, prepare, refuse_call, start_call,
 };
 use crate::server::shutdown::Watch;
 use crate::server::stream::ServerStream;
@@ -46,7 +46,7 @@ pub(crate) async fn serve<I>(
     mut io: I,
     mut buf: BytesMut,
     peer: Peer<'_>,
-    routes: &Rc<CoreRoutes>,
+    routes: &Rc<SlotRoutes>,
     config: &Config,
     goaway: &Watch,
 ) where
@@ -172,12 +172,12 @@ async fn refuse<I: AsyncWrite + Unpin>(io: &mut I, status: StatusCode) -> io::Re
 }
 
 /// Starts the call of a request: through the adapter, which must translate
-/// it (plain gRPC needs HTTP/2), then as any call, on this core.
+/// it (plain gRPC needs HTTP/2), then as any call, on this slot.
 fn start(
     mut parts: http::request::Parts,
     stream: H1ServerStream,
     peer: Peer<'_>,
-    routes: &Rc<CoreRoutes>,
+    routes: &Rc<SlotRoutes>,
     config: &Config,
 ) {
     let Adapted::Call(mut stream) = adapt(config.adapter.as_ref(), &mut parts, stream) else {

@@ -1,34 +1,34 @@
-//! The owner-core hints a [`CoreAwareChannel`](super::CoreAwareChannel)
-//! learns: which server core owns each route key, from the
-//! `compio-owner-core` response header.
+//! The owner-slot hints a [`SlotAwareChannel`](super::SlotAwareChannel)
+//! learns: which server slot owns each route key, from the
+//! `compio-owner-slot` response header.
 //!
 //! [`HintCache`] is a bounded LRU map, sans-IO: the channel owns one, reads
 //! it before each call and writes what calls report.
 
 use std::collections::{BTreeMap, HashMap};
 
-pub(crate) use crate::routing::OWNER_CORE;
-use crate::routing::{CoreId, RouteKey};
+pub(crate) use crate::routing::OWNER_SLOT;
+use crate::routing::{RouteKey, SlotId};
 
 /// The default bound on a channel's hints.
 pub(crate) const DEFAULT_CAPACITY: usize = 65_536;
 
-/// Reads a `compio-owner-core` value: a decimal core number. `None` for
+/// Reads a `compio-owner-slot` value: a decimal slot number. `None` for
 /// anything else.
-pub(crate) fn parse_owner_core(value: &[u8]) -> Option<CoreId> {
+pub(crate) fn parse_owner_slot(value: &[u8]) -> Option<SlotId> {
     if value.is_empty() || !value.iter().all(u8::is_ascii_digit) {
         return None;
     }
     let text = std::str::from_utf8(value).ok()?;
-    text.parse::<u32>().ok().map(CoreId::new)
+    text.parse::<u32>().ok().map(SlotId::new)
 }
 
-/// `RouteKey → core`, holding at most `capacity` keys: the least recently
+/// `RouteKey → slot`, holding at most `capacity` keys: the least recently
 /// used goes first. A newer hint for a key replaces the older one.
 #[derive(Debug)]
 pub(crate) struct HintCache {
     capacity: usize,
-    /// Each key's core and the tick it was last used at.
+    /// Each key's slot and the tick it was last used at.
     entries: HashMap<RouteKey, Entry>,
     /// The keys by the tick they were last used at, oldest first.
     by_use: BTreeMap<u64, RouteKey>,
@@ -37,7 +37,7 @@ pub(crate) struct HintCache {
 
 #[derive(Debug, Clone, Copy)]
 struct Entry {
-    core: CoreId,
+    slot: SlotId,
     used: u64,
 }
 
@@ -74,29 +74,29 @@ impl HintCache {
         self.entries.len()
     }
 
-    /// The core that owns `key`, as last heard, and marks the key used.
-    pub(crate) fn get(&mut self, key: RouteKey) -> Option<CoreId> {
+    /// The slot that owns `key`, as last heard, and marks the key used.
+    pub(crate) fn get(&mut self, key: RouteKey) -> Option<SlotId> {
         let tick = self.next_tick();
         let entry = self.entries.get_mut(&key)?;
         self.by_use.remove(&entry.used);
         entry.used = tick;
         self.by_use.insert(tick, key);
-        Some(entry.core)
+        Some(entry.slot)
     }
 
-    /// The core that owns `key`, as last heard, without marking it used.
-    pub(crate) fn peek(&self, key: RouteKey) -> Option<CoreId> {
-        self.entries.get(&key).map(|entry| entry.core)
+    /// The slot that owns `key`, as last heard, without marking it used.
+    pub(crate) fn peek(&self, key: RouteKey) -> Option<SlotId> {
+        self.entries.get(&key).map(|entry| entry.slot)
     }
 
-    /// Records that `core` owns `key`, replacing an older hint, and marks
+    /// Records that `slot` owns `key`, replacing an older hint, and marks
     /// the key used.
-    pub(crate) fn insert(&mut self, key: RouteKey, core: CoreId) {
+    pub(crate) fn insert(&mut self, key: RouteKey, slot: SlotId) {
         if self.capacity == 0 {
             return;
         }
         let used = self.next_tick();
-        if let Some(old) = self.entries.insert(key, Entry { core, used }) {
+        if let Some(old) = self.entries.insert(key, Entry { slot, used }) {
             self.by_use.remove(&old.used);
         }
         self.by_use.insert(used, key);

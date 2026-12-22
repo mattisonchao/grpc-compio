@@ -1317,23 +1317,6 @@ impl core::fmt::Debug for grpc_compio::client::ClientStream
 pub fn grpc_compio::client::ClientStream::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl core::ops::drop::Drop for grpc_compio::client::ClientStream
 pub fn grpc_compio::client::ClientStream::drop(&mut self)
-pub struct grpc_compio::client::CoreAwareChannel
-impl grpc_compio::client::CoreAwareChannel
-pub fn grpc_compio::client::CoreAwareChannel::cached_core(&self, grpc_compio::routing::RouteKey) -> core::option::Option<grpc_compio::routing::CoreId>
-pub fn grpc_compio::client::CoreAwareChannel::hint_capacity(self, usize) -> Self
-pub fn grpc_compio::client::CoreAwareChannel::layer(self, impl grpc_compio::service::ClientLayer) -> Self
-pub fn grpc_compio::client::CoreAwareChannel::new(grpc_compio::client::Endpoint) -> Self
-pub async fn grpc_compio::client::CoreAwareChannel::ready(&self) -> core::result::Result<(), grpc_compio::Status>
-pub fn grpc_compio::client::CoreAwareChannel::route_by(self, impl grpc_compio::routing::Router) -> Self
-pub fn grpc_compio::client::CoreAwareChannel::shutdown(&self)
-pub fn grpc_compio::client::CoreAwareChannel::state(&self, bool) -> grpc_compio::ConnectivityState
-pub async fn grpc_compio::client::CoreAwareChannel::wait_for_state_change(&self, grpc_compio::ConnectivityState) -> grpc_compio::ConnectivityState
-impl core::clone::Clone for grpc_compio::client::CoreAwareChannel
-pub fn grpc_compio::client::CoreAwareChannel::clone(&self) -> Self
-impl core::fmt::Debug for grpc_compio::client::CoreAwareChannel
-pub fn grpc_compio::client::CoreAwareChannel::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-impl grpc_compio::client::GrpcService for grpc_compio::client::CoreAwareChannel
-pub async fn grpc_compio::client::CoreAwareChannel::call(&self, &str, grpc_compio::Request<()>, usize) -> core::result::Result<grpc_compio::client::ClientStream, grpc_compio::Status>
 pub struct grpc_compio::client::DialTarget
 impl grpc_compio::client::DialTarget
 pub fn grpc_compio::client::DialTarget::addresses(&self) -> &[core::net::socket_addr::SocketAddr]
@@ -1505,6 +1488,23 @@ impl core::fmt::Debug for grpc_compio::client::RetryStats
 pub fn grpc_compio::client::RetryStats::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl core::marker::Copy for grpc_compio::client::RetryStats
 impl core::marker::StructuralPartialEq for grpc_compio::client::RetryStats
+pub struct grpc_compio::client::SlotAwareChannel
+impl grpc_compio::client::SlotAwareChannel
+pub fn grpc_compio::client::SlotAwareChannel::cached_slot(&self, grpc_compio::routing::RouteKey) -> core::option::Option<grpc_compio::routing::SlotId>
+pub fn grpc_compio::client::SlotAwareChannel::hint_capacity(self, usize) -> Self
+pub fn grpc_compio::client::SlotAwareChannel::layer(self, impl grpc_compio::service::ClientLayer) -> Self
+pub fn grpc_compio::client::SlotAwareChannel::new(grpc_compio::client::Endpoint) -> Self
+pub async fn grpc_compio::client::SlotAwareChannel::ready(&self) -> core::result::Result<(), grpc_compio::Status>
+pub fn grpc_compio::client::SlotAwareChannel::route_by(self, impl grpc_compio::routing::Router) -> Self
+pub fn grpc_compio::client::SlotAwareChannel::shutdown(&self)
+pub fn grpc_compio::client::SlotAwareChannel::state(&self, bool) -> grpc_compio::ConnectivityState
+pub async fn grpc_compio::client::SlotAwareChannel::wait_for_state_change(&self, grpc_compio::ConnectivityState) -> grpc_compio::ConnectivityState
+impl core::clone::Clone for grpc_compio::client::SlotAwareChannel
+pub fn grpc_compio::client::SlotAwareChannel::clone(&self) -> Self
+impl core::fmt::Debug for grpc_compio::client::SlotAwareChannel
+pub fn grpc_compio::client::SlotAwareChannel::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl grpc_compio::client::GrpcService for grpc_compio::client::SlotAwareChannel
+pub async fn grpc_compio::client::SlotAwareChannel::call(&self, &str, grpc_compio::Request<()>, usize) -> core::result::Result<grpc_compio::client::ClientStream, grpc_compio::Status>
 pub struct grpc_compio::client::TcpConnector
 impl grpc_compio::client::TcpConnector
 pub async fn grpc_compio::client::TcpConnector::dial(&self, &grpc_compio::client::DialTarget) -> core::io::error::Result<rt::TcpStream>
@@ -1555,8 +1555,8 @@ pub trait grpc_compio::client::GrpcService: core::clone::Clone + 'static
 pub fn grpc_compio::client::GrpcService::call(&self, &str, grpc_compio::Request<()>, usize) -> impl core::future::future::Future<Output = core::result::Result<grpc_compio::client::ClientStream, grpc_compio::Status>>
 impl grpc_compio::client::GrpcService for grpc_compio::client::Channel
 pub async fn grpc_compio::client::Channel::call(&self, &str, grpc_compio::Request<()>, usize) -> core::result::Result<grpc_compio::client::ClientStream, grpc_compio::Status>
-impl grpc_compio::client::GrpcService for grpc_compio::client::CoreAwareChannel
-pub async fn grpc_compio::client::CoreAwareChannel::call(&self, &str, grpc_compio::Request<()>, usize) -> core::result::Result<grpc_compio::client::ClientStream, grpc_compio::Status>
+impl grpc_compio::client::GrpcService for grpc_compio::client::SlotAwareChannel
+pub async fn grpc_compio::client::SlotAwareChannel::call(&self, &str, grpc_compio::Request<()>, usize) -> core::result::Result<grpc_compio::client::ClientStream, grpc_compio::Status>
 impl<S: grpc_compio::client::GrpcService, I: grpc_compio::service::Interceptor> grpc_compio::client::GrpcService for grpc_compio::service::InterceptedService<S, I>
 pub async fn grpc_compio::service::InterceptedService<S, I>::call(&self, &str, grpc_compio::Request<()>, usize) -> core::result::Result<grpc_compio::client::ClientStream, grpc_compio::Status>
 impl<S: grpc_compio::client::GrpcService> grpc_compio::client::GrpcService for grpc_compio::channelz::TrackedChannel<S>
@@ -2487,9 +2487,9 @@ pub fn grpc_compio::metrics::register_recorder(alloc::rcs::arc::Arc<dyn grpc_com
 pub fn grpc_compio::metrics::registry() -> alloc::vec::Vec<&'static grpc_compio::metrics::MetricDescriptor>
 pub mod grpc_compio::routing
 #[non_exhaustive] pub enum grpc_compio::routing::Lookup
-pub grpc_compio::routing::Lookup::Core(grpc_compio::routing::CoreId)
 pub grpc_compio::routing::Lookup::Here
 pub grpc_compio::routing::Lookup::Miss
+pub grpc_compio::routing::Lookup::Slot(grpc_compio::routing::SlotId)
 impl core::clone::Clone for grpc_compio::routing::Lookup
 pub fn grpc_compio::routing::Lookup::clone(&self) -> Self
 impl core::cmp::Eq for grpc_compio::routing::Lookup
@@ -2507,42 +2507,6 @@ impl core::clone::Clone for grpc_compio::routing::Route
 pub fn grpc_compio::routing::Route::clone(&self) -> Self
 impl core::fmt::Debug for grpc_compio::routing::Route
 pub fn grpc_compio::routing::Route::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-pub struct grpc_compio::routing::Core
-impl grpc_compio::routing::Core
-pub fn grpc_compio::routing::Core::count(&self) -> u32
-pub fn grpc_compio::routing::Core::cpu(&self) -> core::option::Option<usize>
-pub fn grpc_compio::routing::Core::group(u32) -> impl core::iter::traits::exact_size::ExactSizeIterator<Item = grpc_compio::routing::Core> + core::marker::Send + 'static
-pub fn grpc_compio::routing::Core::id(&self) -> grpc_compio::routing::CoreId
-impl core::clone::Clone for grpc_compio::routing::Core
-pub fn grpc_compio::routing::Core::clone(&self) -> Self
-impl core::fmt::Debug for grpc_compio::routing::Core
-pub fn grpc_compio::routing::Core::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-pub struct grpc_compio::routing::CoreId(_)
-impl grpc_compio::routing::CoreId
-pub const fn grpc_compio::routing::CoreId::get(self) -> u32
-pub const fn grpc_compio::routing::CoreId::index(self) -> usize
-pub const fn grpc_compio::routing::CoreId::new(u32) -> Self
-impl core::clone::Clone for grpc_compio::routing::CoreId
-pub fn grpc_compio::routing::CoreId::clone(&self) -> Self
-impl core::cmp::Eq for grpc_compio::routing::CoreId
-impl core::cmp::Ord for grpc_compio::routing::CoreId
-pub fn grpc_compio::routing::CoreId::cmp(&self, &Self) -> core::cmp::Ordering
-impl core::cmp::PartialEq for grpc_compio::routing::CoreId
-pub fn grpc_compio::routing::CoreId::eq(&self, &Self) -> bool
-impl core::cmp::PartialOrd for grpc_compio::routing::CoreId
-pub fn grpc_compio::routing::CoreId::partial_cmp(&self, &Self) -> core::option::Option<core::cmp::Ordering>
-impl core::convert::From<grpc_compio::routing::CoreId> for u32
-pub fn u32::from(grpc_compio::routing::CoreId) -> Self
-impl core::convert::From<u32> for grpc_compio::routing::CoreId
-pub fn grpc_compio::routing::CoreId::from(u32) -> Self
-impl core::fmt::Debug for grpc_compio::routing::CoreId
-pub fn grpc_compio::routing::CoreId::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-impl core::fmt::Display for grpc_compio::routing::CoreId
-pub fn grpc_compio::routing::CoreId::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-impl core::hash::Hash for grpc_compio::routing::CoreId
-pub fn grpc_compio::routing::CoreId::hash<__H: core::hash::Hasher>(&self, &mut __H)
-impl core::marker::Copy for grpc_compio::routing::CoreId
-impl core::marker::StructuralPartialEq for grpc_compio::routing::CoreId
 pub struct grpc_compio::routing::RouteKey(_)
 impl grpc_compio::routing::RouteKey
 pub fn grpc_compio::routing::RouteKey::from_bytes(&[u8]) -> Self
@@ -2568,9 +2532,45 @@ impl core::hash::Hash for grpc_compio::routing::RouteKey
 pub fn grpc_compio::routing::RouteKey::hash<__H: core::hash::Hasher>(&self, &mut __H)
 impl core::marker::Copy for grpc_compio::routing::RouteKey
 impl core::marker::StructuralPartialEq for grpc_compio::routing::RouteKey
+pub struct grpc_compio::routing::Slot
+impl grpc_compio::routing::Slot
+pub fn grpc_compio::routing::Slot::count(&self) -> u32
+pub fn grpc_compio::routing::Slot::cpu(&self) -> core::option::Option<usize>
+pub fn grpc_compio::routing::Slot::group(u32) -> impl core::iter::traits::exact_size::ExactSizeIterator<Item = grpc_compio::routing::Slot> + core::marker::Send + 'static
+pub fn grpc_compio::routing::Slot::id(&self) -> grpc_compio::routing::SlotId
+impl core::clone::Clone for grpc_compio::routing::Slot
+pub fn grpc_compio::routing::Slot::clone(&self) -> Self
+impl core::fmt::Debug for grpc_compio::routing::Slot
+pub fn grpc_compio::routing::Slot::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub struct grpc_compio::routing::SlotId(_)
+impl grpc_compio::routing::SlotId
+pub const fn grpc_compio::routing::SlotId::get(self) -> u32
+pub const fn grpc_compio::routing::SlotId::index(self) -> usize
+pub const fn grpc_compio::routing::SlotId::new(u32) -> Self
+impl core::clone::Clone for grpc_compio::routing::SlotId
+pub fn grpc_compio::routing::SlotId::clone(&self) -> Self
+impl core::cmp::Eq for grpc_compio::routing::SlotId
+impl core::cmp::Ord for grpc_compio::routing::SlotId
+pub fn grpc_compio::routing::SlotId::cmp(&self, &Self) -> core::cmp::Ordering
+impl core::cmp::PartialEq for grpc_compio::routing::SlotId
+pub fn grpc_compio::routing::SlotId::eq(&self, &Self) -> bool
+impl core::cmp::PartialOrd for grpc_compio::routing::SlotId
+pub fn grpc_compio::routing::SlotId::partial_cmp(&self, &Self) -> core::option::Option<core::cmp::Ordering>
+impl core::convert::From<grpc_compio::routing::SlotId> for u32
+pub fn u32::from(grpc_compio::routing::SlotId) -> Self
+impl core::convert::From<u32> for grpc_compio::routing::SlotId
+pub fn grpc_compio::routing::SlotId::from(u32) -> Self
+impl core::fmt::Debug for grpc_compio::routing::SlotId
+pub fn grpc_compio::routing::SlotId::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for grpc_compio::routing::SlotId
+pub fn grpc_compio::routing::SlotId::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for grpc_compio::routing::SlotId
+pub fn grpc_compio::routing::SlotId::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::Copy for grpc_compio::routing::SlotId
+impl core::marker::StructuralPartialEq for grpc_compio::routing::SlotId
 pub trait grpc_compio::routing::Placement: core::clone::Clone + 'static
 pub fn grpc_compio::routing::Placement::lookup(&self, grpc_compio::routing::RouteKey) -> grpc_compio::routing::Lookup
-pub fn grpc_compio::routing::Placement::resolve(&self, grpc_compio::routing::RouteKey) -> core::pin::Pin<alloc::boxed::Box<dyn core::future::future::Future<Output = core::option::Option<grpc_compio::routing::CoreId>>>>
+pub fn grpc_compio::routing::Placement::resolve(&self, grpc_compio::routing::RouteKey) -> core::pin::Pin<alloc::boxed::Box<dyn core::future::future::Future<Output = core::option::Option<grpc_compio::routing::SlotId>>>>
 pub trait grpc_compio::routing::Router: core::clone::Clone + 'static
 pub fn grpc_compio::routing::Router::route(&self, &str, &grpc_compio::metadata::MetadataMap) -> grpc_compio::routing::Route
 impl<F> grpc_compio::routing::Router for F where F: core::ops::function::Fn(&str, &grpc_compio::metadata::MetadataMap) -> grpc_compio::routing::Route + core::clone::Clone + 'static
@@ -2582,21 +2582,6 @@ pub grpc_compio::server::Adapt::Respond(http::response::Response<bytes::bytes::B
 pub grpc_compio::server::Adapt::Translate(alloc::boxed::Box<dyn grpc_compio::server::BodyTranslator>)
 impl core::fmt::Debug for grpc_compio::server::Adapt
 pub fn grpc_compio::server::Adapt::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-#[non_exhaustive] pub enum grpc_compio::server::CpuPlacement
-pub grpc_compio::server::CpuPlacement::Explicit(alloc::vec::Vec<usize>)
-pub grpc_compio::server::CpuPlacement::Pack
-pub grpc_compio::server::CpuPlacement::Spread
-pub grpc_compio::server::CpuPlacement::Unpinned
-impl core::clone::Clone for grpc_compio::server::CpuPlacement
-pub fn grpc_compio::server::CpuPlacement::clone(&self) -> Self
-impl core::cmp::Eq for grpc_compio::server::CpuPlacement
-impl core::cmp::PartialEq for grpc_compio::server::CpuPlacement
-pub fn grpc_compio::server::CpuPlacement::eq(&self, &Self) -> bool
-impl core::default::Default for grpc_compio::server::CpuPlacement
-pub fn grpc_compio::server::CpuPlacement::default() -> Self
-impl core::fmt::Debug for grpc_compio::server::CpuPlacement
-pub fn grpc_compio::server::CpuPlacement::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-impl core::marker::StructuralPartialEq for grpc_compio::server::CpuPlacement
 #[non_exhaustive] pub enum grpc_compio::server::HandlerPanics
 pub grpc_compio::server::HandlerPanics::Answer
 pub grpc_compio::server::HandlerPanics::Propagate
@@ -2611,6 +2596,21 @@ impl core::fmt::Debug for grpc_compio::server::HandlerPanics
 pub fn grpc_compio::server::HandlerPanics::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl core::marker::Copy for grpc_compio::server::HandlerPanics
 impl core::marker::StructuralPartialEq for grpc_compio::server::HandlerPanics
+#[non_exhaustive] pub enum grpc_compio::server::SlotPlacement
+pub grpc_compio::server::SlotPlacement::Explicit(alloc::vec::Vec<usize>)
+pub grpc_compio::server::SlotPlacement::Pack
+pub grpc_compio::server::SlotPlacement::Spread
+pub grpc_compio::server::SlotPlacement::Unpinned
+impl core::clone::Clone for grpc_compio::server::SlotPlacement
+pub fn grpc_compio::server::SlotPlacement::clone(&self) -> Self
+impl core::cmp::Eq for grpc_compio::server::SlotPlacement
+impl core::cmp::PartialEq for grpc_compio::server::SlotPlacement
+pub fn grpc_compio::server::SlotPlacement::eq(&self, &Self) -> bool
+impl core::default::Default for grpc_compio::server::SlotPlacement
+pub fn grpc_compio::server::SlotPlacement::default() -> Self
+impl core::fmt::Debug for grpc_compio::server::SlotPlacement
+pub fn grpc_compio::server::SlotPlacement::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for grpc_compio::server::SlotPlacement
 pub struct grpc_compio::server::Accepted
 impl grpc_compio::server::Accepted
 pub fn grpc_compio::server::Accepted::from_std(std::net::tcp::TcpStream) -> core::io::error::Result<Self>
@@ -2654,22 +2654,6 @@ pub fn grpc_compio::server::Call::take_parts(&mut self) -> (http::header::map::H
 pub fn grpc_compio::server::Call::uri(&self) -> &http::uri::Uri
 impl core::fmt::Debug for grpc_compio::server::Call
 pub fn grpc_compio::server::Call::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-#[non_exhaustive] pub struct grpc_compio::server::CoreStats
-pub grpc_compio::server::CoreStats::calls_in_flight: u64
-pub grpc_compio::server::CoreStats::connections: u64
-pub grpc_compio::server::CoreStats::core: grpc_compio::routing::CoreId
-pub grpc_compio::server::CoreStats::cpu: core::option::Option<usize>
-pub grpc_compio::server::CoreStats::routed_in: u64
-pub grpc_compio::server::CoreStats::routed_out: u64
-impl core::clone::Clone for grpc_compio::server::CoreStats
-pub fn grpc_compio::server::CoreStats::clone(&self) -> Self
-impl core::cmp::Eq for grpc_compio::server::CoreStats
-impl core::cmp::PartialEq for grpc_compio::server::CoreStats
-pub fn grpc_compio::server::CoreStats::eq(&self, &Self) -> bool
-impl core::fmt::Debug for grpc_compio::server::CoreStats
-pub fn grpc_compio::server::CoreStats::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-impl core::marker::Copy for grpc_compio::server::CoreStats
-impl core::marker::StructuralPartialEq for grpc_compio::server::CoreStats
 pub struct grpc_compio::server::Drain(_)
 impl grpc_compio::server::Drain
 pub fn grpc_compio::server::Drain::fire(&self, impl core::convert::Into<core::option::Option<core::time::Duration>>)
@@ -2784,36 +2768,36 @@ impl core::fmt::Debug for grpc_compio::server::LoadShed
 pub fn grpc_compio::server::LoadShed::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl core::marker::Copy for grpc_compio::server::LoadShed
 impl core::marker::StructuralPartialEq for grpc_compio::server::LoadShed
-pub struct grpc_compio::server::PerCore
-impl grpc_compio::server::PerCore
-pub fn grpc_compio::server::PerCore::cpu_placement(self, grpc_compio::server::CpuPlacement) -> Self
-pub fn grpc_compio::server::PerCore::new(usize) -> Self
-pub fn grpc_compio::server::PerCore::serve<F>(self, core::net::socket_addr::SocketAddr, F) -> core::result::Result<grpc_compio::server::PerCoreServer, grpc_compio::transport::Error> where F: core::ops::function::Fn(grpc_compio::routing::Core) -> grpc_compio::server::Router + core::marker::Send + core::marker::Sync + 'static
-pub fn grpc_compio::server::PerCore::serve_http3<F>(self, core::net::socket_addr::SocketAddr, F) -> core::result::Result<grpc_compio::server::PerCoreServer, grpc_compio::transport::Error> where F: core::ops::function::Fn(grpc_compio::routing::Core) -> grpc_compio::server::Router + core::marker::Send + core::marker::Sync + 'static
-pub fn grpc_compio::server::PerCore::serve_with<F, Fut>(self, F) -> core::result::Result<grpc_compio::server::PerCoreServer, grpc_compio::transport::Error> where F: core::ops::function::Fn(grpc_compio::routing::Core) -> Fut + core::marker::Send + core::marker::Sync + 'static, Fut: core::future::future::Future<Output = core::io::error::Result<(grpc_compio::server::Router, grpc_compio::server::Listener)>>
-pub async fn grpc_compio::server::PerCore::start<F>(self, core::net::socket_addr::SocketAddr, F) -> core::result::Result<grpc_compio::server::PerCoreServer, grpc_compio::transport::Error> where F: core::ops::function::Fn(grpc_compio::routing::Core) -> grpc_compio::server::Router + core::marker::Send + core::marker::Sync + 'static
-impl core::clone::Clone for grpc_compio::server::PerCore
-pub fn grpc_compio::server::PerCore::clone(&self) -> Self
-impl core::fmt::Debug for grpc_compio::server::PerCore
-pub fn grpc_compio::server::PerCore::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-pub struct grpc_compio::server::PerCoreServer
-impl grpc_compio::server::PerCoreServer
-pub fn grpc_compio::server::PerCoreServer::cpus(&self) -> &[core::option::Option<usize>]
-pub fn grpc_compio::server::PerCoreServer::join(self) -> core::result::Result<(), grpc_compio::transport::Error>
-pub fn grpc_compio::server::PerCoreServer::local_addr(&self) -> core::option::Option<core::net::socket_addr::SocketAddr>
-pub fn grpc_compio::server::PerCoreServer::shutdown(&self)
-pub fn grpc_compio::server::PerCoreServer::shutdown_with_grace(&self, core::time::Duration)
-pub fn grpc_compio::server::PerCoreServer::stats(&self) -> grpc_compio::server::PerCoreStats
-pub async fn grpc_compio::server::PerCoreServer::wait(self) -> core::result::Result<(), grpc_compio::transport::Error>
-impl core::fmt::Debug for grpc_compio::server::PerCoreServer
-pub fn grpc_compio::server::PerCoreServer::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-pub struct grpc_compio::server::PerCoreStats
-impl grpc_compio::server::PerCoreStats
-pub fn grpc_compio::server::PerCoreStats::cores(&self) -> impl core::iter::traits::iterator::Iterator<Item = grpc_compio::server::CoreStats> + '_
-impl core::clone::Clone for grpc_compio::server::PerCoreStats
-pub fn grpc_compio::server::PerCoreStats::clone(&self) -> Self
-impl core::fmt::Debug for grpc_compio::server::PerCoreStats
-pub fn grpc_compio::server::PerCoreStats::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub struct grpc_compio::server::PerSlot
+impl grpc_compio::server::PerSlot
+pub fn grpc_compio::server::PerSlot::new(usize) -> Self
+pub fn grpc_compio::server::PerSlot::serve<F>(self, core::net::socket_addr::SocketAddr, F) -> core::result::Result<grpc_compio::server::PerSlotServer, grpc_compio::transport::Error> where F: core::ops::function::Fn(grpc_compio::routing::Slot) -> grpc_compio::server::Router + core::marker::Send + core::marker::Sync + 'static
+pub fn grpc_compio::server::PerSlot::serve_http3<F>(self, core::net::socket_addr::SocketAddr, F) -> core::result::Result<grpc_compio::server::PerSlotServer, grpc_compio::transport::Error> where F: core::ops::function::Fn(grpc_compio::routing::Slot) -> grpc_compio::server::Router + core::marker::Send + core::marker::Sync + 'static
+pub fn grpc_compio::server::PerSlot::serve_with<F, Fut>(self, F) -> core::result::Result<grpc_compio::server::PerSlotServer, grpc_compio::transport::Error> where F: core::ops::function::Fn(grpc_compio::routing::Slot) -> Fut + core::marker::Send + core::marker::Sync + 'static, Fut: core::future::future::Future<Output = core::io::error::Result<(grpc_compio::server::Router, grpc_compio::server::Listener)>>
+pub fn grpc_compio::server::PerSlot::slot_placement(self, grpc_compio::server::SlotPlacement) -> Self
+pub async fn grpc_compio::server::PerSlot::start<F>(self, core::net::socket_addr::SocketAddr, F) -> core::result::Result<grpc_compio::server::PerSlotServer, grpc_compio::transport::Error> where F: core::ops::function::Fn(grpc_compio::routing::Slot) -> grpc_compio::server::Router + core::marker::Send + core::marker::Sync + 'static
+impl core::clone::Clone for grpc_compio::server::PerSlot
+pub fn grpc_compio::server::PerSlot::clone(&self) -> Self
+impl core::fmt::Debug for grpc_compio::server::PerSlot
+pub fn grpc_compio::server::PerSlot::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub struct grpc_compio::server::PerSlotServer
+impl grpc_compio::server::PerSlotServer
+pub fn grpc_compio::server::PerSlotServer::cpus(&self) -> &[core::option::Option<usize>]
+pub fn grpc_compio::server::PerSlotServer::join(self) -> core::result::Result<(), grpc_compio::transport::Error>
+pub fn grpc_compio::server::PerSlotServer::local_addr(&self) -> core::option::Option<core::net::socket_addr::SocketAddr>
+pub fn grpc_compio::server::PerSlotServer::shutdown(&self)
+pub fn grpc_compio::server::PerSlotServer::shutdown_with_grace(&self, core::time::Duration)
+pub fn grpc_compio::server::PerSlotServer::stats(&self) -> grpc_compio::server::PerSlotStats
+pub async fn grpc_compio::server::PerSlotServer::wait(self) -> core::result::Result<(), grpc_compio::transport::Error>
+impl core::fmt::Debug for grpc_compio::server::PerSlotServer
+pub fn grpc_compio::server::PerSlotServer::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub struct grpc_compio::server::PerSlotStats
+impl grpc_compio::server::PerSlotStats
+pub fn grpc_compio::server::PerSlotStats::slots(&self) -> impl core::iter::traits::iterator::Iterator<Item = grpc_compio::server::SlotStats> + '_
+impl core::clone::Clone for grpc_compio::server::PerSlotStats
+pub fn grpc_compio::server::PerSlotStats::clone(&self) -> Self
+impl core::fmt::Debug for grpc_compio::server::PerSlotStats
+pub fn grpc_compio::server::PerSlotStats::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub struct grpc_compio::server::Requests
 impl grpc_compio::server::Requests
 pub fn grpc_compio::server::Requests::into_streaming<T>(self, impl grpc_compio::codec::Decoder<Item = T, Error = grpc_compio::Status> + 'static) -> grpc_compio::codec::Streaming<T>
@@ -2917,9 +2901,6 @@ pub fn grpc_compio::server::Server::fallback(&mut self, impl grpc_compio::server
 impl grpc_compio::server::Server
 pub fn grpc_compio::server::Server::builder() -> Self
 impl grpc_compio::server::Server
-pub fn grpc_compio::server::Server::core(self, &grpc_compio::routing::Core) -> Self
-pub fn grpc_compio::server::Server::route_by(self, impl grpc_compio::routing::Placement, impl grpc_compio::routing::Router) -> Self
-impl grpc_compio::server::Server
 pub fn grpc_compio::server::Server::handshake_timeout(self, impl core::convert::Into<core::option::Option<core::time::Duration>>) -> Self
 pub fn grpc_compio::server::Server::http2_adaptive_window(self, impl core::convert::Into<core::option::Option<bool>>) -> Self
 pub fn grpc_compio::server::Server::http2_encoder_header_table_size(self, impl core::convert::Into<core::option::Option<u32>>) -> Self
@@ -2951,12 +2932,31 @@ pub fn grpc_compio::server::Server::tcp_nodelay(self, bool) -> Self
 pub fn grpc_compio::server::Server::tcp_tx_zerocopy(self, impl core::convert::Into<core::option::Option<usize>>) -> Self
 pub fn grpc_compio::server::Server::tcp_user_timeout(self, impl core::convert::Into<core::option::Option<core::time::Duration>>) -> Self
 pub fn grpc_compio::server::Server::timeout(self, impl core::convert::Into<core::option::Option<core::time::Duration>>) -> Self
+impl grpc_compio::server::Server
+pub fn grpc_compio::server::Server::route_by(self, impl grpc_compio::routing::Placement, impl grpc_compio::routing::Router) -> Self
+pub fn grpc_compio::server::Server::slot(self, &grpc_compio::routing::Slot) -> Self
 impl core::clone::Clone for grpc_compio::server::Server
 pub fn grpc_compio::server::Server::clone(&self) -> Self
 impl core::default::Default for grpc_compio::server::Server
 pub fn grpc_compio::server::Server::default() -> Self
 impl core::fmt::Debug for grpc_compio::server::Server
 pub fn grpc_compio::server::Server::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+#[non_exhaustive] pub struct grpc_compio::server::SlotStats
+pub grpc_compio::server::SlotStats::calls_in_flight: u64
+pub grpc_compio::server::SlotStats::connections: u64
+pub grpc_compio::server::SlotStats::cpu: core::option::Option<usize>
+pub grpc_compio::server::SlotStats::routed_in: u64
+pub grpc_compio::server::SlotStats::routed_out: u64
+pub grpc_compio::server::SlotStats::slot: grpc_compio::routing::SlotId
+impl core::clone::Clone for grpc_compio::server::SlotStats
+pub fn grpc_compio::server::SlotStats::clone(&self) -> Self
+impl core::cmp::Eq for grpc_compio::server::SlotStats
+impl core::cmp::PartialEq for grpc_compio::server::SlotStats
+pub fn grpc_compio::server::SlotStats::eq(&self, &Self) -> bool
+impl core::fmt::Debug for grpc_compio::server::SlotStats
+pub fn grpc_compio::server::SlotStats::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for grpc_compio::server::SlotStats
+impl core::marker::StructuralPartialEq for grpc_compio::server::SlotStats
 pub trait grpc_compio::server::BodyTranslator: core::marker::Send + 'static
 pub fn grpc_compio::server::BodyTranslator::request_data(&mut self, bytes::bytes::Bytes) -> core::result::Result<bytes::bytes::Bytes, grpc_compio::Status>
 pub fn grpc_compio::server::BodyTranslator::request_end(&mut self) -> core::result::Result<(), grpc_compio::Status>
@@ -2991,7 +2991,7 @@ impl<S: grpc_compio::server::Service, L: grpc_compio::service::Layer> grpc_compi
 pub fn grpc_compio::service::Layered<S, L>::call<'a>(&'a self, grpc_compio::server::Call) -> impl core::future::future::Future<Output = grpc_compio::Status> + 'a
 pub fn grpc_compio::service::Layered<S, L>::call_type(&self, &str) -> core::option::Option<grpc_compio::service::CallType>
 pub fn grpc_compio::service::Layered<S, L>::is_idempotent(&self, &str) -> bool
-pub fn grpc_compio::server::bind_http3_per_core(core::net::socket_addr::SocketAddr, usize) -> core::result::Result<alloc::vec::Vec<std::net::udp::UdpSocket>, grpc_compio::transport::Error>
+pub fn grpc_compio::server::bind_http3_per_slot(core::net::socket_addr::SocketAddr, usize) -> core::result::Result<alloc::vec::Vec<std::net::udp::UdpSocket>, grpc_compio::transport::Error>
 pub mod grpc_compio::service
 #[non_exhaustive] pub enum grpc_compio::service::CallType
 pub grpc_compio::service::CallType::BidiStreaming
@@ -3154,21 +3154,6 @@ pub grpc_compio::transport::server::Adapt::Respond(http::response::Response<byte
 pub grpc_compio::transport::server::Adapt::Translate(alloc::boxed::Box<dyn grpc_compio::server::BodyTranslator>)
 impl core::fmt::Debug for grpc_compio::server::Adapt
 pub fn grpc_compio::server::Adapt::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-#[non_exhaustive] pub enum grpc_compio::transport::server::CpuPlacement
-pub grpc_compio::transport::server::CpuPlacement::Explicit(alloc::vec::Vec<usize>)
-pub grpc_compio::transport::server::CpuPlacement::Pack
-pub grpc_compio::transport::server::CpuPlacement::Spread
-pub grpc_compio::transport::server::CpuPlacement::Unpinned
-impl core::clone::Clone for grpc_compio::server::CpuPlacement
-pub fn grpc_compio::server::CpuPlacement::clone(&self) -> Self
-impl core::cmp::Eq for grpc_compio::server::CpuPlacement
-impl core::cmp::PartialEq for grpc_compio::server::CpuPlacement
-pub fn grpc_compio::server::CpuPlacement::eq(&self, &Self) -> bool
-impl core::default::Default for grpc_compio::server::CpuPlacement
-pub fn grpc_compio::server::CpuPlacement::default() -> Self
-impl core::fmt::Debug for grpc_compio::server::CpuPlacement
-pub fn grpc_compio::server::CpuPlacement::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-impl core::marker::StructuralPartialEq for grpc_compio::server::CpuPlacement
 #[non_exhaustive] pub enum grpc_compio::transport::server::HandlerPanics
 pub grpc_compio::transport::server::HandlerPanics::Answer
 pub grpc_compio::transport::server::HandlerPanics::Propagate
@@ -3183,6 +3168,21 @@ impl core::fmt::Debug for grpc_compio::server::HandlerPanics
 pub fn grpc_compio::server::HandlerPanics::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl core::marker::Copy for grpc_compio::server::HandlerPanics
 impl core::marker::StructuralPartialEq for grpc_compio::server::HandlerPanics
+#[non_exhaustive] pub enum grpc_compio::transport::server::SlotPlacement
+pub grpc_compio::transport::server::SlotPlacement::Explicit(alloc::vec::Vec<usize>)
+pub grpc_compio::transport::server::SlotPlacement::Pack
+pub grpc_compio::transport::server::SlotPlacement::Spread
+pub grpc_compio::transport::server::SlotPlacement::Unpinned
+impl core::clone::Clone for grpc_compio::server::SlotPlacement
+pub fn grpc_compio::server::SlotPlacement::clone(&self) -> Self
+impl core::cmp::Eq for grpc_compio::server::SlotPlacement
+impl core::cmp::PartialEq for grpc_compio::server::SlotPlacement
+pub fn grpc_compio::server::SlotPlacement::eq(&self, &Self) -> bool
+impl core::default::Default for grpc_compio::server::SlotPlacement
+pub fn grpc_compio::server::SlotPlacement::default() -> Self
+impl core::fmt::Debug for grpc_compio::server::SlotPlacement
+pub fn grpc_compio::server::SlotPlacement::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for grpc_compio::server::SlotPlacement
 pub struct grpc_compio::transport::server::Accepted
 impl grpc_compio::server::Accepted
 pub fn grpc_compio::server::Accepted::from_std(std::net::tcp::TcpStream) -> core::io::error::Result<Self>
@@ -3226,22 +3226,6 @@ pub fn grpc_compio::server::Call::take_parts(&mut self) -> (http::header::map::H
 pub fn grpc_compio::server::Call::uri(&self) -> &http::uri::Uri
 impl core::fmt::Debug for grpc_compio::server::Call
 pub fn grpc_compio::server::Call::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-#[non_exhaustive] pub struct grpc_compio::transport::server::CoreStats
-pub grpc_compio::transport::server::CoreStats::calls_in_flight: u64
-pub grpc_compio::transport::server::CoreStats::connections: u64
-pub grpc_compio::transport::server::CoreStats::core: grpc_compio::routing::CoreId
-pub grpc_compio::transport::server::CoreStats::cpu: core::option::Option<usize>
-pub grpc_compio::transport::server::CoreStats::routed_in: u64
-pub grpc_compio::transport::server::CoreStats::routed_out: u64
-impl core::clone::Clone for grpc_compio::server::CoreStats
-pub fn grpc_compio::server::CoreStats::clone(&self) -> Self
-impl core::cmp::Eq for grpc_compio::server::CoreStats
-impl core::cmp::PartialEq for grpc_compio::server::CoreStats
-pub fn grpc_compio::server::CoreStats::eq(&self, &Self) -> bool
-impl core::fmt::Debug for grpc_compio::server::CoreStats
-pub fn grpc_compio::server::CoreStats::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-impl core::marker::Copy for grpc_compio::server::CoreStats
-impl core::marker::StructuralPartialEq for grpc_compio::server::CoreStats
 pub struct grpc_compio::transport::server::Drain(_)
 impl grpc_compio::server::Drain
 pub fn grpc_compio::server::Drain::fire(&self, impl core::convert::Into<core::option::Option<core::time::Duration>>)
@@ -3356,36 +3340,36 @@ impl core::fmt::Debug for grpc_compio::server::LoadShed
 pub fn grpc_compio::server::LoadShed::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl core::marker::Copy for grpc_compio::server::LoadShed
 impl core::marker::StructuralPartialEq for grpc_compio::server::LoadShed
-pub struct grpc_compio::transport::server::PerCore
-impl grpc_compio::server::PerCore
-pub fn grpc_compio::server::PerCore::cpu_placement(self, grpc_compio::server::CpuPlacement) -> Self
-pub fn grpc_compio::server::PerCore::new(usize) -> Self
-pub fn grpc_compio::server::PerCore::serve<F>(self, core::net::socket_addr::SocketAddr, F) -> core::result::Result<grpc_compio::server::PerCoreServer, grpc_compio::transport::Error> where F: core::ops::function::Fn(grpc_compio::routing::Core) -> grpc_compio::server::Router + core::marker::Send + core::marker::Sync + 'static
-pub fn grpc_compio::server::PerCore::serve_http3<F>(self, core::net::socket_addr::SocketAddr, F) -> core::result::Result<grpc_compio::server::PerCoreServer, grpc_compio::transport::Error> where F: core::ops::function::Fn(grpc_compio::routing::Core) -> grpc_compio::server::Router + core::marker::Send + core::marker::Sync + 'static
-pub fn grpc_compio::server::PerCore::serve_with<F, Fut>(self, F) -> core::result::Result<grpc_compio::server::PerCoreServer, grpc_compio::transport::Error> where F: core::ops::function::Fn(grpc_compio::routing::Core) -> Fut + core::marker::Send + core::marker::Sync + 'static, Fut: core::future::future::Future<Output = core::io::error::Result<(grpc_compio::server::Router, grpc_compio::server::Listener)>>
-pub async fn grpc_compio::server::PerCore::start<F>(self, core::net::socket_addr::SocketAddr, F) -> core::result::Result<grpc_compio::server::PerCoreServer, grpc_compio::transport::Error> where F: core::ops::function::Fn(grpc_compio::routing::Core) -> grpc_compio::server::Router + core::marker::Send + core::marker::Sync + 'static
-impl core::clone::Clone for grpc_compio::server::PerCore
-pub fn grpc_compio::server::PerCore::clone(&self) -> Self
-impl core::fmt::Debug for grpc_compio::server::PerCore
-pub fn grpc_compio::server::PerCore::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-pub struct grpc_compio::transport::server::PerCoreServer
-impl grpc_compio::server::PerCoreServer
-pub fn grpc_compio::server::PerCoreServer::cpus(&self) -> &[core::option::Option<usize>]
-pub fn grpc_compio::server::PerCoreServer::join(self) -> core::result::Result<(), grpc_compio::transport::Error>
-pub fn grpc_compio::server::PerCoreServer::local_addr(&self) -> core::option::Option<core::net::socket_addr::SocketAddr>
-pub fn grpc_compio::server::PerCoreServer::shutdown(&self)
-pub fn grpc_compio::server::PerCoreServer::shutdown_with_grace(&self, core::time::Duration)
-pub fn grpc_compio::server::PerCoreServer::stats(&self) -> grpc_compio::server::PerCoreStats
-pub async fn grpc_compio::server::PerCoreServer::wait(self) -> core::result::Result<(), grpc_compio::transport::Error>
-impl core::fmt::Debug for grpc_compio::server::PerCoreServer
-pub fn grpc_compio::server::PerCoreServer::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-pub struct grpc_compio::transport::server::PerCoreStats
-impl grpc_compio::server::PerCoreStats
-pub fn grpc_compio::server::PerCoreStats::cores(&self) -> impl core::iter::traits::iterator::Iterator<Item = grpc_compio::server::CoreStats> + '_
-impl core::clone::Clone for grpc_compio::server::PerCoreStats
-pub fn grpc_compio::server::PerCoreStats::clone(&self) -> Self
-impl core::fmt::Debug for grpc_compio::server::PerCoreStats
-pub fn grpc_compio::server::PerCoreStats::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub struct grpc_compio::transport::server::PerSlot
+impl grpc_compio::server::PerSlot
+pub fn grpc_compio::server::PerSlot::new(usize) -> Self
+pub fn grpc_compio::server::PerSlot::serve<F>(self, core::net::socket_addr::SocketAddr, F) -> core::result::Result<grpc_compio::server::PerSlotServer, grpc_compio::transport::Error> where F: core::ops::function::Fn(grpc_compio::routing::Slot) -> grpc_compio::server::Router + core::marker::Send + core::marker::Sync + 'static
+pub fn grpc_compio::server::PerSlot::serve_http3<F>(self, core::net::socket_addr::SocketAddr, F) -> core::result::Result<grpc_compio::server::PerSlotServer, grpc_compio::transport::Error> where F: core::ops::function::Fn(grpc_compio::routing::Slot) -> grpc_compio::server::Router + core::marker::Send + core::marker::Sync + 'static
+pub fn grpc_compio::server::PerSlot::serve_with<F, Fut>(self, F) -> core::result::Result<grpc_compio::server::PerSlotServer, grpc_compio::transport::Error> where F: core::ops::function::Fn(grpc_compio::routing::Slot) -> Fut + core::marker::Send + core::marker::Sync + 'static, Fut: core::future::future::Future<Output = core::io::error::Result<(grpc_compio::server::Router, grpc_compio::server::Listener)>>
+pub fn grpc_compio::server::PerSlot::slot_placement(self, grpc_compio::server::SlotPlacement) -> Self
+pub async fn grpc_compio::server::PerSlot::start<F>(self, core::net::socket_addr::SocketAddr, F) -> core::result::Result<grpc_compio::server::PerSlotServer, grpc_compio::transport::Error> where F: core::ops::function::Fn(grpc_compio::routing::Slot) -> grpc_compio::server::Router + core::marker::Send + core::marker::Sync + 'static
+impl core::clone::Clone for grpc_compio::server::PerSlot
+pub fn grpc_compio::server::PerSlot::clone(&self) -> Self
+impl core::fmt::Debug for grpc_compio::server::PerSlot
+pub fn grpc_compio::server::PerSlot::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub struct grpc_compio::transport::server::PerSlotServer
+impl grpc_compio::server::PerSlotServer
+pub fn grpc_compio::server::PerSlotServer::cpus(&self) -> &[core::option::Option<usize>]
+pub fn grpc_compio::server::PerSlotServer::join(self) -> core::result::Result<(), grpc_compio::transport::Error>
+pub fn grpc_compio::server::PerSlotServer::local_addr(&self) -> core::option::Option<core::net::socket_addr::SocketAddr>
+pub fn grpc_compio::server::PerSlotServer::shutdown(&self)
+pub fn grpc_compio::server::PerSlotServer::shutdown_with_grace(&self, core::time::Duration)
+pub fn grpc_compio::server::PerSlotServer::stats(&self) -> grpc_compio::server::PerSlotStats
+pub async fn grpc_compio::server::PerSlotServer::wait(self) -> core::result::Result<(), grpc_compio::transport::Error>
+impl core::fmt::Debug for grpc_compio::server::PerSlotServer
+pub fn grpc_compio::server::PerSlotServer::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub struct grpc_compio::transport::server::PerSlotStats
+impl grpc_compio::server::PerSlotStats
+pub fn grpc_compio::server::PerSlotStats::slots(&self) -> impl core::iter::traits::iterator::Iterator<Item = grpc_compio::server::SlotStats> + '_
+impl core::clone::Clone for grpc_compio::server::PerSlotStats
+pub fn grpc_compio::server::PerSlotStats::clone(&self) -> Self
+impl core::fmt::Debug for grpc_compio::server::PerSlotStats
+pub fn grpc_compio::server::PerSlotStats::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub struct grpc_compio::transport::server::Requests
 impl grpc_compio::server::Requests
 pub fn grpc_compio::server::Requests::into_streaming<T>(self, impl grpc_compio::codec::Decoder<Item = T, Error = grpc_compio::Status> + 'static) -> grpc_compio::codec::Streaming<T>
@@ -3489,9 +3473,6 @@ pub fn grpc_compio::server::Server::fallback(&mut self, impl grpc_compio::server
 impl grpc_compio::server::Server
 pub fn grpc_compio::server::Server::builder() -> Self
 impl grpc_compio::server::Server
-pub fn grpc_compio::server::Server::core(self, &grpc_compio::routing::Core) -> Self
-pub fn grpc_compio::server::Server::route_by(self, impl grpc_compio::routing::Placement, impl grpc_compio::routing::Router) -> Self
-impl grpc_compio::server::Server
 pub fn grpc_compio::server::Server::handshake_timeout(self, impl core::convert::Into<core::option::Option<core::time::Duration>>) -> Self
 pub fn grpc_compio::server::Server::http2_adaptive_window(self, impl core::convert::Into<core::option::Option<bool>>) -> Self
 pub fn grpc_compio::server::Server::http2_encoder_header_table_size(self, impl core::convert::Into<core::option::Option<u32>>) -> Self
@@ -3523,12 +3504,31 @@ pub fn grpc_compio::server::Server::tcp_nodelay(self, bool) -> Self
 pub fn grpc_compio::server::Server::tcp_tx_zerocopy(self, impl core::convert::Into<core::option::Option<usize>>) -> Self
 pub fn grpc_compio::server::Server::tcp_user_timeout(self, impl core::convert::Into<core::option::Option<core::time::Duration>>) -> Self
 pub fn grpc_compio::server::Server::timeout(self, impl core::convert::Into<core::option::Option<core::time::Duration>>) -> Self
+impl grpc_compio::server::Server
+pub fn grpc_compio::server::Server::route_by(self, impl grpc_compio::routing::Placement, impl grpc_compio::routing::Router) -> Self
+pub fn grpc_compio::server::Server::slot(self, &grpc_compio::routing::Slot) -> Self
 impl core::clone::Clone for grpc_compio::server::Server
 pub fn grpc_compio::server::Server::clone(&self) -> Self
 impl core::default::Default for grpc_compio::server::Server
 pub fn grpc_compio::server::Server::default() -> Self
 impl core::fmt::Debug for grpc_compio::server::Server
 pub fn grpc_compio::server::Server::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+#[non_exhaustive] pub struct grpc_compio::transport::server::SlotStats
+pub grpc_compio::transport::server::SlotStats::calls_in_flight: u64
+pub grpc_compio::transport::server::SlotStats::connections: u64
+pub grpc_compio::transport::server::SlotStats::cpu: core::option::Option<usize>
+pub grpc_compio::transport::server::SlotStats::routed_in: u64
+pub grpc_compio::transport::server::SlotStats::routed_out: u64
+pub grpc_compio::transport::server::SlotStats::slot: grpc_compio::routing::SlotId
+impl core::clone::Clone for grpc_compio::server::SlotStats
+pub fn grpc_compio::server::SlotStats::clone(&self) -> Self
+impl core::cmp::Eq for grpc_compio::server::SlotStats
+impl core::cmp::PartialEq for grpc_compio::server::SlotStats
+pub fn grpc_compio::server::SlotStats::eq(&self, &Self) -> bool
+impl core::fmt::Debug for grpc_compio::server::SlotStats
+pub fn grpc_compio::server::SlotStats::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for grpc_compio::server::SlotStats
+impl core::marker::StructuralPartialEq for grpc_compio::server::SlotStats
 pub trait grpc_compio::transport::server::BodyTranslator: core::marker::Send + 'static
 pub fn grpc_compio::transport::server::BodyTranslator::request_data(&mut self, bytes::bytes::Bytes) -> core::result::Result<bytes::bytes::Bytes, grpc_compio::Status>
 pub fn grpc_compio::transport::server::BodyTranslator::request_end(&mut self) -> core::result::Result<(), grpc_compio::Status>
@@ -3563,7 +3563,7 @@ impl<S: grpc_compio::server::Service, L: grpc_compio::service::Layer> grpc_compi
 pub fn grpc_compio::service::Layered<S, L>::call<'a>(&'a self, grpc_compio::server::Call) -> impl core::future::future::Future<Output = grpc_compio::Status> + 'a
 pub fn grpc_compio::service::Layered<S, L>::call_type(&self, &str) -> core::option::Option<grpc_compio::service::CallType>
 pub fn grpc_compio::service::Layered<S, L>::is_idempotent(&self, &str) -> bool
-pub fn grpc_compio::transport::server::bind_http3_per_core(core::net::socket_addr::SocketAddr, usize) -> core::result::Result<alloc::vec::Vec<std::net::udp::UdpSocket>, grpc_compio::transport::Error>
+pub fn grpc_compio::transport::server::bind_http3_per_slot(core::net::socket_addr::SocketAddr, usize) -> core::result::Result<alloc::vec::Vec<std::net::udp::UdpSocket>, grpc_compio::transport::Error>
 #[non_exhaustive] pub enum grpc_compio::transport::CongestionControl
 pub grpc_compio::transport::CongestionControl::Bbr
 pub grpc_compio::transport::CongestionControl::Cubic
@@ -3904,9 +3904,6 @@ pub fn grpc_compio::server::Server::fallback(&mut self, impl grpc_compio::server
 impl grpc_compio::server::Server
 pub fn grpc_compio::server::Server::builder() -> Self
 impl grpc_compio::server::Server
-pub fn grpc_compio::server::Server::core(self, &grpc_compio::routing::Core) -> Self
-pub fn grpc_compio::server::Server::route_by(self, impl grpc_compio::routing::Placement, impl grpc_compio::routing::Router) -> Self
-impl grpc_compio::server::Server
 pub fn grpc_compio::server::Server::handshake_timeout(self, impl core::convert::Into<core::option::Option<core::time::Duration>>) -> Self
 pub fn grpc_compio::server::Server::http2_adaptive_window(self, impl core::convert::Into<core::option::Option<bool>>) -> Self
 pub fn grpc_compio::server::Server::http2_encoder_header_table_size(self, impl core::convert::Into<core::option::Option<u32>>) -> Self
@@ -3938,6 +3935,9 @@ pub fn grpc_compio::server::Server::tcp_nodelay(self, bool) -> Self
 pub fn grpc_compio::server::Server::tcp_tx_zerocopy(self, impl core::convert::Into<core::option::Option<usize>>) -> Self
 pub fn grpc_compio::server::Server::tcp_user_timeout(self, impl core::convert::Into<core::option::Option<core::time::Duration>>) -> Self
 pub fn grpc_compio::server::Server::timeout(self, impl core::convert::Into<core::option::Option<core::time::Duration>>) -> Self
+impl grpc_compio::server::Server
+pub fn grpc_compio::server::Server::route_by(self, impl grpc_compio::routing::Placement, impl grpc_compio::routing::Router) -> Self
+pub fn grpc_compio::server::Server::slot(self, &grpc_compio::routing::Slot) -> Self
 impl core::clone::Clone for grpc_compio::server::Server
 pub fn grpc_compio::server::Server::clone(&self) -> Self
 impl core::default::Default for grpc_compio::server::Server

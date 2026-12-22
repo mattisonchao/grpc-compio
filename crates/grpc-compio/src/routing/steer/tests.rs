@@ -1,6 +1,6 @@
 use super::*;
 
-const VALID: &[u8] = b"CONNECT core-3:50051 HTTP/1.1\r\nHost: core-3:50051\r\n\r\n";
+const VALID: &[u8] = b"CONNECT slot-3:50051 HTTP/1.1\r\nHost: slot-3:50051\r\n\r\n";
 
 /// Feeds `input` in the given chunks, stopping at the first final
 /// decision, and appends the bytes not fed yet to its `bytes` or `rest`,
@@ -21,8 +21,8 @@ fn feed<'a>(chunks: impl IntoIterator<Item = &'a [u8]>) -> Decision {
         Decision::Plain { bytes } => Decision::Plain {
             bytes: join(&bytes),
         },
-        Decision::Steer { core, rest } => Decision::Steer {
-            core,
+        Decision::Steer { slot, rest } => Decision::Steer {
+            slot,
             rest: join(&rest),
         },
         other => other,
@@ -54,8 +54,8 @@ fn feed_look<'a>(chunks: impl IntoIterator<Item = &'a [u8]>) -> Decision {
         Decision::Plain { bytes } => Decision::Plain {
             bytes: join(&bytes),
         },
-        Decision::Steer { core, rest } => Decision::Steer {
-            core,
+        Decision::Steer { slot, rest } => Decision::Steer {
+            slot,
             rest: join(&rest),
         },
         other => other,
@@ -111,9 +111,9 @@ fn decide_all_ways(input: &[u8]) -> Decision {
     once
 }
 
-fn steer(core: u32, rest: &[u8]) -> Decision {
+fn steer(slot: u32, rest: &[u8]) -> Decision {
     Decision::Steer {
-        core,
+        slot,
         rest: Bytes::copy_from_slice(rest),
     }
 }
@@ -136,16 +136,16 @@ fn request(target: &str, headers: &str) -> Vec<u8> {
 fn steers_a_valid_request() {
     assert_eq!(decide_all_ways(VALID), steer(3, b""));
     let cases: &[(&[u8], u32)] = &[
-            (b"CONNECT core-0:1 HTTP/1.1\r\n\r\n", 0),
-            (b"CONNECT core-7:0 HTTP/1.0\r\n\r\n", 7),
-            (b"CONNECT core-4294967295:65535 HTTP/1.1\r\n\r\n", u32::MAX),
+            (b"CONNECT slot-0:1 HTTP/1.1\r\n\r\n", 0),
+            (b"CONNECT slot-7:0 HTTP/1.0\r\n\r\n", 7),
+            (b"CONNECT slot-4294967295:65535 HTTP/1.1\r\n\r\n", u32::MAX),
             (
-                b"CONNECT core-12:443 HTTP/1.1\r\nhOsT: elsewhere:1\r\nUser-Agent: x/1\r\nX-Empty:\r\nX-Tab:\ta\tb \r\n\r\n",
+                b"CONNECT slot-12:443 HTTP/1.1\r\nhOsT: elsewhere:1\r\nUser-Agent: x/1\r\nX-Empty:\r\nX-Tab:\ta\tb \r\n\r\n",
                 12,
             ),
         ];
-    for &(input, core) in cases {
-        assert_eq!(decide_all_ways(input), steer(core, b""), "{input:?}");
+    for &(input, slot) in cases {
+        assert_eq!(decide_all_ways(input), steer(slot, b""), "{input:?}");
     }
 }
 
@@ -165,10 +165,10 @@ fn serves_other_bytes_unchanged() {
         b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n",
         &[0x16, 0x03, 0x01, 0x02, 0x00, 0x01],
         b"GET / HTTP/1.1\r\n\r\n",
-        b"connect core-1:1 HTTP/1.1\r\n\r\n",
-        b"CONNECTcore-1:1 HTTP/1.1\r\n\r\n",
-        b"CONNECT\tcore-1:1 HTTP/1.1\r\n\r\n",
-        b" CONNECT core-1:1 HTTP/1.1\r\n\r\n",
+        b"connect slot-1:1 HTTP/1.1\r\n\r\n",
+        b"CONNECTslot-1:1 HTTP/1.1\r\n\r\n",
+        b"CONNECT\tslot-1:1 HTTP/1.1\r\n\r\n",
+        b" CONNECT slot-1:1 HTTP/1.1\r\n\r\n",
         b"\0",
     ];
     for &input in cases {
@@ -206,10 +206,10 @@ fn waits_for_an_incomplete_head() {
         b"",
         b"C",
         b"CONNECT ",
-        b"CONNECT core-1:1 HTTP/1.1",
-        b"CONNECT core-1:1 HTTP/1.1\r\n",
-        b"CONNECT core-1:1 HTTP/1.1\r\nHost: x\r\n\r",
-        b"CONNECT core-1:1 HTTP/1.1\r",
+        b"CONNECT slot-1:1 HTTP/1.1",
+        b"CONNECT slot-1:1 HTTP/1.1\r\n",
+        b"CONNECT slot-1:1 HTTP/1.1\r\nHost: x\r\n\r",
+        b"CONNECT slot-1:1 HTTP/1.1\r",
     ];
     for &input in cases {
         assert_eq!(decide_all_ways(input), Decision::NeedMore, "{input:?}");
@@ -221,33 +221,33 @@ fn refuses_other_targets_and_bad_request_lines() {
     let cases: &[&[u8]] = &[
         b"CONNECT example.com:443 HTTP/1.1\r\n\r\n",
         b"CONNECT 127.0.0.1:50051 HTTP/1.1\r\n\r\n",
-        b"CONNECT core-1.example.com:443 HTTP/1.1\r\n\r\n",
-        b"CONNECT Core-1:443 HTTP/1.1\r\n\r\n",
-        b"CONNECT core1:443 HTTP/1.1\r\n\r\n",
-        b"CONNECT core-1 HTTP/1.1\r\n\r\n",
-        b"CONNECT core-1: HTTP/1.1\r\n\r\n",
-        b"CONNECT core-1:443:1 HTTP/1.1\r\n\r\n",
-        b"CONNECT core-1:65536 HTTP/1.1\r\n\r\n",
-        b"CONNECT core-1:-1 HTTP/1.1\r\n\r\n",
-        b"CONNECT core-1:+1 HTTP/1.1\r\n\r\n",
-        b"CONNECT core-1:0443 HTTP/1.1\r\n\r\n",
-        b"CONNECT core-:443 HTTP/1.1\r\n\r\n",
-        b"CONNECT core-01:443 HTTP/1.1\r\n\r\n",
-        b"CONNECT core-00:443 HTTP/1.1\r\n\r\n",
-        b"CONNECT core-+1:443 HTTP/1.1\r\n\r\n",
-        b"CONNECT core--1:443 HTTP/1.1\r\n\r\n",
-        b"CONNECT core- 1:443 HTTP/1.1\r\n\r\n",
-        b"CONNECT core-1x:443 HTTP/1.1\r\n\r\n",
-        b"CONNECT core-4294967296:443 HTTP/1.1\r\n\r\n",
-        b"CONNECT core-99999999999999999999999:443 HTTP/1.1\r\n\r\n",
-        b"CONNECT core-1:443 HTTP/2.0\r\n\r\n",
-        b"CONNECT core-1:443 HTTP/1.2\r\n\r\n",
-        b"CONNECT core-1:443 http/1.1\r\n\r\n",
-        b"CONNECT core-1:443\r\n\r\n",
-        b"CONNECT core-1:443  HTTP/1.1\r\n\r\n",
-        b"CONNECT  core-1:443 HTTP/1.1\r\n\r\n",
-        b"CONNECT core-1:443 HTTP/1.1 \r\n\r\n",
-        b"CONNECT core-1:443 HTTP/1.1 x\r\n\r\n",
+        b"CONNECT slot-1.example.com:443 HTTP/1.1\r\n\r\n",
+        b"CONNECT Slot-1:443 HTTP/1.1\r\n\r\n",
+        b"CONNECT slot1:443 HTTP/1.1\r\n\r\n",
+        b"CONNECT slot-1 HTTP/1.1\r\n\r\n",
+        b"CONNECT slot-1: HTTP/1.1\r\n\r\n",
+        b"CONNECT slot-1:443:1 HTTP/1.1\r\n\r\n",
+        b"CONNECT slot-1:65536 HTTP/1.1\r\n\r\n",
+        b"CONNECT slot-1:-1 HTTP/1.1\r\n\r\n",
+        b"CONNECT slot-1:+1 HTTP/1.1\r\n\r\n",
+        b"CONNECT slot-1:0443 HTTP/1.1\r\n\r\n",
+        b"CONNECT slot-:443 HTTP/1.1\r\n\r\n",
+        b"CONNECT slot-01:443 HTTP/1.1\r\n\r\n",
+        b"CONNECT slot-00:443 HTTP/1.1\r\n\r\n",
+        b"CONNECT slot-+1:443 HTTP/1.1\r\n\r\n",
+        b"CONNECT slot--1:443 HTTP/1.1\r\n\r\n",
+        b"CONNECT slot- 1:443 HTTP/1.1\r\n\r\n",
+        b"CONNECT slot-1x:443 HTTP/1.1\r\n\r\n",
+        b"CONNECT slot-4294967296:443 HTTP/1.1\r\n\r\n",
+        b"CONNECT slot-99999999999999999999999:443 HTTP/1.1\r\n\r\n",
+        b"CONNECT slot-1:443 HTTP/2.0\r\n\r\n",
+        b"CONNECT slot-1:443 HTTP/1.2\r\n\r\n",
+        b"CONNECT slot-1:443 http/1.1\r\n\r\n",
+        b"CONNECT slot-1:443\r\n\r\n",
+        b"CONNECT slot-1:443  HTTP/1.1\r\n\r\n",
+        b"CONNECT  slot-1:443 HTTP/1.1\r\n\r\n",
+        b"CONNECT slot-1:443 HTTP/1.1 \r\n\r\n",
+        b"CONNECT slot-1:443 HTTP/1.1 x\r\n\r\n",
         b"CONNECT \r\n\r\n",
     ];
     for &input in cases {
@@ -259,24 +259,24 @@ fn refuses_other_targets_and_bad_request_lines() {
 #[test]
 fn refuses_smuggling() {
     let cases: &[&[u8]] = &[
-        b"CONNECT core-1:443 HTTP/1.1\r\nContent-Length: 5\r\n\r\nhello",
-        b"CONNECT core-1:443 HTTP/1.1\r\ncontent-length: 0\r\n\r\n",
-        b"CONNECT core-1:443 HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n",
-        b"CONNECT core-1:443 HTTP/1.1\r\nTRANSFER-ENCODING: identity\r\n\r\n",
+        b"CONNECT slot-1:443 HTTP/1.1\r\nContent-Length: 5\r\n\r\nhello",
+        b"CONNECT slot-1:443 HTTP/1.1\r\ncontent-length: 0\r\n\r\n",
+        b"CONNECT slot-1:443 HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n",
+        b"CONNECT slot-1:443 HTTP/1.1\r\nTRANSFER-ENCODING: identity\r\n\r\n",
         // Whitespace before the colon hides the name from some parsers.
-        b"CONNECT core-1:443 HTTP/1.1\r\nContent-Length : 5\r\n\r\n",
-        b"CONNECT core-1:443 HTTP/1.1\r\nHost: a\r\n folded\r\n\r\n",
-        b"CONNECT core-1:443 HTTP/1.1\r\nHost: a\r\n\tfolded\r\n\r\n",
-        b"CONNECT core-1:443 HTTP/1.1\r\n Host: a\r\n\r\n",
-        b"CONNECT core-1:443 HTTP/1.1\nHost: a\n\n",
-        b"CONNECT core-1:443 HTTP/1.1\r\nHost: a\n\r\n",
-        b"CONNECT core-1:443 HTTP/1.1\r\n\n",
-        b"CONNECT core-1:443 HTTP/1.1\rHost: a\r\n\r\n",
-        b"CONNECT core-1:443 HTTP/1.1\r\nHost: a\rb\r\n\r\n",
-        b"CONNECT core-1:443 HTTP/1.1\r\nHost: a\0\r\n\r\n",
-        b"CONNECT core-1:443 HTTP/1.1\r\nno-colon\r\n\r\n",
-        b"CONNECT core-1:443 HTTP/1.1\r\n: empty-name\r\n\r\n",
-        b"CONNECT core-1:443 HTTP/1.1\r\nBad Name: x\r\n\r\n",
+        b"CONNECT slot-1:443 HTTP/1.1\r\nContent-Length : 5\r\n\r\n",
+        b"CONNECT slot-1:443 HTTP/1.1\r\nHost: a\r\n folded\r\n\r\n",
+        b"CONNECT slot-1:443 HTTP/1.1\r\nHost: a\r\n\tfolded\r\n\r\n",
+        b"CONNECT slot-1:443 HTTP/1.1\r\n Host: a\r\n\r\n",
+        b"CONNECT slot-1:443 HTTP/1.1\nHost: a\n\n",
+        b"CONNECT slot-1:443 HTTP/1.1\r\nHost: a\n\r\n",
+        b"CONNECT slot-1:443 HTTP/1.1\r\n\n",
+        b"CONNECT slot-1:443 HTTP/1.1\rHost: a\r\n\r\n",
+        b"CONNECT slot-1:443 HTTP/1.1\r\nHost: a\rb\r\n\r\n",
+        b"CONNECT slot-1:443 HTTP/1.1\r\nHost: a\0\r\n\r\n",
+        b"CONNECT slot-1:443 HTTP/1.1\r\nno-colon\r\n\r\n",
+        b"CONNECT slot-1:443 HTTP/1.1\r\n: empty-name\r\n\r\n",
+        b"CONNECT slot-1:443 HTTP/1.1\r\nBad Name: x\r\n\r\n",
     ];
     for &input in cases {
         let decision = decide_all_ways(input);
@@ -286,7 +286,7 @@ fn refuses_smuggling() {
 
 #[test]
 fn refuses_a_bare_line_feed_without_waiting_for_the_head_to_end() {
-    let input = b"CONNECT core-1:443 HTTP/1.1\nHost";
+    let input = b"CONNECT slot-1:443 HTTP/1.1\nHost";
     assert!(is_refused(&decide_all_ways(input)));
 }
 
@@ -294,9 +294,9 @@ fn refuses_a_bare_line_feed_without_waiting_for_the_head_to_end() {
 fn limits_the_head_to_1024_bytes() {
     /// A valid head of exactly `len` bytes, padded with a header.
     fn head_of(len: usize) -> Vec<u8> {
-        let base = request("core-5:443", "X-Pad: \r\n").len();
+        let base = request("slot-5:443", "X-Pad: \r\n").len();
         let head = request(
-            "core-5:443",
+            "slot-5:443",
             &format!("X-Pad: {}\r\n", "a".repeat(len - base)),
         );
         assert_eq!(head.len(), len, "the padding is off");
@@ -314,29 +314,29 @@ fn limits_the_head_to_1024_bytes() {
     assert_eq!(steering.read(&over[..MAX_HEAD - 1]), Decision::NeedMore);
     assert!(is_refused(&steering.read(&over[MAX_HEAD - 1..MAX_HEAD])));
 
-    let endless = [b"CONNECT core-5:443 HTTP/1.1\r\n".as_slice(), &[b'a'; 2000]].concat();
+    let endless = [b"CONNECT slot-5:443 HTTP/1.1\r\n".as_slice(), &[b'a'; 2000]].concat();
     assert!(is_refused(&whole(&endless)));
     assert!(is_refused(&byte_by_byte(&endless)));
 }
 
 #[test]
-fn core_number_edges() {
+fn slot_number_edges() {
     let cases: &[(&str, Option<u32>)] = &[
-        ("core-0:1", Some(0)),
-        ("core-1:1", Some(1)),
-        ("core-10:1", Some(10)),
-        ("core-4294967295:1", Some(u32::MAX)),
-        ("core-4294967296:1", None),
-        ("core-:1", None),
-        ("core-01:1", None),
-        ("core-007:1", None),
-        ("core-+1:1", None),
-        ("core-1e3:1", None),
+        ("slot-0:1", Some(0)),
+        ("slot-1:1", Some(1)),
+        ("slot-10:1", Some(10)),
+        ("slot-4294967295:1", Some(u32::MAX)),
+        ("slot-4294967296:1", None),
+        ("slot-:1", None),
+        ("slot-01:1", None),
+        ("slot-007:1", None),
+        ("slot-+1:1", None),
+        ("slot-1e3:1", None),
     ];
-    for &(target, core) in cases {
+    for &(target, slot) in cases {
         let decision = decide_all_ways(&request(target, ""));
-        match core {
-            Some(core) => assert_eq!(decision, steer(core, b""), "{target}"),
+        match slot {
+            Some(slot) => assert_eq!(decision, steer(slot, b""), "{target}"),
             None => assert!(is_refused(&decision), "{target}: {decision:?}"),
         }
     }
@@ -346,11 +346,11 @@ fn core_number_edges() {
 fn replies() {
     assert_eq!(
         &accepted_reply(0)[..],
-        b"HTTP/1.1 200 OK\r\nX-Core-Id: 0\r\n\r\n"
+        b"HTTP/1.1 200 OK\r\nX-Slot-Id: 0\r\n\r\n"
     );
     assert_eq!(
         &accepted_reply(u32::MAX)[..],
-        b"HTTP/1.1 200 OK\r\nX-Core-Id: 4294967295\r\n\r\n"
+        b"HTTP/1.1 200 OK\r\nX-Slot-Id: 4294967295\r\n\r\n"
     );
     assert_eq!(
         REFUSED_REPLY,
@@ -372,10 +372,10 @@ fn fuzz_mutations() {
     };
     let seeds: &[&[u8]] = &[
         VALID,
-        b"CONNECT core-0:1 HTTP/1.0\r\n\r\n\x16\x03\x01",
+        b"CONNECT slot-0:1 HTTP/1.0\r\n\r\n\x16\x03\x01",
         b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n",
     ];
-    let alphabet = b"CONNECT core-0123456789:HTTP/1.\r\n \tLengthTransfer-Encoding\0\x16";
+    let alphabet = b"CONNECT slot-0123456789:HTTP/1.\r\n \tLengthTransfer-Encoding\0\x16";
     for round in 0..3000 {
         let mut input = seeds[round % seeds.len()].to_vec();
         for _ in 0..1 + next() % 4 {

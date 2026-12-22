@@ -48,8 +48,8 @@ impl XdsClientBuilder {
     /// set to `target`: the channel target the client serves, as
     /// `xds:///service`, or `#server` for an xDS-enabled server's client.
     ///
-    /// The client of each core records its own view: gauges report the
-    /// latest value of any core, which agree as long as the cores watch the
+    /// The client of each slot records its own view: gauges report the
+    /// latest value of any slot, which agree as long as the slots watch the
     /// same resources.
     pub fn metrics_recorder(
         mut self,

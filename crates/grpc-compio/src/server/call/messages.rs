@@ -47,7 +47,7 @@ impl<S: ServerStream> CallState<S> {
         self.observed = observed;
     }
 
-    /// Counts the call's request bytes against its core's memory budget.
+    /// Counts the call's request bytes against its slot's memory budget.
     pub(crate) fn count_against(&mut self, budget: Budget) {
         self.inbound.budget = Some(budget);
     }

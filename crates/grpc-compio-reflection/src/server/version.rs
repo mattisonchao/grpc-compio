@@ -116,7 +116,7 @@ macro_rules! version {
             use crate::pb::$version::{ServerReflectionRequest, ServerReflectionResponse};
             use crate::server::index::Index;
 
-            /// The reflection service bound to one core (not `Send`). Get
+            /// The reflection service bound to one slot (not `Send`). Get
             /// one through [`Reflection`](crate::server::Reflection) or
             /// [`Builder`](crate::server::Builder).
             #[derive(Debug)]

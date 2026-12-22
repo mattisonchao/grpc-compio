@@ -1,18 +1,18 @@
-//! `e2e-server`: the e2e service on every core of one port, as a deployed
+//! `e2e-server`: the e2e service on every slot of one port, as a deployed
 //! grpc-compio server runs.
 //!
 //! ```text
-//! e2e-server [--addr 127.0.0.1:0] [--cores 2] [--name NAME]
+//! e2e-server [--addr 127.0.0.1:0] [--slots 2] [--name NAME]
 //!            [--tls-dir DIR] [--http3] [--route]
 //! ```
 //!
 //! - `--tls-dir DIR`: TLS with `DIR/cert.pem` and `DIR/key.pem`.
 //! - `--http3`: HTTP/3 too, on the same port (needs `--tls-dir`), with
 //!   connection-ID steering.
-//! - `--route`: core routing by the `shard-id` header, shard `k` owned by
-//!   core `k % cores`.
+//! - `--route`: slot routing by the `shard-id` header, shard `k` owned by
+//!   slot `k % slots`.
 //!
-//! It prints `LISTENING <addr>` once every core listens. A `shutdown` line
+//! It prints `LISTENING <addr>` once every slot listens. A `shutdown` line
 //! on stdin, or stdin closing, starts a graceful shutdown (`SHUTTING-DOWN`);
 //! it prints `STOPPED` and exits 0 once every call has ended.
 
@@ -28,15 +28,15 @@ use futures_util::stream::LocalBoxStream;
 use futures_util::stream::StreamExt;
 use grpc_compio::codec::Streaming;
 use grpc_compio::metadata::MetadataMap;
-use grpc_compio::routing::Core;
-use grpc_compio::routing::CoreId;
 use grpc_compio::routing::Lookup;
 use grpc_compio::routing::Placement;
 use grpc_compio::routing::Route;
 use grpc_compio::routing::RouteKey;
+use grpc_compio::routing::Slot;
+use grpc_compio::routing::SlotId;
 use grpc_compio::server::Router;
 use grpc_compio::server::Server;
-use grpc_compio::server::{PerCore, PerCoreServer};
+use grpc_compio::server::{PerSlot, PerSlotServer};
 use grpc_compio::service::CallInfo;
 use grpc_compio::service::CallObserver;
 use grpc_compio::service::CallSpan;
@@ -47,15 +47,15 @@ use grpc_compio_e2e::flags::Flags;
 use grpc_compio_e2e::pb::echo_server::{Echo, EchoServer};
 use grpc_compio_e2e::pb::{Msg, StatsReply, StatsRequest, StreamRequest, Summary};
 
-/// The server's counters, summed over its cores. Atomics: every core's
-/// observer adds to them, and `Stats` reads them from any core.
+/// The server's counters, summed over its slots. Atomics: every slot's
+/// observer adds to them, and `Stats` reads them from any slot.
 #[derive(Default)]
 struct Counters {
     calls: AtomicU64,
     hops: AtomicU64,
 }
 
-/// Counts every call, and the calls an owner core ran for another core.
+/// Counts every call, and the calls an owner slot ran for another slot.
 #[derive(Clone)]
 struct Count(Arc<Counters>);
 
@@ -78,9 +78,9 @@ impl CallObserver for Count {
     }
 }
 
-/// The e2e service on one core.
+/// The e2e service on one slot.
 struct EchoService {
-    core: u32,
+    slot: u32,
     name: String,
     counters: Arc<Counters>,
 }
@@ -89,7 +89,7 @@ impl EchoService {
     fn msg(&self, body: Vec<u8>) -> Msg {
         Msg {
             body,
-            core: self.core,
+            slot: self.slot,
             server: self.name.clone(),
         }
     }
@@ -143,12 +143,12 @@ impl Echo for EchoService {
         &self,
         request: Request<Streaming<Msg>>,
     ) -> Result<Response<Self::BidiStream>, Status> {
-        let (core, name) = (self.core, self.name.clone());
+        let (slot, name) = (self.slot, self.name.clone());
         let replies = request.into_inner().map(move |msg| {
             let msg = msg?;
             Ok(Msg {
                 body: msg.body,
-                core,
+                slot,
                 server: name.clone(),
             })
         });
@@ -176,20 +176,20 @@ fn by_shard(_path: &str, metadata: &MetadataMap) -> Route {
     }
 }
 
-/// Shard `k` lives on core `k % cores`.
+/// Shard `k` lives on slot `k % slots`.
 #[derive(Clone)]
 struct Modulo(u32);
 
 impl Placement for Modulo {
     fn lookup(&self, key: RouteKey) -> Lookup {
-        let core = key.get() % u64::from(self.0);
-        Lookup::Core(CoreId::new(
-            u32::try_from(core).expect("below the core count"),
+        let slot = key.get() % u64::from(self.0);
+        Lookup::Slot(SlotId::new(
+            u32::try_from(slot).expect("below the slot count"),
         ))
     }
 }
 
-/// What every core serves.
+/// What every slot serves.
 #[derive(Clone)]
 struct Settings {
     name: String,
@@ -198,7 +198,7 @@ struct Settings {
     counters: Arc<Counters>,
 }
 
-fn router(settings: &Settings, core: Core) -> Router {
+fn router(settings: &Settings, slot: Slot) -> Router {
     let mut server = Server::builder().observer(Count(settings.counters.clone()));
     if let Some(tls) = &settings.tls {
         server = server
@@ -206,18 +206,18 @@ fn router(settings: &Settings, core: Core) -> Router {
             .expect("the identity parsed at startup");
     }
     if settings.route {
-        server = server.core(&core).route_by(Modulo(core.count()), by_shard);
+        server = server.slot(&slot).route_by(Modulo(slot.count()), by_shard);
     }
     server.add_service(EchoServer::new(EchoService {
-        core: core.id().get(),
+        slot: slot.id().get(),
         name: settings.name.clone(),
         counters: settings.counters.clone(),
     }))
 }
 
-fn start(flags: &Flags) -> Result<PerCoreServer, Box<dyn std::error::Error>> {
+fn start(flags: &Flags) -> Result<PerSlotServer, Box<dyn std::error::Error>> {
     let addr: SocketAddr = flags.parse_or("addr", "127.0.0.1:0".parse()?)?;
-    let cores: usize = flags.parse_or("cores", 2)?;
+    let slots: usize = flags.parse_or("slots", 2)?;
     let tls = match flags.get("tls-dir") {
         None => None,
         Some(dir) => {
@@ -227,7 +227,7 @@ fn start(flags: &Flags) -> Result<PerCoreServer, Box<dyn std::error::Error>> {
                 std::fs::read(dir.join("key.pem"))?,
             );
             let tls = ServerTlsConfig::new().identity(identity);
-            // Fail here, not on a core, if the identity doesn't parse.
+            // Fail here, not on a slot, if the identity doesn't parse.
             Server::builder().tls_config(tls.clone())?;
             Some(tls)
         }
@@ -238,14 +238,14 @@ fn start(flags: &Flags) -> Result<PerCoreServer, Box<dyn std::error::Error>> {
         tls,
         counters: Arc::default(),
     };
-    let factory = move |core: Core| router(&settings, core);
+    let factory = move |slot: Slot| router(&settings, slot);
     if flags.has("http3") {
         if flags.get("tls-dir").is_none() {
             return Err("--http3 needs --tls-dir".into());
         }
-        return Ok(PerCore::new(cores).serve_http3(addr, factory)?);
+        return Ok(PerSlot::new(slots).serve_http3(addr, factory)?);
     }
-    Ok(PerCore::new(cores).serve(addr, factory)?)
+    Ok(PerSlot::new(slots).serve(addr, factory)?)
 }
 
 fn main() {
@@ -259,7 +259,7 @@ fn main() {
     };
     let addr = server
         .local_addr()
-        .expect("PerCore::serve binds the address");
+        .expect("PerSlot::serve binds the address");
     println!("LISTENING {addr}");
     let _ = std::io::stdout().flush();
     for line in std::io::stdin().lock().lines() {

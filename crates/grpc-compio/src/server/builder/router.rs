@@ -169,12 +169,12 @@ impl Router {
         self
     }
 
-    /// Serves on `addr` on the current core until the process ends.
+    /// Serves on `addr` on the current slot until the process ends.
     pub async fn serve(self, addr: SocketAddr) -> Result<(), Error> {
         self.serve_with_shutdown(addr, std::future::pending()).await
     }
 
-    /// Serves on `addr` on the current core until `signal` completes, then
+    /// Serves on `addr` on the current slot until `signal` completes, then
     /// shuts down gracefully.
     pub async fn serve_with_shutdown(
         self,
@@ -216,7 +216,7 @@ impl Router {
         // while keep-alive PINGs are on.
         let listener = listener.with_keepalive_user_timeout(self.config.keepalive_user_timeout());
         let (routes, config) = self.ready(&listener);
-        super::super::driver::run_core(listener, signal, routes, config).await
+        super::super::driver::run_slot(listener, signal, routes, config).await
     }
 
     /// Serves the connections `incoming` yields, as
@@ -260,25 +260,25 @@ impl Router {
     /// checks them first, before it binds or accepts anything.
     pub(in crate::server) fn check_settings(&self) -> Result<(), Error> {
         let routing = self.config.routing;
-        if routing.route_by && !routing.core {
+        if routing.route_by && !routing.slot {
             return Err(Error::Config(
-                "Server::route_by needs Server::core: give the server the Core it serves as"
+                "Server::route_by needs Server::slot: give the server the Slot it serves as"
                     .to_owned(),
             ));
         }
-        // Serving claims the core, until it stops, when it starts taking hand-offs
-        // (`CoreRouting::serve`), which fails the same way if a server took
-        // the core in the meantime.
-        self.routes.core.check_free()
+        // Serving claims the slot, until it stops, when it starts taking hand-offs
+        // (`SlotRouting::serve`), which fails the same way if a server took
+        // the slot in the meantime.
+        self.routes.slot.check_free()
     }
 
-    /// The routes and settings to serve with on `listener`'s core.
-    pub(in crate::server) fn ready(self, listener: &Listener) -> (Rc<CoreRoutes>, Rc<Config>) {
+    /// The routes and settings to serve with on `listener`'s slot.
+    pub(in crate::server) fn ready(self, listener: &Listener) -> (Rc<SlotRoutes>, Rc<Config>) {
         let mut routes = self.routes;
-        routes.core.check();
+        routes.slot.check();
         routes.observer.serve(listener.local_addr().ok());
         routes.authz.serve();
-        routes.load = Rc::new(CoreLoad::new(self.config.load_shed));
+        routes.load = Rc::new(SlotLoad::new(self.config.load_shed));
         routes.stop = Rc::default();
         let mut config = self.config;
         config.start_metrics();

@@ -37,7 +37,7 @@ It lists what the rebase left in the old layout, one line each, and exits 1 unti
   |---|---|
   | `api` | public types alone: codecs, metadata, status, placement, the runtime |
   | `client` | channels, balancing, resolvers, keep-alive |
-  | `server` | handlers, trailers, serving per core, redirects, observers, interceptors |
+  | `server` | handlers, trailers, serving per slot, redirects, observers, interceptors |
   | `transport` | TCP, Unix, in-process, TLS (`#[cfg(feature = "tls")]`), compression, HTTP/3 (`#[cfg(feature = "http3")]`) |
   | `end2end_cpp` | gRPC C++'s end-to-end scenarios |
 
@@ -46,7 +46,7 @@ It lists what the rebase left in the old layout, one line each, and exits 1 unti
   ```
 
   Then add `mod tap;` to `tests/server/main.rs`, and in the file replace `mod common;` with `use crate::common;` (`mod certs;` with `use crate::certs;`); drop it if the file doesn't use it. A test that sets process-wide state (a global allocator or tracing subscriber) stays a binary of its own at `tests/<name>.rs`, with `[[test]] required-features = ["client", "server"]` in `crates/grpc-compio/Cargo.toml`.
-- **Old module path** (`crate::transport::stream`, `crate::transport::server::...`, `crate::routing::redirect`): rewrite to `crate::server::stream`, `crate::server::builder::...`, `crate::server::redirect`. The others (`driver`, `listener`, `shutdown`, `conn`, `owner`, `http2`, `unix`, `per_core`, `commands`) keep their names under `crate::server::`.
+- **Old module path** (`crate::transport::stream`, `crate::transport::server::...`, `crate::routing::redirect`): rewrite to `crate::server::stream`, `crate::server::builder::...`, `crate::server::redirect`. The others (`driver`, `listener`, `shutdown`, `conn`, `owner`, `http2`, `unix`, `per_slot`, `commands`) keep their names under `crate::server::`.
 - **New file under `transport/`**: `transport/` holds only what clients and servers share (errors, TLS, I/O, the in-process pipe, HTTP/3's ALPN). Server-only code goes to `server/`; if it's public, re-export it from `transport/mod.rs` like `Server` and `Listener`.
 - **Dependency not inherited**: move the version (and default features) to `[workspace.dependencies]` in the root `Cargo.toml`, and write `foo = { workspace = true, features = [...] }` in the member. A member that depends on `grpc-compio` or `grpc-compio-health` names its features (`features = ["default"]` for all of them); a workspace crate newly depended on gets a `{ version, path }` entry in the root.
 - **Public item not named** (with `--api`): add it to `tests/api/public_api.rs`, under the features it needs, so a later move can't drop its path.
@@ -62,4 +62,4 @@ Commit the fixes as one commit on top of the rebased branch ("build: <branch> on
 
 ## Example
 
-train-0.2 (13 commits, 41 files) rebased with two content conflicts (`routing/mod.rs`, `server/redirect.rs`) and one dependency conflict (`interop/compio/Cargo.toml`). The check then found: `grpc-compio/proto/` at the old path, the new `tap.rs` and `core_aware.rs` tests in `end2end_cpp/` (they belong in `server/` and `client/`), one `crate::transport::stream` import, and two public items the path test didn't name. One fixup commit, then `just check` passed.
+train-0.2 (13 commits, 41 files) rebased with two content conflicts (`routing/mod.rs`, `server/redirect.rs`) and one dependency conflict (`interop/compio/Cargo.toml`). The check then found: `grpc-compio/proto/` at the old path, the new `tap.rs` and `slot_aware.rs` tests in `end2end_cpp/` (they belong in `server/` and `client/`), one `crate::transport::stream` import, and two public items the path test didn't name. One fixup commit, then `just check` passed.

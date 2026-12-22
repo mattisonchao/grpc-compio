@@ -78,19 +78,19 @@ fn names_select_families() {
 }
 
 #[test]
-fn series_of_cores_are_summed_unless_asked() {
+fn series_of_slots_are_summed_unless_asked() {
     let (endpoint, provider) = registered();
     let meter = provider.meter("test");
     let duration = meter.f64_histogram("d").with_boundaries(vec![1.0]).build();
     let started = meter.u64_counter("s").build();
     let connections = meter
-        .i64_up_down_counter("grpc.server.core.connections")
+        .i64_up_down_counter("grpc.server.slot.connections")
         .build();
-    for core in ["0", "1"] {
-        let attrs = [KeyValue::new("grpc.core", core), KeyValue::new("m", "x")];
+    for slot in ["0", "1"] {
+        let attrs = [KeyValue::new("grpc.slot", slot), KeyValue::new("m", "x")];
         duration.record(0.5, &attrs);
         started.add(2, &attrs);
-        connections.add(1, &[KeyValue::new("grpc.core", core)]);
+        connections.add(1, &[KeyValue::new("grpc.slot", slot)]);
     }
     let totals = endpoint.render(&MetricsQuery::new());
     assert!(
@@ -99,25 +99,25 @@ fn series_of_cores_are_summed_unless_asked() {
     );
     assert!(totals.contains("d_count{m=\"x\"} 2\n"), "{totals}");
     assert!(totals.contains("s_total{m=\"x\"} 4\n"), "{totals}");
-    // The per-core metrics keep their core.
+    // The per-slot metrics keep their slot.
     assert!(
-        totals.contains("grpc_server_core_connections{grpc_core=\"0\"} 1\n"),
+        totals.contains("grpc_server_slot_connections{grpc_slot=\"0\"} 1\n"),
         "{totals}"
     );
     assert!(
-        totals.contains("grpc_server_core_connections{grpc_core=\"1\"} 1\n"),
+        totals.contains("grpc_server_slot_connections{grpc_slot=\"1\"} 1\n"),
         "{totals}"
     );
 
-    let per_core = endpoint.render(&MetricsQuery::new().per_core(true));
-    for core in ["0", "1"] {
+    let per_slot = endpoint.render(&MetricsQuery::new().per_slot(true));
+    for slot in ["0", "1"] {
         assert!(
-            per_core.contains(&format!("s_total{{grpc_core=\"{core}\",m=\"x\"}} 2\n")),
-            "{per_core}"
+            per_slot.contains(&format!("s_total{{grpc_slot=\"{slot}\",m=\"x\"}} 2\n")),
+            "{per_slot}"
         );
         assert!(
-            per_core.contains(&format!("d_count{{grpc_core=\"{core}\",m=\"x\"}} 1\n")),
-            "{per_core}"
+            per_slot.contains(&format!("d_count{{grpc_slot=\"{slot}\",m=\"x\"}} 1\n")),
+            "{per_slot}"
         );
     }
 }
@@ -142,12 +142,12 @@ fn the_reader_passes_through() {
 #[test]
 fn query_strings_parse() {
     let query = MetricsQuery::from_query_string(
-        "name%5B%5D=a_total&name[]=b+c&name=d%2&per_core=1&other=x&&flag",
+        "name%5B%5D=a_total&name[]=b+c&name=d%2&per_slot=1&other=x&&flag",
     );
     assert_eq!(query.names, ["a_total", "b c", "d%2"]);
-    assert!(query.per_core);
-    assert!(!MetricsQuery::from_query_string("per_core=no").per_core);
-    assert!(MetricsQuery::from_query_string("per_core=true").per_core);
+    assert!(query.per_slot);
+    assert!(!MetricsQuery::from_query_string("per_slot=no").per_slot);
+    assert!(MetricsQuery::from_query_string("per_slot=true").per_slot);
 }
 
 #[test]
@@ -189,7 +189,7 @@ fn requests_are_answered_by_path_and_method() {
     assert!(head.contains("Content-Length: 3\r\n"));
     assert!(head.ends_with("\r\n\r\n"), "{head}");
     let metrics = text(respond(
-        "HEAD /metrics?per_core=true HTTP/1.1\r\n",
+        "HEAD /metrics?per_slot=true HTTP/1.1\r\n",
         &endpoint,
     ));
     assert!(metrics.contains("Content-Type: text/plain; version=0.0.4; charset=utf-8\r\n"));

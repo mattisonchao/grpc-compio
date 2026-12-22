@@ -10,9 +10,9 @@ counts, to tools such as `grpcdebug`.
 use grpc_compio::channelz::Channelz;
 use grpc_compio_channelz::admin::add_admin_services;
 
-let channelz = Channelz::new(); // Send + Sync: share it with every core
+let channelz = Channelz::new(); // Send + Sync: share it with every slot
 
-// On each core:
+// On each slot:
 add_admin_services(Server::builder(), &channelz)
     .add_service(GreeterServer::new(MyGreeter::default()))
     .serve(addr)

@@ -167,7 +167,7 @@ section=$(
   echo "scenario once per side with the order alternating, so load on the shared machine hits both alike;"
   echo "the table gives medians over the rounds and the median of the per-round QPS ratio. C++'s worker"
   echo "runs in Docker (host network) and both share the machine with other work, which may weigh more on"
-  echo "C++'s thread pools than on grpc-compio's cores; confirm on a quiet, dedicated machine before"
+  echo "C++'s thread pools than on grpc-compio's slots; confirm on a quiet, dedicated machine before"
   echo "quoting the ratios. Load average when the run ended: $(cut -d ' ' -f 1-3 /proc/loadavg)."
   echo
   echo "${header}"

@@ -1,4 +1,4 @@
-//! Overload protection: the most connections a core serves, the most calls
+//! Overload protection: the most connections a slot serves, the most calls
 //! a connection runs (the rest wait, deadlines running), and load shedding
 //! with `RESOURCE_EXHAUSTED`.
 
@@ -18,7 +18,7 @@ use grpc_compio::client::service_config::ServiceConfig;
 use grpc_compio::client::{Channel, Endpoint, Grpc as Client};
 use grpc_compio::codec::ProstCodec;
 use grpc_compio::metadata::MetadataMap;
-use grpc_compio::routing::{Core, Route, RouteKey};
+use grpc_compio::routing::{Route, RouteKey, Slot};
 use grpc_compio::server::Call;
 use grpc_compio::server::{LoadShed, Server};
 use grpc_compio::service::{CallInfo, CallObserver, CallSpan, OverloadEvent};

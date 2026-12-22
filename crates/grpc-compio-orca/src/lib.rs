@@ -12,7 +12,7 @@
 //! Metrics of the whole server go in a [`ServerMetricRecorder`], which any
 //! thread can update. They fill in what a call didn't record (with
 //! [`BackendMetrics::server_metrics`]), and an [`OrcaService`] on
-//! each core streams them out of band.
+//! each slot streams them out of band.
 //!
 //! ```no_run
 //! use std::time::Duration;
@@ -25,7 +25,7 @@
 //! # impl NamedService for Greeter { const NAME: &'static str = "helloworld.Greeter"; }
 //! # impl Service for Greeter { async fn call(&self, _: Call) -> Status { Status::ok("") } }
 //!
-//! # async fn serve_one_core(server_metrics: ServerMetricRecorder) -> Result<(), grpc_compio::transport::Error> {
+//! # async fn serve_one_slot(server_metrics: ServerMetricRecorder) -> Result<(), grpc_compio::transport::Error> {
 //! // Somewhere else, a sampler calls `server_metrics.set_cpu_utilization(..)`.
 //! Server::builder()
 //!     .add_service(BackendMetrics::new(Greeter).server_metrics(&server_metrics))

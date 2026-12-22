@@ -1,8 +1,8 @@
-//! CONNECT steering: a connection that opens with `CONNECT core-K`, before
-//! TLS and HTTP/2, is served on core K (see the core-routing wire spec).
+//! CONNECT steering: a connection that opens with `CONNECT slot-K`, before
+//! TLS and HTTP/2, is served on slot K (see the slot-routing wire spec).
 //!
-//! Each core of the test cluster listens on its own address, so a test
-//! picks the accepting core by the address it dials, and steers from there.
+//! Each slot of the test cluster listens on its own address, so a test
+//! picks the accepting slot by the address it dials, and steers from there.
 
 use crate::common;
 
@@ -21,8 +21,8 @@ use super::redirect::{Cluster, Msg, assert_from, msg, plain};
 const REFUSED: &[u8] =
     b"HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
 
-fn accepted(core: u32) -> Vec<u8> {
-    format!("HTTP/1.1 200 OK\r\nX-Core-Id: {core}\r\n\r\n").into_bytes()
+fn accepted(slot: u32) -> Vec<u8> {
+    format!("HTTP/1.1 200 OK\r\nX-Slot-Id: {slot}\r\n\r\n").into_bytes()
 }
 
 /// Sends `head` on a new connection to `addr`, then reads the reply one
@@ -43,10 +43,10 @@ async fn send_head(addr: SocketAddr, head: &[u8]) -> (rt::TcpStream, Vec<u8>) {
     (stream, reply)
 }
 
-/// `CONNECT core-<core>:<port>` on a new connection to `addr`, exactly as
+/// `CONNECT slot-<slot>:<port>` on a new connection to `addr`, exactly as
 /// the wire spec writes it.
-async fn steer(addr: SocketAddr, core: u32) -> (rt::TcpStream, Vec<u8>) {
-    let target = format!("core-{core}:{}", addr.port());
+async fn steer(addr: SocketAddr, slot: u32) -> (rt::TcpStream, Vec<u8>) {
+    let target = format!("slot-{slot}:{}", addr.port());
     let head = format!("CONNECT {target} HTTP/1.1\r\nHost: {target}\r\n\r\n");
     send_head(addr, head.as_bytes()).await
 }
@@ -61,8 +61,8 @@ async fn h2_on(stream: rt::TcpStream) -> h2::client::SendRequest<Bytes> {
     send
 }
 
-/// Calls `Where` for `key` on `send`: the answering `core/thread` and the
-/// owner core the response names.
+/// Calls `Where` for `key` on `send`: the answering `slot/thread` and the
+/// owner slot the response names.
 async fn where_is(send: &mut h2::client::SendRequest<Bytes>, key: u64) -> (String, Option<u32>) {
     let key = key.to_string();
     let answer = common::call(
@@ -74,7 +74,7 @@ async fn where_is(send: &mut h2::client::SendRequest<Bytes>, key: u64) -> (Strin
     assert_eq!(answer.code(), Code::Ok, "{:?}", answer.status());
     let hint = answer
         .headers
-        .get("compio-owner-core")
+        .get("compio-owner-slot")
         .map(|v| v.to_str().unwrap().parse().unwrap());
     let text = answer.decoded::<Msg>().remove(0).text;
     (text, hint)
@@ -97,7 +97,7 @@ async fn closed_after(mut stream: rt::TcpStream) -> Duration {
 }
 
 #[test]
-fn connect_core_k_is_served_on_core_k() {
+fn connect_slot_k_is_served_on_slot_k() {
     rt::test(|| async {
         let n = 3;
         let cluster = Cluster::hashed(n, plain).await;
@@ -111,7 +111,7 @@ fn connect_core_k_is_served_on_core_k() {
                 let (text, hint) = where_is(&mut send, placement.key_on(k)).await;
                 assert_from(&text, k);
                 assert_eq!(hint, None, "a call steered to its owner carries no hint");
-                // Another core's key on the same connection: hops, and the
+                // Another slot's key on the same connection: hops, and the
                 // response names its owner.
                 let other = (k + 1) % n;
                 let (text, hint) = where_is(&mut send, placement.key_on(other)).await;
@@ -124,7 +124,7 @@ fn connect_core_k_is_served_on_core_k() {
 }
 
 #[test]
-fn a_core_out_of_range_is_served_where_it_arrives() {
+fn a_slot_out_of_range_is_served_where_it_arrives() {
     rt::test(|| async {
         let n = 3;
         let cluster = Cluster::hashed(n, plain).await;
@@ -149,9 +149,9 @@ fn connect_to_another_target_is_refused_and_closed() {
         let addr = cluster.addrs[0];
         let refused: [&[u8]; 4] = [
             b"CONNECT example.com:443 HTTP/1.1\r\nHost: example.com:443\r\n\r\n",
-            b"CONNECT core-01:80 HTTP/1.1\r\n\r\n",
-            b"CONNECT core-1:80 HTTP/2.0\r\n\r\n",
-            b"CONNECT core-1:80 HTTP/1.1\r\nContent-Length: 3\r\n\r\nabc",
+            b"CONNECT slot-01:80 HTTP/1.1\r\n\r\n",
+            b"CONNECT slot-1:80 HTTP/2.0\r\n\r\n",
+            b"CONNECT slot-1:80 HTTP/1.1\r\nContent-Length: 3\r\n\r\nabc",
         ];
         for head in refused {
             let (stream, reply) = send_head(addr, head).await;
@@ -178,7 +178,7 @@ fn garbage_and_silence_close_the_connection() {
         // Silence, and a CONNECT head that never ends: closed after 5 s.
         let silent = rt::TcpStream::connect(addr).await.unwrap();
         let mut partial = rt::TcpStream::connect(addr).await.unwrap();
-        partial.write_all(b"CONNECT core-1:80 HT").await.unwrap();
+        partial.write_all(b"CONNECT slot-1:80 HT").await.unwrap();
         partial.flush().await.unwrap();
         let (silent, partial) =
             futures_util::future::join(closed_after(silent), closed_after(partial)).await;
@@ -199,9 +199,9 @@ fn the_wire_specs_go_dialer_works() {
         let cluster = Cluster::hashed(n, plain).await;
         let addr = cluster.addrs[0];
         let (k, port) = (1, addr.port());
-        // fmt.Sprintf("core-%d:%s", k, port), then
+        // fmt.Sprintf("slot-%d:%s", k, port), then
         // fmt.Fprintf(conn, "CONNECT %s HTTP/1.1\r\nHost: %s\r\n\r\n", target, target)
-        let target = format!("core-{k}:{port}");
+        let target = format!("slot-{k}:{port}");
         let wire = format!("CONNECT {target} HTTP/1.1\r\nHost: {target}\r\n\r\n");
         let (stream, head) = send_head(addr, wire.as_bytes()).await;
         assert!(head.starts_with(b"HTTP/1.1 200 "), "{head:?}");
@@ -226,14 +226,14 @@ fn a_server_without_routing_does_not_steer() {
     });
 }
 
-/// A connection steered to a core whose server has stopped: the accepting
-/// core answers, then finds the core's inbox closed and closes the socket,
+/// A connection steered to a slot whose server has stopped: the accepting
+/// slot answers, then finds the slot's inbox closed and closes the socket,
 /// which never reaches HTTP/2.
 #[test]
-fn steering_to_a_stopped_core_closes_the_connection() {
+fn steering_to_a_stopped_slot_closes_the_connection() {
     rt::test(|| async {
         let mut cluster = Cluster::hashed(3, plain).await;
-        cluster.stop_core(2).await;
+        cluster.stop_slot(2).await;
         let (stream, reply) = steer(cluster.addrs[0], 2).await;
         assert_eq!(reply, accepted(2));
         closed_after(stream).await;
@@ -250,7 +250,7 @@ fn steering_to_a_stopped_core_closes_the_connection() {
 /// Dials racing a server's shutdown: every one that connects is closed.
 /// The server stops its listener instead of cancelling the accept in flight,
 /// whose connection, if the kernel had just accepted one, compio would leak
-/// when the core's runtime is dropped (the dial would hang). Not about
+/// when the slot's runtime is dropped (the dial would hang). Not about
 /// steering: it holds for any TCP server, and steering tests dial during
 /// shutdown.
 ///
@@ -288,7 +288,7 @@ fn every_dial_racing_a_shutdown_is_closed() {
 }
 
 /// Shutting the cluster down while steered connections come in: each is
-/// served or closed, and every core's server returns.
+/// served or closed, and every slot's server returns.
 #[test]
 fn shutdown_while_connections_are_steered() {
     rt::test(|| async {
@@ -304,7 +304,7 @@ fn shutdown_while_connections_are_steered() {
                 let Ok(mut stream) = rt::TcpStream::connect(addr).await else {
                     return;
                 };
-                let target = format!("core-{}:{}", (i + 1) % n, addr.port());
+                let target = format!("slot-{}:{}", (i + 1) % n, addr.port());
                 let head = format!("CONNECT {target} HTTP/1.1\r\nHost: {target}\r\n\r\n");
                 let _ = stream.write_all(head.as_bytes()).await;
                 let _ = stream.flush().await;
@@ -334,7 +334,7 @@ mod tls {
     use crate::certs::Pki;
     use crate::redirect::{Codec, keyed};
 
-    /// This run's certificates, read on every core's thread.
+    /// This run's certificates, read on every slot's thread.
     static PKI: Mutex<Option<Arc<Pki>>> = Mutex::new(None);
 
     /// Makes this run's certificates.
@@ -414,7 +414,7 @@ mod tls {
             .unwrap()
     }
 
-    /// A TLS client whose ClientHello follows `CONNECT core-K` without
+    /// A TLS client whose ClientHello follows `CONNECT slot-K` without
     /// waiting for the reply, and an ordinary TLS client.
     #[test]
     fn a_pipelined_client_hello_and_an_ordinary_tls_client() {
@@ -427,7 +427,7 @@ mod tls {
             let k = 1;
             let steered = endpoint(addr).connector(move |_target: DialTarget| async move {
                 let mut io = rt::TcpStream::connect(addr).await?;
-                let target = format!("core-{k}:{}", addr.port());
+                let target = format!("slot-{k}:{}", addr.port());
                 let head = format!("CONNECT {target} HTTP/1.1\r\nHost: {target}\r\n\r\n");
                 io.write_all(head.as_bytes()).await?;
                 Ok(Pipelined {
@@ -445,9 +445,9 @@ mod tls {
                 )
                 .await
                 .unwrap();
-            assert!(reply.metadata().get("compio-owner-core").is_none());
+            assert!(reply.metadata().get("compio-owner-slot").is_none());
             assert_from(&reply.into_inner().text, k);
-            // An ordinary TLS client to the same core: unaffected.
+            // An ordinary TLS client to the same slot: unaffected.
             let plain = Client::new(endpoint(addr).connect_lazy());
             let reply = plain
                 .unary(
@@ -457,7 +457,7 @@ mod tls {
                 )
                 .await
                 .unwrap();
-            let hint = reply.metadata().get("compio-owner-core").cloned();
+            let hint = reply.metadata().get("compio-owner-slot").cloned();
             assert_eq!(hint.unwrap().to_str().unwrap(), k.to_string());
             assert_from(&reply.into_inner().text, k);
             c.inner().close();

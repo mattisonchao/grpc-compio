@@ -20,7 +20,7 @@ fn answers() -> Script {
 /// One HTTP/1.1 request over `io`; the status line of the answer.
 async fn http1_status<I: AsyncRead + AsyncWrite + Unpin>(mut io: I) -> String {
     io.write_all(
-        b"POST /e2e.Core/x HTTP/1.1\r\nhost: test\r\ncontent-type: application/grpc\r\ncontent-length: 0\r\nconnection: close\r\n\r\n",
+        b"POST /e2e.Slot/x HTTP/1.1\r\nhost: test\r\ncontent-type: application/grpc\r\ncontent-length: 0\r\nconnection: close\r\n\r\n",
     )
     .await
     .unwrap();

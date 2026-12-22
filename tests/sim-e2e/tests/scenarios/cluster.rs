@@ -25,7 +25,7 @@ pub(crate) struct Who {
     #[prost(uint64, tag = "1")]
     pub(crate) node: u64,
     #[prost(uint64, tag = "2")]
-    pub(crate) core: u64,
+    pub(crate) slot: u64,
     #[prost(uint64, tag = "3")]
     pub(crate) boot: u64,
 }
@@ -34,7 +34,7 @@ pub(crate) struct Who {
 pub(crate) type ServerCodec = ProstCodec<Who, Ask>;
 pub(crate) type ClientCodec = ProstCodec<Ask, Who>;
 
-/// Answers with the node, core and boot that built it, after the time the
+/// Answers with the node, slot and boot that built it, after the time the
 /// caller asks for.
 pub(crate) struct WhoService(Who);
 
@@ -57,7 +57,7 @@ impl Service for WhoService {
 pub(crate) fn who_service(node: &NodeCx) -> WhoService {
     WhoService(Who {
         node: node.index() as u64,
-        core: node.core() as u64,
+        slot: node.slot() as u64,
         boot: u64::from(node.boot()),
     })
 }
@@ -146,7 +146,7 @@ fn the_factory_sees_its_node_and_runs_again_at_every_boot() {
                             node.addr(),
                             std::net::SocketAddr::new(node.machine().ip(), 50051)
                         );
-                        assert_eq!(node.core(), 0);
+                        assert_eq!(node.slot(), 0);
                         assert!(format!("{node:?}").contains(node.name()));
                         seen.borrow_mut().push((node.index(), node.boot()));
                         router(node).await
@@ -393,30 +393,30 @@ fn added_latency_slows_every_call() {
 }
 
 #[test]
-fn every_core_of_a_node_builds_and_serves_its_own_router() {
+fn every_slot_of_a_node_builds_and_serves_its_own_router() {
     rt::test(|| async {
-        let cores: Rc<RefCell<Vec<usize>>> = Rc::default();
+        let slots: Rc<RefCell<Vec<usize>>> = Rc::default();
         let cluster = Cluster::builder()
             .nodes(1)
-            .cores(3)
+            .slots(3)
             .start({
-                let cores = cores.clone();
+                let slots = slots.clone();
                 move |node: NodeCx| {
-                    cores.borrow_mut().push(node.core());
+                    slots.borrow_mut().push(node.slot());
                     router(node)
                 }
             })
             .await
             .unwrap();
         assert!(cluster[0].is_serving());
-        let mut built = cores.borrow().clone();
+        let mut built = slots.borrow().clone();
         built.sort();
         assert_eq!(built, [0, 1, 2]);
         who(&cluster[0].channel()).await.unwrap();
 
         cluster[0].restart();
         cluster[0].serving().await;
-        assert_eq!(cores.borrow().len(), 6);
+        assert_eq!(slots.borrow().len(), 6);
         assert_eq!(cluster[0].shutdown(Duration::from_secs(5)).await, Ok(()));
     });
 }
@@ -444,7 +444,7 @@ fn builder_mistakes_are_errors() {
             |builder: sim::ClusterBuilder| async move { builder.start(router).await.unwrap_err() };
         let b = Cluster::builder;
         assert!(matches!(start(b().nodes(0)).await, ClusterError::NoNodes));
-        assert!(matches!(start(b().cores(0)).await, ClusterError::NoCores));
+        assert!(matches!(start(b().slots(0)).await, ClusterError::NoSlots));
         assert!(matches!(start(b().port(0)).await, ClusterError::NoPort));
         assert!(matches!(
             start(b().datacenters(0)).await,
@@ -534,7 +534,7 @@ fn a_node_whose_server_fails_fails_the_simulation() {
                 .nodes(1)
                 .name("broken")
                 .start(|node: NodeCx| async move {
-                    // route_by without core: the server refuses to serve.
+                    // route_by without slot: the server refuses to serve.
                     Server::builder()
                         .route_by(HashPlacement::new(1), shard_router)
                         .add_service(who_service(&node))
@@ -586,7 +586,7 @@ fn serve_and_channel_to_run_a_spec_cluster() {
                 sim::serve(7001, |member: compio_sim::workload::Member| async move {
                     Server::builder().add_service(WhoService(Who {
                         node: member.index() as u64,
-                        core: 0,
+                        slot: 0,
                         boot: 0,
                     }))
                 }),

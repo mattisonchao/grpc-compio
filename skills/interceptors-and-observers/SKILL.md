@@ -5,7 +5,7 @@ description: Wrap every call on a server or channel with a Layer (see and change
 
 # Layers, interceptors and observers
 
-grpc-compio has no tower. Its hooks, all in `grpc_compio::service`, are `!Send` and run on the call's core:
+grpc-compio has no tower. Its hooks, all in `grpc_compio::service`, are `!Send` and run on the call's slot:
 
 | | `Layer` / `ClientLayer` | `Interceptor` | `CallObserver` |
 |---|---|---|---|
@@ -26,8 +26,8 @@ flowchart LR
     cc --> chk["server: header checks"]
     chk --> cf["call filters<br/>(connection's, then server's)"]
     cf --> q["connection queue<br/>(wait or shed)"]
-    q --> rt["core routing"]
-    rt --> ls["core load shed"]
+    q --> rt["slot routing"]
+    rt --> ls["slot load shed"]
     ls --> ob["observer on_start"]
     ob --> az["authorization policy"]
     az --> sl["server Layers"]
@@ -38,10 +38,10 @@ flowchart LR
 
 On the server:
 
-- The call filters (`Admission::call_filter`, then `Server::call_filter`) run on the core that accepted the connection, before the call is handed to another core. The observer sees a call they refuse start and end, on that core. The observer, the authorization policies, the layers and the handler run on the core that runs the call (see [core-routing](../core-routing/SKILL.md)).
+- The call filters (`Admission::call_filter`, then `Server::call_filter`) run on the slot that accepted the connection, before the call is handed to another slot. The observer sees a call they refuse start and end, on that slot. The observer, the authorization policies, the layers and the handler run on the slot that runs the call (see [slot-routing](../slot-routing/SKILL.md)).
 - The observer starts before the service is looked up, so it also sees calls to an unknown service (ending `Unimplemented`), calls the authorization policy denies, and calls a layer ends early. A request the header checks reject (wrong method or content-type, bad `grpc-timeout`) is answered before the observer sees it.
 - Layers run in the order added: `Server::layer` layers first, then `Router::layer` layers, then a `Layered` service's own layer. Calls the call filters, the header checks or the authorization policy refuse, and unknown methods, never reach a layer.
-- Overload protection acts before the layers. A call past `concurrency_limit_per_connection` waits on its connection, before core routing; it reaches the layers only once it runs, and one whose deadline passes while it waits never does. A shed call (the connection's queue or the core's `LoadShed` is full) ends `RESOURCE_EXHAUSTED` right away and never reaches a layer: the observer sees it start and end, and `CallObserver::on_overload` hears `CallShed` (`CallOverMemoryBudget` when the core holds its memory budget). So a layer can't count shed calls; an observer can.
+- Overload protection acts before the layers. A call past `concurrency_limit_per_connection` waits on its connection, before slot routing; it reaches the layers only once it runs, and one whose deadline passes while it waits never does. A shed call (the connection's queue or the slot's `LoadShed` is full) ends `RESOURCE_EXHAUSTED` right away and never reaches a layer: the observer sees it start and end, and `CallObserver::on_overload` hears `CallShed` (`CallOverMemoryBudget` when the slot holds its memory budget). So a layer can't count shed calls; an observer can.
 - A rejection by a layer or an interceptor ends the call without running the handler, as a Trailers-Only response. The observer sees that status.
 
 On the client:
@@ -138,14 +138,14 @@ let channel = Endpoint::from_static("http://[::1]:50051")
 let client = GreeterClient::new(channel); // still a GreeterClient<Channel>
 ```
 
-- `Channel::layer` returns a `Channel` that shares the connections. Calls on the original channel skip the layer. `CoreAwareChannel::layer` works the same way, before the call picks a core.
+- `Channel::layer` returns a `Channel` that shares the connections. Calls on the original channel skip the layer. `SlotAwareChannel::layer` works the same way, before the call picks a slot.
 - `ClientNext` is `Copy`: run it again to open the call again.
 - A client layer's future ends when the call is open, before any response, so it can only retry the opening. Calls whose messages went out are retried by the channel's retry policy (see [retries-and-service-config](../retries-and-service-config/SKILL.md)), which replays them.
 - To follow the rest of the call, attach a hook to the stream `next` returns, with `stream.hook(h)`. It sees request and response messages, the response headers and the final status. `on_end` runs once, also when the caller drops the call (with `Cancelled`).
 
 ### Panics and cost
 
-- A layer or hook that panics ends its call `Unknown` ("Unexpected error in RPC handling"), as a panicking handler does. The panic is logged, and the connection and the core go on. With `HandlerPanics::Propagate`, a server panic resumes on the serving core after the call is answered.
+- A layer or hook that panics ends its call `Unknown` ("Unexpected error in RPC handling"), as a panicking handler does. The panic is logged, and the connection and the slot go on. With `HandlerPanics::Propagate`, a server panic resumes on the serving slot after the call is answered.
 - With no layer, a call pays one branch, and each message one check of an empty list. Each layer costs one boxed future per call, and each hook one allocation per call. Nothing is allocated per message.
 
 ## Interceptor
@@ -246,7 +246,7 @@ let server = Server::builder().observer(CountErrors::default());
 - `on_end` runs exactly once per call, after every `CallHook`, with the status the client was sent, `DeadlineExceeded` when the deadline passed, or `Cancelled` when the client reset the call or the connection broke.
 - Observers add up: each `Server::observer(..)` sees every call, in the order they were added.
 - `CallObserver::on_overload(OverloadEvent)` (optional) hears what [overload protection](../server/SKILL.md#overload-protection) did: `ConnectionRefused`, `CallQueued`, `CallShed` or `CallOverMemoryBudget` (a call shed, or failed while it ran, past `LoadShed::max_buffered_bytes`), each with the client's address. A shed or expired waiting call also starts and ends as usual.
-- Observers are built per core (in the `PerCore::serve` factory), so they can use `Rc` and `Cell`. Hooks run inline: record only.
+- Observers are built per slot (in the `PerSlot::serve` factory), so they can use `Rc` and `Cell`. Hooks run inline: record only.
 
 ### On a client
 

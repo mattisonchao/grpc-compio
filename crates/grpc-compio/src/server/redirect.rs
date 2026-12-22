@@ -1,25 +1,25 @@
-//! Server-side core routing: a call runs on the core that owns its key, and
-//! its response names that core (`compio-owner-core`).
+//! Server-side slot routing: a call runs on the slot that owns its key, and
+//! its response names that slot (`compio-owner-slot`).
 //!
-//! On the core that accepts a call, the server's [`Router`] finds the key
-//! and the [`Placement`] its owner: from this core's own copy
+//! On the slot that accepts a call, the server's [`Router`] finds the key
+//! and the [`Placement`] its owner: from this slot's own copy
 //! ([`Placement::lookup`]), or, when that misses, by awaiting
-//! [`Placement::resolve`]. A call for another core is handed to it, unread:
+//! [`Placement::resolve`]. A call for another slot is handed to it, unread:
 //! its head and stream go through the owner's inbox, while the connection
-//! stays on the accepting core, which passes the call's frames on. The owner
+//! stays on the accepting slot, which passes the call's frames on. The owner
 //! runs the call through its own services, as if it had accepted it: its
 //! handler, deadline, observer and flow control are the same as for a call
 //! that arrived there.
 //!
 //! The owner looks the key up again when the call arrives. If it no longer
 //! owns the key (it moved, or a view was stale), it sends the call back,
-//! still unread, to the accepting core, which looks the owner up again; a
+//! still unread, to the accepting slot, which looks the owner up again; a
 //! call handed to an owner more than [`MAX_HANDOFFS`] times fails
 //! `Unavailable`.
 //!
-//! The response of every call whose route named an owner core carries that
-//! core in its first header block ([`Hinted`]), so clients learn where the
-//! key lives, unless the call came on a connection steered to that core.
+//! The response of every call whose route named an owner slot carries that
+//! slot in its first header block ([`Hinted`]), so clients learn where the
+//! key lives, unless the call came on a connection steered to that slot.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -38,8 +38,8 @@ use http::{HeaderMap, HeaderValue, Response, StatusCode};
 use crate::codec::Chunk;
 use crate::metadata::MetadataMap;
 use crate::routing::{
-    Core, CoreClaim, CoreGroup, CoreId, Gauge, Lookup, OWNER_CORE, Open, Placement, Route,
-    RouteKey, Router,
+    Gauge, Lookup, OWNER_SLOT, Open, Placement, Route, RouteKey, Router, Slot, SlotClaim,
+    SlotGroup, SlotId,
 };
 use crate::server::stream::{ServerStream, StreamGone};
 use crate::server::trailers_only;
@@ -54,7 +54,7 @@ const MAX_HANDOFFS: u32 = 4;
 type RouteFn = dyn Fn(&str, &MetadataMap) -> Route;
 
 /// The placement's answer after a miss.
-type Answer = Pin<Box<dyn Future<Output = Option<CoreId>>>>;
+type Answer = Pin<Box<dyn Future<Output = Option<SlotId>>>>;
 
 /// A [`Placement`], boxed.
 trait DynPlacement {
@@ -72,15 +72,15 @@ impl<P: Placement> DynPlacement for P {
     }
 }
 
-/// A server's core routing: the core it serves as, and how it finds each
+/// A server's slot routing: the slot it serves as, and how it finds each
 /// call's owner. Without [`set_route`](Self::set_route) every call runs
 /// where it arrives.
 #[derive(Clone, Default)]
-pub(crate) struct CoreRouting {
-    core: Option<Core>,
-    /// The core a per-core server runs this router on, for its counters,
-    /// when the router wasn't given it with `Server::core`.
-    counted: Option<Core>,
+pub(crate) struct SlotRouting {
+    slot: Option<Slot>,
+    /// The slot a per-slot server runs this router on, for its counters,
+    /// when the router wasn't given it with `Server::slot`.
+    counted: Option<Slot>,
     route: Option<Rc<RouteBy>>,
 }
 
@@ -89,23 +89,23 @@ struct RouteBy {
     placement: Box<dyn DynPlacement>,
 }
 
-impl fmt::Debug for CoreRouting {
+impl fmt::Debug for SlotRouting {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("CoreRouting")
-            .field("core", &self.core.as_ref().map(Core::id))
-            .field("cores", &self.core.as_ref().map(Core::count))
+        f.debug_struct("SlotRouting")
+            .field("slot", &self.slot.as_ref().map(Slot::id))
+            .field("slots", &self.slot.as_ref().map(Slot::count))
             .field("route_by", &self.route.is_some())
             .finish()
     }
 }
 
-/// The other core a call goes to.
+/// The other slot a call goes to.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Owner {
     key: RouteKey,
-    core: CoreId,
-    /// The core the call's connection is steered to, if any.
-    steered: Option<CoreId>,
+    slot: SlotId,
+    /// The slot the call's connection is steered to, if any.
+    steered: Option<SlotId>,
 }
 
 /// Where a new call goes, as far as is known without waiting.
@@ -120,22 +120,22 @@ pub(crate) enum Routed {
 
 /// Where a call goes.
 pub(crate) enum Placed {
-    /// It runs here; its response names `hint` as the owner core.
-    Run { hint: Option<CoreId> },
-    /// It goes to its owner core.
+    /// It runs here; its response names `hint` as the owner slot.
+    Run { hint: Option<SlotId> },
+    /// It goes to its owner slot.
     Move(Owner),
 }
 
 /// A call waiting for its placement to resolve its key.
 pub(crate) struct Resolve {
     key: RouteKey,
-    steered: Option<CoreId>,
+    steered: Option<SlotId>,
     answer: Answer,
 }
 
 impl Resolve {
     /// The placement's answer; `None` once `deadline` passes first.
-    async fn answer(self, deadline: Option<Instant>) -> (RouteKey, Option<CoreId>, Option<CoreId>) {
+    async fn answer(self, deadline: Option<Instant>) -> (RouteKey, Option<SlotId>, Option<SlotId>) {
         let Resolve {
             key,
             steered,
@@ -149,44 +149,44 @@ impl Resolve {
     }
 }
 
-/// What becomes of a call handed to this core.
+/// What becomes of a call handed to this slot.
 pub(crate) enum Arrival {
-    /// It runs here; its response names `hint` as the owner core.
-    Run(Moving, Option<CoreId>),
-    /// It went on to another core, or was answered.
+    /// It runs here; its response names `hint` as the owner slot.
+    Run(Moving, Option<SlotId>),
+    /// It went on to another slot, or was answered.
     Gone,
     /// The placement must be asked first.
     Resolve(Parcel, Resolve),
 }
 
-/// The owner core to name in a call's response: none when the call came on
-/// a connection steered to that core already.
-fn hint(owner: CoreId, steered: Option<CoreId>) -> Option<CoreId> {
+/// The owner slot to name in a call's response: none when the call came on
+/// a connection steered to that slot already.
+fn hint(owner: SlotId, steered: Option<SlotId>) -> Option<SlotId> {
     (steered != Some(owner)).then_some(owner)
 }
 
-impl CoreRouting {
-    pub(crate) fn set_core(&mut self, core: &Core) {
-        self.core = Some(core.clone());
+impl SlotRouting {
+    pub(crate) fn set_slot(&mut self, slot: &Slot) {
+        self.slot = Some(slot.clone());
     }
 
-    /// Counts this server's connections and calls on `core` (a per-core
-    /// server's), whether or not it was given the core to route with.
-    pub(crate) fn count_on(&mut self, core: &Core) {
-        self.counted = Some(core.clone());
+    /// Counts this server's connections and calls on `slot` (a per-slot
+    /// server's), whether or not it was given the slot to route with.
+    pub(crate) fn count_on(&mut self, slot: &Slot) {
+        self.counted = Some(slot.clone());
     }
 
-    /// Counts one more `gauge` on this server's core while the returned
-    /// value lives; nothing for a server without a core.
+    /// Counts one more `gauge` on this server's slot while the returned
+    /// value lives; nothing for a server without a slot.
     pub(crate) fn open(&self, gauge: Gauge) -> Option<Open> {
-        let core = self.core.as_ref().or(self.counted.as_ref())?;
-        Some(Open::new(core.core_group(), core.id(), gauge))
+        let slot = self.slot.as_ref().or(self.counted.as_ref())?;
+        Some(Open::new(slot.slot_group(), slot.id(), gauge))
     }
 
-    /// The core this server serves as, if it was given one. Read by HTTP/3.
+    /// The slot this server serves as, if it was given one. Read by HTTP/3.
     #[cfg_attr(not(all(feature = "server", feature = "http3")), allow(dead_code))]
-    pub(crate) fn core_id(&self) -> Option<CoreId> {
-        self.core.as_ref().map(Core::id)
+    pub(crate) fn slot_id(&self) -> Option<SlotId> {
+        self.slot.as_ref().map(Slot::id)
     }
 
     pub(crate) fn set_route(&mut self, placement: impl Placement, router: impl Router) {
@@ -198,39 +198,39 @@ impl CoreRouting {
         }));
     }
 
-    /// The core this server serves as, when it steers connections with
-    /// `CONNECT core-K`: only with [`set_route`](Self::set_route), so a
+    /// The slot this server serves as, when it steers connections with
+    /// `CONNECT slot-K`: only with [`set_route`](Self::set_route), so a
     /// server with the default router never parses CONNECT.
-    pub(crate) fn steering(&self) -> Option<&Core> {
-        self.route.as_ref().and(self.core.as_ref())
+    pub(crate) fn steering(&self) -> Option<&Slot> {
+        self.route.as_ref().and(self.slot.as_ref())
     }
 
     /// Checks the settings before serving.
     ///
     /// # Panics
     ///
-    /// If the server routes calls but serves as no core.
+    /// If the server routes calls but serves as no slot.
     pub(crate) fn check(&self) {
         assert!(
-            self.route.is_none() || self.core.is_some(),
-            "Server::route_by needs Server::core: give the server the Core it serves as"
+            self.route.is_none() || self.slot.is_some(),
+            "Server::route_by needs Server::slot: give the server the Slot it serves as"
         );
     }
 
-    /// Fails if another server serves as this server's core now: one core
+    /// Fails if another server serves as this server's slot now: one slot
     /// has one server, which takes its hand-offs and steered connections.
     pub(crate) fn check_free(&self) -> Result<(), Error> {
-        match &self.core {
-            Some(core) if core.core_group().is_claimed(core.id()) => Err(core_taken(core)),
+        match &self.slot {
+            Some(slot) if slot.slot_group().is_claimed(slot.id()) => Err(slot_taken(slot)),
             _ => Ok(()),
         }
     }
 
-    /// Routes a new call, on the core that accepted it. `steered`: the core
+    /// Routes a new call, on the slot that accepted it. `steered`: the slot
     /// its connection is steered to, if any.
-    pub(crate) fn route(&self, head: &mut Parts, steered: Option<CoreId>) -> Routed {
+    pub(crate) fn route(&self, head: &mut Parts, steered: Option<SlotId>) -> Routed {
         // The default router: every call runs where it arrives.
-        let (Some(route), Some(core)) = (&self.route, &self.core) else {
+        let (Some(route), Some(slot)) = (&self.route, &self.slot) else {
             return Routed::Placed(Placed::Run { hint: None });
         };
         let metadata = MetadataMap::from_headers(std::mem::take(&mut head.headers));
@@ -242,7 +242,7 @@ impl CoreRouting {
             Route::Reject(status) => return Routed::Reject(status),
         };
         match route.placement.lookup(key) {
-            Lookup::Core(owner) => Routed::Placed(place(core.id(), key, owner, steered)),
+            Lookup::Slot(owner) => Routed::Placed(place(slot.id(), key, owner, steered)),
             Lookup::Here => Routed::Placed(Placed::Run { hint: None }),
             Lookup::Miss => Routed::Resolve(Resolve {
                 key,
@@ -256,8 +256,8 @@ impl CoreRouting {
     /// passed first (then it runs here, and ends at its deadline).
     pub(crate) async fn resolve(&self, resolve: Resolve, deadline: Option<Instant>) -> Placed {
         let (key, steered, owner) = resolve.answer(deadline).await;
-        match (owner, &self.core) {
-            (Some(owner), Some(core)) => place(core.id(), key, owner, steered),
+        match (owner, &self.slot) {
+            (Some(owner), Some(slot)) => place(slot.id(), key, owner, steered),
             _ => Placed::Run { hint: None },
         }
     }
@@ -273,16 +273,16 @@ impl CoreRouting {
     }
 }
 
-/// The error for a second server given a core that already has one.
-fn core_taken(core: &Core) -> Error {
+/// The error for a second server given a slot that already has one.
+fn slot_taken(slot: &Slot) -> Error {
     Error::Config(format!(
-        "core {} of this group already has a server; give each server its own core",
-        core.id()
+        "slot {} of this group already has a server; give each server its own slot",
+        slot.id()
     ))
 }
 
-/// Where a call for `key`, whose owner is `owner`, goes from core `me`.
-fn place(me: CoreId, key: RouteKey, owner: CoreId, steered: Option<CoreId>) -> Placed {
+/// Where a call for `key`, whose owner is `owner`, goes from slot `me`.
+fn place(me: SlotId, key: RouteKey, owner: SlotId, steered: Option<SlotId>) -> Placed {
     if owner == me {
         Placed::Run {
             hint: hint(owner, steered),
@@ -290,38 +290,38 @@ fn place(me: CoreId, key: RouteKey, owner: CoreId, steered: Option<CoreId>) -> P
     } else {
         Placed::Move(Owner {
             key,
-            core: owner,
+            slot: owner,
             steered,
         })
     }
 }
 
-/// Marks, in its head's extensions, a call that was handed to another core,
+/// Marks, in its head's extensions, a call that was handed to another slot,
 /// so the server's observer can tell (`CallInfo::is_handed_off`).
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct HandedOff;
 
-/// A call on its way between cores. Dropped without being run, it answers
+/// A call on its way between slots. Dropped without being run, it answers
 /// the client with `Unavailable`.
 pub(crate) struct Parcel(Option<Moving>);
 
-/// What crosses between cores: everything needed to run the call.
+/// What crosses between slots: everything needed to run the call.
 pub(crate) struct Moving {
     pub(crate) head: Parts,
     pub(crate) stream: Box<dyn ServerStream + Send>,
     pub(crate) content_type: HeaderValue,
     pub(crate) deadline: Option<Instant>,
     key: RouteKey,
-    /// The core the call's connection is steered to, if any.
-    steered: Option<CoreId>,
-    /// The core that accepted the call and drives its connection.
-    origin: CoreId,
+    /// The slot the call's connection is steered to, if any.
+    steered: Option<SlotId>,
+    /// The slot that accepted the call and drives its connection.
+    origin: SlotId,
     /// How many times the call was handed to an owner.
     handoffs: u32,
-    /// Tells the accepting core when the call ends.
+    /// Tells the accepting slot when the call ends.
     pub(crate) ended: CallEnded,
     /// The span current where the call arrived (its connection's): the
-    /// parent of the call's span on the owner core.
+    /// parent of the call's span on the owner slot.
     pub(crate) span: tracing::Span,
 }
 
@@ -347,7 +347,7 @@ fn refuse<S: ServerStream>(stream: &mut S, content_type: &HeaderValue, status: &
 impl Drop for Parcel {
     fn drop(&mut self) {
         self.refuse(Status::unavailable(
-            "the core that owns the call is not serving",
+            "the slot that owns the call is not serving",
         ));
     }
 }

@@ -218,11 +218,11 @@ fn noop() -> Context<'static> {
     Context::from_waker(std::task::Waker::noop())
 }
 
-/// A call counting against a budget of `max` bytes on a core of its own.
-fn budgeted(fake: &Fake, max: usize) -> (CallState<Fake>, Rc<crate::server::load::CoreLoad>) {
+/// A call counting against a budget of `max` bytes on a slot of its own.
+fn budgeted(fake: &Fake, max: usize) -> (CallState<Fake>, Rc<crate::server::load::SlotLoad>) {
     use crate::server::LoadShed;
-    use crate::server::load::CoreLoad;
-    let load = Rc::new(CoreLoad::new(LoadShed::new().max_buffered_bytes(max)));
+    use crate::server::load::SlotLoad;
+    let load = Rc::new(SlotLoad::new(LoadShed::new().max_buffered_bytes(max)));
     let mut state = call(fake);
     let held = load.buffer().unwrap().expect("a budget");
     let observer = crate::service::Observer::default();

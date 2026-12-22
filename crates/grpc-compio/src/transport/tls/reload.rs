@@ -96,7 +96,7 @@ impl KeyMaterial {
 /// certificate's, a PEM that doesn't parse) is logged and skipped: the last
 /// good material stays in use.
 ///
-/// One provider serves every core, so it is `Send + Sync`. `material` runs
+/// One provider serves every slot, so it is `Send + Sync`. `material` runs
 /// on the handshake path: keep it cheap, as [`CertificateStore`] and
 /// [`PemFileWatcher`] do.
 pub trait CertificateProvider: Send + Sync + 'static {

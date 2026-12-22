@@ -180,10 +180,10 @@ impl Handoff {
 
 /// Hands connections the application accepted itself to a server, as gRPC
 /// C++'s external connection acceptor does: made with
-/// [`Listener::external`](crate::server::Listener::external), on the core that
+/// [`Listener::external`](crate::server::Listener::external), on the slot that
 /// serves the listener.
 ///
-/// Each connection is served on this core. To hand over sockets accepted
+/// Each connection is served on this slot. To hand over sockets accepted
 /// on another thread, send them there (a `std::net::TcpStream` is `Send`)
 /// and hand each over with [`Accepted::from_std`]. Clones hand over to the
 /// same server; once every clone is dropped, the server takes no more

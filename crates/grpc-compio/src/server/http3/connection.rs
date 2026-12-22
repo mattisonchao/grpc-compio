@@ -5,12 +5,12 @@ use super::*;
 pub(super) async fn serve_connection(
     incoming: Incoming,
     local: SocketAddr,
-    routes: Rc<CoreRoutes>,
+    routes: Rc<SlotRoutes>,
     config: Rc<Config>,
     waiter: Watch,
 ) {
     let remote = incoming.remote_address();
-    let steered = steered_to(cid_core(&config, &routes), &incoming.orig_dst_cid());
+    let steered = steered_to(cid_slot(&config, &routes), &incoming.orig_dst_cid());
     let handshake = async {
         let connection = if config.http3_early_data {
             // Serves the connection before its handshake completes, so the
@@ -190,9 +190,9 @@ impl Drop for CallOpen {
 /// What the calls of one connection share.
 pub(super) struct Shared {
     pub(super) info: ConnectInfo,
-    /// This core, when the client steered the connection here: its
-    /// Initial named this core in our connection-ID layout.
-    pub(super) steered: Option<CoreId>,
+    /// This slot, when the client steered the connection here: its
+    /// Initial named this slot in our connection-ID layout.
+    pub(super) steered: Option<SlotId>,
     /// The client's certificates, when the TLS configuration asks for
     /// them: known once the handshake has completed.
     pub(super) peer_certs: RefCell<Option<PeerCerts>>,
@@ -203,7 +203,7 @@ pub(super) struct Shared {
     pub(super) socket: Option<SocketNode>,
     /// Hands each call the watch on its response stream.
     pub(super) quic: H3Quic,
-    pub(super) routes: Rc<CoreRoutes>,
+    pub(super) routes: Rc<SlotRoutes>,
     pub(super) config: Rc<Config>,
 }
 
@@ -287,24 +287,24 @@ pub(super) async fn start_request(
         refuse_call(head, stream, content_type, status, &shared.routes);
         return;
     }
-    // Core routing: a call whose key another core owns goes there. Its h3
-    // stream isn't `Send`, so this core keeps it and relays it to the
+    // Slot routing: a call whose key another slot owns goes there. Its h3
+    // stream isn't `Send`, so this slot keeps it and relays it to the
     // owner's stream.
     let routes = &shared.routes;
-    let placed = match routes.core.route(&mut head, shared.steered) {
+    let placed = match routes.slot.route(&mut head, shared.steered) {
         Routed::Placed(placed) => placed,
         Routed::Reject(status) => {
-            routes.core.reject(&mut stream, &content_type, &status);
+            routes.slot.reject(&mut stream, &content_type, &status);
             return;
         }
-        Routed::Resolve(resolve) => routes.core.resolve(resolve, deadline).await,
+        Routed::Resolve(resolve) => routes.slot.resolve(resolve, deadline).await,
     };
     let hint = match placed {
         Placed::Run { hint } => hint,
         Placed::Move(owner) => {
             let (relayed, end) = relay::pair();
             let _ended = routes
-                .core
+                .slot
                 .hand_off(head, relayed, &content_type, deadline, owner);
             relay::run(end, stream).await;
             return;

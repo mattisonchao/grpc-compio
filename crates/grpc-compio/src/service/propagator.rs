@@ -16,7 +16,7 @@ use crate::metadata::MetadataMap;
 /// [`Endpoint::trace_propagator`](crate::client::Endpoint::trace_propagator)
 /// and [`Server::trace_propagator`](crate::server::Server::trace_propagator).
 ///
-/// Both methods run inline on the call's core, so they should only copy
+/// Both methods run inline on the call's slot, so they should only copy
 /// headers.
 pub trait TracePropagator: Send + Sync + 'static {
     /// Writes the context of `attempt`, a client call attempt's span, into

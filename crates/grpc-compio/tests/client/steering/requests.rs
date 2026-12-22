@@ -16,12 +16,12 @@ impl Clone for Copies {
 /// Calls for `key`, if any, with `metadata` and a [`Copies`] counting into
 /// `copies`; answers with the metadata the reply echoed.
 async fn call_with(
-    c: &Client<CoreAwareChannel>,
+    c: &Client<SlotAwareChannel>,
     key: Option<u64>,
     metadata: &[(&'static str, &'static str)],
     copies: &Arc<AtomicUsize>,
 ) -> Result<(Answered, MetadataMap), Status> {
-    let mut req = Request::new(Msg { value: 0, core: 0 });
+    let mut req = Request::new(Msg { value: 0, slot: 0 });
     if let Some(key) = key {
         req.metadata_mut()
             .insert("shard-id", key.to_string().parse().unwrap());
@@ -33,11 +33,11 @@ async fn call_with(
     let reply = c.unary(req, "/test.Steer/Call", Codec::default()).await?;
     let echoed = reply.metadata().clone();
     let hint = echoed
-        .get("compio-owner-core")
+        .get("compio-owner-slot")
         .map(|v| v.to_str().unwrap().parse().unwrap());
     let reply = reply.into_inner();
     let answered = Answered {
-        core: reply.core,
+        slot: reply.slot,
         hint,
         conn: reply.value,
     };
@@ -57,12 +57,12 @@ fn a_steered_call_never_copies_its_request() {
         let steered = Arc::new(AtomicUsize::new(0));
         for _ in 0..10 {
             let (answered, _) = call_with(&c, Some(2), &[], &steered).await.unwrap();
-            assert_eq!((answered.core, answered.hint), (2, None), "steered");
+            assert_eq!((answered.slot, answered.hint), (2, None), "steered");
         }
         let ordinary = Arc::new(AtomicUsize::new(0));
         for _ in 0..10 {
             let (answered, _) = call_with(&c, None, &[], &ordinary).await.unwrap();
-            assert_eq!(answered.core, 0, "the ordinary connection");
+            assert_eq!(answered.slot, 0, "the ordinary connection");
         }
         assert_eq!(
             steered.load(Ordering::Relaxed),
@@ -111,7 +111,7 @@ fn a_steered_call_that_fails_before_it_is_sent_falls_back_with_its_own_metadata(
         let endpoint = Endpoint::from_shared(format!("http://{}", front.addr))
             .unwrap()
             .call_credentials(Flaky { fail: fail.clone() });
-        let channel = CoreAwareChannel::new(endpoint).route_by(by_shard);
+        let channel = SlotAwareChannel::new(endpoint).route_by(by_shard);
         let c = Client::new(channel.clone());
         call(&c, 2, 0).await.unwrap();
         let steered = until_steered(&c, 2).await;
@@ -124,7 +124,7 @@ fn a_steered_call_that_fails_before_it_is_sent_falls_back_with_its_own_metadata(
         let (answered, echoed) = call_with(&c, Some(2), &many, &copies).await.unwrap();
         assert_eq!(fail.load(Ordering::Relaxed), 0, "the steered call failed");
         assert_eq!(
-            (answered.core, answered.hint),
+            (answered.slot, answered.hint),
             (0, Some(2)),
             "on the ordinary connection"
         );
@@ -138,7 +138,7 @@ fn a_steered_call_that_fails_before_it_is_sent_falls_back_with_its_own_metadata(
         // The next call is steered again.
         let (answered, _) = call_with(&c, Some(2), &[], &copies).await.unwrap();
         assert_eq!(
-            (answered.core, answered.hint, answered.conn),
+            (answered.slot, answered.hint, answered.conn),
             (2, None, steered.conn)
         );
         channel.shutdown();
@@ -180,7 +180,7 @@ fn a_steered_call_whose_credentials_refuse_it_fails_without_falling_back() {
             .call_credentials(Refusing {
                 refuse: refuse.clone(),
             });
-        let channel = CoreAwareChannel::new(endpoint).route_by(by_shard);
+        let channel = SlotAwareChannel::new(endpoint).route_by(by_shard);
         let c = Client::new(channel.clone());
         call(&c, 2, 0).await.unwrap();
         let steered = until_steered(&c, 2).await;
@@ -195,7 +195,7 @@ fn a_steered_call_whose_credentials_refuse_it_fails_without_falling_back() {
         // The next call is steered again.
         let answered = call(&c, 2, 0).await.unwrap();
         assert_eq!(
-            (answered.core, answered.hint, answered.conn),
+            (answered.slot, answered.hint, answered.conn),
             (2, None, steered.conn)
         );
         channel.shutdown();

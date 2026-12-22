@@ -18,7 +18,7 @@ use crate::metadata::MetadataMap;
 
 /// Chooses each call's [`CallConfig`] from its method and metadata.
 ///
-/// It runs on the call's core, once per call and before the call picks a
+/// It runs on the call's slot, once per call and before the call picks a
 /// connection, so it should be quick: look the method up, read a header,
 /// hash something. An `Err` fails the call with that status before it is
 /// sent (xDS uses this for a route that names no cluster).

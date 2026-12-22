@@ -1,4 +1,4 @@
-//! Where the handshaker service is, and the channel to it on each core.
+//! Where the handshaker service is, and the channel to it on each slot.
 
 use std::io;
 use std::sync::OnceLock;

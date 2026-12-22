@@ -14,7 +14,7 @@
 //!
 //! Each implements [`CallCredentials`](grpc_compio::credentials::CallCredentials),
 //! is `Clone + Send + Sync`, and is sent only over a secure connection.
-//! Clones share one token cache across cores: a token is refreshed in the
+//! Clones share one token cache across slots: a token is refreshed in the
 //! background from five minutes before it expires, and in front of the call
 //! from one minute before; only one fetch runs at a time. A failed fetch
 //! fails the call with `Unavailable`, as in gRPC C++.

@@ -31,14 +31,14 @@ pub(super) struct NodeState {
     /// Every node's name, by index.
     names: Rc<[String]>,
     port: u16,
-    cores: usize,
+    slots: usize,
     machine: Machine,
     process: OnceCell<Process>,
     /// How many times the process has booted.
     boots: Cell<u32>,
-    /// The cores of the current boot that are listening.
+    /// The slots of the current boot that are listening.
     listening: Cell<usize>,
-    /// The cores of the current boot that are still serving.
+    /// The slots of the current boot that are still serving.
     running: Cell<usize>,
     /// Stops the current boot's servers gracefully.
     stop: RefCell<Signal>,
@@ -50,14 +50,14 @@ impl NodeState {
         index: usize,
         names: Rc<[String]>,
         port: u16,
-        cores: usize,
+        slots: usize,
         machine: Machine,
     ) -> Self {
         Self {
             index,
             names,
             port,
-            cores,
+            slots,
             machine,
             process: OnceCell::new(),
             boots: Cell::new(0),
@@ -98,12 +98,12 @@ impl NodeState {
     }
 
     fn is_serving(&self) -> bool {
-        self.is_up() && self.listening.get() == self.cores && self.running.get() == self.cores
+        self.is_up() && self.listening.get() == self.slots && self.running.get() == self.slots
     }
 }
 
 /// The `main` of a node's process: at every boot, `factory` builds a router
-/// on each core, which serves on the node's port until the node shuts down.
+/// on each slot, which serves on the node's port until the node shuts down.
 pub(super) fn main<F, Fut>(state: Rc<NodeState>, factory: Rc<F>) -> Main
 where
     F: Fn(NodeCx) -> Fut + 'static,
@@ -113,34 +113,34 @@ where
         let boot = state.boots.get();
         state.boots.set(boot + 1);
         state.listening.set(0);
-        state.running.set(state.cores);
+        state.running.set(state.slots);
         let stop = Signal::default();
         *state.stop.borrow_mut() = stop.clone();
         state.changes.notify();
         let (state, factory) = (state.clone(), factory.clone());
         Box::pin(async move {
-            let others: Vec<_> = (1..state.cores)
-                .map(|core| {
+            let others: Vec<_> = (1..state.slots)
+                .map(|slot| {
                     let serving =
-                        serve_core(state.clone(), factory.clone(), core, boot, stop.clone());
-                    process::spawn_on_core(core, serving)
+                        serve_slot(state.clone(), factory.clone(), slot, boot, stop.clone());
+                    process::spawn_on_core(slot, serving)
                 })
                 .collect();
-            serve_core(state, factory, 0, boot, stop).await;
-            for core in others {
-                // A core that panicked has failed the simulation already.
-                let _ = core.await;
+            serve_slot(state, factory, 0, boot, stop).await;
+            for slot in others {
+                // A slot that panicked has failed the simulation already.
+                let _ = slot.await;
             }
         })
     })
 }
 
-/// Builds core `core`'s router for boot `boot` and serves it on the node's
+/// Builds slot `slot`'s router for boot `boot` and serves it on the node's
 /// port until `stop`.
-async fn serve_core<F, Fut>(
+async fn serve_slot<F, Fut>(
     state: Rc<NodeState>,
     factory: Rc<F>,
-    core: usize,
+    slot: usize,
     boot: u32,
     stop: Signal,
 ) where
@@ -150,11 +150,11 @@ async fn serve_core<F, Fut>(
     let current = |state: &NodeState| state.boots.get() == boot + 1;
     let router = factory(NodeCx {
         state: state.clone(),
-        core,
+        slot,
         boot,
     })
     .await;
-    let who = format!("node {} (core {core})", state.name());
+    let who = format!("node {} (slot {slot})", state.name());
     let listening = || {
         if current(&state) {
             state.listening.set(state.listening.get() + 1);
@@ -167,7 +167,7 @@ async fn serve_core<F, Fut>(
             state.changes.notify();
         }
     };
-    let reuse_port = state.cores > 1;
+    let reuse_port = state.slots > 1;
     serve_on(
         &who,
         state.port,
@@ -181,7 +181,7 @@ async fn serve_core<F, Fut>(
 }
 
 /// A node of a [`Cluster`](super::Cluster): a simulated process, with one
-/// core or more, on a machine of its own, serving gRPC on the cluster's
+/// slot or more, on a machine of its own, serving gRPC on the cluster's
 /// port. A cheap handle; clones refer to the same node.
 ///
 /// The machine is named like the node, `<cluster>-<index>`, and that name
@@ -249,7 +249,7 @@ impl Node {
         self.0.is_up()
     }
 
-    /// Whether the node is up and every one of its cores is listening and
+    /// Whether the node is up and every one of its slots is listening and
     /// serving.
     pub fn is_serving(&self) -> bool {
         self.0.is_serving()
@@ -361,11 +361,11 @@ impl From<Node> for SocketAddr {
 
 /// What a [`Cluster`](super::Cluster)'s factory knows about the node it
 /// builds a router for. The factory runs at every boot of the node, once
-/// per core.
+/// per slot.
 #[derive(Clone)]
 pub struct NodeCx {
     state: Rc<NodeState>,
-    core: usize,
+    slot: usize,
     boot: u32,
 }
 
@@ -373,7 +373,7 @@ impl fmt::Debug for NodeCx {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("NodeCx")
             .field("name", &self.name())
-            .field("core", &self.core)
+            .field("slot", &self.slot)
             .field("boot", &self.boot)
             .finish()
     }
@@ -408,9 +408,9 @@ impl NodeCx {
             .map(|name| self.state.uri_of(name))
     }
 
-    /// The core the router is for, from 0.
-    pub fn core(&self) -> usize {
-        self.core
+    /// The slot the router is for, from 0.
+    pub fn slot(&self) -> usize {
+        self.slot
     }
 
     /// Which boot of the node this is: 0 for the first, one more per

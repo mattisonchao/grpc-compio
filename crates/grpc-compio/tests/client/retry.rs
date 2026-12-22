@@ -60,7 +60,7 @@ enum Answer {
 
 type Attempts = Rc<RefCell<Vec<Attempt>>>;
 
-/// Serves `e2e.Core`, answering attempt `n` with `script(n)`.
+/// Serves `e2e.Slot`, answering attempt `n` with `script(n)`.
 async fn serve(script_of: impl Fn(usize) -> Answer + 'static) -> (Running, Attempts) {
     let attempts = Attempts::default();
     let seen = attempts.clone();
@@ -146,7 +146,7 @@ fn with_config_and(
 ) -> Channel {
     let throttling = throttling.map_or(String::new(), |t| format!(r#", "retryThrottling": {t}"#));
     let config = format!(
-        r#"{{"methodConfig": [{{"name": [{{"service": "e2e.Core"}}], {policy}}}]{throttling}}}"#
+        r#"{{"methodConfig": [{{"name": [{{"service": "e2e.Slot"}}], {policy}}}]{throttling}}}"#
     )
     .parse::<ServiceConfig>()
     .unwrap();
@@ -631,7 +631,7 @@ fn resolved_with(running: &Running, config: Option<String>, own: &str) -> Channe
 fn a_resolvers_service_config_sets_retries_timeouts_and_throttling() {
     // The channel's own config: a long timeout, no retries.
     const OWN: &str =
-        r#"{"methodConfig": [{"name": [{"service": "e2e.Core"}], "timeout": "30s"}]}"#;
+        r#"{"methodConfig": [{"name": [{"service": "e2e.Slot"}], "timeout": "30s"}]}"#;
     rt::test(|| async {
         let (server, attempts) = serve(|n| match n {
             0 | 1 => Answer::Fail(Code::Unavailable),
@@ -640,7 +640,7 @@ fn a_resolvers_service_config_sets_retries_timeouts_and_throttling() {
         })
         .await;
         let config = format!(
-            r#"{{"methodConfig": [{{"name": [{{"service": "e2e.Core"}}],
+            r#"{{"methodConfig": [{{"name": [{{"service": "e2e.Slot"}}],
                 "timeout": "0.3s", {RETRY}}}]}}"#
         );
         let channel = resolved_with(&server, Some(config), OWN);
@@ -662,7 +662,7 @@ fn a_resolvers_service_config_sets_retries_timeouts_and_throttling() {
         // Its retry throttling: maxTokens 4 stops retries at 2 tokens.
         let (server, attempts) = serve(|_| Answer::Fail(Code::Unavailable)).await;
         let config = format!(
-            r#"{{"methodConfig": [{{"name": [{{"service": "e2e.Core"}}], {RETRY}}}],
+            r#"{{"methodConfig": [{{"name": [{{"service": "e2e.Slot"}}], {RETRY}}}],
                 "retryThrottling": {{"maxTokens": 4, "tokenRatio": 1}}}}"#
         );
         let channel = resolved_with(&server, Some(config), OWN);
@@ -754,7 +754,7 @@ fn a_resolvers_selector_wins_and_a_config_that_goes_away_leaves_the_channels_own
         let template = Endpoint::from_static("http://backends:50051");
         let channel = Channel::balanced(template, feed.clone()).build();
         let retrying = format!(
-            r#"{{"methodConfig": [{{"name": [{{"service": "e2e.Core"}}], {RETRY}}}],
+            r#"{{"methodConfig": [{{"name": [{{"service": "e2e.Slot"}}], {RETRY}}}],
                 "retryThrottling": {{"maxTokens": 100, "tokenRatio": 1}}}}"#
         );
         let update = || ResolverUpdate::new([ResolvedEndpoint::new([server.addr])]);

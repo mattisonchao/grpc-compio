@@ -16,7 +16,7 @@ use crate::pb::channelz_server::ChannelzServer;
 
 /// Serves `grpc.channelz.v1.Channelz` from a [`Channelz`] registry. Turn it
 /// into a [`ChannelzServer`] with [`into_server`](Self::into_server) on each
-/// core that serves it; every core answers for the whole registry.
+/// slot that serves it; every slot answers for the whole registry.
 #[derive(Debug, Clone)]
 pub struct ChannelzService {
     channelz: Channelz,

@@ -35,7 +35,7 @@ const MS: Duration = Duration::from_millis(1);
 /// What the server saw of each call: its method and its `x-filter`.
 type Seen = Rc<RefCell<Vec<(String, Option<String>)>>>;
 
-/// Serves `e2e.Core`: `Sleep` answers after a second; `Big` answers with a
+/// Serves `e2e.Slot`: `Sleep` answers after a second; `Big` answers with a
 /// 1000-byte message; anything else answers with an empty message. Each
 /// response carries `x-reply: yes`.
 async fn serve(seen: &Seen) -> Running {
@@ -94,10 +94,10 @@ fn service_config_sets_timeout_and_size_limits() {
         let seen = Seen::default();
         let server = serve(&seen).await;
         let config = r#"{"methodConfig": [
-                {"name": [{"service": "e2e.Core", "method": "Sleep"}], "timeout": "0.1s"},
-                {"name": [{"service": "e2e.Core", "method": "Big"}],
+                {"name": [{"service": "e2e.Slot", "method": "Sleep"}], "timeout": "0.1s"},
+                {"name": [{"service": "e2e.Slot", "method": "Big"}],
                  "maxResponseMessageBytes": 100},
-                {"name": [{"service": "e2e.Core", "method": "Small"}],
+                {"name": [{"service": "e2e.Slot", "method": "Small"}],
                  "maxRequestMessageBytes": 10}
             ]}"#
         .parse::<ServiceConfig>()
@@ -125,7 +125,7 @@ fn service_config_sets_timeout_and_size_limits() {
     });
 }
 
-/// Fails `/e2e.Core/Denied`, and gives every other call a 0.1 s timeout.
+/// Fails `/e2e.Slot/Denied`, and gives every other call a 0.1 s timeout.
 struct Selector;
 
 impl ConfigSelector for Selector {

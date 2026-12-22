@@ -28,7 +28,7 @@ declare -A RUN=(
   [lb-backends]="server"
   [lb-client]="client lb-backends calls"
   [custom-transport]="alone RESPONSE="
-  [migrating-from-tonic]="alone per_core: ok"
+  [migrating-from-tonic]="alone per_slot: ok"
 )
 
 # Extra argument lists a client also runs with (one per line), with the

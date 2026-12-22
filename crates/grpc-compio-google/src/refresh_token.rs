@@ -21,7 +21,7 @@ const DEFAULT_TOKEN_URI: &str = "https://oauth2.googleapis.com/token";
 /// writes such a file (`"type": "authorized_user"`).
 ///
 /// Sends `authorization: Bearer <token>`, only over a secure connection.
-/// Clones share one token cache, across cores. `Debug` hides the secrets.
+/// Clones share one token cache, across slots. `Debug` hides the secrets.
 #[derive(Clone)]
 pub struct RefreshTokenCredentials {
     secrets: Arc<Secrets>,

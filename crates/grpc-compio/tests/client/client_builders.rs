@@ -1,6 +1,6 @@
 //! The client's builders and plain values: endpoint conversions and
 //! settings as their `Debug` shows them, resolver updates, the DNS
-//! resolver's schedule, connectors, and core-aware channels that can't
+//! resolver's schedule, connectors, and slot-aware channels that can't
 //! steer.
 
 use std::rc::Rc;
@@ -13,7 +13,7 @@ use grpc_compio::client::resolver::{
     DnsResolver, ManualResolver, NameResolver, ResolvedEndpoint, ResolverUpdate, StaticResolver,
 };
 use grpc_compio::client::{
-    CallConfig, Channel, ConfigSelector, CoreAwareChannel, DialTarget, Endpoint, GrpcService,
+    CallConfig, Channel, ConfigSelector, DialTarget, Endpoint, GrpcService, SlotAwareChannel,
     TcpConnector,
 };
 use grpc_compio::metadata::MetadataMap;
@@ -85,10 +85,10 @@ fn endpoint_settings_show_in_its_debug() {
         format!("{local:?}").contains("Connector(local "),
         "{local:?}"
     );
-    let per_core = Endpoint::from_static("http://10.0.0.1:1").connector_with(TcpConnector::new);
+    let per_slot = Endpoint::from_static("http://10.0.0.1:1").connector_with(TcpConnector::new);
     assert!(
-        format!("{per_core:?}").contains("Connector(per core)"),
-        "{per_core:?}"
+        format!("{per_slot:?}").contains("Connector(per slot)"),
+        "{per_slot:?}"
     );
 }
 
@@ -191,12 +191,12 @@ fn dns_resolve_now_keeps_the_earliest_lookup() {
     });
 }
 
-/// A server whose `Hint` method names core 2 as the owner of its key.
+/// A server whose `Hint` method names slot 2 as the owner of its key.
 async fn hinting() -> Running {
     let service = script(|mut call: Call| async move {
         let _ = call.requests.message().await;
         let mut metadata = MetadataMap::new();
-        metadata.insert("compio-owner-core", "2".parse().unwrap());
+        metadata.insert("compio-owner-slot", "2".parse().unwrap());
         call.responses.set_metadata(metadata);
         call.responses.send_headers();
         let _ = call.responses.send_message(Bytes::from_static(b"ok")).await;
@@ -210,7 +210,7 @@ fn key_one(_path: &str, _metadata: &MetadataMap) -> Route {
     Route::Key(RouteKey::from(1u64))
 }
 
-async fn hint_call(channel: &CoreAwareChannel) {
+async fn hint_call(channel: &SlotAwareChannel) {
     let stream = channel
         .call(&path("Hint"), Request::new(()), 1024)
         .await
@@ -220,12 +220,12 @@ async fn hint_call(channel: &CoreAwareChannel) {
     while stream.message().await.unwrap().is_some() {}
 }
 
-/// A core-aware channel whose endpoint dials with a connector learns hints
+/// A slot-aware channel whose endpoint dials with a connector learns hints
 /// but never steers: hinted calls go on its one connection, dialed by the
 /// connector (which sees the endpoint's URI). It shows its settings, and
 /// shutting it down twice is harmless.
 #[test]
-fn a_core_aware_channel_over_a_connector_never_steers() {
+fn a_slot_aware_channel_over_a_connector_never_steers() {
     rt::test(|| async {
         let server = hinting().await;
         let uri = format!("http://{}/", server.addr);
@@ -250,18 +250,18 @@ fn a_core_aware_channel_over_a_connector_never_steers() {
             }
         };
         let endpoint = Endpoint::from_shared(uri).unwrap().connector(connector);
-        let channel = CoreAwareChannel::new(endpoint)
+        let channel = SlotAwareChannel::new(endpoint)
             .route_by(key_one)
             .hint_capacity(8);
         hint_call(&channel).await;
-        assert!(channel.cached_core(RouteKey::from(1u64)).is_some());
+        assert!(channel.cached_slot(RouteKey::from(1u64)).is_some());
         // Hinted now, and still on the one connection.
         hint_call(&channel).await;
         assert_eq!(dials.get(), 1);
         let debug = format!("{channel:?}");
-        assert!(debug.starts_with("CoreAwareChannel { uri: "), "{debug}");
+        assert!(debug.starts_with("SlotAwareChannel { uri: "), "{debug}");
         assert!(debug.contains("hint_capacity: 8"), "{debug}");
-        assert!(debug.contains("steered_cores: 0"), "{debug}");
+        assert!(debug.contains("steered_slots: 0"), "{debug}");
         channel.shutdown();
         channel.shutdown();
         server.shutdown().await;

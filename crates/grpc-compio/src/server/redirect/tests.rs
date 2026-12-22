@@ -1,29 +1,29 @@
 use super::*;
 
 #[test]
-fn send_across_cores() {
+fn send_across_slots() {
     fn assert_send<T: Send>() {}
     assert_send::<Parcel>();
     assert_send::<crate::server::http2::H2ServerStream>();
     assert_send::<CallEnded>();
 }
 
-/// A server that took its core between `check_free` and `serve` (on
+/// A server that took its slot between `check_free` and `serve` (on
 /// another thread) fails the later one in `serve` itself.
 #[test]
-fn serve_fails_on_a_core_claimed_since_the_check() {
-    let core = Core::group(2).nth(1).unwrap();
-    let mut routing = CoreRouting::default();
-    assert!(routing.check_free().is_ok(), "no core, nothing to claim");
+fn serve_fails_on_a_slot_claimed_since_the_check() {
+    let slot = Slot::group(2).nth(1).unwrap();
+    let mut routing = SlotRouting::default();
+    assert!(routing.check_free().is_ok(), "no slot, nothing to claim");
     assert!(matches!(routing.serve(|_| {}), Ok(None)));
-    routing.set_core(&core);
+    routing.set_slot(&slot);
     assert!(routing.check_free().is_ok());
-    let held = core.core_group().claim(core.id()).unwrap();
+    let held = slot.slot_group().claim(slot.id()).unwrap();
     for result in [routing.check_free(), routing.serve(|_| {}).map(drop)] {
         match result {
             Err(Error::Config(message)) => assert_eq!(
                 message,
-                "core 1 of this group already has a server; give each server its own core"
+                "slot 1 of this group already has a server; give each server its own slot"
             ),
             other => panic!("expected Error::Config, got {other:?}"),
         }
@@ -34,7 +34,7 @@ fn serve_fails_on_a_core_claimed_since_the_check() {
 
 #[test]
 fn no_hint_on_a_connection_steered_to_the_owner() {
-    let (one, two) = (CoreId::new(1), CoreId::new(2));
+    let (one, two) = (SlotId::new(1), SlotId::new(2));
     assert_eq!(hint(one, None), Some(one));
     assert_eq!(hint(one, Some(two)), Some(one));
     assert_eq!(hint(one, Some(one)), None);
@@ -42,21 +42,21 @@ fn no_hint_on_a_connection_steered_to_the_owner() {
 
 #[test]
 fn place_runs_owned_keys_here_and_moves_the_rest() {
-    let (me, other) = (CoreId::new(0), CoreId::new(3));
+    let (me, other) = (SlotId::new(0), SlotId::new(3));
     let key = RouteKey::from(9);
     assert!(matches!(
         place(me, key, me, None),
-        Placed::Run { hint: Some(core) } if core == me
+        Placed::Run { hint: Some(slot) } if slot == me
     ));
     assert!(matches!(
         place(me, key, me, Some(me)),
         Placed::Run { hint: None }
     ));
     let Placed::Move(owner) = place(me, key, other, Some(me)) else {
-        panic!("another core's key moves");
+        panic!("another slot's key moves");
     };
     assert_eq!(
-        (owner.key, owner.core, owner.steered),
+        (owner.key, owner.slot, owner.steered),
         (key, other, Some(me))
     );
 }
@@ -64,21 +64,21 @@ fn place_runs_owned_keys_here_and_moves_the_rest() {
 /// A call already answered (an empty parcel) is gone wherever it lands.
 #[test]
 fn an_answered_call_is_gone_wherever_it_lands() {
-    let core = Core::group(2).next().unwrap();
-    let mut routing = CoreRouting::default();
+    let slot = Slot::group(2).next().unwrap();
+    let mut routing = SlotRouting::default();
     assert!(matches!(routing.receive(Parcel(None)), Arrival::Gone));
     assert!(matches!(routing.settle(Parcel(None), None), Arrival::Gone));
-    routing.set_core(&core);
+    routing.set_slot(&slot);
     assert!(matches!(
-        routing.settle(Parcel(None), Some(core.id())),
+        routing.settle(Parcel(None), Some(slot.id())),
         Arrival::Gone
     ));
-    // Handing it on, or to a core no server serves, drops it.
-    forward(&core, CoreId::new(1), Parcel(None));
-    arrive(core.core_group().id(), CoreId::new(1), Parcel(None));
+    // Handing it on, or to a slot no server serves, drops it.
+    forward(&slot, SlotId::new(1), Parcel(None));
+    arrive(slot.slot_group().id(), SlotId::new(1), Parcel(None));
 }
 
-/// The accepting core waits for a moved call to end, however often it
+/// The accepting slot waits for a moved call to end, however often it
 /// polls.
 #[test]
 fn a_moved_call_is_waited_for_until_it_ends() {

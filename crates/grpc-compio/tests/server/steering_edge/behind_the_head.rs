@@ -3,7 +3,7 @@
 use super::*;
 
 /// What the client sends after `\r\n\r\n` in the same write as the head
-/// goes with the connection, to whichever core serves it: the raw HTTP/2
+/// goes with the connection, to whichever slot serves it: the raw HTTP/2
 /// preface is answered with the server's SETTINGS, and a whole HTTP/2
 /// client works.
 #[test]
@@ -13,7 +13,7 @@ fn bytes_behind_the_head_in_the_same_write_are_kept() {
         let cluster = Cluster::hashed(n, plain).await;
         let placement = HashPlacement::new(n);
         let addr = cluster.addrs[0];
-        // Core 0 itself, another core, and one out of range.
+        // Slot 0 itself, another slot, and one out of range.
         for (k, serving) in [(0, 0), (1, 1), (2, 2), (9, 0)] {
             // Raw: the server's first frame follows the reply.
             let mut head = connect_head(addr, k);
@@ -87,7 +87,7 @@ fn http2_without_connect_is_served_unchanged() {
     });
 }
 
-/// A server without `route_by` doesn't steer: a CONNECT, to a core or to a
+/// A server without `route_by` doesn't steer: a CONNECT, to a slot or to a
 /// host, goes to HTTP/2, which closes it without an HTTP/1 reply, at once
 /// rather than at a deadline, and the server keeps serving.
 #[test]
@@ -116,11 +116,11 @@ fn a_server_without_routing_closes_a_connect_promptly() {
     });
 }
 
-/// Many connections steered at once, to every core from every core, each
-/// served on its core: its own key's calls run there without a hop, and
-/// another core's key hops.
+/// Many connections steered at once, to every slot from every slot, each
+/// served on its slot: its own key's calls run there without a hop, and
+/// another slot's key hops.
 #[test]
-fn many_concurrent_steered_connections_land_on_their_core() {
+fn many_concurrent_steered_connections_land_on_their_slot() {
     rt::test(|| async {
         let n = 3;
         let per_pair = 6;

@@ -3,7 +3,7 @@ use crate::Code;
 
 #[test]
 fn running_calls_past_the_limit_are_shed() {
-    let load = Rc::new(CoreLoad::new(LoadShed::new().concurrency_limit(2)));
+    let load = Rc::new(SlotLoad::new(LoadShed::new().concurrency_limit(2)));
     let a = load.run().unwrap();
     let b = load.run().unwrap();
     let shed = load.run().unwrap_err();
@@ -19,7 +19,7 @@ fn running_calls_past_the_limit_are_shed() {
 
 #[test]
 fn nothing_counts_without_limits() {
-    let load = Rc::new(CoreLoad::new(LoadShed::new()));
+    let load = Rc::new(SlotLoad::new(LoadShed::new()));
     for _ in 0..10 {
         assert!(load.run().unwrap().is_none());
     }
@@ -32,7 +32,7 @@ fn nothing_counts_without_limits() {
 
 #[test]
 fn waiting_calls_past_the_limit_find_no_room() {
-    let load = Rc::new(CoreLoad::new(LoadShed::new().queue_limit(1)));
+    let load = Rc::new(SlotLoad::new(LoadShed::new().queue_limit(1)));
     let a = load.wait().unwrap();
     assert!(load.wait().is_none());
     drop(a);
@@ -41,7 +41,7 @@ fn waiting_calls_past_the_limit_find_no_room() {
 
 #[test]
 fn shed_calls_carry_the_pushback() {
-    let load = CoreLoad::new(LoadShed::new().retry_pushback(Duration::from_millis(250)));
+    let load = SlotLoad::new(LoadShed::new().retry_pushback(Duration::from_millis(250)));
     let shed = load.shed("busy");
     assert_eq!(shed.code(), Code::ResourceExhausted);
     assert_eq!(shed.message(), "server overloaded: busy");
@@ -53,7 +53,7 @@ fn shed_calls_carry_the_pushback() {
 
 #[test]
 fn buffered_bytes_count_until_taken_or_dropped() {
-    let load = Rc::new(CoreLoad::new(LoadShed::new().max_buffered_bytes(100)));
+    let load = Rc::new(SlotLoad::new(LoadShed::new().max_buffered_bytes(100)));
     let mut a = load.buffer().unwrap().unwrap();
     let mut b = load.buffer().unwrap().unwrap();
     a.set(30);
@@ -69,11 +69,11 @@ fn buffered_bytes_count_until_taken_or_dropped() {
 }
 
 #[test]
-fn new_calls_are_shed_while_the_core_holds_its_budget() {
+fn new_calls_are_shed_while_the_slot_holds_its_budget() {
     let shed = LoadShed::new()
         .max_buffered_bytes(100)
         .retry_pushback(Duration::from_millis(50));
-    let load = Rc::new(CoreLoad::new(shed));
+    let load = Rc::new(SlotLoad::new(shed));
     let mut a = load.buffer().unwrap().unwrap();
     a.set(99);
     let mut b = load.buffer().unwrap().unwrap();
@@ -98,7 +98,7 @@ fn new_calls_are_shed_while_the_core_holds_its_budget() {
 
 #[test]
 fn a_message_fits_only_while_its_missing_bytes_fit() {
-    let load = Rc::new(CoreLoad::new(LoadShed::new().max_buffered_bytes(100)));
+    let load = Rc::new(SlotLoad::new(LoadShed::new().max_buffered_bytes(100)));
     let mut a = load.buffer().unwrap().unwrap();
     a.set(40);
     assert!(a.check(60).is_ok(), "up to the budget fits");
@@ -115,6 +115,6 @@ fn a_message_fits_only_while_its_missing_bytes_fit() {
 
 #[test]
 fn a_zero_budget_sheds_every_call() {
-    let load = Rc::new(CoreLoad::new(LoadShed::new().max_buffered_bytes(0)));
+    let load = Rc::new(SlotLoad::new(LoadShed::new().max_buffered_bytes(0)));
     assert!(load.buffer().is_err());
 }

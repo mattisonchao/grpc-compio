@@ -23,7 +23,7 @@ let (a, b) = futures_util::join!(
 ```
 
 - `GreeterClient::connect("http://...")` dials now and fails if it can't; `Endpoint::connect_lazy()` (or `Channel::from_endpoint`) dials on the first call.
-- `Channel` is cheap to clone (an `Rc`) and `!Send`: it belongs to the core that made it. Make one per core.
+- `Channel` is cheap to clone (an `Rc`) and `!Send`: it belongs to the slot that made it. Make one per slot.
 - Generated clients also have `with_interceptor`, `send_compressed`, `accept_compressed`, `max_decoding_message_size` (default 4 MiB) and `max_encoding_message_size` (default no limit).
 - `channel.ready().await` connects now; `is_connected()` says whether a connection is up; `close()` closes every connection (their calls fail `Cancelled`) and the next call dials again.
 
@@ -84,7 +84,7 @@ request.set_authority("tenant-a.example.com".parse()?); // this call only
 
 - Only the header changes: connections go to the URI's address, and over TLS the server name sent and checked stays `ClientTlsConfig::domain_name`, else the URI's host. Set `domain_name` too when the certificate names the authority.
 - Over TLS, a call's own authority must be that checked name or one the server's certificate is valid for; any other fails with `Unauthenticated` before it is sent, as in gRPC C++. The channel's default is not checked.
-- The default applies on HTTP/3 and to a resolver's template endpoint. A `CoreAwareChannel`'s steered connections keep the channel's authority and TLS server name, not the `core-K` CONNECT target.
+- The default applies on HTTP/3 and to a resolver's template endpoint. A `SlotAwareChannel`'s steered connections keep the channel's authority and TLS server name, not the `slot-K` CONNECT target.
 - Call credentials name the service by the channel's authority. With xDS, `XdsResolver::with_authority` matches virtual hosts by the same authority.
 - The server reads it with `Call::authority()`.
 
@@ -200,7 +200,7 @@ let reply = client.say_hello(request).await;
 
 - The deadline is the shorter of `Request::set_timeout` and `Endpoint::timeout` (for a balanced list, the first endpoint's). It covers waiting for a connection too, so a wait-for-ready call ends with `DeadlineExceeded`, not forever.
 - Without wait-for-ready, a call fails fast while the channel is in `TransientFailure`.
-- In a handler, `request.propagate_from(&incoming)` makes the outgoing call a child of the call being served (gRPC C++ `ClientContext::FromServerContext`): it ends by the parent's deadline if that is sooner, and is cancelled when the parent is cancelled (client reset, lost connection, deadline passed), even on another task or core. A parent that ends normally cancels nothing. `propagate_from_with(&incoming, PropagationOptions::new().deadline(false))` takes only what you choose.
+- In a handler, `request.propagate_from(&incoming)` makes the outgoing call a child of the call being served (gRPC C++ `ClientContext::FromServerContext`): it ends by the parent's deadline if that is sooner, and is cancelled when the parent is cancelled (client reset, lost connection, deadline passed), even on another task or slot. A parent that ends normally cancels nothing. `propagate_from_with(&incoming, PropagationOptions::new().deadline(false))` takes only what you choose.
 
 ## Which server answered
 
@@ -219,4 +219,4 @@ let chain = response.peer_certs();     // Option<Arc<Vec<CertificateDer>>>: over
 ## See also
 
 - [server](../server/SKILL.md): keep-alive, GOAWAY and limits on the other end.
-- [architecture](../architecture/SKILL.md): one runtime per core, and the life of a call.
+- [architecture](../architecture/SKILL.md): one runtime per slot, and the life of a call.

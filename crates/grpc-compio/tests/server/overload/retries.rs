@@ -8,10 +8,10 @@ struct Blob {
     data: Vec<u8>,
 }
 
-/// A channel to `server` with `policy` for `e2e.Core`.
+/// A channel to `server` with `policy` for `e2e.Slot`.
 fn channel_with(server: &common::Running, policy: &str) -> Channel {
     let config =
-        format!(r#"{{"methodConfig": [{{"name": [{{"service": "e2e.Core"}}], {policy}}}]}}"#)
+        format!(r#"{{"methodConfig": [{{"name": [{{"service": "e2e.Slot"}}], {policy}}}]}}"#)
             .parse::<ServiceConfig>()
             .unwrap();
     let endpoint = Endpoint::from_shared(format!("http://{}", server.addr))

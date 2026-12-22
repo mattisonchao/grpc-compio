@@ -31,7 +31,7 @@ impl<T> fmt::Debug for Client<T> {
 }
 
 impl<T: 'static> Client<T> {
-    /// Starts `future` on core 0 of the process `process` describes. A
+    /// Starts `future` on slot 0 of the process `process` describes. A
     /// restart of the process doesn't run it again.
     pub(super) fn spawn(
         process: process::Builder,

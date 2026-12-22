@@ -385,7 +385,7 @@ fn handshakes_over_tcp() {
 }
 
 #[test]
-fn concurrent_handshakes_are_limited_per_core() {
+fn concurrent_handshakes_are_limited_per_slot() {
     rt::test(|| async {
         let fake = FakeHandshaker::default();
         let client = ClientOptions {

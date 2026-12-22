@@ -11,7 +11,7 @@ use super::RetryThrottling;
 /// not retried and no more hedged attempts are sent.
 ///
 /// It is plain state with no locking: the client keeps one per server on
-/// each core and updates it there. Tokens are kept in thousandths, so the
+/// each slot and updates it there. Tokens are kept in thousandths, so the
 /// arithmetic is exact.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RetryThrottler {

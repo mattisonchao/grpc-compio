@@ -33,7 +33,6 @@ mod dns;
 #[cfg(feature = "dns-records")]
 use grpc_compio::rt;
 mod config_selector;
-mod core_aware;
 mod credentials;
 mod decode_errors;
 #[cfg(feature = "dns-records")]
@@ -64,6 +63,7 @@ mod resolver_config_dropped;
 mod retry;
 mod scheme;
 mod settings;
+mod slot_aware;
 mod small_frames;
 mod steering;
 mod steering_idle;

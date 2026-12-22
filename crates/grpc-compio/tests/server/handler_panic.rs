@@ -95,7 +95,7 @@ fn a_panicking_handler_answers_unknown_and_the_server_goes_on() {
         let status = unary(&client, "/test.Svc/Panic").await.unwrap_err();
         assert_eq!(status.code(), Code::Unknown, "{status:?}");
         assert_eq!(status.message(), "Unexpected error in RPC handling");
-        // The same connection and core go on serving.
+        // The same connection and slot go on serving.
         assert_eq!(unary(&client, "/test.Svc/Ok").await.unwrap(), "ok");
         let early = unary(&client, "/test.Early/M").await.unwrap_err();
         assert_eq!(early.code(), Code::Unknown, "{early:?}");

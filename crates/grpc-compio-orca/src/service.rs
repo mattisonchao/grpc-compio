@@ -18,7 +18,7 @@ use crate::server::{LocalMetrics, ServerMetricRecorder};
 /// otherwise: 30 seconds, as gRFC A51 recommends.
 pub const DEFAULT_MIN_REPORT_INTERVAL: Duration = Duration::from_secs(30);
 
-/// One core's `OpenRcaService`: streams a [`ServerMetricRecorder`]'s
+/// One slot's `OpenRcaService`: streams a [`ServerMetricRecorder`]'s
 /// metrics to each client that asks.
 ///
 /// A stream sends the metrics as they stand straight away, then once every
@@ -32,7 +32,7 @@ pub const DEFAULT_MIN_REPORT_INTERVAL: Duration = Duration::from_secs(30);
 /// should drop their [`OobWatcher`](crate::client::OobWatcher)s (or the
 /// server should be stopped outright) for it to finish.
 ///
-/// Like the health service, each core makes its own from the shared
+/// Like the health service, each slot makes its own from the shared
 /// recorder:
 ///
 /// ```no_run
@@ -41,7 +41,7 @@ pub const DEFAULT_MIN_REPORT_INTERVAL: Duration = Duration::from_secs(30);
 /// use grpc_compio::server::Server;
 /// use grpc_compio_orca::{OrcaService, ServerMetricRecorder};
 ///
-/// # async fn serve_one_core(recorder: ServerMetricRecorder) -> Result<(), grpc_compio::transport::Error> {
+/// # async fn serve_one_slot(recorder: ServerMetricRecorder) -> Result<(), grpc_compio::transport::Error> {
 /// let orca = OrcaService::new(&recorder).min_report_interval(Duration::from_secs(5));
 /// Server::builder()
 ///     .add_service(orca.into_server())
@@ -56,7 +56,7 @@ pub struct OrcaService {
 }
 
 impl OrcaService {
-    /// A service for the calling core, streaming `recorder`'s metrics.
+    /// A service for the calling slot, streaming `recorder`'s metrics.
     pub fn new(recorder: &ServerMetricRecorder) -> Self {
         OrcaService {
             metrics: recorder.local(),

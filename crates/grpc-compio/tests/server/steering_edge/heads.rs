@@ -1,12 +1,12 @@
-//! CONNECT heads: out-of-range cores, other targets, oversized and trickling heads, and heads split into one-byte writes.
+//! CONNECT heads: out-of-range slots, other targets, oversized and trickling heads, and heads split into one-byte writes.
 
 use super::*;
 
-/// A CONNECT to a core this server doesn't have is answered `200` naming
-/// the accepting core, which serves the connection: every call works, by the
+/// A CONNECT to a slot this server doesn't have is answered `200` naming
+/// the accepting slot, which serves the connection: every call works, by the
 /// hop where it must.
 #[test]
-fn an_out_of_range_core_is_served_on_the_accepting_core() {
+fn an_out_of_range_slot_is_served_on_the_accepting_slot() {
     rt::test(|| async {
         let n = 3;
         let cluster = Cluster::hashed(n, plain).await;
@@ -18,16 +18,16 @@ fn an_out_of_range_core_is_served_on_the_accepting_core() {
                 assert_eq!(
                     reply,
                     accepted(accepting),
-                    "core-{k} on core {accepting}: {}",
+                    "slot-{k} on slot {accepting}: {}",
                     String::from_utf8_lossy(&reply)
                 );
                 let mut send = h2_on(stream).await;
                 // Not steered: every call names its owner, the accepting
-                // core's own too, and works by the hop.
+                // slot's own too, and works by the hop.
                 for owner in 0..n {
                     let (text, hint) = where_is(&mut send, placement.key_on(owner)).await;
                     assert_from(&text, owner);
-                    assert_eq!(hint, Some(owner), "core-{k} on core {accepting}");
+                    assert_eq!(hint, Some(owner), "slot-{k} on slot {accepting}");
                 }
             }
         }
@@ -35,7 +35,7 @@ fn an_out_of_range_core_is_served_on_the_accepting_core() {
     });
 }
 
-/// Every CONNECT target that isn't `core-<K>:<port>`, spelled exactly so,
+/// Every CONNECT target that isn't `slot-<K>:<port>`, spelled exactly so,
 /// is answered `400` and closed: the server is never an open proxy, and
 /// nothing written after the head is answered or forwarded.
 #[test]
@@ -50,31 +50,31 @@ fn any_other_connect_target_is_refused_and_closed() {
             format!("127.0.0.1:{port}"),
             format!("localhost:{port}"),
             "[::1]:443".to_owned(),
-            "core.example.com:443".to_owned(),
-            format!("CORE-1:{port}"),
-            // core-1 with a bad port.
-            "core-1".to_owned(),
-            "core-1:".to_owned(),
-            "core-1:65536".to_owned(),
-            "core-1:99999".to_owned(),
-            "core-1:-1".to_owned(),
-            "core-1:+80".to_owned(),
-            "core-1:http".to_owned(),
-            "core-1:080".to_owned(),
-            format!("core-1:{port}:{port}"),
-            // core- with no number, or a number that isn't one.
-            format!("core-:{port}"),
-            format!("core-x:{port}"),
-            format!("core-1x:{port}"),
-            format!("core-0x1:{port}"),
-            format!("core-+1:{port}"),
+            "slot.example.com:443".to_owned(),
+            format!("SLOT-1:{port}"),
+            // slot-1 with a bad port.
+            "slot-1".to_owned(),
+            "slot-1:".to_owned(),
+            "slot-1:65536".to_owned(),
+            "slot-1:99999".to_owned(),
+            "slot-1:-1".to_owned(),
+            "slot-1:+80".to_owned(),
+            "slot-1:http".to_owned(),
+            "slot-1:080".to_owned(),
+            format!("slot-1:{port}:{port}"),
+            // slot- with no number, or a number that isn't one.
+            format!("slot-:{port}"),
+            format!("slot-x:{port}"),
+            format!("slot-1x:{port}"),
+            format!("slot-0x1:{port}"),
+            format!("slot-+1:{port}"),
             // Negative.
-            format!("core--1:{port}"),
-            format!("core--0:{port}"),
+            format!("slot--1:{port}"),
+            format!("slot--0:{port}"),
             // Huge: past u32, and past u64.
-            format!("core-4294967296:{port}"),
-            format!("core-18446744073709551616:{port}"),
-            format!("core-{}:{port}", "9".repeat(200)),
+            format!("slot-4294967296:{port}"),
+            format!("slot-18446744073709551616:{port}"),
+            format!("slot-{}:{port}", "9".repeat(200)),
         ];
         for target in &targets {
             let head = format!("CONNECT {target} HTTP/1.1\r\nHost: {target}\r\n\r\n");
@@ -114,7 +114,7 @@ fn a_head_over_1_kib_is_closed() {
         let cluster = Cluster::hashed(n, plain).await;
         let addr = cluster.addrs[0];
         let padded = |len: usize| {
-            let start = format!("CONNECT core-1:{} HTTP/1.1\r\nX-Pad: ", addr.port());
+            let start = format!("CONNECT slot-1:{} HTTP/1.1\r\nX-Pad: ", addr.port());
             let pad = "a".repeat(len - start.len() - 4);
             format!("{start}{pad}\r\n\r\n").into_bytes()
         };
@@ -138,7 +138,7 @@ fn a_head_over_1_kib_is_closed() {
         // A head with no end in sight, past 1 KiB: the same.
         let mut stream = rt::TcpStream::connect(addr).await.unwrap();
         stream
-            .write_all(format!("CONNECT core-1:{} HTTP/1.1\r\n", addr.port()).as_bytes())
+            .write_all(format!("CONNECT slot-1:{} HTTP/1.1\r\n", addr.port()).as_bytes())
             .await
             .unwrap();
         stream.write_all(&[b'a'; 2048]).await.unwrap();
@@ -160,7 +160,7 @@ fn a_head_that_trickles_in_is_closed_at_the_deadline() {
         let started = rt::now();
         let mut stream = dial_nodelay(addr);
         stream
-            .write_all(format!("CONNECT core-1:{} HTTP/1.1\r\n", addr.port()).as_bytes())
+            .write_all(format!("CONNECT slot-1:{} HTTP/1.1\r\n", addr.port()).as_bytes())
             .await
             .unwrap();
         let mut buf = [0u8; 64];
@@ -187,7 +187,7 @@ fn a_head_that_trickles_in_is_closed_at_the_deadline() {
 }
 
 /// A CONNECT head sent one byte per segment is steered all the same, to
-/// every core, from every core.
+/// every slot, from every slot.
 #[test]
 fn a_connect_split_into_one_byte_writes_is_steered() {
     rt::test(|| async {

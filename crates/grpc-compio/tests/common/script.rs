@@ -1,4 +1,4 @@
-//! A service whose server side each test scripts by hand, as gRPC C++'s core
+//! A service whose server side each test scripts by hand, as gRPC C++'s slot
 //! end-to-end tests do, and a record of what it saw.
 
 use std::cell::{Cell, RefCell};
@@ -15,12 +15,12 @@ use http::HeaderMap;
 
 type Handler = dyn Fn(Call) -> Pin<Box<dyn Future<Output = Status>>>;
 
-/// Serves every call of `e2e.Core` with one function.
+/// Serves every call of `e2e.Slot` with one function.
 #[derive(Clone)]
 pub struct Script(Rc<Handler>);
 
 impl NamedService for Script {
-    const NAME: &'static str = "e2e.Core";
+    const NAME: &'static str = "e2e.Slot";
 }
 
 impl Service for Script {
@@ -40,7 +40,7 @@ where
 
 /// The path of `method` on the scripted service.
 pub fn path(method: &str) -> String {
-    format!("/e2e.Core/{method}")
+    format!("/e2e.Slot/{method}")
 }
 
 /// How a handler ended.

@@ -64,7 +64,7 @@ jobs:
         env:
           ASAN_OPTIONS: detect_leaks=1
           TSAN_OPTIONS: halt_on_error=1 second_deadlock_stack=1
-          # Two tests at a time, not one per core: the sanitizers slow
+          # Two tests at a time, not one per slot: the sanitizers slow
           # every test 5-15x, and four at once starved the process (a
           # 10 s timeout returned after 20 s), so hang guards fired. On the
           # x86_64 runner (#208): full xds lib runs failed 4 of 10 at four

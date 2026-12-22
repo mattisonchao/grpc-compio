@@ -1,4 +1,4 @@
-//! Load shedding over HTTP/3: a core past its `LoadShed` limits turns new calls
+//! Load shedding over HTTP/3: a slot past its `LoadShed` limits turns new calls
 //! away with `RESOURCE_EXHAUSTED`, whichever protocol they came on. With a raw
 //! h3 client,.
 //!
@@ -282,7 +282,7 @@ async fn call(send: &mut SendRequest, addr: SocketAddr, message: &'static [u8]) 
     read_answer(&mut stream).await
 }
 
-/// With two calls running on a core limited to two, a third, on another
+/// With two calls running on a slot limited to two, a third, on another
 /// connection, is shed; once one ends, the next call runs.
 async fn sheds_past_max_calls_then_recovers(serving: Serving) {
     let server = start(LoadShed::new().concurrency_limit(2), serving).await;
@@ -292,7 +292,7 @@ async fn sheds_past_max_calls_then_recovers(serving: Serving) {
     let b = Held::open(&mut one, server.addr).await;
     server.until_started(2).await;
 
-    // The limit is the core's: a call on another connection is shed too,
+    // The limit is the slot's: a call on another connection is shed too,
     // at once, Trailers-Only, before its handler runs.
     let shed = call(&mut two, server.addr, b"c").await;
     assert_eq!(shed.status().code(), Code::ResourceExhausted, "{serving:?}");
@@ -368,8 +368,8 @@ fn http3_with_http2_sheds_with_the_retry_pushback() {
     rt::test(|| a_shed_call_carries_the_retry_pushback(Serving::WithHttp2));
 }
 
-/// A request message that doesn't fit in the core's memory budget fails
-/// its call before the rest of it arrives; the core serves on.
+/// A request message that doesn't fit in the slot's memory budget fails
+/// its call before the rest of it arrives; the slot serves on.
 async fn a_message_past_the_memory_budget_fails_its_call(serving: Serving) {
     let server = start(LoadShed::new().max_buffered_bytes(1000), serving).await;
     let (_endpoint, mut send) = connect(&server).await;

@@ -18,7 +18,7 @@ pub mod hello_world {
 }
 
 /// Greets callers, counting them in a plain `Cell`: handlers run on one
-/// core and need no `Send` or `Sync`.
+/// slot and need no `Send` or `Sync`.
 #[derive(Default)]
 struct MyGreeter {
     greeted: Cell<u64>,

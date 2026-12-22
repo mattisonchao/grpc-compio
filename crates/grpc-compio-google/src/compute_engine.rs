@@ -19,7 +19,7 @@ const TOKEN_PATH: &str = "/computeMetadata/v1/instance/service-accounts/default/
 /// metadata server: gRPC C++'s `GoogleComputeEngineCredentials`.
 ///
 /// Sends `authorization: Bearer <token>`, only over a secure connection.
-/// Clones share one token cache, across cores.
+/// Clones share one token cache, across slots.
 ///
 /// ```
 /// use grpc_compio::client::Endpoint;

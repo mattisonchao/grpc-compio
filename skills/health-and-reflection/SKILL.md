@@ -1,6 +1,6 @@
 ---
 name: health-and-reflection
-description: Serve grpc.health.v1 (Check, Watch, List) from any core, have balanced clients skip unhealthy servers (client-side health checks, gRFC A17), and serve reflection (v1 and v1alpha) for grpcurl and grpc_cli. Use when a load balancer, Kubernetes, another gRPC client or a debugging tool needs to know a server's health or services.
+description: Serve grpc.health.v1 (Check, Watch, List) from any slot, have balanced clients skip unhealthy servers (client-side health checks, gRFC A17), and serve reflection (v1 and v1alpha) for grpcurl and grpc_cli. Use when a load balancer, Kubernetes, another gRPC client or a debugging tool needs to know a server's health or services.
 ---
 
 # Health and reflection
@@ -13,14 +13,14 @@ Two companion crates serve the standard gRPC introspection services:
 ```mermaid
 flowchart LR
   app["your code (any thread)"] -- set_service_status --> rep["HealthReporter (Send + Sync)"]
-  rep --> c0["core 0: HealthServer"]
-  rep --> c1["core 1: HealthServer"]
+  rep --> c0["slot 0: HealthServer"]
+  rep --> c1["slot 1: HealthServer"]
   c0 -- Watch stream --> cli["balanced Channel: calls only SERVING servers"]
 ```
 
 ## Serve health
 
-The `HealthReporter` holds every status. It is `Send + Sync`: keep one for the process, and update it from whichever thread knows. Each core makes its own service from it:
+The `HealthReporter` holds every status. It is `Send + Sync`: keep one for the process, and update it from whichever thread knows. Each slot makes its own service from it:
 
 ```rust
 use grpc_compio::server::Server;
@@ -29,7 +29,7 @@ use grpc_compio_health::{HealthReporter, ServingStatus};
 let reporter = HealthReporter::new();           // "" (the whole server) starts SERVING
 reporter.set_service_status("echo.Echo", ServingStatus::NotServing);
 
-// On each core:
+// On each slot:
 Server::builder()
     .add_service(reporter.service().into_server())
     .add_service(EchoServer::new(MyEcho::default()))
@@ -77,7 +77,7 @@ let channel = Channel::balance_list([endpoint("http://10.0.0.1:50051"), endpoint
 
 ## Serve reflection
 
-Hand the encoded `FileDescriptorSet` of each service to the builder once; every core adds both versions:
+Hand the encoded `FileDescriptorSet` of each service to the builder once; every slot adds both versions:
 
 ```rust
 use grpc_compio_reflection::server::Builder;
@@ -85,7 +85,7 @@ use grpc_compio_reflection::server::Builder;
 let reflection = Builder::configure()
     .register_encoded_file_descriptor_set(echo_pb::FILE_DESCRIPTOR_SET)
     .register_encoded_file_descriptor_set(grpc_compio_health::pb::FILE_DESCRIPTOR_SET)
-    .build()?;                                 // Send + Sync: share it across cores
+    .build()?;                                 // Send + Sync: share it across slots
 
 Server::builder()
     .add_service(reflection.v1())
@@ -98,5 +98,5 @@ Then `grpcurl -plaintext localhost:50051 list` and `grpcurl -plaintext localhost
 ## See also
 
 - [client](../client/SKILL.md): balancing, connectivity state and service config.
-- [server](../server/SKILL.md): serving on every core and graceful shutdown.
+- [server](../server/SKILL.md): serving on every slot and graceful shutdown.
 - API docs: [grpc-compio-health](https://docs.rs/grpc-compio-health), [grpc-compio-reflection](https://docs.rs/grpc-compio-reflection).

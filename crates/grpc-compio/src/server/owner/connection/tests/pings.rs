@@ -113,7 +113,7 @@ fn a_shutdown_with_a_limit_closes_the_connection_once_it_passes() {
         h.event(Event::ShutdownRequested(Some(secs(3)))),
         [Action::GoAway(DrainReason::Shutdown)]
     );
-    // Asked again (HTTP/2 and HTTP/3 share the core): the sooner wins, and
+    // Asked again (HTTP/2 and HTTP/3 share the slot): the sooner wins, and
     // no second GOAWAY goes out.
     assert_eq!(h.event(Event::ShutdownRequested(Some(secs(2)))), []);
     assert_eq!(h.event(Event::ShutdownRequested(Some(secs(5)))), []);

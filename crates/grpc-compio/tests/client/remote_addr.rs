@@ -123,7 +123,7 @@ fn each_call_hears_its_server_before_the_headers() {
 fn a_retry_hears_its_server_again() {
     rt::test(|| async {
         let server: Running = start(service(1), Server::builder()).await;
-        let config = r#"{"methodConfig": [{"name": [{"service": "e2e.Core"}],
+        let config = r#"{"methodConfig": [{"name": [{"service": "e2e.Slot"}],
             "retryPolicy": {"maxAttempts": 3, "initialBackoff": "0.05s",
             "maxBackoff": "0.2s", "backoffMultiplier": 2,
             "retryableStatusCodes": ["UNAVAILABLE"]}}]}"#

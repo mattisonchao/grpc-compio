@@ -66,7 +66,7 @@ impl Default for Config {
             #[cfg(feature = "http3")]
             http3_steering: true,
             #[cfg(feature = "http3")]
-            http3_core: None,
+            http3_slot: None,
             adapter: None,
             #[cfg(feature = "http1")]
             accept_http1: false,

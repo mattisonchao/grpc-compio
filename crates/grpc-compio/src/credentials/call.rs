@@ -48,7 +48,7 @@ impl<'a> RequestInfo<'a> {
 ///
 /// Set them with
 /// [`Endpoint::call_credentials`](crate::client::Endpoint::call_credentials).
-/// The channel asks for them before each call opens, on the channel's core
+/// The channel asks for them before each call opens, on the channel's slot
 /// (the future needs no `Send`), and bounded by the call's deadline.
 ///
 /// ```
@@ -199,7 +199,7 @@ impl<C: CallCredentials> DynCallCredentials for C {
 /// The same rules as the channel's credentials apply: credentials that
 /// require transport security fail the call `Unauthenticated` on an
 /// insecure channel without being asked; they are asked once per call,
-/// after the channel's, within the call's deadline, on the channel's core.
+/// after the channel's, within the call's deadline, on the channel's slot.
 ///
 /// A filter (such as xDS's GCP authentication filter) puts its own in
 /// [`FilterRequest::extensions`](crate::client::FilterRequest), replacing
@@ -238,7 +238,7 @@ impl PerCallCredentials {
     }
 }
 
-/// Makes the call credentials of one channel, on its core.
+/// Makes the call credentials of one channel, on its slot.
 type Maker = Arc<dyn Fn() -> Rc<dyn DynCallCredentials> + Send + Sync>;
 
 /// The call credentials of an endpoint, in the order they were added: each

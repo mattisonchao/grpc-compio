@@ -1,11 +1,11 @@
 //! A policy read from a file and read again while the server runs (gRFC
-//! A43's file watcher), and the per-core view of a server's policies.
+//! A43's file watcher), and the per-slot view of a server's policies.
 
 use std::cell::RefCell;
 use std::fmt;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-// The file's policy is shared by every core that serves with it.
+// The file's policy is shared by every slot that serves with it.
 #[allow(clippy::disallowed_types)]
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -25,13 +25,13 @@ use crate::rt;
 /// [`Server::authorization_policy_watcher`](crate::server::Server::authorization_policy_watcher)),
 /// the file is read again every `refresh_interval`. When its contents
 /// changed and parse, the new policy decides every call that starts from
-/// then on, on every core; calls already running aren't checked again.
+/// then on, on every slot; calls already running aren't checked again.
 /// When the new contents don't parse (or the file can't be read), the
 /// last good policy stays in use and a warning is logged.
 ///
-/// One watcher serves every core: clone it (a cheap handle) into each
-/// core's server. One core reads the file, on a task of its runtime (if
-/// that runtime stops, the next core to check a call takes over); the
+/// One watcher serves every slot: clone it (a cheap handle) into each
+/// slot's server. One slot reads the file, on a task of its runtime (if
+/// that runtime stops, the next slot to check a call takes over); the
 /// others see the new policy without taking a lock. The task stops once
 /// every handle (the application's and the servers') is dropped.
 /// [`reload`](Self::reload) reads the file at once, for a signal handler
@@ -52,16 +52,16 @@ pub struct PolicyFileWatcher {
     shared: Arc<Shared>,
 }
 
-/// What every handle and every core share.
+/// What every handle and every slot share.
 struct Shared {
     path: PathBuf,
     interval: Duration,
-    /// Bumped each time `state` takes a new policy, so cores notice without
+    /// Bumped each time `state` takes a new policy, so slots notice without
     /// locking.
     version: AtomicU64,
-    /// Whether some core runs the refresh task.
+    /// Whether some slot runs the refresh task.
     refreshing: AtomicBool,
-    // Locked only to reload and when a core sees a new version.
+    // Locked only to reload and when a slot sees a new version.
     #[allow(clippy::disallowed_types)]
     state: Mutex<State>,
 }
@@ -91,7 +91,7 @@ impl PolicyFileWatcher {
     /// [`PolicyError`] when `refresh_interval` is zero, the file can't be
     /// read, or its policy doesn't parse (see
     /// [`AuthorizationPolicy::from_json`]).
-    // The one lock, shared by the cores: see `Shared::state`.
+    // The one lock, shared by the slots: see `Shared::state`.
     #[allow(clippy::disallowed_types)]
     pub fn new(path: impl AsRef<Path>, refresh_interval: Duration) -> Result<Self, PolicyError> {
         if refresh_interval.is_zero() {
@@ -142,8 +142,8 @@ impl PolicyFileWatcher {
         self.shared.reload()
     }
 
-    /// Starts reading the file every refresh interval on the current core,
-    /// unless another core already does. `true` when this core started it.
+    /// Starts reading the file every refresh interval on the current slot,
+    /// unless another slot already does. `true` when this slot started it.
     pub(crate) fn start_refreshing(&self) -> bool {
         if self.shared.refreshing.swap(true, Ordering::AcqRel) {
             return false;
@@ -152,7 +152,7 @@ impl PolicyFileWatcher {
         true
     }
 
-    /// Takes over reading the file when no core does any more (the core
+    /// Takes over reading the file when no slot does any more (the slot
     /// that did stopped its runtime), reading it at once since that task
     /// may have missed a change.
     fn take_over_if_stopped(&self) {
@@ -205,8 +205,8 @@ fn read(path: &Path) -> Result<String, PolicyError> {
         .map_err(|e| PolicyError::Invalid(format!("can't read {}: {e}", path.display())))
 }
 
-/// Clears `refreshing` when the refresh task ends (or its core's runtime
-/// drops it), so another core can take over.
+/// Clears `refreshing` when the refresh task ends (or its slot's runtime
+/// drops it), so another slot can take over.
 struct Refreshing(Weak<Shared>);
 
 impl Drop for Refreshing {
@@ -240,8 +240,8 @@ async fn refresh_every_interval(shared: Weak<Shared>) {
     }
 }
 
-/// A server's policies, as one core sees them: static ones, and watched
-/// ones with this core's copy of their current policy.
+/// A server's policies, as one slot sees them: static ones, and watched
+/// ones with this slot's copy of their current policy.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Policies {
     sources: Vec<Source>,
@@ -253,7 +253,7 @@ enum Source {
     Watched(Watched),
 }
 
-/// A watcher, with the version of its policy this core last copied.
+/// A watcher, with the version of its policy this slot last copied.
 #[derive(Debug, Clone)]
 struct Watched {
     watcher: PolicyFileWatcher,
@@ -273,7 +273,7 @@ impl Policies {
         }));
     }
 
-    /// Starts the refresh tasks of the watched policies (one core per
+    /// Starts the refresh tasks of the watched policies (one slot per
     /// watcher runs it).
     pub(crate) fn serve(&self) {
         for source in &self.sources {
@@ -289,7 +289,7 @@ impl Policies {
         if self.sources.is_empty() {
             return Ok(());
         }
-        // This core's copies, refreshed when a watcher took a new policy:
+        // This slot's copies, refreshed when a watcher took a new policy:
         // an atomic load per watcher on the common path.
         let watched: Vec<Rc<AuthorizationPolicy>> = self
             .sources
@@ -313,7 +313,7 @@ impl Policies {
 }
 
 impl Watched {
-    /// This core's copy of the watcher's policy, copied again when the
+    /// This slot's copy of the watcher's policy, copied again when the
     /// watcher has a newer one.
     fn current(&self) -> Rc<AuthorizationPolicy> {
         self.watcher.take_over_if_stopped();
@@ -328,8 +328,8 @@ impl Watched {
 }
 
 /// The watcher's version and a copy of its policy, read together. The
-/// copy is this core's own, so checking a call touches no memory another
-/// core writes.
+/// copy is this slot's own, so checking a call touches no memory another
+/// slot writes.
 fn snapshot(shared: &Shared) -> (u64, AuthorizationPolicy) {
     let state = shared.lock();
     (

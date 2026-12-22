@@ -384,7 +384,7 @@ impl<T> Request<T> {
     ///   `DeadlineExceeded` without sending it.
     /// - Cancellation: when the parent call is cancelled (the client reset
     ///   it, its connection was lost, or its deadline passed), every child
-    ///   propagated from it is cancelled, on whatever task or core it runs.
+    ///   propagated from it is cancelled, on whatever task or slot it runs.
     ///   A child started after that fails `Cancelled` at once. A parent
     ///   that ends normally cancels nothing.
     ///

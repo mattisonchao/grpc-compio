@@ -15,7 +15,7 @@ use tracing::Instrument;
 
 use super::call::Budget;
 use super::listener::{Listener, ListenerOptions};
-use super::load::{CoreLoad, LoadShed};
+use super::load::{LoadShed, SlotLoad};
 use super::owner::queue::ConcurrencyLimit;
 use super::shutdown::Watch;
 use super::stop::CallStop;
@@ -23,10 +23,10 @@ use super::stream::ServerStream;
 use crate::channelz::SocketNode;
 use crate::codec::DEFAULT_MAX_RECV_MESSAGE_SIZE;
 use crate::request::{CallArrived, ConnectInfo, ParentCall};
-use crate::routing::{Core, Gauge, Placement, Router as RouteRouter};
+use crate::routing::{Gauge, Placement, Router as RouteRouter, Slot};
 #[cfg(compio_sim)]
 use crate::rt::sim::fault::Act;
-use crate::server::redirect::CoreRouting;
+use crate::server::redirect::SlotRouting;
 use crate::server::{
     Call, CallFilter, CallHandle, CallState, DynService, NamedService, Outcome, Routes, Service,
     drive, head, trailers_only,
@@ -89,13 +89,13 @@ pub(super) struct Config {
     /// How long calls in flight get once a shutdown starts; `None` for as
     /// long as they need.
     pub(super) shutdown_grace: Option<Duration>,
-    /// The most connections served at once on each core.
+    /// The most connections served at once on each slot.
     pub(super) max_connections: Option<usize>,
     /// The most calls running at once on one connection.
     pub(super) concurrency_limit: Option<usize>,
     /// The most calls waiting on one connection; `None` for as many as run.
     pub(super) max_queued_per_connection: Option<usize>,
-    /// When each core sheds calls.
+    /// When each slot sheds calls.
     pub(super) load_shed: LoadShed,
     /// The compression level of responses that set none.
     pub(super) default_compression_level: Option<crate::codec::CompressionLevel>,
@@ -107,14 +107,14 @@ pub(super) struct Config {
     pub(super) handshaker: Option<crate::transport::handshake::ServerHandshakerSource>,
     /// Local credentials: only peers on this machine.
     pub(super) local_only: bool,
-    /// Whether HTTP/3 connection IDs name this server's core, so a
+    /// Whether HTTP/3 connection IDs name this server's slot, so a
     /// reuseport program can steer datagrams to it.
     #[cfg(feature = "http3")]
     pub(super) http3_steering: bool,
-    /// The core HTTP/3 connection IDs name, when `PerCore::serve_http3`
-    /// runs the server (else the core from `Server::core`).
+    /// The slot HTTP/3 connection IDs name, when `PerSlot::serve_http3`
+    /// runs the server (else the slot from `Server::slot`).
     #[cfg(feature = "http3")]
-    pub(super) http3_core: Option<crate::routing::CoreId>,
+    pub(super) http3_slot: Option<crate::routing::SlotId>,
     /// The QUIC idle timeout and congestion controller.
     #[cfg(feature = "http3")]
     pub(super) http3_quic: crate::transport::http3::QuicTuning,
@@ -128,7 +128,7 @@ pub(super) struct Config {
     /// Whether plaintext connections may speak HTTP/1.1.
     #[cfg(feature = "http1")]
     pub(super) accept_http1: bool,
-    /// Which core-routing settings were given, checked before serving.
+    /// Which slot-routing settings were given, checked before serving.
     pub(super) routing: RoutingSettings,
     /// The recorder [`Server::metrics_recorder`] names.
     pub(super) metrics_recorder: Option<Recorder>,
@@ -147,10 +147,10 @@ impl fmt::Debug for Recorder {
     }
 }
 
-/// Which of [`Server::core`] and [`Server::route_by`] a server was given.
+/// Which of [`Server::slot`] and [`Server::route_by`] a server was given.
 #[derive(Debug, Clone, Copy, Default)]
 pub(super) struct RoutingSettings {
-    core: bool,
+    slot: bool,
     route_by: bool,
 }
 
@@ -195,7 +195,7 @@ pub struct Server {
     call_filter: Option<Filter>,
     /// Reads each call's trace context from its metadata.
     propagator: Option<crate::service::Propagator>,
-    pub(super) core: CoreRouting,
+    pub(super) slot: SlotRouting,
     handler_panics: HandlerPanics,
 }
 
@@ -210,8 +210,8 @@ pub enum HandlerPanics {
     #[default]
     Answer,
     /// The call ends `Unknown` as with [`Answer`](Self::Answer), then the
-    /// panic resumes on the serving core: its `serve` future panics with
-    /// it. Run `serve` as the core's main future and the core stops, with
+    /// panic resumes on the serving slot: its `serve` future panics with
+    /// it. Run `serve` as the slot's main future and the slot stops, with
     /// its runtime and every connection on it. For applications whose state
     /// a panic may leave half-updated.
     Propagate,
@@ -225,7 +225,7 @@ impl Server {
 }
 
 #[derive(Default, Clone)]
-pub(super) struct CoreRoutes {
+pub(super) struct SlotRoutes {
     services: HashMap<&'static str, Rc<dyn DynService>>,
     /// Services for one `:authority` only, which take its calls before
     /// `services` (gRPC C++'s `RegisterService(host, service)`).
@@ -240,18 +240,18 @@ pub(super) struct CoreRoutes {
     pub(super) call_filter: Option<Filter>,
     /// Parents each call's span on the trace context it carries.
     pub(super) propagator: Option<crate::service::Propagator>,
-    pub(super) core: CoreRouting,
+    pub(super) slot: SlotRouting,
     handler_panics: HandlerPanics,
-    /// A handler's panic to resume on the serving core
+    /// A handler's panic to resume on the serving slot
     /// ([`HandlerPanics::Propagate`]).
     pub(super) panicked: Rc<PanicSlot>,
-    /// The calls running and waiting on this core, for load shedding.
-    pub(super) load: Rc<CoreLoad>,
-    /// How a shutdown ends the calls of this core.
+    /// The calls running and waiting on this slot, for load shedding.
+    pub(super) load: Rc<SlotLoad>,
+    /// How a shutdown ends the calls of this slot.
     pub(super) stop: Rc<CallStop>,
 }
 
-/// Holds a handler's panic until the serving core resumes it.
+/// Holds a handler's panic until the serving slot resumes it.
 #[derive(Default)]
 pub(super) struct PanicSlot {
     payload: RefCell<Option<Box<dyn std::any::Any + Send>>>,
@@ -260,7 +260,7 @@ pub(super) struct PanicSlot {
 
 impl PanicSlot {
     /// Keeps `payload` (the first, if several handlers panic) and wakes the
-    /// core.
+    /// slot.
     fn put(&self, payload: Box<dyn std::any::Any + Send>) {
         self.payload.borrow_mut().get_or_insert(payload);
         if let Some(waker) = self.waker.borrow_mut().take() {
@@ -268,7 +268,7 @@ impl PanicSlot {
         }
     }
 
-    /// Resumes a panic kept here, on the core polling this. The core's
+    /// Resumes a panic kept here, on the slot polling this. The slot's
     /// serving loops call it on every poll.
     pub(super) fn resume(&self, cx: &mut std::task::Context<'_>) {
         let payload = self.payload.borrow_mut().take();
@@ -279,9 +279,9 @@ impl PanicSlot {
     }
 }
 
-impl CoreRoutes {
+impl SlotRoutes {
     /// Runs the call filters on a new call: the connection's, if it has one,
-    /// then the server's. On the core that accepted the call, before it is
+    /// then the server's. On the slot that accepted the call, before it is
     /// routed.
     pub(super) fn filter(
         &self,
@@ -329,7 +329,7 @@ impl CoreRoutes {
 /// returns.
 pub struct Router {
     pub(super) config: Config,
-    pub(super) routes: CoreRoutes,
+    pub(super) routes: SlotRoutes,
 }
 
 /// A shutdown signal that keeps the server's own grace.

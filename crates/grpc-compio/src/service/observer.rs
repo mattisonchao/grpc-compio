@@ -29,7 +29,7 @@ use crate::{Code, rt};
 /// [`Endpoint::observer`](crate::client::Endpoint::observer). Observers
 /// add up: each one set sees every call, in the order they were set.
 ///
-/// The hooks are sync and run on the call's core, inline with the call: they
+/// The hooks are sync and run on the call's slot, inline with the call: they
 /// should only record, and can't change the call (a
 /// [`CallHook`](crate::service::CallHook) can). This is the place for
 /// metrics (calls, codes, latency, message counts), tracing and logging, in
@@ -98,7 +98,7 @@ pub trait CallObserver: 'static {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum OverloadEvent {
-    /// A connection was closed as soon as it was accepted: its core served
+    /// A connection was closed as soon as it was accepted: its slot served
     /// [`Server::max_connections`](crate::server::Server::max_connections)
     /// already.
     ConnectionRefused {
@@ -115,16 +115,16 @@ pub enum OverloadEvent {
         peer: Option<SocketAddr>,
     },
     /// A call was shed with `RESOURCE_EXHAUSTED`: its connection's queue
-    /// was full, or its core past a
+    /// was full, or its slot past a
     /// [`LoadShed`](crate::server::LoadShed) limit. The observer sees it
     /// start and end too, as every call the server answers.
     CallShed {
         /// The client's address.
         peer: Option<SocketAddr>,
     },
-    /// A call ended `RESOURCE_EXHAUSTED` for its core's memory budget,
+    /// A call ended `RESOURCE_EXHAUSTED` for its slot's memory budget,
     /// [`LoadShed::max_buffered_bytes`](crate::server::LoadShed::max_buffered_bytes):
-    /// it arrived while the core held its budget of request bytes (shed
+    /// it arrived while the slot held its budget of request bytes (shed
     /// before its handler ran), or a request message of it didn't fit
     /// (failed while it ran). Not reported as [`CallShed`](Self::CallShed)
     /// as well. The observer sees the call end, as every call.
@@ -371,9 +371,9 @@ impl<'a> CallInfo<'a> {
         self.call_type
     }
 
-    /// Whether the call hopped to its owner core: true for a call that core
-    /// routing ([`route_by`]) handed from the core that accepted it to
-    /// another core, false for a call served where it arrived.
+    /// Whether the call hopped to its owner slot: true for a call that slot
+    /// routing ([`route_by`]) handed from the slot that accepted it to
+    /// another slot, false for a call served where it arrived.
     ///
     /// Counts calls that hop; a steady rate means stale hints or unsteered
     /// clients.

@@ -37,7 +37,7 @@ use super::zerocopy::ZeroCopyWriter;
 /// itself (see [`block_on`](super::block_on)), and of a fallback read.
 pub(crate) const POOL_BUFFER_LEN: usize = 8 * 1024;
 
-/// The number of buffers in those pools: 1 MiB per core, the read buffers
+/// The number of buffers in those pools: 1 MiB per slot, the read buffers
 /// of 128 busy connections at once. Idle connections take none.
 pub(crate) const POOL_BUFFERS: u16 = 128;
 
@@ -345,7 +345,7 @@ impl<S: Splittable> std::fmt::Debug for SocketIo<S> {
     }
 }
 
-/// Whether connections on this core read into pool buffers: on io_uring
+/// Whether connections on this slot read into pool buffers: on io_uring
 /// whose pool works (kernel 5.19 or later), and under compio-sim. Outside a
 /// runtime, no.
 fn pooled_reads() -> bool {

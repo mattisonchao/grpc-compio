@@ -15,7 +15,7 @@ use http::Uri;
 use percent_encoding::percent_decode_str;
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 
-use crate::routing::CoreId;
+use crate::routing::SlotId;
 
 /// An HTTP proxy that connections are tunneled through with `CONNECT`.
 ///

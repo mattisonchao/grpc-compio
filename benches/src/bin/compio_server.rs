@@ -1,20 +1,20 @@
-//! The grpc-compio benchmark server: `PerCore::serve`, one compio runtime per
-//! core, each with its own listener on the same port (`SO_REUSEPORT`).
+//! The grpc-compio benchmark server: `PerSlot::serve`, one compio runtime per
+//! slot, each with its own listener on the same port (`SO_REUSEPORT`).
 //!
 //! ```text
 //! cargo run --release -p benches --bin compio-server -- --addr 127.0.0.1:50051 --threads 4
 //! ```
 //!
-//! `--transport h3` serves HTTP/3 as well as h2 (`PerCore::serve_http3`),
+//! `--transport h3` serves HTTP/3 as well as h2 (`PerSlot::serve_http3`),
 //! with a new self-signed certificate written to `--tls-dir` for the client.
 //! `--routing hop` or `steer` routes each call by its `bench-key` header to
-//! the key's owner core (key `k` on core `k % threads`); the two differ only
+//! the key's owner slot (key `k` on slot `k % threads`); the two differ only
 //! in the client.
 
 use futures_util::stream::{self, LocalBoxStream, StreamExt};
 use grpc_compio::codec::Streaming;
-use grpc_compio::routing::Core;
-use grpc_compio::server::{CpuPlacement, PerCore, Router, Server};
+use grpc_compio::routing::Slot;
+use grpc_compio::server::{PerSlot, Router, Server, SlotPlacement};
 use grpc_compio::transport::{Identity, ServerTlsConfig};
 use grpc_compio::{Request, Response, Status};
 
@@ -69,15 +69,15 @@ fn certificate(options: &Options) -> Result<ServerTlsConfig, Box<dyn std::error:
     Ok(ServerTlsConfig::new().identity(Identity::from_pem(cert, signing_key.serialize_pem())))
 }
 
-/// The router of one core.
-fn router(core: Core, options: &Options, tls: Option<&ServerTlsConfig>) -> Router {
+/// The router of one slot.
+fn router(slot: Slot, options: &Options, tls: Option<&ServerTlsConfig>) -> Router {
     let mut server = Server::builder()
         .http2_adaptive_window(benches::adaptive_window())
         .tcp_tx_zerocopy(benches::tx_zerocopy());
     if options.routing != Routing::None {
         server = server
-            .core(&core)
-            .route_by(ModuloPlacement(core.count()), benches::key_router);
+            .slot(&slot)
+            .route_by(ModuloPlacement(slot.count()), benches::key_router);
     }
     if let Some(tls) = tls {
         server = server.tls_config(tls.clone()).expect("server TLS config");
@@ -88,17 +88,17 @@ fn router(core: Core, options: &Options, tls: Option<&ServerTlsConfig>) -> Route
     server.add_service(BenchServer::new(BenchService))
 }
 
-/// The CPU placement of the cores, from `GRPC_COMPIO_BENCH_CPU_PLACEMENT`:
+/// The CPU placement of the slots, from `GRPC_COMPIO_BENCH_CPU_PLACEMENT`:
 /// `unpinned` (or unset), `spread`, `pack`, or a CPU list such as `2,3,4,5`.
-fn cpu_placement() -> Result<CpuPlacement, Box<dyn std::error::Error>> {
+fn slot_placement() -> Result<SlotPlacement, Box<dyn std::error::Error>> {
     let Ok(value) = std::env::var("GRPC_COMPIO_BENCH_CPU_PLACEMENT") else {
-        return Ok(CpuPlacement::Unpinned);
+        return Ok(SlotPlacement::Unpinned);
     };
     Ok(match value.as_str() {
-        "" | "unpinned" => CpuPlacement::Unpinned,
-        "spread" => CpuPlacement::Spread,
-        "pack" => CpuPlacement::Pack,
-        list => CpuPlacement::Explicit(
+        "" | "unpinned" => SlotPlacement::Unpinned,
+        "spread" => SlotPlacement::Spread,
+        "pack" => SlotPlacement::Pack,
+        list => SlotPlacement::Explicit(
             list.split(',')
                 .map(str::parse::<usize>)
                 .collect::<Result<_, _>>()?,
@@ -108,20 +108,20 @@ fn cpu_placement() -> Result<CpuPlacement, Box<dyn std::error::Error>> {
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let options = Options::from_args()?;
-    let per_core = PerCore::new(options.threads).cpu_placement(cpu_placement()?);
+    let per_slot = PerSlot::new(options.threads).slot_placement(slot_placement()?);
     let server = match options.transport {
         Transport::H2 => {
             let o = options.clone();
-            per_core.serve(options.addr, move |core| router(core, &o, None))?
+            per_slot.serve(options.addr, move |slot| router(slot, &o, None))?
         }
         Transport::H3 => {
             let tls = certificate(&options)?;
             let o = options.clone();
-            per_core.serve_http3(options.addr, move |core| router(core, &o, Some(&tls)))?
+            per_slot.serve_http3(options.addr, move |slot| router(slot, &o, Some(&tls)))?
         }
     };
     eprintln!(
-        "grpc-compio benchmark server on {} with {} cores ({}, routing {}, CPUs {:?})",
+        "grpc-compio benchmark server on {} with {} slots ({}, routing {}, CPUs {:?})",
         options.addr,
         options.threads,
         options.transport,

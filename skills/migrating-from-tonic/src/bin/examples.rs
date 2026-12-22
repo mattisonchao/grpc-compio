@@ -6,7 +6,7 @@
 //! cargo run -p skill-migrating-from-tonic -- tls layers
 //! ```
 
-use skill_migrating_from_tonic::{health, layers, per_core, reflection, streaming, tls};
+use skill_migrating_from_tonic::{health, layers, per_slot, reflection, streaming, tls};
 
 #[compio::main]
 async fn main() -> skill_migrating_from_tonic::Result {
@@ -18,7 +18,7 @@ async fn main() -> skill_migrating_from_tonic::Result {
             "layers",
             "health",
             "reflection",
-            "per_core",
+            "per_slot",
         ]
         .map(String::from)
         .to_vec();
@@ -30,7 +30,7 @@ async fn main() -> skill_migrating_from_tonic::Result {
             "layers" => layers::run().await?,
             "health" => health::run().await?,
             "reflection" => reflection::run().await?,
-            "per_core" | "per-core" => per_core::run().await?,
+            "per_slot" | "per-slot" => per_slot::run().await?,
             other => return Err(format!("no example named {other}").into()),
         }
         println!("{name}: ok");

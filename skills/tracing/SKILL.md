@@ -38,7 +38,7 @@ flowchart TB
     cc["grpc.client.connection"] --> ev["connection events"]
 ```
 
-A server handler runs inside its call's span, so whatever it logs nests under the call, also when [core routing](../core-routing/SKILL.md) runs it on another core; a server call span is a child of its connection's span (the accepting core's, for a handed-over call). On the client, a generated client runs the call in its span until the response head arrives; a response stream is read outside it, and the span closes when the call is dropped.
+A server handler runs inside its call's span, so whatever it logs nests under the call, also when [slot routing](../slot-routing/SKILL.md) runs it on another slot; a server call span is a child of its connection's span (the accepting slot's, for a handed-over call). On the client, a generated client runs the call in its span until the response head arrives; a response stream is read outside it, and the span closes when the call is dropped.
 
 ## Subscribing
 
@@ -59,7 +59,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 ## Per-call hooks
 
-For your own per-call metrics, a server takes a `CallObserver` (`grpc_compio::service`). Its sync hooks run inline on the call's core, so they should only record:
+For your own per-call metrics, a server takes a `CallObserver` (`grpc_compio::service`). Its sync hooks run inline on the call's slot, so they should only record:
 
 ```mermaid
 sequenceDiagram

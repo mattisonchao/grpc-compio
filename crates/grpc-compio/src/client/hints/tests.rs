@@ -4,21 +4,21 @@ fn key(k: u64) -> RouteKey {
     RouteKey::from(k)
 }
 
-fn core(c: u32) -> CoreId {
-    CoreId::new(c)
+fn slot(c: u32) -> SlotId {
+    SlotId::new(c)
 }
 
 #[test]
 fn remembers_and_overwrites() {
     let mut cache = HintCache::new(4);
     assert_eq!(cache.get(key(1)), None);
-    cache.insert(key(1), core(3));
-    assert_eq!(cache.get(key(1)), Some(core(3)));
+    cache.insert(key(1), slot(3));
+    assert_eq!(cache.get(key(1)), Some(slot(3)));
     // The newest hint wins, older or not.
-    cache.insert(key(1), core(0));
-    assert_eq!(cache.peek(key(1)), Some(core(0)));
-    cache.insert(key(1), core(2));
-    assert_eq!(cache.peek(key(1)), Some(core(2)));
+    cache.insert(key(1), slot(0));
+    assert_eq!(cache.peek(key(1)), Some(slot(0)));
+    cache.insert(key(1), slot(2));
+    assert_eq!(cache.peek(key(1)), Some(slot(2)));
     assert_eq!(cache.len(), 1);
 }
 
@@ -26,30 +26,30 @@ fn remembers_and_overwrites() {
 fn drops_the_least_recently_used() {
     let mut cache = HintCache::new(3);
     for k in 0..3 {
-        cache.insert(key(k), core(k as u32));
+        cache.insert(key(k), slot(k as u32));
     }
     // Using key 0 makes key 1 the oldest.
-    assert_eq!(cache.get(key(0)), Some(core(0)));
-    cache.insert(key(3), core(3));
+    assert_eq!(cache.get(key(0)), Some(slot(0)));
+    cache.insert(key(3), slot(3));
     assert_eq!(cache.len(), 3);
     assert_eq!(cache.peek(key(1)), None);
     for k in [0, 2, 3] {
         assert!(cache.peek(key(k)).is_some(), "key {k} kept");
     }
     // Overwriting counts as a use too.
-    cache.insert(key(2), core(1));
-    cache.insert(key(4), core(4));
+    cache.insert(key(2), slot(1));
+    cache.insert(key(4), slot(4));
     assert_eq!(cache.peek(key(0)), None);
-    assert_eq!(cache.peek(key(2)), Some(core(1)));
+    assert_eq!(cache.peek(key(2)), Some(slot(1)));
 }
 
 #[test]
 fn peeking_does_not_count_as_use() {
     let mut cache = HintCache::new(2);
-    cache.insert(key(0), core(0));
-    cache.insert(key(1), core(1));
-    assert_eq!(cache.peek(key(0)), Some(core(0)));
-    cache.insert(key(2), core(2));
+    cache.insert(key(0), slot(0));
+    cache.insert(key(1), slot(1));
+    assert_eq!(cache.peek(key(0)), Some(slot(0)));
+    cache.insert(key(2), slot(2));
     assert_eq!(cache.peek(key(0)), None);
 }
 
@@ -57,7 +57,7 @@ fn peeking_does_not_count_as_use() {
 fn stays_within_its_bound() {
     let mut cache = HintCache::new(100);
     for k in 0..10_000u64 {
-        cache.insert(key(k % 250), core((k % 7) as u32));
+        cache.insert(key(k % 250), slot((k % 7) as u32));
         if k % 3 == 0 {
             cache.get(key(k % 97));
         }
@@ -85,16 +85,16 @@ fn capacity_is_the_bound_set() {
 #[test]
 fn zero_capacity_keeps_nothing() {
     let mut cache = HintCache::new(0);
-    cache.insert(key(1), core(1));
+    cache.insert(key(1), slot(1));
     assert_eq!(cache.len(), 0);
     assert_eq!(cache.get(key(1)), None);
 }
 
 #[test]
-fn parses_decimal_cores_only() {
-    assert_eq!(parse_owner_core(b"0"), Some(core(0)));
-    assert_eq!(parse_owner_core(b"17"), Some(core(17)));
-    assert_eq!(parse_owner_core(b"4294967295"), Some(core(u32::MAX)));
+fn parses_decimal_slots_only() {
+    assert_eq!(parse_owner_slot(b"0"), Some(slot(0)));
+    assert_eq!(parse_owner_slot(b"17"), Some(slot(17)));
+    assert_eq!(parse_owner_slot(b"4294967295"), Some(slot(u32::MAX)));
     for bad in [
         &b""[..],
         b"-1",
@@ -106,6 +106,6 @@ fn parses_decimal_cores_only() {
         b"a",
         b"\xff",
     ] {
-        assert_eq!(parse_owner_core(bad), None, "{bad:?}");
+        assert_eq!(parse_owner_slot(bad), None, "{bad:?}");
     }
 }

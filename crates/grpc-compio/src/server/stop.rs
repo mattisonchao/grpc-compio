@@ -1,8 +1,8 @@
-//! A core's shutdown grace, as its calls and connections see it.
+//! A slot's shutdown grace, as its calls and connections see it.
 //!
-//! When a shutdown starts, the core notes the grace it gives the calls in
+//! When a shutdown starts, the slot notes the grace it gives the calls in
 //! flight ([`CallStop::start`]); its connections read it to bound how long
-//! they stay open. Once the grace has passed, the core cancels the calls
+//! they stay open. Once the grace has passed, the slot cancels the calls
 //! still running ([`CallStop::cancel`]): each call watches for that.
 
 use std::cell::Cell;
@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use super::shutdown::{Shutdown, Watch};
 
-/// How a shutdown ends the calls of one core.
+/// How a shutdown ends the calls of one slot.
 #[derive(Debug, Default)]
 pub(crate) struct CallStop {
     /// The grace of the shutdown under way, once it has one.
@@ -22,7 +22,7 @@ pub(crate) struct CallStop {
 impl CallStop {
     /// The shutdown started, giving the calls in flight `grace` (`None`:
     /// as long as they need). Started twice (HTTP/2 and HTTP/3 share a
-    /// core), the shorter grace wins.
+    /// slot), the shorter grace wins.
     pub(crate) fn start(&self, grace: Option<Duration>) {
         let shorter = match (self.grace.get(), grace) {
             (Some(a), Some(b)) => Some(a.min(b)),

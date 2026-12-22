@@ -1,4 +1,4 @@
-//! The benchmark server: `grpc.testing.BenchmarkService` on every core the
+//! The benchmark server: `grpc.testing.BenchmarkService` on every slot the
 //! driver asks for, answering each request with a payload of the size it
 //! names.
 
@@ -6,8 +6,8 @@ use std::net::SocketAddr;
 
 use futures_util::stream::{self, LocalBoxStream, StreamExt};
 use grpc_compio::codec::Streaming;
-use grpc_compio::routing::Core;
-use grpc_compio::server::{PerCore, PerCoreServer, Server};
+use grpc_compio::routing::Slot;
+use grpc_compio::server::{PerSlot, PerSlotServer, Server};
 use grpc_compio::{Request, Response, Status};
 
 use super::pb::benchmark_service_server::{BenchmarkService, BenchmarkServiceServer};
@@ -26,7 +26,7 @@ fn response(request: &SimpleRequest) -> SimpleResponse {
     }
 }
 
-/// The service: stateless, one per core.
+/// The service: stateless, one per slot.
 pub struct Bench;
 
 impl BenchmarkService for Bench {
@@ -94,17 +94,17 @@ impl BenchmarkService for Bench {
 
 /// A running benchmark server and the times its statistics count from.
 pub struct BenchServer {
-    server: Option<PerCoreServer>,
-    /// The port every core listens on.
+    server: Option<PerSlotServer>,
+    /// The port every slot listens on.
     pub port: u16,
-    /// How many cores serve.
+    /// How many slots serve, reported to the driver as the server's cores.
     pub cores: usize,
     since: Times,
 }
 
 impl BenchServer {
     /// Starts a server for `config`: on its port (0 for any), on
-    /// `async_server_threads` cores, or `core_limit`, or every core.
+    /// `async_server_threads` slots, or `core_limit`, or every slot.
     pub fn start(config: &ServerConfig) -> Result<BenchServer, Status> {
         if config.security_params.is_some() {
             return Err(Status::unimplemented(
@@ -123,8 +123,8 @@ impl BenchServer {
         let addr: SocketAddr = format!("[::]:{}", config.port.max(0))
             .parse()
             .map_err(|e| Status::invalid_argument(format!("{e}")))?;
-        let server = PerCore::new(n)
-            .serve(addr, |_core: Core| {
+        let server = PerSlot::new(n)
+            .serve(addr, |_slot: Slot| {
                 Server::builder().add_service(BenchmarkServiceServer::new(Bench))
             })
             .map_err(|e| Status::unavailable(format!("can't serve: {e}")))?;
@@ -160,7 +160,7 @@ impl Drop for BenchServer {
     fn drop(&mut self) {
         if let Some(server) = self.server.take() {
             server.shutdown();
-            // Joining waits for the cores; don't block the worker's core.
+            // Joining waits for the slots; don't block the worker's slot.
             std::thread::spawn(move || {
                 let _ = server.join();
             });

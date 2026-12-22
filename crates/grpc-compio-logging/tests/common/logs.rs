@@ -1,5 +1,5 @@
 //! A global `tracing` subscriber that keeps the loggers' events, with the
-//! name of the span each went to. Core threads need it too, so it is the
+//! name of the span each went to. Slot threads need it too, so it is the
 //! global default and the tests take turns.
 
 use std::collections::{BTreeMap, HashMap};

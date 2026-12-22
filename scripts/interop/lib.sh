@@ -21,5 +21,5 @@ die() { printf 'error: %s\n' "$*" >&2; exit 1; }
 # official interop binaries.
 COMPIO_INTEROP_CLIENT="${COMPIO_INTEROP_CLIENT:-${INTEROP_ROOT}/target/release/interop-client}"
 COMPIO_INTEROP_SERVER="${COMPIO_INTEROP_SERVER:-${INTEROP_ROOT}/target/release/interop-server}"
-# The steered server of steer.sh (routes by x-route-key over several cores).
+# The steered server of steer.sh (routes by x-route-key over several slots).
 COMPIO_STEER_SERVER="${COMPIO_STEER_SERVER:-${INTEROP_ROOT}/target/release/interop-steer-server}"

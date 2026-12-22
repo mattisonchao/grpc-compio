@@ -1,5 +1,5 @@
 //! The health service end to end: Check, List, Watch, updates from other
-//! threads and cores, and the client helpers.
+//! threads and slots, and the client helpers.
 
 use std::cell::RefCell;
 use std::future::poll_fn;
@@ -63,7 +63,7 @@ impl Running {
     }
 }
 
-/// Serves `reporter`'s statuses on this core, on a free port.
+/// Serves `reporter`'s statuses on this slot, on a free port.
 async fn start(reporter: &HealthReporter) -> Running {
     let listener = Listener::bind("127.0.0.1:0".parse().unwrap(), ListenerOptions::new())
         .await
@@ -235,7 +235,7 @@ fn watch_unknown_service_until_it_is_known() {
 }
 
 #[test]
-fn many_watchers_on_one_core() {
+fn many_watchers_on_one_slot() {
     rt::test(|| async {
         let reporter = HealthReporter::new();
         let server = start(&reporter).await;
@@ -320,10 +320,10 @@ fn concurrent_update_wakes_a_parked_watcher() {
     });
 }
 
-/// Two cores (two runtimes on two threads) serve one reporter, and see a
+/// Two slots (two runtimes on two threads) serve one reporter, and see a
 /// change made on a third thread. Real threads only.
 #[test]
-fn two_cores_share_one_reporter() {
+fn two_slots_share_one_reporter() {
     use std::sync::mpsc;
 
     let reporter = HealthReporter::new();
@@ -375,8 +375,8 @@ fn two_cores_share_one_reporter() {
     other.join().unwrap();
 }
 
-/// Two servers on one runtime, each with its own per-core service, as two
-/// cores would have.
+/// Two servers on one runtime, each with its own per-slot service, as two
+/// slots would have.
 #[test]
 fn two_services_share_one_reporter() {
     rt::test(|| async {

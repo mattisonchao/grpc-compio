@@ -15,7 +15,7 @@ use super::{Error, Reflection, v1, v1alpha};
 ///     .register_encoded_file_descriptor_set(grpc_compio_health::pb::FILE_DESCRIPTOR_SET)
 ///     .build()
 ///     .expect("the health descriptors are valid");
-/// // Then, on every core that serves:
+/// // Then, on every slot that serves:
 /// let (v1, v1alpha) = (reflection.v1(), reflection.v1alpha());
 /// # drop((v1, v1alpha));
 /// ```

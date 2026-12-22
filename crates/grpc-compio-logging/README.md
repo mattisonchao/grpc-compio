@@ -12,7 +12,7 @@ use grpc_compio_logging::binarylog::{BinaryLog, Filter};
 
 let filter = Filter::from_env()?.unwrap_or_default(); // GRPC_BINARY_LOG_FILTER
 
-// On each core:
+// On each slot:
 let log = BinaryLog::new(filter);
 let server = Server::builder().observer(log.clone()); // the server's calls
 let channel = channel.observer(log.clone());           // a client's calls

@@ -1,7 +1,7 @@
-//! Core routing over HTTP/3: a call that arrives on a core that doesn't own its
-//! route key runs on the owner core. Its QUIC connection stays on the accepting
-//! core, which relays the stream, and the response names the owner core. Each
-//! core is a thread.
+//! Slot routing over HTTP/3: a call that arrives on a slot that doesn't own its
+//! route key runs on the owner slot. Its QUIC connection stays on the accepting
+//! slot, which relays the stream, and the response names the owner slot. Each
+//! slot is a thread.
 
 use crate::certs;
 use crate::common::placements::{HashPlacement, shard_router};
@@ -14,7 +14,7 @@ use std::time::Duration;
 use futures_util::StreamExt;
 use grpc_compio::client::{Channel, Endpoint, Grpc as Client};
 use grpc_compio::codec::{ProstCodec, Streaming};
-use grpc_compio::routing::Core;
+use grpc_compio::routing::Slot;
 use grpc_compio::rt;
 use grpc_compio::server::Server;
 use grpc_compio::server::{Call, Grpc, NamedService, Service};
@@ -24,7 +24,7 @@ use grpc_compio::{Request, Response, Status};
 
 #[derive(Clone, PartialEq, prost::Message)]
 struct Msg {
-    /// Who answered: `core/thread`.
+    /// Who answered: `slot/thread`.
     #[prost(string, tag = "1")]
     text: String,
     #[prost(int64, tag = "2")]
@@ -35,29 +35,29 @@ struct Msg {
 
 type Codec = ProstCodec<Msg, Msg>;
 
-/// Answers name the core and the thread that ran them.
+/// Answers name the slot and the thread that ran them.
 struct Shard {
-    core: u32,
+    slot: u32,
 }
 
 impl NamedService for Shard {
     const NAME: &'static str = "test.Shard";
 }
 
-fn who(core: u32) -> String {
+fn who(slot: u32) -> String {
     let ran_on = std::thread::current().name().unwrap_or("?").to_owned();
-    format!("{core}/{ran_on}")
+    format!("{slot}/{ran_on}")
 }
 
 impl Service for Shard {
     async fn call(&self, call: Call) -> Status {
-        let core = self.core;
+        let slot = self.slot;
         let mut grpc = Grpc::new(Codec::default());
         match call.path() {
             "/test.Shard/Where" => {
                 grpc.unary(call, move |req| async move {
                     Ok(Response::new(Msg {
-                        text: who(core),
+                        text: who(slot),
                         ..req.into_inner()
                     }))
                 })
@@ -68,7 +68,7 @@ impl Service for Shard {
                     let s: Streaming<Msg> = req.into_inner();
                     Ok(Response::new(s.map(move |m| {
                         m.map(|m| Msg {
-                            text: who(core),
+                            text: who(slot),
                             ..m
                         })
                     })))
@@ -84,7 +84,7 @@ impl Service for Shard {
                         bytes += m.pad.len();
                     }
                     Ok(Response::new(Msg {
-                        text: who(core),
+                        text: who(slot),
                         value: sum,
                         pad: vec![0; bytes.min(1 << 20)],
                     }))
@@ -96,13 +96,13 @@ impl Service for Shard {
     }
 }
 
-/// The calls every core's observer saw start: the core, and whether the
+/// The calls every slot's observer saw start: the slot, and whether the
 /// call was handed off to it.
 type Log = Arc<Mutex<Vec<(u32, bool)>>>;
 
 /// Logs each call it sees start.
 struct Starts {
-    core: u32,
+    slot: u32,
     log: Log,
 }
 
@@ -119,27 +119,27 @@ impl CallObserver for Starts {
         self.log
             .lock()
             .unwrap()
-            .push((self.core, call.is_handed_off()));
+            .push((self.slot, call.is_handed_off()));
         NoSpan
     }
 }
 
-/// `n` cores, each serving HTTP/3 on its own UDP port, each a thread.
+/// `n` slots, each serving HTTP/3 on its own UDP port, each a thread.
 struct Cluster {
     addrs: Vec<SocketAddr>,
     client_tls: ClientTlsConfig,
-    /// Each call the observers saw start: its core, and whether it was
+    /// Each call the observers saw start: its slot, and whether it was
     /// handed off.
     started: Log,
     stop: Arc<AtomicBool>,
     threads: Vec<std::thread::JoinHandle<()>>,
 }
 
-/// Core `routed` of a cluster of `n`: binds its socket, queues `early`
+/// Slot `routed` of a cluster of `n`: binds its socket, queues `early`
 /// datagrams on it, reports its address to `bound`, then serves until
 /// `stop`.
-async fn serve_core(
-    routed: Core,
+async fn serve_slot(
+    routed: Slot,
     n: u32,
     early: usize,
     server_tls: ServerTlsConfig,
@@ -147,19 +147,19 @@ async fn serve_core(
     stop: Arc<AtomicBool>,
     bound: std::sync::mpsc::Sender<(u32, SocketAddr)>,
 ) {
-    let core = routed.id().get();
+    let slot = routed.id().get();
     let mut server = Server::builder()
         .tls_config(server_tls)
         .unwrap()
-        .observer(Starts { core, log: started })
-        .core(&routed)
+        .observer(Starts { slot, log: started })
+        .slot(&routed)
         .route_by(HashPlacement::new(n), shard_router);
     let stopped = async {
         while !stop.load(Ordering::Relaxed) {
             rt::sleep(Duration::from_millis(5)).await;
         }
     };
-    let server = server.add_service(Shard { core });
+    let server = server.add_service(Shard { slot });
     let any = "127.0.0.1:0";
     let socket = std::net::UdpSocket::bind(any).unwrap();
     let sender = std::net::UdpSocket::bind(any).unwrap();
@@ -169,7 +169,7 @@ async fn serve_core(
         sender.send_to(&[i as u8; 1200], to).unwrap();
     }
     let ip = std::net::IpAddr::from([127, 0, 0, 1]);
-    bound.send((core, SocketAddr::new(ip, port))).unwrap();
+    bound.send((slot, SocketAddr::new(ip, port))).unwrap();
     server
         .serve_http3_with_socket(socket, stopped)
         .await
@@ -181,21 +181,21 @@ impl Cluster {
         Cluster::start_with(n, 0).await
     }
 
-    /// Starts `n` cores, each with `early` datagrams already queued on its
+    /// Starts `n` slots, each with `early` datagrams already queued on its
     /// socket when it starts serving.
     async fn start_with(n: u32, early: usize) -> Cluster {
         let pki = certs::Pki::new();
         let started = Log::default();
         let stop = Arc::new(AtomicBool::new(false));
         let (tx, rx) = std::sync::mpsc::channel();
-        let threads = Core::group(n)
+        let threads = Slot::group(n)
             .map(|routed| {
                 let (server_tls, started, stop, tx) =
                     (pki.server(), started.clone(), stop.clone(), tx.clone());
                 std::thread::Builder::new()
-                    .name(format!("core-{}", routed.id().get()))
+                    .name(format!("slot-{}", routed.id().get()))
                     .spawn(move || {
-                        rt::block_on(serve_core(routed, n, early, server_tls, started, stop, tx));
+                        rt::block_on(serve_slot(routed, n, early, server_tls, started, stop, tx));
                     })
                     .unwrap()
             })
@@ -204,8 +204,8 @@ impl Cluster {
         let mut reported = 0;
         while reported < n {
             match rx.try_recv() {
-                Ok((core, addr)) => {
-                    addrs[core as usize] = Some(addr);
+                Ok((slot, addr)) => {
+                    addrs[slot as usize] = Some(addr);
                     reported += 1;
                 }
                 Err(_) => rt::sleep(Duration::from_millis(1)).await,
@@ -220,8 +220,8 @@ impl Cluster {
         }
     }
 
-    fn client(&self, core: u32) -> Client<Channel> {
-        let endpoint = Endpoint::from_shared(format!("https://{}", self.addrs[core as usize]))
+    fn client(&self, slot: u32) -> Client<Channel> {
+        let endpoint = Endpoint::from_shared(format!("https://{}", self.addrs[slot as usize]))
             .unwrap()
             .http3(true)
             .tls_config(self.client_tls.clone())
@@ -248,12 +248,12 @@ fn keyed<T>(message: T, key: u64) -> Request<T> {
     req
 }
 
-fn assert_from(text: &str, core: u32) {
-    assert_eq!(text, format!("{core}/core-{core}"), "answered by {text}");
+fn assert_from(text: &str, slot: u32) {
+    assert_eq!(text, format!("{slot}/slot-{slot}"), "answered by {text}");
 }
 
 #[test]
-fn http3_calls_run_on_their_owner_core() {
+fn http3_calls_run_on_their_owner_slot() {
     rt::test(|| async {
         let n = 3;
         let cluster = Cluster::start(n).await;
@@ -270,8 +270,8 @@ fn http3_calls_run_on_their_owner_core() {
                     )
                     .await
                     .unwrap();
-                // The response names the owner core, over HTTP/3 too.
-                let hint = reply.metadata().get("compio-owner-core").unwrap();
+                // The response names the owner slot, over HTTP/3 too.
+                let hint = reply.metadata().get("compio-owner-slot").unwrap();
                 assert_eq!(hint.to_str().unwrap(), owner.to_string());
                 assert_from(&reply.into_inner().text, owner);
             }
@@ -325,8 +325,8 @@ fn http3_streams_cross_the_hop_both_ways() {
     });
 }
 
-/// Datagrams that reach a core's socket before it serves (a client retrying
-/// a restarting server) don't take the core down. On macOS and FreeBSD such
+/// Datagrams that reach a slot's socket before it serves (a client retrying
+/// a restarting server) don't take the slot down. On macOS and FreeBSD such
 /// datagrams carry no control messages, and compio-io panics reading them
 /// unless the server drops them first. Linux attaches control messages on
 /// read, so this passes there either way.
@@ -354,10 +354,10 @@ fn http3_serves_after_datagrams_queued_before_start() {
     });
 }
 
-/// The owner core's observer reports a call another core accepted over
+/// The owner slot's observer reports a call another slot accepted over
 /// HTTP/3 as handed off, and a call served where it arrived as not.
 #[test]
-fn http3_handed_off_calls_are_reported_on_their_owner_core() {
+fn http3_handed_off_calls_are_reported_on_their_owner_slot() {
     rt::test(|| async {
         let n = 2;
         let cluster = Cluster::start(n).await;

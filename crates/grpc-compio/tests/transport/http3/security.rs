@@ -186,7 +186,7 @@ fn shutdown_does_not_wait_for_a_vanished_client() {
                     .unwrap();
             });
         });
-        // Wait without blocking this core: it serves the call.
+        // Wait without blocking this slot: it serves the call.
         while !client.is_finished() {
             rt::sleep(Duration::from_millis(5)).await;
         }

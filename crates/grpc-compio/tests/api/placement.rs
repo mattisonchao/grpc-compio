@@ -1,5 +1,5 @@
 //! The routing API on its own: route keys (pinned by test vectors), routers,
-//! placements and cores.
+//! placements and slots.
 
 use std::cell::Cell;
 use std::future::Future;
@@ -7,12 +7,12 @@ use std::pin::Pin;
 use std::rc::Rc;
 
 use grpc_compio::metadata::MetadataMap;
-use grpc_compio::routing::{CoreId, Lookup, Placement, Route, RouteKey, Router};
+use grpc_compio::routing::{Lookup, Placement, Route, RouteKey, Router, SlotId};
 use grpc_compio::rt;
 
 /// `RouteKey::from_bytes` is XXH3-64 with seed 0, so clients in any
 /// language compute the same keys. Don't change these values to make the
-/// test pass: a change sends string keys to other cores than clients
+/// test pass: a change sends string keys to other slots than clients
 /// compute.
 #[test]
 fn route_key_from_bytes_vectors() {
@@ -73,7 +73,7 @@ struct Even;
 impl Placement for Even {
     fn lookup(&self, key: RouteKey) -> Lookup {
         if key.get().is_multiple_of(2) {
-            Lookup::Core(CoreId::new(0))
+            Lookup::Slot(SlotId::new(0))
         } else {
             Lookup::Here
         }
@@ -91,12 +91,12 @@ impl Placement for Counting {
         Lookup::Miss
     }
 
-    fn resolve(&self, key: RouteKey) -> Pin<Box<dyn Future<Output = Option<CoreId>>>> {
+    fn resolve(&self, key: RouteKey) -> Pin<Box<dyn Future<Output = Option<SlotId>>>> {
         let resolves = self.resolves.clone();
         Box::pin(async move {
             rt::sleep(std::time::Duration::from_millis(1)).await;
             resolves.set(resolves.get() + 1);
-            Some(CoreId::new(key.get() as u32))
+            Some(SlotId::new(key.get() as u32))
         })
     }
 }
@@ -104,7 +104,7 @@ impl Placement for Counting {
 #[test]
 fn placements_look_up_and_resolve() {
     rt::test(|| async {
-        assert_eq!(Even.lookup(RouteKey::from(4)), Lookup::Core(CoreId::new(0)));
+        assert_eq!(Even.lookup(RouteKey::from(4)), Lookup::Slot(SlotId::new(0)));
         assert_eq!(Even.lookup(RouteKey::from(5)), Lookup::Here);
         assert_eq!(Even.resolve(RouteKey::from(5)).await, None);
 
@@ -112,35 +112,35 @@ fn placements_look_up_and_resolve() {
         assert_eq!(counting.lookup(RouteKey::from(3)), Lookup::Miss);
         assert_eq!(
             counting.resolve(RouteKey::from(3)).await,
-            Some(CoreId::new(3))
+            Some(SlotId::new(3))
         );
         assert_eq!(counting.resolves.get(), 1);
     });
 }
 
 #[test]
-fn core_ids() {
-    let id = CoreId::new(3);
+fn slot_ids() {
+    let id = SlotId::new(3);
     assert_eq!(id.get(), 3);
     assert_eq!(id.index(), 3);
     assert_eq!(u32::from(id), 3);
-    assert_eq!(CoreId::from(3), id);
+    assert_eq!(SlotId::from(3), id);
     assert_eq!(id.to_string(), "3");
 }
 
 #[cfg(feature = "server")]
 #[test]
-fn a_group_of_cores() {
-    use grpc_compio::routing::Core;
+fn a_group_of_slots() {
+    use grpc_compio::routing::Slot;
 
-    let cores: Vec<Core> = Core::group(4).collect();
-    assert_eq!(cores.len(), 4);
-    for (index, core) in cores.iter().enumerate() {
-        assert_eq!(core.id(), CoreId::new(index as u32));
-        assert_eq!(core.count(), 4);
+    let slots: Vec<Slot> = Slot::group(4).collect();
+    assert_eq!(slots.len(), 4);
+    for (index, slot) in slots.iter().enumerate() {
+        assert_eq!(slot.id(), SlotId::new(index as u32));
+        assert_eq!(slot.count(), 4);
     }
-    // A core goes to its own thread.
-    let core = cores[2].clone();
-    let id = std::thread::spawn(move || core.id()).join().unwrap();
-    assert_eq!(id, CoreId::new(2));
+    // A slot goes to its own thread.
+    let slot = slots[2].clone();
+    let id = std::thread::spawn(move || slot.id()).join().unwrap();
+    assert_eq!(id, SlotId::new(2));
 }

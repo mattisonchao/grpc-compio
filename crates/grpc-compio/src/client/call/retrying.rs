@@ -37,7 +37,7 @@ use tracing::{Instrument, Span};
 /// The header that tells the server how many attempts came before.
 const PREVIOUS_ATTEMPTS: &str = "grpc-previous-rpc-attempts";
 
-/// A channel's retry throttling, shared by its calls on one core. Each
+/// A channel's retry throttling, shared by its calls on one slot. Each
 /// read-update-write happens in one synchronous step.
 pub(crate) type Throttle = Rc<Cell<Option<RetryThrottler>>>;
 

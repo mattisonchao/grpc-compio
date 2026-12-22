@@ -424,7 +424,7 @@ fn stuck_credentials_end_at_the_deadline() {
     });
 }
 
-/// Numbers the calls of one channel: per-core state, not `Send`.
+/// Numbers the calls of one channel: per-slot state, not `Send`.
 struct Counter(std::rc::Rc<Cell<u32>>);
 
 impl CallCredentials for Counter {

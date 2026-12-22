@@ -1,23 +1,23 @@
 // Command steer is the grpc-go side of the steering interop
 // (scripts/interop/steer.sh): a stock grpc-go client that steers calls to
-// the core that owns them, with the code of
-// skills/core-routing/generic-clients.md (the dialer, the pool and the
+// the slot that owns them, with the code of
+// skills/slot-routing/generic-clients.md (the dialer, the pool and the
 // interceptor are copied from it unchanged), against grpc-compio's
 // interop-steer-server.
 //
-//	go-steer-client --server_host=localhost --server_port=10000 --cores=4
+//	go-steer-client --server_host=localhost --server_port=10000 --slots=4
 //	    [--use_tls --ca_file=ca.pem --server_host_override=foo.test.google.fr]
 //
-// For each key 0..2*cores-1 it checks:
+// For each key 0..2*slots-1 it checks:
 //
 //  1. learn: a call on the ordinary connection runs on the key's owner
-//     (x-served-core = key % cores) and carries compio-owner-core naming
+//     (x-served-slot = key % slots) and carries compio-owner-slot naming
 //     that owner, even when it landed there;
 //  2. steer: the same call through the pool goes on a connection steered
 //     to the owner, runs there and carries no hint, and its :authority is
-//     the server's real name, never core-K;
-//  3. wrong core: a dial steered to a core past the server's count gets
-//     200 with another X-Core-Id, reported as ErrWrongCore.
+//     the server's real name, never slot-K;
+//  3. wrong slot: a dial steered to a slot past the server's count gets
+//     200 with another X-Slot-Id, reported as ErrWrongSlot.
 //
 // It prints OK and exits 0, or prints FAIL lines and exits 1.
 package main
@@ -44,7 +44,7 @@ import (
 
 // ---- From generic-clients.md, unchanged. ----
 
-// SteerTo returns a dialer that steers each new connection to core k.
+// SteerTo returns a dialer that steers each new connection to slot k.
 func SteerTo(k uint32) func(context.Context, string) (net.Conn, error) {
 	return func(ctx context.Context, addr string) (net.Conn, error) {
 		conn, err := (&net.Dialer{}).DialContext(ctx, "tcp", addr)
@@ -59,11 +59,11 @@ func SteerTo(k uint32) func(context.Context, string) (net.Conn, error) {
 	}
 }
 
-// ErrWrongCore: the server serves the connection on another core. Stop steering to Want.
-type ErrWrongCore struct{ Want, Got uint32 }
+// ErrWrongSlot: the server serves the connection on another slot. Stop steering to Want.
+type ErrWrongSlot struct{ Want, Got uint32 }
 
-func (e ErrWrongCore) Error() string {
-	return fmt.Sprintf("asked for core %d, served on core %d", e.Want, e.Got)
+func (e ErrWrongSlot) Error() string {
+	return fmt.Sprintf("asked for slot %d, served on slot %d", e.Want, e.Got)
 }
 
 func handshake(ctx context.Context, conn net.Conn, addr string, k uint32) error {
@@ -78,7 +78,7 @@ func handshake(ctx context.Context, conn net.Conn, addr string, k uint32) error 
 	if err != nil {
 		return err
 	}
-	target := fmt.Sprintf("core-%d:%s", k, port)
+	target := fmt.Sprintf("slot-%d:%s", k, port)
 	if _, err := fmt.Fprintf(conn, "CONNECT %s HTTP/1.1\r\nHost: %s\r\n\r\n", target, target); err != nil {
 		return err
 	}
@@ -95,16 +95,16 @@ func handshake(ctx context.Context, conn net.Conn, addr string, k uint32) error 
 	}
 	lines := strings.Split(strings.TrimSuffix(string(head), "\r\n\r\n"), "\r\n")
 	if status := strings.Fields(lines[0]); len(status) < 2 || status[1] != "200" {
-		return fmt.Errorf("CONNECT core-%d refused: %q", k, lines[0])
+		return fmt.Errorf("CONNECT slot-%d refused: %q", k, lines[0])
 	}
 	for _, line := range lines[1:] {
 		name, value, ok := strings.Cut(line, ":")
-		if !ok || !strings.EqualFold(name, "X-Core-Id") {
+		if !ok || !strings.EqualFold(name, "X-Slot-Id") {
 			continue
 		}
 		got, err := strconv.ParseUint(strings.TrimSpace(value), 10, 32)
 		if err == nil && uint32(got) != k {
-			return ErrWrongCore{Want: k, Got: uint32(got)}
+			return ErrWrongSlot{Want: k, Got: uint32(got)}
 		}
 	}
 	return nil
@@ -117,15 +117,15 @@ type Pool struct {
 
 	mu     sync.Mutex
 	plain  *grpc.ClientConn
-	cores  map[uint32]*grpc.ClientConn
-	owners map[uint64]uint32    // key → core; bound it (an LRU) in production
-	down   map[uint32]time.Time // don't steer to these cores until then
+	slots  map[uint32]*grpc.ClientConn
+	owners map[uint64]uint32    // key → slot; bound it (an LRU) in production
+	down   map[uint32]time.Time // don't steer to these slots until then
 }
 
 func NewPool(target string, keyOf func(context.Context, string) (uint64, bool),
 	opts ...grpc.DialOption) (*Pool, error) {
 	p := &Pool{target: target, opts: opts, keyOf: keyOf,
-		cores: map[uint32]*grpc.ClientConn{}, owners: map[uint64]uint32{},
+		slots: map[uint32]*grpc.ClientConn{}, owners: map[uint64]uint32{},
 		down: map[uint32]time.Time{}}
 	plain, err := grpc.NewClient(target, append(opts,
 		grpc.WithChainUnaryInterceptor(p.learn(0, false)))...)
@@ -144,7 +144,7 @@ func (p *Pool) For(key uint64) *grpc.ClientConn {
 	if !ok || time.Now().Before(p.down[k]) {
 		return p.plain
 	}
-	if cc, ok := p.cores[k]; ok {
+	if cc, ok := p.slots[k]; ok {
 		return cc
 	}
 	dial := SteerTo(k)
@@ -161,20 +161,20 @@ func (p *Pool) For(key uint64) *grpc.ClientConn {
 	if err != nil {
 		return p.plain
 	}
-	p.cores[k] = cc
+	p.slots[k] = cc
 	return cc
 }
 
 func (p *Pool) markDown(k uint32, err error) {
 	wait := 30 * time.Second
-	var wrong ErrWrongCore
+	var wrong ErrWrongSlot
 	if errors.As(err, &wrong) {
-		wait = 10 * time.Minute // this server won't serve core k
+		wait = 10 * time.Minute // this server won't serve slot k
 	}
 	p.mu.Lock()
 	p.down[k] = time.Now().Add(wait)
-	cc := p.cores[k]
-	delete(p.cores, k)
+	cc := p.slots[k]
+	delete(p.slots, k)
 	p.mu.Unlock()
 	if cc != nil {
 		go cc.Close() // not from inside its own dialer
@@ -187,7 +187,7 @@ func (p *Pool) learn(k uint32, steered bool) grpc.UnaryClientInterceptor {
 		var header, trailer metadata.MD
 		err := invoker(ctx, method, req, reply, cc,
 			append(opts, grpc.Header(&header), grpc.Trailer(&trailer))...)
-		values := append(header.Get("compio-owner-core"), trailer.Get("compio-owner-core")...)
+		values := append(header.Get("compio-owner-slot"), trailer.Get("compio-owner-slot")...)
 		key, ok := p.keyOf(ctx, method)
 		if !ok || len(values) != 1 {
 			return err // no hint: the call ran on its owner
@@ -197,7 +197,7 @@ func (p *Pool) learn(k uint32, steered bool) grpc.UnaryClientInterceptor {
 			return err // never fail a call over the hint
 		}
 		if steered && uint32(owner) == k {
-			p.markDown(k, ErrWrongCore{Want: k})
+			p.markDown(k, ErrWrongSlot{Want: k})
 		}
 		p.mu.Lock()
 		p.owners[key] = uint32(owner)
@@ -239,16 +239,16 @@ func call(cc *grpc.ClientConn, key uint64) (result, error) {
 		return v[0]
 	}
 	return result{
-		served:    first(header.Get("x-served-core")),
+		served:    first(header.Get("x-served-slot")),
 		authority: first(header.Get("x-authority")),
-		hint:      append(header.Get("compio-owner-core"), trailer.Get("compio-owner-core")...),
+		hint:      append(header.Get("compio-owner-slot"), trailer.Get("compio-owner-slot")...),
 	}, err
 }
 
 func main() {
 	host := flag.String("server_host", "localhost", "server host")
 	port := flag.Int("server_port", 10000, "server port")
-	cores := flag.Int("cores", 4, "the server's core count")
+	slots := flag.Int("slots", 4, "the server's slot count")
 	useTLS := flag.Bool("use_tls", false, "use TLS")
 	caFile := flag.String("ca_file", "", "CA certificate (PEM) for TLS")
 	override := flag.String("server_host_override", "", "TLS server name")
@@ -277,7 +277,7 @@ func main() {
 		os.Exit(1)
 	}
 
-	n := uint64(*cores)
+	n := uint64(*slots)
 	hints := 0
 	for key := uint64(0); key < 2*n; key++ {
 		owner := strconv.FormatUint(key%n, 10)
@@ -288,7 +288,7 @@ func main() {
 			continue
 		}
 		if r.served != owner {
-			fail("key %d: ordinary call ran on core %q, want the owner %s", key, r.served, owner)
+			fail("key %d: ordinary call ran on slot %q, want the owner %s", key, r.served, owner)
 		}
 		// Every call on a connection not steered to its owner carries the
 		// hint (wire.md), also one that happened to land on its owner.
@@ -310,12 +310,12 @@ func main() {
 			continue
 		}
 		if strconv.FormatUint(uint64(learned), 10) != owner {
-			fail("key %d: learned core %d, want %s", key, learned, owner)
+			fail("key %d: learned slot %d, want %s", key, learned, owner)
 		}
 		// 2. steer.
 		cc := pool.For(key)
 		if cc == pool.plain {
-			fail("key %d: the pool did not steer (core %d marked down?)", key, learned)
+			fail("key %d: the pool did not steer (slot %d marked down?)", key, learned)
 			continue
 		}
 		r, err = call(cc, key)
@@ -324,7 +324,7 @@ func main() {
 			continue
 		}
 		if r.served != owner {
-			fail("key %d: steered call ran on core %q, want %s", key, r.served, owner)
+			fail("key %d: steered call ran on slot %q, want %s", key, r.served, owner)
 		}
 		if len(r.hint) != 0 {
 			fail("key %d: steered call carried hint %q (steering didn't take)", key, r.hint)
@@ -334,20 +334,20 @@ func main() {
 		}
 	}
 
-	// 3. wrong core.
+	// 3. wrong slot.
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	past := uint32(n) + 5
 	conn, err := SteerTo(past)(ctx, target)
-	var wrong ErrWrongCore
+	var wrong ErrWrongSlot
 	switch {
 	case err == nil:
 		conn.Close()
-		fail("wrong core: CONNECT core-%d succeeded with X-Core-Id %d", past, past)
+		fail("wrong slot: CONNECT slot-%d succeeded with X-Slot-Id %d", past, past)
 	case !errors.As(err, &wrong):
-		fail("wrong core: %v, want ErrWrongCore", err)
+		fail("wrong slot: %v, want ErrWrongSlot", err)
 	case uint64(wrong.Got) >= n:
-		fail("wrong core: served on core %d, past the server's %d cores", wrong.Got, n)
+		fail("wrong slot: served on slot %d, past the server's %d slots", wrong.Got, n)
 	}
 
 	for _, f := range fails {
@@ -356,5 +356,5 @@ func main() {
 	if len(fails) > 0 {
 		os.Exit(1)
 	}
-	fmt.Printf("OK grpc-go steered %d keys over %d cores (tls=%v, %d hints)\n", 2*n, n, *useTLS, hints)
+	fmt.Printf("OK grpc-go steered %d keys over %d slots (tls=%v, %d hints)\n", 2*n, n, *useTLS, hints)
 }

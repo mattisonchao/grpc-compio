@@ -1,4 +1,4 @@
-//! The registry, pagination and the core-local answers, without a server.
+//! The registry, pagination and the slot-local answers, without a server.
 
 use std::time::Duration;
 
@@ -24,7 +24,7 @@ fn ids_are_stable_and_increasing() {
 }
 
 #[test]
-fn reads_counters_through_the_owning_core() {
+fn reads_counters_through_the_owning_slot() {
     rt::test(|| async {
         let channelz = Channelz::new();
         let channel = channelz.channel("dns:///example");
@@ -146,10 +146,10 @@ fn answers_from_another_thread() {
             let channelz = channelz.clone();
             std::thread::spawn(move || {
                 rt::block_on(async move {
-                    let server = channelz.server("other core");
+                    let server = channelz.server("other slot");
                     server.calls().call_started();
                     ids_tx.send(server.id()).unwrap();
-                    // Keep the core running (its pump answers) until told.
+                    // Keep the slot running (its pump answers) until told.
                     while stop_rx.try_recv().is_err() {
                         rt::sleep(Duration::from_millis(5)).await;
                     }
@@ -352,11 +352,11 @@ fn a_scope_whose_runtime_ended_answers_with_nothing() {
     assert!(info.is_none());
 }
 
-/// A core too busy to answer is given up on after the answer timeout: the
+/// A slot too busy to answer is given up on after the answer timeout: the
 /// entity reads as gone. Takes the timeout (5 s) of real time.
 #[cfg(not(compio_sim))]
 #[test]
-fn a_core_that_never_answers_is_given_up_on() {
+fn a_slot_that_never_answers_is_given_up_on() {
     let channelz = Channelz::new();
     let (ids_tx, ids_rx) = std::sync::mpsc::channel();
     let (stop_tx, stop_rx) = std::sync::mpsc::channel::<()>();
@@ -364,9 +364,9 @@ fn a_core_that_never_answers_is_given_up_on() {
         let channelz = channelz.clone();
         std::thread::spawn(move || {
             rt::block_on(async move {
-                let server = channelz.server("stuck core");
+                let server = channelz.server("stuck slot");
                 ids_tx.send(server.id()).unwrap();
-                // Blocks the core: its pump never runs.
+                // Blocks the slot: its pump never runs.
                 stop_rx.recv().unwrap();
             });
         })

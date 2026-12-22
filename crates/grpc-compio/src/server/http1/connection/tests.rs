@@ -13,7 +13,7 @@ use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use super::{Peer, serve};
 use crate::request::ConnectInfo;
 use crate::rt;
-use crate::server::builder::{Config, CoreRoutes};
+use crate::server::builder::{Config, SlotRoutes};
 use crate::server::shutdown::Shutdown;
 
 /// How writes go.
@@ -94,7 +94,7 @@ impl AsyncWrite for Script {
 async fn run(mut script: Script, config: Config) -> Vec<u8> {
     let shutdown = Shutdown::default();
     let goaway = shutdown.watch();
-    let routes = Rc::new(CoreRoutes::default());
+    let routes = Rc::new(SlotRoutes::default());
     let peer = Peer {
         info: ConnectInfo::default(),
         certs: None,

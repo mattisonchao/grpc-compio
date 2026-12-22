@@ -137,7 +137,7 @@ fn a_shed_call_never_reaches_the_layers() {
         let server = serve(router).await;
         let c = client(server.addr);
         c.inner().ready().await.unwrap();
-        // The core's one running call.
+        // The slot's one running call.
         let busy = {
             let c = c.clone();
             rt::spawn(async move { echo(&c, "busy", "sleep").await })

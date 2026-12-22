@@ -14,8 +14,8 @@
 //! - [`resource`]: LDS, RDS, CDS and EDS resources, validated into our own
 //!   types.
 //!
-//! The client runs on one core and is `!Send`, like the rest of
-//! grpc-compio's per-core types.
+//! The client runs on one slot and is `!Send`, like the rest of
+//! grpc-compio's per-slot types.
 
 #![deny(missing_docs)]
 #![cfg_attr(docsrs, feature(doc_cfg))]

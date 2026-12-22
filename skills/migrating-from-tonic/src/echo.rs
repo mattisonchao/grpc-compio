@@ -2,7 +2,7 @@
 //!
 //! The same code as a tonic service, except for what it doesn't need: no
 //! `#[tonic::async_trait]` (the trait uses `async fn`), no `Send + Sync +
-//! 'static` bound, so per-core state is a `Cell` rather than an
+//! 'static` bound, so per-slot state is a `Cell` rather than an
 //! `AtomicU64` or an `Arc<Mutex<..>>`, and response streams that aren't
 //! `Send` either.
 
@@ -22,8 +22,8 @@ pub struct EchoService {
 }
 
 impl EchoService {
-    /// The calls this service answered: one count per core, since each
-    /// core has its own service.
+    /// The calls this service answered: one count per slot, since each
+    /// slot has its own service.
     pub fn calls(&self) -> u64 {
         self.calls.get()
     }

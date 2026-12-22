@@ -3,7 +3,7 @@
 //! (`grpc-compio-channelz`) to report.
 //!
 //! A [`Channelz`] is the registry. It gives every entity a stable id, never
-//! reused, and is `Send + Sync`, so one registry covers every core. Turn it
+//! reused, and is `Send + Sync`, so one registry covers every slot. Turn it
 //! on for a server with [`Server::channelz`], and for a client channel with
 //! [`Endpoint::channelz`]:
 //!
@@ -19,7 +19,7 @@
 //!     .connect_lazy();
 //! ```
 //!
-//! A server reports, on each core it serves on, its calls, its listening
+//! A server reports, on each slot it serves on, its calls, its listening
 //! socket and each connection (HTTP/2 or HTTP/3). A channel reports its
 //! calls, state and trace from its first call on, a subchannel per address,
 //! and each connection: addresses, TLS session, streams, messages,
@@ -30,10 +30,10 @@
 //! Socket options and flow-control windows are not reported.
 //!
 //! Counting costs next to nothing, and nothing at all without channelz.
-//! Each core keeps the counters of its own entities in plain `Cell`s, with
+//! Each slot keeps the counters of its own entities in plain `Cell`s, with
 //! no atomics or locks on the call path. A reader on any thread asks the
-//! owning core for a snapshot: each server or top channel has a small task
-//! on its core that answers. Only registering and removing an entity (a
+//! owning slot for a snapshot: each server or top channel has a small task
+//! on its slot that answers. Only registering and removing an entity (a
 //! server, a channel, a connection) takes the registry's lock.
 //!
 //! [`Server::channelz`]: crate::server::Server::channelz

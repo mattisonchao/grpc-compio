@@ -291,7 +291,7 @@ impl<T: GrpcService> Grpc<T> {
     }
 
     /// A bidirectional streaming call. The request stream is sent by a task
-    /// of its own on this core, which stops when the response stream is
+    /// of its own on this slot, which stops when the response stream is
     /// dropped. Each item is a message, or an [`Outgoing`] message with its
     /// [`WriteOptions`].
     pub async fn streaming<S, C>(

@@ -3,7 +3,7 @@
 //!
 //! [`IdleTimer`] is the sans-IO part. Calls count themselves in and out
 //! through an [`Activity`] (two plain counters, written on the channel's
-//! core); the channel's driver asks the timer what to do when its deadline
+//! slot); the channel's driver asks the timer what to do when its deadline
 //! comes, and tells it when a call has woken the channel up.
 
 use crate::util::later;

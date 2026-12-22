@@ -1,6 +1,6 @@
 //! Call taps: sync hooks inside the client that see each event of one
 //! call. Observers ([`CallObserver`](crate::service::CallObserver)) see
-//! calls through one; so does the core-aware channel's hint reader.
+//! calls through one; so does the slot-aware channel's hint reader.
 
 use super::RetryStats;
 use crate::Status;
