@@ -266,8 +266,14 @@ async fn serve_all(
         // That task has ended: its handle has nothing left to cancel.
         drop(tasks.swap_remove(at));
         match ended {
-            // The first error is the slot's (`join` returns it).
-            Ok(ended) => first = first.and(ended),
+            // The first error is the slot's (`join` returns it); each is
+            // logged, as the others keep serving.
+            Ok(ended) => {
+                if let Err(error) = &ended {
+                    tracing::error!(slot = %id, %error, "a server of the slot stopped");
+                }
+                first = first.and(ended);
+            }
             // A server panicked (`HandlerPanics::Propagate`): the slot's
             // state may be half-updated, so the whole slot stops, every
             // server on it, as it did with one server.
@@ -304,3 +310,6 @@ async fn serve_one(
         Some(never) => match never {},
     }
 }
+
+#[cfg(test)]
+mod tests;
