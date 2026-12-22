@@ -1,6 +1,6 @@
-//! Which CPU each slot of a per-slot server runs on: [`SlotPlacement`], the
-//! plan that maps slots to CPUs. compio pins each slot's thread as its
-//! runtime is built (`rt::block_on_pinned`).
+//! Which CPU each slot runs on: [`Cpus`], and the plan that maps slots to
+//! CPUs. compio pins each slot's thread as its runtime is built
+//! (`rt::block_on_pinned`).
 
 use std::collections::BTreeMap;
 use std::collections::BTreeSet;
@@ -10,16 +10,14 @@ use crate::transport::Error;
 #[cfg(all(target_os = "linux", not(compio_sim)))]
 mod topology;
 
-/// Which CPU each slot of a per-slot server runs on (slot → CPU): on any
-/// CPU the kernel picks, or each pinned to a CPU of its own. Set with
-/// [`PerSlot::slot_placement`](crate::server::PerSlot::slot_placement).
+/// Which CPUs the slots run on (slot → CPU): any the kernel picks, or one of
+/// its own for each. Set with [`Slots::cpus`](super::Slots::cpus).
 ///
 /// Not to be confused with [`Placement`](crate::routing::Placement), which
-/// says which slot owns a key (key → slot) for routing. `SlotPlacement`
-/// decides where the slots themselves run; `Placement` decides which slot
-/// runs a call.
+/// says which slot owns a key (key → slot): `Cpus` decides where the slots
+/// themselves run; `Placement` decides which slot runs a call.
 ///
-/// The pinned placements choose from the CPUs the process may run on (its
+/// The pinned choices take from the CPUs the process may run on (its
 /// affinity mask, so a container's cpuset is respected), give every slot a
 /// CPU of its own, and fail with [`Error::Config`] before anything binds
 /// when there aren't enough. Each slot's runtime is built with compio's
@@ -27,11 +25,10 @@ mod topology;
 /// io_uring driver exists, and the driver's kernel workers share the slot's
 /// CPU on purpose: the work they do is that slot's. On Linux the pin is
 /// checked once the runtime is built, and a slot whose thread may run
-/// anywhere else fails to start ([`PerSlot::start`](crate::server::PerSlot::start)
-/// returns the error; the slot never binds). Elsewhere pinning is best
-/// effort: the plan assumes CPUs `0..n` with no topology, macOS takes the
-/// CPU as an affinity hint, and nothing fails. Under `--cfg compio_sim` the
-/// slots are simulated and placement does nothing.
+/// anywhere else fails, and so stops the slots, instead of running unpinned.
+/// Elsewhere pinning is best effort: the plan assumes CPUs `0..n` with no
+/// topology, macOS takes the CPU as an affinity hint, and nothing fails.
+/// Under `--cfg compio_sim` the slots are simulated and this does nothing.
 ///
 /// Pinning keeps each slot's caches and NUMA memory local, and makes the
 /// kernel's connection steering (reuseport, the HTTP/3 steering program)
@@ -42,10 +39,10 @@ mod topology;
 /// isolated. See the `server` skill for the numbers.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 #[non_exhaustive]
-pub enum SlotPlacement {
+pub enum Cpus {
     /// The kernel schedules each slot's thread freely (the default).
     #[default]
-    Unpinned,
+    Any,
     /// Each slot on a distinct physical core, spread across NUMA nodes in
     /// turn: the most memory bandwidth. Hyperthread siblings are used only
     /// once every physical core has a slot, with a warning.
@@ -55,11 +52,11 @@ pub enum SlotPlacement {
     /// Hyperthread siblings are used only once every physical core has a
     /// slot, with a warning.
     Pack,
-    /// Slot `i` on CPU `cpus[i]`. The list has one CPU per slot, with no
+    /// Slot `i` on CPU `list[i]`. The list has one CPU per slot, with no
     /// duplicates, each one the process may run on. Use it to leave CPUs to
     /// network interrupts, or to give the slots that `route_by` sends
     /// control work to CPUs of their own.
-    Explicit(Vec<usize>),
+    List(Vec<usize>),
 }
 
 /// One CPU the process may run on.
@@ -82,31 +79,23 @@ pub(super) struct Assignment {
     pub(super) siblings: bool,
 }
 
-/// The CPU of each of `slots` slots under `placement`: `None` for every
+/// The CPU of each of `slots` slots under `cpus`: `None` for every
 /// slot when it is unpinned (or simulated). Logs the plan, and warns when
 /// a CPU quota makes pinning moot.
-pub(in crate::server) fn plan(
-    placement: &SlotPlacement,
-    slots: usize,
-) -> Result<Vec<Option<usize>>, Error> {
-    if cfg!(compio_sim) || *placement == SlotPlacement::Unpinned {
+pub(super) fn plan(cpus: &Cpus, slots: usize) -> Result<Vec<Option<usize>>, Error> {
+    if cfg!(compio_sim) || *cpus == Cpus::Any {
         // coverage: unreachable (tracing arg: evaluated only when a subscriber takes the level)
-        tracing::info!(
-            slots,
-            pinned = 0,
-            ?placement,
-            "per-slot server: slots unpinned"
-        );
+        tracing::info!(slots, pinned = 0, ?cpus, "slots unpinned");
         return Ok(vec![None; slots]);
     }
     let allowed = allowed_cpus()?;
-    let assignment = assign(placement, slots, &allowed).map_err(Error::Config)?;
+    let assignment = assign(cpus, slots, &allowed).map_err(Error::Config)?;
     if assignment.siblings {
         // coverage: unreachable (platform: needs fewer physical cores than the slots asked for)
         tracing::warn!(
             slots,
-            ?placement,
-            "per-slot server: more slots than physical cores, some share one as hyperthread siblings"
+            ?cpus,
+            "more slots than physical cores, some share one as hyperthread siblings"
         );
     }
     #[cfg(all(target_os = "linux", not(compio_sim)))]
@@ -116,7 +105,7 @@ pub(in crate::server) fn plan(
             tracing::warn!(
                 quota,
                 allowed = allowed.len(),
-                "per-slot server: the cgroup CPU quota (cpu.max) is smaller than the CPUs it may use; \
+                "the cgroup CPU quota (cpu.max) is smaller than the CPUs it may use; \
                  pinned slots get throttled, and pinning helps little"
             );
         }
@@ -125,9 +114,9 @@ pub(in crate::server) fn plan(
     tracing::info!(
         slots,
         pinned = assignment.cpus.len(),
-        cpus = ?assignment.cpus,
-        ?placement,
-        "per-slot server: slots pinned"
+        on = ?assignment.cpus,
+        ?cpus,
+        "slots pinned"
     );
     Ok(assignment.cpus.into_iter().map(Some).collect())
 }
@@ -159,16 +148,12 @@ fn allowed_cpus() -> Result<Vec<Cpu>, Error> {
     }
 }
 
-/// The CPUs of `slots` slots under a pinned `placement`, chosen from
+/// The CPUs of `slots` slots under a pinned `cpus`, chosen from
 /// `allowed`, or why it can't be done.
-pub(super) fn assign(
-    placement: &SlotPlacement,
-    slots: usize,
-    allowed: &[Cpu],
-) -> Result<Assignment, String> {
-    match placement {
-        SlotPlacement::Explicit(cpus) => explicit(cpus, slots, allowed),
-        SlotPlacement::Spread | SlotPlacement::Pack => {
+pub(super) fn assign(cpus: &Cpus, slots: usize, allowed: &[Cpu]) -> Result<Assignment, String> {
+    match cpus {
+        Cpus::List(list) => listed(list, slots, allowed),
+        Cpus::Spread | Cpus::Pack => {
             if slots > allowed.len() {
                 return Err(format!(
                     "{slots} slots, but this process may run on only {} CPUs ({}); \
@@ -177,24 +162,20 @@ pub(super) fn assign(
                     list(allowed.iter().map(|cpu| cpu.id)),
                 ));
             }
-            Ok(by_topology(
-                *placement == SlotPlacement::Spread,
-                slots,
-                allowed,
-            ))
+            Ok(by_topology(*cpus == Cpus::Spread, slots, allowed))
         }
-        SlotPlacement::Unpinned => Ok(Assignment {
+        Cpus::Any => Ok(Assignment {
             cpus: Vec::new(),
             siblings: false,
         }),
     }
 }
 
-/// [`SlotPlacement::Explicit`]'s list, checked.
-fn explicit(cpus: &[usize], slots: usize, allowed: &[Cpu]) -> Result<Assignment, String> {
+/// [`Cpus::List`]'s list, checked.
+fn listed(cpus: &[usize], slots: usize, allowed: &[Cpu]) -> Result<Assignment, String> {
     if cpus.len() != slots {
         return Err(format!(
-            "an explicit CPU list needs one CPU per slot: {slots} slots, {} CPUs",
+            "a CPU list needs one CPU per slot: {slots} slots, {} CPUs",
             cpus.len()
         ));
     }
@@ -220,7 +201,7 @@ fn explicit(cpus: &[usize], slots: usize, allowed: &[Cpu]) -> Result<Assignment,
     })
 }
 
-/// [`SlotPlacement::Spread`] (`spread`) or [`SlotPlacement::Pack`]: the first
+/// [`Cpus::Spread`] (`spread`) or [`Cpus::Pack`]: the first
 /// CPU of each physical core, then the siblings, with the NUMA nodes in
 /// turn (spread) or one after another, largest first (pack).
 fn by_topology(spread: bool, slots: usize, allowed: &[Cpu]) -> Assignment {

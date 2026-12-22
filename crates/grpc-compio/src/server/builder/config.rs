@@ -65,8 +65,6 @@ impl Default for Config {
             gate: None,
             #[cfg(feature = "http3")]
             http3_steering: true,
-            #[cfg(feature = "http3")]
-            http3_slot: None,
             listen: None,
             listener: None,
             #[cfg(feature = "http3")]

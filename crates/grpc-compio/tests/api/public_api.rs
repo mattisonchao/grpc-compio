@@ -132,8 +132,6 @@ use grpc_compio::routing::Route as _;
 use grpc_compio::routing::RouteKey as _;
 use grpc_compio::routing::RouteRequest as _;
 use grpc_compio::routing::Router as _;
-#[cfg(feature = "server")]
-use grpc_compio::routing::Slot as _;
 use grpc_compio::routing::SlotId as _;
 #[cfg(feature = "server")]
 use grpc_compio::server::Admission as _;
@@ -162,10 +160,6 @@ use grpc_compio::server::LoadShed as _;
 #[cfg(feature = "server")]
 use grpc_compio::server::NamedService as _;
 #[cfg(feature = "server")]
-use grpc_compio::server::PerSlot as _;
-#[cfg(feature = "server")]
-use grpc_compio::server::PerSlotServer as _;
-#[cfg(feature = "server")]
 use grpc_compio::server::Requests as _;
 #[cfg(feature = "server")]
 use grpc_compio::server::Responses as _;
@@ -177,8 +171,6 @@ use grpc_compio::server::Server as _;
 use grpc_compio::server::ServerBridge as _;
 #[cfg(feature = "server")]
 use grpc_compio::server::Service as _;
-#[cfg(all(feature = "server", feature = "http3"))]
-use grpc_compio::server::bind_http3_per_slot as _;
 use grpc_compio::service::CallHook as _;
 use grpc_compio::service::CallInfo as _;
 use grpc_compio::service::CallObserver as _;
@@ -250,8 +242,6 @@ use grpc_compio::server::Mailbox as _;
 #[cfg(feature = "server")]
 use grpc_compio::server::MailboxRef as _;
 #[cfg(feature = "server")]
-use grpc_compio::server::PerSlotStats as _;
-#[cfg(feature = "server")]
 use grpc_compio::server::Slot as _;
 #[cfg(feature = "server")]
 use grpc_compio::server::SlotBridge as _;
@@ -260,13 +250,13 @@ use grpc_compio::server::SlotContext as _;
 #[cfg(feature = "server")]
 use grpc_compio::server::SlotHandle as _;
 #[cfg(feature = "server")]
-use grpc_compio::server::SlotPlacement as _;
-#[cfg(feature = "server")]
 use grpc_compio::server::SlotStats as _;
 #[cfg(feature = "server")]
 use grpc_compio::server::Slots as _;
 #[cfg(feature = "server")]
 use grpc_compio::server::SlotsHandle as _;
+#[cfg(feature = "server")]
+use grpc_compio::server::SlotsStats as _;
 use grpc_compio::transport::AsyncRead as _;
 use grpc_compio::transport::AsyncWrite as _;
 use grpc_compio::transport::CompioIo as _;

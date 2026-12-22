@@ -18,16 +18,16 @@ fn machine(n: usize, nodes: usize, threads: usize) -> Vec<Cpu> {
         .collect()
 }
 
-fn cpus(placement: &SlotPlacement, slots: usize, allowed: &[Cpu]) -> Vec<usize> {
+fn chosen(placement: &Cpus, slots: usize, allowed: &[Cpu]) -> Vec<usize> {
     assign(placement, slots, allowed).expect("assigns").cpus
 }
 
 #[test]
-fn unpinned_is_the_default() {
-    assert_eq!(SlotPlacement::default(), SlotPlacement::Unpinned);
-    let plan = plan(&SlotPlacement::Unpinned, 3).expect("unpinned always plans");
+fn any_cpu_is_the_default() {
+    assert_eq!(Cpus::default(), Cpus::Any);
+    let plan = plan(&Cpus::Any, 3).expect("unpinned always plans");
     assert_eq!(plan, vec![None, None, None]);
-    let assignment = assign(&SlotPlacement::Unpinned, 3, &[]).expect("nothing to check");
+    let assignment = assign(&Cpus::Any, 3, &[]).expect("nothing to check");
     assert!(assignment.cpus.is_empty());
 }
 
@@ -35,7 +35,7 @@ fn unpinned_is_the_default() {
 fn physical_cores_come_before_siblings() {
     // 4 physical cores with 2 threads each, one node: 0-3, siblings 4-7.
     let allowed = machine(8, 1, 2);
-    for placement in [SlotPlacement::Spread, SlotPlacement::Pack] {
+    for placement in [Cpus::Spread, Cpus::Pack] {
         let four = assign(&placement, 4, &allowed).expect("fits");
         assert_eq!(four.cpus, vec![0, 1, 2, 3], "{placement:?}");
         assert!(!four.siblings);
@@ -50,9 +50,9 @@ fn spread_takes_numa_nodes_in_turn() {
     // 2 nodes of 4 physical cores with 2 threads: node 0 has physical
     // 0-3 (siblings 8-11), node 1 has 4-7 (siblings 12-15).
     let allowed = machine(16, 2, 2);
-    assert_eq!(cpus(&SlotPlacement::Spread, 4, &allowed), vec![0, 4, 1, 5]);
+    assert_eq!(chosen(&Cpus::Spread, 4, &allowed), vec![0, 4, 1, 5]);
     assert_eq!(
-        cpus(&SlotPlacement::Spread, 10, &allowed),
+        chosen(&Cpus::Spread, 10, &allowed),
         vec![0, 4, 1, 5, 2, 6, 3, 7, 8, 12]
     );
 }
@@ -60,9 +60,9 @@ fn spread_takes_numa_nodes_in_turn() {
 #[test]
 fn pack_fills_one_numa_node_first() {
     let allowed = machine(16, 2, 2);
-    assert_eq!(cpus(&SlotPlacement::Pack, 4, &allowed), vec![0, 1, 2, 3]);
+    assert_eq!(chosen(&Cpus::Pack, 4, &allowed), vec![0, 1, 2, 3]);
     assert_eq!(
-        cpus(&SlotPlacement::Pack, 10, &allowed),
+        chosen(&Cpus::Pack, 10, &allowed),
         vec![0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
     );
 }
@@ -78,8 +78,8 @@ fn pack_starts_on_the_largest_node() {
             node,
         })
         .collect();
-    assert_eq!(cpus(&SlotPlacement::Pack, 3, &allowed), vec![4, 5, 6]);
-    assert_eq!(cpus(&SlotPlacement::Spread, 3, &allowed), vec![0, 4, 5]);
+    assert_eq!(chosen(&Cpus::Pack, 3, &allowed), vec![4, 5, 6]);
+    assert_eq!(chosen(&Cpus::Spread, 3, &allowed), vec![0, 4, 5]);
 }
 
 #[test]
@@ -90,16 +90,16 @@ fn only_allowed_cpus_are_used() {
         .into_iter()
         .filter(|cpu| [2, 3, 6].contains(&cpu.id))
         .collect();
-    let two = assign(&SlotPlacement::Spread, 2, &allowed).expect("fits");
+    let two = assign(&Cpus::Spread, 2, &allowed).expect("fits");
     assert_eq!(two.cpus, vec![2, 3]);
     assert!(!two.siblings);
-    assert_eq!(cpus(&SlotPlacement::Pack, 3, &allowed), vec![2, 3, 6]);
+    assert_eq!(chosen(&Cpus::Pack, 3, &allowed), vec![2, 3, 6]);
 }
 
 #[test]
 fn more_slots_than_cpus_is_refused() {
     let allowed = machine(4, 1, 1);
-    for placement in [SlotPlacement::Spread, SlotPlacement::Pack] {
+    for placement in [Cpus::Spread, Cpus::Pack] {
         let error = assign(&placement, 5, &allowed).expect_err("too many slots");
         assert!(error.contains("5 slots"), "{error}");
         assert!(error.contains("0,1,2,3"), "{error}");
@@ -109,16 +109,16 @@ fn more_slots_than_cpus_is_refused() {
 #[test]
 fn an_explicit_list_is_checked() {
     let allowed = machine(8, 1, 2);
-    let ok = assign(&SlotPlacement::Explicit(vec![3, 1]), 2, &allowed).expect("valid");
+    let ok = assign(&Cpus::List(vec![3, 1]), 2, &allowed).expect("valid");
     assert_eq!(ok.cpus, vec![3, 1]);
     assert!(!ok.siblings);
-    let siblings = assign(&SlotPlacement::Explicit(vec![1, 5]), 2, &allowed).expect("valid");
+    let siblings = assign(&Cpus::List(vec![1, 5]), 2, &allowed).expect("valid");
     assert!(siblings.siblings, "1 and 5 are siblings");
-    let short = assign(&SlotPlacement::Explicit(vec![1]), 2, &allowed).expect_err("short");
+    let short = assign(&Cpus::List(vec![1]), 2, &allowed).expect_err("short");
     assert!(short.contains("one CPU per slot"), "{short}");
-    let outside = assign(&SlotPlacement::Explicit(vec![1, 9]), 2, &allowed).expect_err("CPU 9");
+    let outside = assign(&Cpus::List(vec![1, 9]), 2, &allowed).expect_err("CPU 9");
     assert!(outside.contains("CPU 9"), "{outside}");
-    let twice = assign(&SlotPlacement::Explicit(vec![2, 2]), 2, &allowed).expect_err("twice");
+    let twice = assign(&Cpus::List(vec![2, 2]), 2, &allowed).expect_err("twice");
     assert!(twice.contains("listed twice"), "{twice}");
 }
 
@@ -224,11 +224,11 @@ mod linux {
         let allowed = allowed_cpus().expect("affinity");
         let first = allowed[0].id;
         assert_eq!(
-            plan(&SlotPlacement::Explicit(vec![first]), 1).expect("allowed"),
+            plan(&Cpus::List(vec![first]), 1).expect("allowed"),
             vec![Some(first)]
         );
-        assert_eq!(plan(&SlotPlacement::Spread, 1).expect("one CPU").len(), 1);
-        let error = plan(&SlotPlacement::Pack, allowed.len() + 1).expect_err("too many");
+        assert_eq!(plan(&Cpus::Spread, 1).expect("one CPU").len(), 1);
+        let error = plan(&Cpus::Pack, allowed.len() + 1).expect_err("too many");
         assert!(matches!(error, Error::Config(_)), "{error}");
     }
 
@@ -271,7 +271,7 @@ mod linux {
 #[cfg(not(any(target_os = "linux", compio_sim)))]
 #[test]
 fn pinning_off_linux_is_best_effort() {
-    let cpus = plan(&SlotPlacement::Spread, 1).expect("best effort");
+    let cpus = plan(&Cpus::Spread, 1).expect("best effort");
     assert_eq!(cpus, vec![Some(0)]);
     std::thread::spawn(|| {
         crate::rt::block_on_pinned(Some(0), |pinned| async move {

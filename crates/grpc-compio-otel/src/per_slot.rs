@@ -1,6 +1,6 @@
 //! Per-slot metrics of a per-slot server: [`OtelMetrics::per_slot`].
 
-use grpc_compio::server::PerSlotStats;
+use grpc_compio::server::SlotsStats;
 use opentelemetry::KeyValue;
 use opentelemetry::metrics::AsyncInstrument;
 
@@ -9,7 +9,7 @@ use crate::attributes::SLOT;
 
 impl OtelMetrics {
     /// Records what each slot of a per-slot server is doing, read from
-    /// `stats` ([`PerSlotServer::stats`](grpc_compio::server::PerSlotServer::stats))
+    /// `stats` ([`SlotsHandle::stats`](grpc_compio::server::SlotsHandle::stats))
     /// whenever the meter collects, each with a `grpc.slot` attribute:
     ///
     /// | Metric | Kind | What |
@@ -25,7 +25,7 @@ impl OtelMetrics {
     /// `grpc_server_slot_*` and `grpc_slot_info{grpc_slot, cpu}`, and they
     /// carry their `grpc_slot` label. Call it once per
     /// server.
-    pub fn per_slot(&self, stats: PerSlotStats) -> &Self {
+    pub fn per_slot(&self, stats: SlotsStats) -> &Self {
         let meter = &self.meter;
         let gauge = |name: &'static str,
                      description: &'static str,
@@ -109,7 +109,7 @@ pub(crate) fn slot_attribute(slot: grpc_compio::routing::SlotId) -> KeyValue {
 
 /// Observes `read` of every slot in `stats`.
 fn observe(
-    stats: &PerSlotStats,
+    stats: &SlotsStats,
     observer: &dyn AsyncInstrument<u64>,
     read: fn(&grpc_compio::server::SlotStats) -> u64,
 ) {

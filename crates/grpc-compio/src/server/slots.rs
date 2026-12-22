@@ -10,7 +10,6 @@
 
 use std::sync::Arc;
 
-use super::per_slot::{PerSlotStats, SlotPlacement};
 use crate::routing::Slot as RoutingSlot;
 use crate::rt;
 use crate::transport::Error;
@@ -18,6 +17,7 @@ use crate::transport::Error;
 mod bind;
 mod bridge;
 mod context;
+mod cpus;
 mod gate;
 mod handle;
 mod into;
@@ -26,11 +26,16 @@ mod names;
 mod post;
 mod run;
 mod set;
+mod sockets;
+mod stats;
+#[cfg(feature = "http3")]
+mod votes;
 mod watching;
 
 pub(super) use self::bind::{Shape, Sockets};
 pub use self::bridge::{Bridged, FarSlots, OneOf, SlotBridge};
 pub use self::context::SlotContext;
+pub use self::cpus::Cpus;
 pub(super) use self::gate::Gate;
 pub use self::handle::{SlotHandle, SlotsHandle};
 pub use self::into::{IntoMailbox, IntoServer};
@@ -38,24 +43,7 @@ use self::mailbox::{Mail, MailMaker};
 pub use self::mailbox::{MailError, Mailbox, MailboxRef};
 use self::run::{ServerMaker, SlotPlan};
 use self::set::Set;
-
-/// Which CPUs the slots run on (slot → CPU). Not to be confused with
-/// [`Placement`](crate::routing::Placement), which says which slot owns a
-/// key.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-#[non_exhaustive]
-pub enum Cpus {
-    /// The kernel schedules each slot's thread freely (the default).
-    #[default]
-    Any,
-    /// Each slot on a distinct physical core, spread across NUMA nodes.
-    Spread,
-    /// Each slot on a distinct physical core, on as few NUMA nodes as
-    /// possible.
-    Pack,
-    /// Slot `i` on CPU `list[i]`.
-    List(Vec<usize>),
-}
+pub use self::stats::{SlotStats, SlotsStats};
 
 /// Joins a set to a bridge.
 type Joins = Box<dyn FnOnce() -> Result<bridge::End, Error>>;
@@ -402,19 +390,13 @@ fn start<M: 'static, N>(
 }
 
 /// The slots, each with its CPU, checked before any thread starts.
-fn plan(count: usize, cpus: &Cpus) -> Result<(Vec<RoutingSlot>, PerSlotStats), Error> {
+fn plan(count: usize, cpus: &Cpus) -> Result<(Vec<RoutingSlot>, SlotsStats), Error> {
     if count == 0 {
         return Err(Error::Config("Slots needs at least one slot".to_owned()));
     }
     rt::check_slots(count)?;
-    let placement = match cpus {
-        Cpus::Any => SlotPlacement::Unpinned,
-        Cpus::Spread => SlotPlacement::Spread,
-        Cpus::Pack => SlotPlacement::Pack,
-        Cpus::List(list) => SlotPlacement::Explicit(list.clone()),
-    };
-    let cpus = super::per_slot::plan(&placement, count)?;
-    let slots = super::per_slot::new_slots(&cpus)?;
-    let stats = PerSlotStats::new(slots[0].slot_group().clone(), cpus.into());
+    let cpus = cpus::plan(cpus, count)?;
+    let slots = RoutingSlot::set(&cpus);
+    let stats = SlotsStats::new(slots[0].slot_group().clone(), cpus.into());
     Ok((slots, stats))
 }

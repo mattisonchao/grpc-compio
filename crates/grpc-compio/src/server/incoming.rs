@@ -24,7 +24,7 @@ use crate::transport::custom::{AsyncRead, AsyncWrite};
 /// The server runs TLS (when it has a TLS config, or the
 /// [`ConnectionGate`](crate::server::ConnectionGate) picks it) and HTTP/2
 /// on it, as on a connection its own listener accepted. HTTP/3 needs UDP
-/// and is served only by [`serve_http3`](crate::server::Router).
+/// and is served only on UDP ([`Server::http3`](crate::server::Server::http3)).
 ///
 /// A grpc-compio TCP stream keeps its addresses, for
 /// [`Request::remote_addr`](crate::Request::remote_addr) and connection

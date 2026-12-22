@@ -1,33 +1,33 @@
-//! What each slot of a per-slot server is doing: [`PerSlotStats`].
+//! What each slot is doing: [`SlotsStats`].
 
 use std::fmt;
 use std::sync::Arc;
 
 use crate::routing::{SlotGroup, SlotId};
 
-/// A live view of a per-slot server's slots, from
-/// [`PerSlotServer::stats`](super::PerSlotServer::stats): each slot's
+/// A live view of the slots, from
+/// [`SlotsHandle::stats`](super::SlotsHandle::stats): each slot's
 /// open connections and calls, and the calls handed between slots
 /// ([`Server::route_by`](crate::server::Server::route_by)). Read it from
 /// any thread, for example in a metrics callback
 /// (grpc-compio-otel's `OtelMetrics::per_slot`).
 ///
-/// Cheap to clone; it stays readable after the server stops, with the
+/// Cheap to clone; it stays readable after the slots end, with the
 /// counts the slots left.
 #[derive(Clone)]
-pub struct PerSlotStats {
+pub struct SlotsStats {
     group: SlotGroup,
     cpus: Arc<[Option<usize>]>,
 }
 
-impl PerSlotStats {
-    pub(in crate::server) fn new(group: SlotGroup, cpus: Arc<[Option<usize>]>) -> Self {
-        PerSlotStats { group, cpus }
+impl SlotsStats {
+    pub(super) fn new(group: SlotGroup, cpus: Arc<[Option<usize>]>) -> Self {
+        SlotsStats { group, cpus }
     }
 
     /// Of no slots.
-    pub(in crate::server) fn none() -> Self {
-        PerSlotStats::new(SlotGroup::new(1), Arc::from([]))
+    pub(super) fn none() -> Self {
+        SlotsStats::new(SlotGroup::new(1), Arc::from([]))
     }
 
     /// Each slot's counts now, in slot order.
@@ -45,20 +45,15 @@ impl PerSlotStats {
             }
         })
     }
-
-    /// Each slot's CPU, by slot index.
-    pub(super) fn cpus(&self) -> &[Option<usize>] {
-        &self.cpus
-    }
 }
 
-impl fmt::Debug for PerSlotStats {
+impl fmt::Debug for SlotsStats {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_list().entries(self.slots()).finish()
     }
 }
 
-/// One slot's counts, from [`PerSlotStats::slots`].
+/// One slot's counts, from [`SlotsStats::slots`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct SlotStats {

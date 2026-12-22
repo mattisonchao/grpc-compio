@@ -138,7 +138,7 @@ fn connections_no_chain_takes_are_refused() {
                 poll_fn(|cx| stop.poll_pop(cx)).await;
             }
         };
-        let serving = rt::spawn(routed.serve_with_listener(listener, signal));
+        let serving = rt::spawn(routed.listener(listener).serve_with_shutdown(signal));
         let pipe = |addresses: bool| {
             let acceptor = acceptor.clone();
             Endpoint::from_static("http://pipe.test").connect_with_connector_lazy(

@@ -30,24 +30,13 @@ impl Server {
         self
     }
 
-    /// The address this server listens on.
+    /// The address this server listens on: what
+    /// [`serve`](crate::server::Router::serve) binds, or
+    /// [`Slots`](crate::server::Slots) on every slot (with `SO_REUSEPORT`).
+    /// Port 0 binds a port the system picks, the same one on every slot.
     ///
     /// A server on slots with a [`bridge`](Self::bridge) may do without: it
     /// then takes only the calls that cross to it.
-    ///
-    /// [`PerSlot::serve`](crate::server::PerSlot::serve) binds it on every
-    /// slot (with `SO_REUSEPORT`), and with several servers on each slot it
-    /// tells them apart: each server is one port, its *lane*. A call that
-    /// [`route_by`](Self::route_by) hands to another slot, or a connection
-    /// steered there, goes to that slot's server on the same port, and
-    /// ends `Unavailable` when there is none. Only when both slots have a
-    /// single server does it go to the other slot's one server whatever its
-    /// port, as before slots had several servers. Port 0 binds a port the
-    /// system picks, the same one on every slot. A single server's
-    /// [`serve`](crate::server::Router::serve) and
-    /// [`serve_with_shutdown`](crate::server::Router::serve_with_shutdown)
-    /// must be given the same address, or they fail with
-    /// [`Error::Config`](crate::transport::Error::Config) before binding.
     pub fn listen(mut self, addr: std::net::SocketAddr) -> Self {
         self.config.listen = Some(addr);
         self
@@ -78,35 +67,29 @@ impl Server {
         self
     }
 
-    /// Whether [`PerSlot`](crate::server::PerSlot) also serves HTTP/3 on
-    /// UDP, on this server's [`listen`](Self::listen) port, with the same
-    /// services. Off by default. Needs a [`tls_config`](Self::tls_config),
-    /// or the server fails to start with
-    /// [`Error::Config`](crate::transport::Error::Config).
+    /// Whether to serve HTTP/3 too, on UDP, on this server's
+    /// [`listen`](Self::listen) port, with the same services. Off by default.
+    /// h2 responses then advertise it with `alt-svc`, so clients can move to
+    /// it. Needs a [`tls_config`](Self::tls_config), or serving fails with
+    /// [`Error::Tls`](crate::transport::Error::Tls) before anything is
+    /// bound.
     ///
-    /// Each server's UDP sockets carry their own steering program (see
-    /// [`http3_steering`](Self::http3_steering)), so datagrams stay with
-    /// the server of their port. A single server serves HTTP/3
-    /// with [`serve_with_http3`](crate::server::Router::serve_with_http3)
-    /// and the other `serve*_http3` methods.
+    /// On slots, each server's UDP sockets carry their own steering program
+    /// (see [`http3_steering`](Self::http3_steering)), so datagrams stay with
+    /// the server of their port.
     #[cfg(feature = "http3")]
     pub fn http3(mut self, enabled: bool) -> Self {
         self.config.http3 = enabled;
         self
     }
 
-    /// Whether the HTTP/3 connection IDs this server issues name its slot
-    /// (from [`slot`](Self::slot), or the slot
-    /// [`PerSlot`](crate::server::PerSlot) runs it on). On Linux, the
-    /// per-slot UDP sockets of a `PerSlot` server with
-    /// [`http3`](Self::http3) on (each server's sockets a group of their
-    /// own) and
-    /// [`bind_http3_per_slot`](crate::server::bind_http3_per_slot) carry a
-    /// program that sends each datagram to the slot its connection ID names,
-    /// so a connection stays on its slot when the client's address changes
-    /// (NAT rebinding), and a steering client can pick its slot. On by
-    /// default; `false` issues random IDs, and those datagrams are spread by
-    /// the kernel's hash.
+    /// Whether the HTTP/3 connection IDs this server issues name its slot,
+    /// when it runs on [`Slots`](crate::server::Slots). On Linux, the slots'
+    /// UDP sockets carry a program that sends each datagram to the slot its
+    /// connection ID names, so a connection stays on its slot when the
+    /// client's address changes (NAT rebinding), and a steering client can
+    /// pick its slot. On by default; `false` issues random IDs, and those
+    /// datagrams are spread by the kernel's hash.
     #[cfg(feature = "http3")]
     pub fn http3_steering(mut self, enabled: bool) -> Self {
         self.config.http3_steering = enabled;
@@ -269,10 +252,8 @@ impl Server {
     }
 
     /// Sets `TCP_NODELAY` on each connection (on by default), when the server
-    /// binds its listener itself ([`serve`](Router::serve),
-    /// [`PerSlot`](crate::server::PerSlot)). A listener
-    /// passed to [`serve_with_listener`](Router::serve_with_listener) keeps
-    /// its own [`ListenerOptions`].
+    /// binds its listener itself ([`listen`](Self::listen)). A
+    /// [`listener`](Self::listener) of the application's own keeps its own [`ListenerOptions`].
     pub fn tcp_nodelay(mut self, enabled: bool) -> Self {
         self.config.tcp.nodelay = enabled;
         self
@@ -343,8 +324,8 @@ impl Server {
     /// Unset, it is the [`http2_keepalive_timeout`](Self::http2_keepalive_timeout)
     /// (20 s by default) while keep-alive PINGs are on
     /// ([`http2_keepalive_interval`](Self::http2_keepalive_interval), on by
-    /// default), as in gRPC C++. That also holds for a listener passed to
-    /// [`serve_with_listener`](Router::serve_with_listener) whose
+    /// default), as in gRPC C++. That also holds for a
+    /// [`listener`](Self::listener) whose
     /// [`ListenerOptions::tcp_user_timeout`] is unset. `None` leaves the
     /// option unset.
     ///

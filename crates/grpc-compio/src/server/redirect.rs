@@ -79,9 +79,6 @@ impl<P: Placement> DynPlacement for P {
 #[derive(Clone, Default)]
 pub(crate) struct SlotRouting {
     slot: Option<Slot>,
-    /// The slot a per-slot server runs this router on, for its counters,
-    /// when the router wasn't given it with `Server::slot`.
-    counted: Option<Slot>,
     route: Option<Rc<RouteBy>>,
     /// The lane this server serves on, once its listener is known.
     lane: Option<Lane>,
@@ -194,11 +191,6 @@ fn hint(owner: SlotId, steered: Option<SlotId>) -> Option<SlotId> {
 }
 
 impl SlotRouting {
-    /// The slot this server serves as, if it was given one.
-    pub(crate) fn slot(&self) -> Option<&Slot> {
-        self.slot.as_ref()
-    }
-
     pub(crate) fn set_slot(&mut self, slot: &Slot) {
         self.slot = Some(slot.clone());
     }
@@ -213,16 +205,10 @@ impl SlotRouting {
         self.lane.unwrap_or(Lane::Portless)
     }
 
-    /// Counts this server's connections and calls on `slot` (a per-slot
-    /// server's), whether or not it was given the slot to route with.
-    pub(crate) fn count_on(&mut self, slot: &Slot) {
-        self.counted = Some(slot.clone());
-    }
-
     /// Counts one more `gauge` on this server's slot while the returned
     /// value lives; nothing for a server without a slot.
     pub(crate) fn open(&self, gauge: Gauge) -> Option<Open> {
-        let slot = self.slot.as_ref().or(self.counted.as_ref())?;
+        let slot = self.slot.as_ref()?;
         Some(Open::new(slot.slot_group(), slot.id(), gauge))
     }
 

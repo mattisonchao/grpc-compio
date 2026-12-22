@@ -4,9 +4,9 @@
 
 use std::net::SocketAddr;
 
-use crate::server::per_slot::sockets;
+use super::sockets;
 #[cfg(feature = "http3")]
-use crate::server::per_slot::sockets::per_slot_http3_first_socket;
+use super::votes::SteeringVotes;
 use crate::transport::Error;
 
 /// What a server listens on: the same for the servers of one address on
@@ -28,10 +28,7 @@ pub(in crate::server) struct Sockets {
 
 /// A slot's UDP socket, and the steering votes of its group.
 #[cfg(feature = "http3")]
-pub(in crate::server) type Udp = (
-    std::net::UdpSocket,
-    std::sync::Arc<crate::server::per_slot::SteeringVotes>,
-);
+pub(in crate::server) type Udp = (std::net::UdpSocket, std::sync::Arc<SteeringVotes>);
 
 /// No HTTP/3 without the feature.
 #[cfg(not(feature = "http3"))]
@@ -89,14 +86,13 @@ fn bind(shape: Shape, count: usize) -> Result<(SocketAddr, Vec<Sockets>), Error>
 
 #[cfg(feature = "http3")]
 fn bind_with_udp(shape: Shape, count: usize) -> Result<(SocketAddr, Vec<Sockets>), Error> {
-    use crate::server::per_slot::SteeringVotes;
     use crate::transport::http3::reuseport;
 
     let at = |addr: SocketAddr| move |source| Error::Bind { addr, source };
     let mut local = shape.addr;
     let mut tcp = Vec::new();
     if shape.tcp {
-        let first = per_slot_http3_first_socket(local).map_err(at(local))?;
+        let first = sockets::first_socket_with_http3(local).map_err(at(local))?;
         local = first.local_addr()?;
         tcp.push(Some(first));
         for _ in 1..count {

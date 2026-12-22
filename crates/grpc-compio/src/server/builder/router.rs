@@ -1,5 +1,5 @@
 use super::*;
-use crate::routing::{Lane, Slot};
+use crate::routing::Lane;
 use crate::server::slots::Gate;
 
 impl fmt::Debug for Router {
@@ -184,45 +184,8 @@ impl Router {
         self
     }
 
-    /// Serves on `addr` on the current slot until the process ends.
-    pub async fn serve_at(self, addr: SocketAddr) -> Result<(), Error> {
-        self.serve_at_with_shutdown(addr, std::future::pending())
-            .await
-    }
-
-    /// Serves on `addr` on the current slot until `signal` completes, then
-    /// shuts down gracefully.
-    pub async fn serve_at_with_shutdown(
-        mut self,
-        addr: SocketAddr,
-        signal: impl Future<Output = ()>,
-    ) -> Result<(), Error> {
-        self.on_port(addr)?;
-        self.check_settings()?;
-        let listener = Listener::bind(addr, ListenerOptions::new().tcp(self.config.tcp))
-            .await
-            .map_err(|source| Error::Bind { addr, source })?;
-        self.serve_with_listener(listener, signal).await
-    }
-
-    /// Serves the connections `listener` accepts until `signal` completes.
-    ///
-    /// Then it stops accepting, tells every client to open no more calls
-    /// (GOAWAY), and returns once the calls in flight have ended.
-    pub async fn serve_with_listener(
-        self,
-        listener: Listener,
-        signal: impl Future<Output = ()>,
-    ) -> Result<(), Error> {
-        // Boxed: an async fn keeps its arguments beside the future it
-        // awaits, so awaiting the serving future in place would double
-        // this one, and debug builds copy it across the caller's stack.
-        Box::pin(self.serve_listener(listener, no_override(signal), Gate::default())).await
-    }
-
-    /// [`serve_with_listener`](Self::serve_with_listener), with a signal
-    /// that may give the shutdown a grace of its own, overriding
-    /// [`Server::shutdown_grace`].
+    /// Serves on `listener` once `gate` opens, until `signal`, which may give
+    /// the shutdown a grace of its own, overriding [`Server::shutdown_grace`].
     pub(in crate::server) async fn serve_listener(
         mut self,
         listener: Listener,
@@ -238,36 +201,6 @@ impl Router {
         super::super::driver::run_slot(Some(listener), signal, routes, config, gate).await
     }
 
-    /// Serves the connections `incoming` yields, as
-    /// [`Listener::from_incoming`] describes, until the stream ends and
-    /// they have all closed.
-    pub async fn serve_with_incoming<S, C>(self, incoming: S) -> Result<(), Error>
-    where
-        S: futures_core::Stream<Item = std::io::Result<C>> + 'static,
-        C: Into<super::super::incoming::Accepted>,
-    {
-        self.serve_with_incoming_shutdown(incoming, std::future::pending())
-            .await
-    }
-
-    /// Serves the connections `incoming` yields, as
-    /// [`Listener::from_incoming`] describes, until `signal` completes
-    /// (then shuts down gracefully, as
-    /// [`serve_with_listener`](Self::serve_with_listener)) or the stream
-    /// ends and they have all closed.
-    pub async fn serve_with_incoming_shutdown<S, C>(
-        self,
-        incoming: S,
-        signal: impl Future<Output = ()>,
-    ) -> Result<(), Error>
-    where
-        S: futures_core::Stream<Item = std::io::Result<C>> + 'static,
-        C: Into<super::super::incoming::Accepted>,
-    {
-        self.serve_with_listener(Listener::from_incoming(incoming), signal)
-            .await
-    }
-
     /// Listener options that carry this router's TCP settings, for the
     /// simulation layer, which binds its nodes' listeners itself.
     #[cfg(all(compio_sim, feature = "client"))]
@@ -275,8 +208,8 @@ impl Router {
         ListenerOptions::new().tcp(self.config.tcp)
     }
 
-    /// Fails on settings the server can't serve with. Every `serve*` method
-    /// checks them first, before it binds or accepts anything.
+    /// Fails on settings the server can't serve with. Checked first,
+    /// before anything is bound.
     pub(in crate::server) fn check_settings(&self) -> Result<(), Error> {
         let routing = self.config.routing;
         if routing.route_by && !routing.slot {
@@ -289,60 +222,6 @@ impl Router {
         // (`SlotRouting::serve`), which fails the same way if a server took
         // the slot in the meantime.
         self.routes.slot.check_free()
-    }
-
-    /// Checks that `addr`, the address a single-server `serve*` method was
-    /// given, is the [`Server::listen`] address if there is one, and serves
-    /// on its port's lane, once that port is known (not 0).
-    pub(in crate::server) fn on_port(&mut self, addr: SocketAddr) -> Result<(), Error> {
-        if let Some(listen) = self.config.listen
-            && listen != addr
-        {
-            return Err(Error::Config(format!(
-                "this server listens on {listen} (Server::listen), but was served on {addr}"
-            )));
-        }
-        if addr.port() != 0 {
-            self.routes.slot.set_lane(Lane::Port(addr.port()));
-        }
-        Ok(())
-    }
-
-    /// The address this server listens on, from [`Server::listen`].
-    pub(in crate::server) fn listen_addr(&self) -> Option<SocketAddr> {
-        self.config.listen
-    }
-
-    /// Whether `PerSlot` also serves HTTP/3 on the `listen` port
-    /// ([`Server::http3`]).
-    #[cfg(feature = "http3")]
-    pub(in crate::server) fn http3_enabled(&self) -> bool {
-        self.config.http3
-    }
-
-    /// Whether the server has a TLS config (HTTP/3 needs one).
-    #[cfg(feature = "http3")]
-    pub(in crate::server) fn has_tls(&self) -> bool {
-        self.config.tls.is_some()
-    }
-
-    /// Serves as `slot`, as [`Server::slot`] does, for `PerSlot`; counts
-    /// its connections and calls there. Fails for a server given another
-    /// slot already.
-    pub(in crate::server) fn serve_as_slot(&mut self, slot: &Slot) -> Result<(), Error> {
-        if let Some(given) = self.routes.slot.slot()
-            && (given.slot_group().id() != slot.slot_group().id() || given.id() != slot.id())
-        {
-            return Err(Error::Config(format!(
-                "a server PerSlot runs on slot {} was given another slot with Server::slot; \
-                 PerSlot gives each server its slot, so leave Server::slot out",
-                slot.id()
-            )));
-        }
-        self.routes.slot.set_slot(slot);
-        self.routes.slot.count_on(slot);
-        self.config.routing.slot = true;
-        Ok(())
     }
 
     /// The routes and settings to serve with on `listener`'s slot; `None` for

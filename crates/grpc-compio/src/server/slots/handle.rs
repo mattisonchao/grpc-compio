@@ -12,10 +12,10 @@ use std::time::Duration;
 use super::context::Boxes;
 use super::mailbox::{Mailbox, MailboxRef, mailbox_ref};
 use super::set::{Phase, Set, State, Stop, copy};
+use super::stats::SlotsStats;
 use super::watching::Watching;
 use crate::routing::SlotId;
 use crate::rt;
-use crate::server::PerSlotStats;
 use crate::transport::Error;
 
 /// Marks the handle of [`Slots`](super::Slots).
@@ -46,7 +46,7 @@ const NOTICE: Duration = Duration::from_secs(5);
 #[must_use = "dropping the handle shuts the slots down; await it"]
 pub struct SlotsHandle<M = (), N = Many> {
     set: Arc<Set>,
-    stats: PerSlotStats,
+    stats: SlotsStats,
     boxes: Boxes,
     kind: PhantomData<fn() -> (M, N)>,
     watching: Watching,
@@ -55,7 +55,7 @@ pub struct SlotsHandle<M = (), N = Many> {
 }
 
 impl<M, N> SlotsHandle<M, N> {
-    pub(super) fn new(set: Arc<Set>, stats: PerSlotStats, boxes: Boxes) -> Self {
+    pub(super) fn new(set: Arc<Set>, stats: SlotsStats, boxes: Boxes) -> Self {
         SlotsHandle {
             watching: Watching::new(set.clone()),
             set,
@@ -70,7 +70,7 @@ impl<M, N> SlotsHandle<M, N> {
     pub(super) fn failed(error: Error, boxes: Boxes) -> Self {
         let set = Arc::new(Set::new(Vec::new(), 0));
         set.not_started(0, error);
-        SlotsHandle::new(set, PerSlotStats::none(), boxes)
+        SlotsHandle::new(set, SlotsStats::none(), boxes)
     }
 
     /// Completes once every server serves on every slot.
@@ -112,7 +112,7 @@ impl<M, N> SlotsHandle<M, N> {
 
     /// A live view of what each slot is doing, which may outlive the
     /// handle.
-    pub fn stats(&self) -> PerSlotStats {
+    pub fn stats(&self) -> SlotsStats {
         self.stats.clone()
     }
 

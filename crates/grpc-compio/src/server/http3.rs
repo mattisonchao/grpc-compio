@@ -36,8 +36,7 @@ use crate::routing::{Lane, SlotId};
 use crate::rt;
 use crate::server::adapter::{Adapted, adapt};
 use crate::server::builder::{
-    CallSource, Config, Malformed, PeerCerts, Router, SlotRoutes, no_override, prepare,
-    refuse_call, start_call,
+    CallSource, Config, Malformed, PeerCerts, Router, SlotRoutes, prepare, refuse_call, start_call,
 };
 use crate::server::load::SlotLoad;
 use crate::server::redirect::{Hinted, Placed, Routed};
@@ -52,50 +51,9 @@ use crate::transport::http3::{cid, reuseport};
 const H3_NO_ERROR: u32 = 0x100;
 
 impl Router {
-    /// Serves over HTTP/3 on UDP `addr`, on the current slot, until the
-    /// process ends.
-    ///
-    /// HTTP/3 runs over TLS only: it takes the server's
-    /// [`tls_config`](crate::server::Server::tls_config), with ALPN `h3`
-    /// instead of `h2`, and fails with [`Error::Tls`] without one.
-    pub async fn serve_http3(self, addr: SocketAddr) -> Result<(), Error> {
-        self.serve_http3_with_shutdown(addr, std::future::pending())
-            .await
-    }
-
-    /// Serves over HTTP/3 on UDP `addr` until `signal` completes, then shuts
-    /// down gracefully.
-    pub async fn serve_http3_with_shutdown(
-        mut self,
-        addr: SocketAddr,
-        signal: impl Future<Output = ()>,
-    ) -> Result<(), Error> {
-        self.on_port(addr)?;
-        self.check_settings()?;
-        let socket = bind_udp(addr)?;
-        self.serve_h3(socket, no_override(signal), Gate::default())
-            .await
-    }
-
-    /// Serves over HTTP/3 on a UDP socket the application bound itself (for
-    /// example with `SO_REUSEPORT`, one per slot), until `signal` completes.
-    ///
-    /// Then it stops accepting connections, tells every client to open no
+    /// Serves HTTP/3 alone, on `socket`, once `gate` opens, until `signal`:
+    /// then it stops accepting connections, tells every client to open no
     /// more calls (GOAWAY), and returns once the calls in flight have ended.
-    pub async fn serve_http3_with_socket(
-        self,
-        socket: std::net::UdpSocket,
-        signal: impl Future<Output = ()>,
-    ) -> Result<(), Error> {
-        let socket = from_std(socket)?;
-        self.serve_h3(socket, no_override(signal), Gate::default())
-            .await
-    }
-
-    /// Serves over HTTP/3 on a compio UDP socket the application bound
-    /// itself, until `signal` completes, as
-    /// [`serve_http3_with_socket`](Self::serve_http3_with_socket) does. The
-    /// socket belongs to the current slot's runtime.
     pub(in crate::server) async fn serve_h3(
         mut self,
         socket: compio::net::UdpSocket,
@@ -129,73 +87,16 @@ impl Router {
         run(socket, quic, signal, routes, Rc::new(config), gate.pass()).await
     }
 
-    /// Serves h2 on TCP and HTTP/3 on UDP, both on `addr`'s port, with the
-    /// same services, on the current slot, until the process ends. h2
-    /// responses advertise HTTP/3 with `alt-svc`, so clients can move to it.
-    ///
-    /// HTTP/3 needs the server's
-    /// [`tls_config`](crate::server::Server::tls_config); h2 then runs
-    /// over TLS too.
-    pub async fn serve_with_http3(self, addr: SocketAddr) -> Result<(), Error> {
-        self.serve_with_http3_and_shutdown(addr, std::future::pending())
-            .await
-    }
-
-    /// Serves h2 and HTTP/3 on `addr`'s port until `signal` completes, then
-    /// shuts both down gracefully. With port 0, both take a port TCP
-    /// picked and no UDP socket holds.
-    pub async fn serve_with_http3_and_shutdown(
-        mut self,
-        addr: SocketAddr,
-        signal: impl Future<Output = ()>,
-    ) -> Result<(), Error> {
-        self.on_port(addr)?;
-        self.check_settings()?;
-        let (listener, socket) = bind_tcp_and_udp(addr, ListenerOptions::new).await?;
-        self.serve_with_http3_compio_listeners(listener, socket, signal)
-            .await
-    }
-
-    /// Serves h2 on `listener` and HTTP/3 on `socket` (which the application
-    /// bound, usually on the same port), with the same services, until
-    /// `signal` completes. Then one shutdown drains both: neither takes new
-    /// connections, both tell clients to open no more calls (GOAWAY), and
-    /// this returns once the calls in flight on either have ended.
-    pub async fn serve_with_http3_listeners(
-        self,
-        listener: Listener,
-        socket: std::net::UdpSocket,
-        signal: impl Future<Output = ()>,
-    ) -> Result<(), Error> {
-        let socket = from_std(socket)?;
-        self.serve_with_http3_compio_listeners(listener, socket, signal)
-            .await
-    }
-
-    /// Serves h2 on `listener` and HTTP/3 on a compio UDP `socket`, as
-    /// [`serve_with_http3_listeners`](Self::serve_with_http3_listeners) does.
-    /// The socket belongs to the current slot's runtime.
-    async fn serve_with_http3_compio_listeners(
-        self,
-        listener: Listener,
-        socket: compio::net::UdpSocket,
-        signal: impl Future<Output = ()>,
-    ) -> Result<(), Error> {
-        // Boxed, as in `serve_with_listener`: awaited in place, the serving
-        // future would sit beside this one's arguments, doubling it.
-        Box::pin(self.serve_h2_h3(listener, socket, no_override(signal), Gate::default())).await
-    }
-
     /// Fails if this server's TLS config can't serve QUIC (no TLS 1.3, say):
-    /// `PerSlot` checks it before a slot reports ready, so the start fails
-    /// rather than the server once it serves.
+    /// checked before anything is bound.
     pub(in crate::server) fn check_http3(&self) -> Result<(), Error> {
         quic_config(&self.config).map(drop)
     }
 
-    /// [`serve_with_http3_compio_listeners`](Self::serve_with_http3_compio_listeners),
-    /// with a signal that may give the shutdown a grace of its own,
-    /// overriding [`Server::shutdown_grace`](crate::server::Server::shutdown_grace).
+    /// Serves h2 on `listener` and HTTP/3 on `socket`, with the same
+    /// services, once `gate` opens, until `signal`. h2 responses advertise
+    /// HTTP/3 with `alt-svc`, so clients can move to it. One shutdown drains
+    /// both.
     pub(super) async fn serve_h2_h3(
         mut self,
         listener: Listener,
@@ -324,36 +225,6 @@ pub(super) fn from_std(socket: std::net::UdpSocket) -> std::io::Result<compio::n
     compio::net::UdpSocket::from_std(socket)
 }
 
-/// Binds `slots` UDP sockets on `addr`, one per slot, sharing the port with
-/// `SO_REUSEPORT` (with port 0, the port the first one got), for
-/// [`Router::serve_http3_with_socket`] on each slot: socket `i` for the
-/// server of slot `i`, which names that slot with
-/// [`Server::slot`](crate::server::Server::slot).
-///
-/// On Linux the sockets carry a classic BPF program (no privileges needed)
-/// that sends each datagram to the slot its QUIC connection ID names, so a
-/// connection stays on its slot when the client's address changes (NAT
-/// rebinding), and a steering client can pick its slot. Datagrams that name
-/// no slot are spread by the kernel's hash. Elsewhere, or if the program
-/// can't attach (logged once), every datagram is hashed, and a client
-/// whose address changes may lose its connection.
-///
-/// Each slot's server must name its slot (with `slot`) and keep
-/// [`http3_steering`](crate::server::Server::http3_steering) on. Sockets
-/// bound any other way get no steering.
-/// [`PerSlot`](crate::server::PerSlot) does all of this for its servers
-/// with [`Server::http3`](crate::server::Server::http3).
-pub fn bind_http3_per_slot(
-    addr: SocketAddr,
-    slots: usize,
-) -> Result<Vec<std::net::UdpSocket>, Error> {
-    let sockets = reuseport::bind(addr, slots).map_err(|source| Error::Bind { addr, source })?;
-    if let Some(first) = sockets.first() {
-        reuseport::steer(first);
-    } // coverage: unreachable (bind always returns at least one socket)
-    Ok(sockets)
-}
-
 /// The QUIC endpoint of `slot`: it issues connection IDs that name the slot,
 /// so a reuseport program sends the connection's datagrams to this slot's
 /// socket whatever address the client sends from (`transport::http3::cid`).
@@ -371,7 +242,7 @@ fn cid_slot(config: &Config, routes: &SlotRoutes) -> Option<SlotId> {
     if !config.http3_steering {
         return None;
     }
-    config.http3_slot.or_else(|| routes.slot.slot_id())
+    routes.slot.slot_id()
 }
 
 /// This slot, when a connection's first Initial named it: the client

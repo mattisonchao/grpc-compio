@@ -1,6 +1,6 @@
 //! The server side of gRPC: the [`Server`] builder and its [`Router`], the
 //! [`Listener`]s it serves on, connection and load limits ([`LoadShed`],
-//! [`ConnectionGate`]), serving on every slot ([`PerSlot`]), and the
+//! [`ConnectionGate`]), serving on every slot ([`Slots`]), and the
 //! traits generated services implement.
 //!
 //! `grpc-compio-build` generates a `FooServer<T>` that implements
@@ -31,7 +31,6 @@ mod linger;
 pub(crate) mod listener;
 pub(crate) mod load;
 mod owner;
-pub(crate) mod per_slot;
 mod ping_watch;
 pub(crate) mod redirect;
 // Moves a call's stream between slots for transports whose streams aren't
@@ -66,19 +65,16 @@ pub use self::gate::{
     Admission, CallFilter, ConnectionGate, Drain, IncomingCall, IncomingConnection,
 };
 pub use self::grpc::Grpc;
-#[cfg(feature = "http3")]
-pub use self::http3::bind_http3_per_slot;
 pub use self::incoming::{Accepted, ExternalAcceptor, HandOverError};
 pub use self::listener::{Listener, ListenerOptions};
 pub use self::load::LoadShed;
-pub use self::per_slot::{PerSlot, PerSlotServer, PerSlotStats, SlotPlacement, SlotStats};
 pub use self::requests::Requests;
 pub use self::responses::Responses;
 pub use self::routes::{Routes, RoutesBuilder};
 pub use self::service_call::Call;
 pub use self::slots::{
     Bridged, Cpus, FarSlots, IntoMailbox, IntoServer, MailError, Mailbox, MailboxRef, Slot,
-    SlotBridge, SlotContext, SlotHandle, Slots, SlotsHandle,
+    SlotBridge, SlotContext, SlotHandle, SlotStats, Slots, SlotsHandle, SlotsStats,
 };
 use crate::Status;
 use crate::codec::{CompressionEncoding, ToSend};

@@ -111,15 +111,11 @@ pub(super) struct Config {
     /// reuseport program can steer datagrams to it.
     #[cfg(feature = "http3")]
     pub(super) http3_steering: bool,
-    /// The slot HTTP/3 connection IDs name, when `PerSlot` runs the server
-    /// (else the slot from `Server::slot`).
-    #[cfg(feature = "http3")]
-    pub(super) http3_slot: Option<crate::routing::SlotId>,
     /// The address the server listens on, from [`Server::listen`].
     pub(super) listen: Option<std::net::SocketAddr>,
     /// The application's own listener, from [`Server::listener`].
     pub(super) listener: Option<serve::Handover<Listener>>,
-    /// Whether `PerSlot` also serves HTTP/3 on the `listen` port.
+    /// Whether to serve HTTP/3 too, on the `listen` port.
     #[cfg(feature = "http3")]
     pub(super) http3: bool,
     /// Whether the server serves HTTP/3 alone, no TCP.
@@ -194,8 +190,9 @@ impl fmt::Debug for Filter {
 /// # async fn run<S>(svc: S) -> Result<(), grpc_compio::transport::Error>
 /// # where S: grpc_compio::server::Service + grpc_compio::server::NamedService {
 /// Server::builder()
+///     .listen("[::1]:50051".parse().unwrap())
 ///     .add_service(svc)
-///     .serve_at("[::1]:50051".parse().unwrap())
+///     .serve()
 ///     .await
 /// # }
 /// ```

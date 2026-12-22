@@ -205,7 +205,7 @@ impl XdsServer {
         let local = listener.local_addr().map_err(XdsServerError::NotTcp)?;
         let name = listener_name(&template, local);
         let watching = rt::spawn(watch(self.client.clone(), self.inner.clone(), name, local));
-        let served = router.serve_with_listener(listener, signal).await;
+        let served = router.listener(listener).serve_with_shutdown(signal).await;
         drop(watching);
         Ok(served?)
     }

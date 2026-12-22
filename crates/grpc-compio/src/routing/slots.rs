@@ -95,6 +95,13 @@ impl Slot {
         })
     }
 
+    /// A new set of slots, slot `i` on `cpus[i]`.
+    pub(crate) fn set(cpus: &[Option<usize>]) -> Vec<Slot> {
+        let count = u32::try_from(cpus.len()).expect("fewer than 2^32 slots");
+        let slots = Slot::group(count).zip(cpus);
+        slots.map(|(slot, &cpu)| slot.with_cpu(cpu)).collect()
+    }
+
     /// This slot's id.
     pub fn id(&self) -> SlotId {
         self.id

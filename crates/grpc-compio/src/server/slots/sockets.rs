@@ -5,7 +5,7 @@ use std::net::SocketAddr;
 
 /// A listening socket with `SO_REUSEADDR` (so it binds a port that still has
 /// connections from an earlier listener) and `SO_REUSEPORT`.
-pub(in crate::server) fn reuse_port_socket(addr: SocketAddr) -> io::Result<std::net::TcpListener> {
+pub(super) fn reuse_port_socket(addr: SocketAddr) -> io::Result<std::net::TcpListener> {
     let socket = socket2::Socket::new(
         socket2::Domain::for_address(addr),
         socket2::Type::STREAM,
@@ -20,7 +20,7 @@ pub(in crate::server) fn reuse_port_socket(addr: SocketAddr) -> io::Result<std::
     Ok(socket.into())
 }
 
-/// The first TCP listener of an HTTP/3 `PerSlot` server, whose port the UDP
+/// The first slot's TCP listener of a server with HTTP/3, whose port the UDP
 /// sockets share. With port 0, a port that no TCP or UDP socket holds:
 /// the kernel's pick for a TCP listener can be a UDP port another
 /// reuseport group holds, which the UDP sockets would join. A plain bind
@@ -28,9 +28,7 @@ pub(in crate::server) fn reuse_port_socket(addr: SocketAddr) -> io::Result<std::
 /// candidate is checked that way for both protocols; a few tries cover
 /// the rare port the other protocol holds.
 #[cfg(feature = "http3")]
-pub(in crate::server) fn per_slot_http3_first_socket(
-    addr: SocketAddr,
-) -> io::Result<std::net::TcpListener> {
+pub(super) fn first_socket_with_http3(addr: SocketAddr) -> io::Result<std::net::TcpListener> {
     if addr.port() != 0 {
         return reuse_port_socket(addr);
     }
@@ -62,7 +60,7 @@ pub(in crate::server) fn per_slot_http3_first_socket(
 /// or fail to share, and a later slot's bind can lose the port to another
 /// process. So a free port is found with a plain bind, the slots bind it,
 /// and a port lost on the way is tried again with another.
-pub(in crate::server) fn reuse_port_sockets(
+pub(super) fn reuse_port_sockets(
     addr: SocketAddr,
     slots: usize,
 ) -> io::Result<Vec<std::net::TcpListener>> {
@@ -71,7 +69,7 @@ pub(in crate::server) fn reuse_port_sockets(
 
 /// [`reuse_port_sockets`], with the free ports port 0 tries coming from
 /// `probe`.
-pub(in crate::server) fn reuse_port_sockets_probing(
+pub(super) fn reuse_port_sockets_probing(
     addr: SocketAddr,
     slots: usize,
     probe: &mut dyn FnMut() -> io::Result<u16>,
@@ -91,13 +89,13 @@ pub(in crate::server) fn reuse_port_sockets_probing(
     }
 }
 
-/// How many free ports a per-slot bind tries before it gives up.
+/// How many free ports a bind for every slot tries before it gives up.
 pub(super) const PORT_TRIES: usize = 16;
 
 /// A TCP port on `addr`'s IP that no socket holds now: a plain bind (no
 /// `SO_REUSEADDR`, no `SO_REUSEPORT`) gets only such a port. The socket is
 /// closed again; the slots bind the port next.
-pub(in crate::server) fn free_tcp_port(addr: SocketAddr) -> io::Result<u16> {
+pub(super) fn free_tcp_port(addr: SocketAddr) -> io::Result<u16> {
     let probe = socket2::Socket::new(
         socket2::Domain::for_address(addr),
         socket2::Type::STREAM,
@@ -110,3 +108,6 @@ pub(in crate::server) fn free_tcp_port(addr: SocketAddr) -> io::Result<u16> {
         .as_socket()
         .map_or(0, |local| local.port()))
 }
+
+#[cfg(all(test, not(compio_sim)))]
+mod tests;

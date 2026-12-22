@@ -281,7 +281,7 @@ impl Listener {
     /// # where S: grpc_compio::server::Service + grpc_compio::server::NamedService {
     /// let (listener, endpoint) = Listener::in_process();
     /// let router = Server::builder().add_service(svc);
-    /// grpc_compio::rt::spawn(router.serve_with_listener(listener, std::future::pending()))
+    /// grpc_compio::rt::spawn(router.listener(listener).serve())
     ///     .detach();
     /// let channel = endpoint.connect_lazy();
     /// # }
@@ -324,8 +324,9 @@ impl Listener {
     /// // One connection the application already has; serve it until it closes.
     /// let incoming = futures_util::stream::iter([Ok::<_, std::io::Error>(Accepted::from(pipe))]);
     /// Server::builder()
+    ///     .listener(Listener::from_incoming(incoming))
     ///     .add_service(svc)
-    ///     .serve_with_listener(Listener::from_incoming(incoming), std::future::pending())
+    ///     .serve()
     ///     .await
     /// # }
     /// ```
@@ -355,7 +356,7 @@ impl Listener {
     ///
     /// let (listener, acceptor) = Listener::external();
     /// let router = Server::builder().add_service(svc);
-    /// grpc_compio::rt::spawn(router.serve_with_listener(listener, std::future::pending()))
+    /// grpc_compio::rt::spawn(router.listener(listener).serve())
     ///     .detach();
     /// // Later, for each connection accepted elsewhere (`Accepted::from_std`
     /// // takes a `std::net::TcpStream`):

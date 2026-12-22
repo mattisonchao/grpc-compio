@@ -1,4 +1,4 @@
-//! Port 0 for per-slot servers (#195): every slot binds one port no other
+//! Port 0 for servers on every slot (#195): every slot binds one port no other
 //! socket held, and a port lost before every slot bound it is tried again
 //! with another. The lost port is made deterministic here: the probe hands
 //! out a port a plain listener holds, as another process would.
@@ -75,4 +75,38 @@ fn port_0_never_joins_another_reuseport_group() {
         assert!(!held_ports.contains(&port), "port {port} has another group");
         servers.push(sockets);
     }
+}
+
+/// With port 0, a server with HTTP/3 takes a port no UDP socket holds:
+/// the kernel's TCP pick ignores UDP, and the UDP sockets would join a
+/// reuseport group already on the port.
+#[cfg(all(unix, feature = "http3"))]
+#[test]
+fn a_port_for_http3_is_free_for_udp() {
+    let any: SocketAddr = "127.0.0.1:0".parse().unwrap();
+    // Other servers' UDP groups, on ports the kernel picked.
+    let held: Vec<_> = (0..500)
+        .map(|_| crate::transport::http3::reuseport::bind(any, 1).unwrap())
+        .collect();
+    let held_ports: std::collections::HashSet<u16> = held
+        .iter()
+        .map(|group| group[0].local_addr().unwrap().port())
+        .collect();
+    let mut listeners = Vec::new();
+    for _ in 0..300 {
+        let listener = first_socket_with_http3(any).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        assert!(!held_ports.contains(&port), "port {port} has a UDP group");
+        listeners.push(listener);
+    }
+}
+
+#[cfg(feature = "http3")]
+#[test]
+fn a_port_asked_for_with_http3_is_kept() {
+    let probe = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = probe.local_addr().unwrap();
+    drop(probe);
+    let listener = first_socket_with_http3(addr).unwrap();
+    assert_eq!(listener.local_addr().unwrap(), addr);
 }
