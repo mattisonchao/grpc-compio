@@ -161,15 +161,7 @@ name = "metrics_registry"
 required-features = ["client", "server"]
 
 [[test]]
-name = "lb_driven"
-required-features = ["client"]
-
-[[test]]
 name = "edge_paths"
-required-features = ["client", "server"]
-
-[[test]]
-name = "error_paths"
 required-features = ["client", "server"]
 
 [[test]]
