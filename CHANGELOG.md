@@ -2,7 +2,17 @@
 
 The notable changes of each release, from 0.8.0 on; older releases are on [GitHub Releases](https://github.com/mattisonchao/grpc-compio/releases). Each entry is drafted by `just release-notes <milestone>`; its Highlights and Upgrading sections are written by hand.
 
-## [0.11.0] - Unreleased
+## [0.11.0] - 2026-12-22
+
+### Highlights
+
+grpc-compio 0.11 rebuilds thread-per-core serving around slots, and makes starting and stopping a server on many slots dependable. It changes the routing and per-slot serving APIs; Upgrading has every change.
+
+- **Slots replace cores.** What 0.10 called a core, a numbered single-threaded owner in a group, is now a slot: `Slot`, `PerSlot`, `Server::slot`, `SlotAwareChannel`, the `grpc_server_slot_*` metrics and `CONNECT slot-K` steering. Pinning to CPUs now goes through compio.
+- **Several servers per slot (lanes).** `PerSlot` runs a list of servers on every slot, each on its own port. A call handed between slots, or a steered connection, stays on the port it came in on, so a slot can serve a public and an internal port that share its state without locks.
+- **A bridge for control calls.** `Server::bridge` and `Route::Bridge` join two servers in one process. Control calls that still arrive on the data port move, unread and with no network hop, to a control server on a slot of its own.
+- **`Router::route(&RouteRequest)`.** Routers and `SlotAwareChannel::route_by` closures read the call's service, path, authority and metadata from one request type, which later versions can extend without breaking them.
+- **No stuck start-ups or shutdowns.** A slot stuck at start-up is given up on after `PerSlot::startup_timeout` instead of hanging the start. A slot that panics, or a server that can't serve, fails the start at once. A factory still running at shutdown no longer hangs `join`, and a stopping server waits for, then cancels, the calls other slots handed it.
 
 ### Upgrading
 
@@ -35,14 +45,14 @@ The notable changes of each release, from 0.8.0 on; older releases are on [GitHu
   - `PerSlotServer::local_addrs()` lists each server's bound address in the closure's order; `local_addr()` returns the first.
   - These are `Error::Config` before anything serves: a server given a different slot with `Server::slot`, a server without `listen`, the same port twice on one slot (even on different IPs), and slots that return different addresses.
 
-### Added
+### New in 0.11
 
 - `SlotAwareChannel::to_slot(SlotId)`: a copy of the channel whose calls all go to one slot, so generated clients can target a slot.
 - Slot lanes: several servers can serve as one slot, one per port (#219). A call handed between slots, or a connection steered with `CONNECT slot-K`, stays on the port it arrived on, and gets `UNAVAILABLE` if the target slot doesn't serve that port. Slots that each run a single server hand off across ports as before. The server skill shows how to run the control plane as its own `PerSlot` group, on CPUs disjoint from the data group's.
 - `Server::listen(SocketAddr)`, `Server::http3(bool)` and `PerSlot::startup_timeout(Duration)` (default 30 s). If slot 0 isn't ready in time, the start fails. Another slot that isn't ready is given up on: it gets no sockets, its inbox is closed, it's left out of `join`, and the other slots serve.
 - A bridge between two servers in one process (#224): `server::Bridge` (`Bridge::new()`, `.label(..)`), `Server::bridge(&Bridge)` and `Route::Bridge`. It joins, for example, a data port served on many slots to a control port on a slot of its own, so old clients that still send control calls to the data port keep working with no network hop. A call the router sends to `Route::Bridge` crosses, unread, to the server at the other end, whose own router routes it. A call that crossed carries a `server::BridgePeer` request extension, and its response names no owner slot. Until the other end's first server starts, a call waits at most 1 s (never past its deadline or the server's shutdown). After that, or once the other end has stopped, it fails `Unavailable`, as do HTTP/3 calls and calls routed to cross a second time. Stop the data end before the control end.
 
-### Fixed
+### Fixes in detail
 
 - rt: a server core's wake can no longer race a runtime that's shutting down, for runtimes grpc-compio starts (`rt::block_on`, `rt::test` and the server's cores): the runtime waits for the wakes other threads are making before it goes (#217). Runtimes an application builds itself still have the race until compio's fix ships (#211).
 - server: a `PerSlot::serve_with` factory still running at shutdown no longer makes `join` hang (#220).
@@ -55,9 +65,72 @@ The notable changes of each release, from 0.8.0 on; older releases are on [GitHu
   - When one of a slot's servers stops with an error, it's logged with its slot while the others serve on.
 - server: a stopping server now also waits for the calls other slots handed it, and its shutdown grace cancels them (#224). Before, a server with no connections left could return while those calls still ran, and the slot that accepted them waited for them forever.
 
-### Dependencies
+### Dependency notes
 
 - deps: compio-dst 0.19.2-dst.5 and compio-sim 0.4.8, for simulated builds (`--cfg compio_sim`) only. Real builds still use compio 0.19.2, so the executor and accept fixes in dst.5 (#211, #28) don't reach them yet. compio-sim 0.4.4 to 0.4.8 add about twenty-five simulator fixes, many found by comparing the simulator with the kernel (sockets, UDP, paths). Paths now follow symlinks before `..` as Linux does, so a pinned seed that opens a path with `..` after a symlink may replay differently than on 0.4.3. 0.4.7 and 0.4.8 also change connects to unspecified addresses, ports released after failed or reset connections, and several UDP paths, so seeds using those can replay differently too.
+
+<!-- override #219 [Breaking changes]: `PerSlot` serves several servers per slot, one per port (slot lanes); `serve` and `start` take a closure that returns each slot's servers -->
+<!-- override #222 [Breaking changes]: `Router::route` takes `&RouteRequest` (service, path, authority, metadata) -->
+<!-- override #220: `PerSlot::serve_with`: a factory still running at shutdown no longer makes `join` hang -->
+<!-- override #223 [Fixed]: `PerSlot` start-up fails fast and never reports a dead server as started -->
+<!-- override #224 [Added and improved]: a bridge between two servers in one process (`Server::bridge`, `Route::Bridge`); a stopping server waits for the calls handed to it -->
+<!-- override #213 [Testing]: hang guards no longer fire under full-binary ThreadSanitizer load -->
+<!-- override #221 [Testing]: layout-check.sh passes again, and runs in CI and `just check` -->
+<!-- override #218: the public API test names every public item, and its --api check runs in CI -->
+
+<!-- BEGIN GENERATED by scripts/release/notes.sh 0.11.0; edits between the markers are overwritten -->
+
+### Breaking changes
+
+- `PerSlot` serves several servers per slot, one per port (slot lanes); `serve` and `start` take a closure that returns each slot's servers (#219; 53b5d87f, 050029e5, 44297c43, 4fec81b4)
+- `Router::route` takes `&RouteRequest` (service, path, authority, metadata) (#222; 1bb36080)
+
+### Fixed
+
+- `PerSlot::serve_with`: a factory still running at shutdown no longer makes `join` hang (#220; 44297c43)
+- `PerSlot` start-up fails fast and never reports a dead server as started (#223; 4a75b094, 0277c3cf, cce1cbe0, 4ef90bef, ae5db25b)
+
+### Added and improved
+
+- a bridge between two servers in one process (`Server::bridge`, `Route::Bridge`); a stopping server waits for the calls handed to it (#224; 395c02eb, 5cf3ec6c)
+
+### Documentation
+
+- docs: the compio-dst dst.5 bump only changes simulated builds (f1f258d8)
+- docs: the 0.11.0 CHANGELOG's Upgrading table for core → slot (b70ec085)
+- docs: the 0.11.0 Upgrading note for the trimmed SlotAwareChannel (af0d200f)
+- docs: the 0.11.0 Upgrading note for Router::route(&RouteRequest) (6b4bb91f)
+- docs: the 0.11.0 CHANGELOG notes for slot lanes (4ae91ee4)
+- docs: the 0.11.0 CHANGELOG notes for PerSlot start-up fixes (e63a00f4)
+- docs: the 0.11.0 CHANGELOG notes for the bridge (c3bd9c09)
+
+### Testing
+
+- hang guards no longer fire under full-binary ThreadSanitizer load (#213)
+- the public API test names every public item, and its --api check runs in CI (#218; 1547b8b4, 533928b2)
+- layout-check.sh passes again, and runs in CI and `just check` (#221; 4e3510e0, c13f1720, 71ed408c, 90b7780d)
+- tests: name bind_http3_per_slot in the public API test (8f740b88)
+
+### Dependencies
+
+- deps: compio-sim 0.4.4 (3a0e15c8)
+- deps: compio-dst 0.19.2-dst.5 and compio-sim 0.4.6 (d5a1ba76)
+- deps: compio-sim 0.4.8 (d91192a8)
+
+### Other
+
+- ci: give the sanitizers llvm-symbolizer (c77efc3d)
+- health: step the concurrent watch test one change at a time (5f745330)
+- google tests: log why the fake server closes a connection unanswered (722fc5b7)
+- rt: wait out cross-thread wakes before a runtime is dropped (c3bff28d)
+- server: pin per-core threads through compio's thread_affinity (f4d55f67)
+- rename every core-related name to slot (e67a52e7)
+- server: close a slot's inbox as soon as its server stops serving it (c1e6e89c)
+- client: SlotAwareChannel::to_slot sends calls to one named slot (dc3a830e)
+- routing: test and document moving a key between slots with Placement (8e3e7bd1)
+- client: trim SlotAwareChannel to tonic's shape plus what slots need (6a3c3025)
+
+<!-- END GENERATED -->
 
 ## [0.10.0] - 2026-12-21
 
