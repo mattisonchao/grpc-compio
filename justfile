@@ -348,7 +348,9 @@ semver-check baseline="":
     out=$(mktemp)
     trap 'rm -f "$out"' EXIT
     status=0
-    cargo semver-checks check-release "${args[@]}" --all-features --baseline-rev "$baseline" 2>&1 \
+    # Without CARGO_TARGET_DIR: set, it would send the baseline's and the current
+    # rustdoc JSON to one target/doc, and the check could read either for both.
+    env -u CARGO_TARGET_DIR cargo semver-checks check-release "${args[@]}" --all-features --baseline-rev "$baseline" 2>&1 \
         | tee "$out" || status=$?
     [ "$status" -ne 0 ] || exit 0
     # A documented break a release makes on purpose (see the file) passes,
