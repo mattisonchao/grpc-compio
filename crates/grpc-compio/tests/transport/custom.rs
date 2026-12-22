@@ -644,36 +644,54 @@ fn per_slot_runtime_outlives_the_slots_wake() {
         }
     }
 
-    let returned = Arc::new(AtomicBool::new(false));
-    let flag = returned.clone();
-    rt::block_on(async move {
-        // A task, as under `rt::test`: its wakes from the slot go through
-        // the executor's queue of remote wakes.
-        rt::spawn(async move {
-            let server = PerSlot::new(1)
-                .serve(|_| {
-                    [Server::builder()
-                        .listen("127.0.0.1:0".parse().unwrap())
-                        .add_service(Svc::default())]
+    // The wake to wait out is the slot's "stopped" wake, which comes only
+    // when `wait` was polled while the slot still ran. A slot can stop
+    // between `shutdown` and that first poll (often, on a loaded machine):
+    // `wait` is then ready at once, no wake comes, and the run shows
+    // nothing. Such a run is made again, with a new server.
+    for _ in 0..20 {
+        let returned = Arc::new(AtomicBool::new(false));
+        let waited = Arc::new(AtomicBool::new(false));
+        let (flag, pending) = (returned.clone(), waited.clone());
+        rt::block_on(async move {
+            // A task, as under `rt::test`: its wakes from the slot go
+            // through the executor's queue of remote wakes.
+            rt::spawn(async move {
+                let server = PerSlot::new(1)
+                    .serve(|_| {
+                        [Server::builder()
+                            .listen("127.0.0.1:0".parse().unwrap())
+                            .add_service(Svc::default())]
+                    })
+                    .unwrap();
+                server.shutdown();
+                let mut wait = std::pin::pin!(server.wait());
+                let mut first = true;
+                std::future::poll_fn(|cx| {
+                    let waker = Waker::from(Arc::new(SlowTail {
+                        inner: cx.waker().clone(),
+                        returned: flag.clone(),
+                    }));
+                    let polled = wait.as_mut().poll(&mut Context::from_waker(&waker));
+                    if std::mem::take(&mut first) && polled.is_pending() {
+                        pending.store(true, Ordering::SeqCst);
+                    }
+                    polled
                 })
+                .await
                 .unwrap();
-            server.shutdown();
-            let mut wait = std::pin::pin!(server.wait());
-            std::future::poll_fn(|cx| {
-                let waker = Waker::from(Arc::new(SlowTail {
-                    inner: cx.waker().clone(),
-                    returned: flag.clone(),
-                }));
-                wait.as_mut().poll(&mut Context::from_waker(&waker))
             })
             .await
             .unwrap();
-        })
-        .await
-        .unwrap();
-    });
-    assert!(
-        returned.load(Ordering::SeqCst),
-        "the runtime was dropped while a slot was still waking it"
-    );
+        });
+        if !waited.load(Ordering::SeqCst) {
+            continue;
+        }
+        assert!(
+            returned.load(Ordering::SeqCst),
+            "the runtime was dropped while a slot was still waking it"
+        );
+        return;
+    }
+    panic!("the slot stopped before `wait` was polled in every run");
 }
