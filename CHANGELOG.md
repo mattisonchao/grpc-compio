@@ -4,6 +4,10 @@ The notable changes of each release, from 0.8.0 on; older releases are on [GitHu
 
 ## [0.11.0] - Unreleased
 
+### Fixed
+
+- rt: a server core's wake can no longer race a runtime that's shutting down, for runtimes grpc-compio starts (`rt::block_on`, `rt::test` and the server's cores): the runtime waits for the wakes other threads are making before it goes (#217). Runtimes an application builds itself still have the race until compio's fix ships (#211).
+
 ### Dependencies
 
 - deps: compio-dst 0.19.2-dst.5 and compio-sim 0.4.6, for simulated builds (`--cfg compio_sim`) only. Real builds still use compio 0.19.2, so the executor and accept fixes in dst.5 (#211, #28) don't reach them yet. compio-sim 0.4.4 to 0.4.6 add about twelve simulator fixes. Paths now follow symlinks before `..` as Linux does, so a pinned seed that opens a path with `..` after a symlink may replay differently than on 0.4.3. Paths follow symlinks before `..` as Linux does, so a pinned seed that opens a path with `..` after a symlink may replay differently than on 0.4.3.

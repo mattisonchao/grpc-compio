@@ -5,7 +5,6 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, Weak};
 #[cfg(any(feature = "client", test))]
 use std::task::Poll;
-use std::task::Waker;
 use std::time::{Duration, Instant};
 
 use futures_core::Stream;

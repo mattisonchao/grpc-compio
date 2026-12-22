@@ -36,7 +36,7 @@ impl Bound {
             match slot.0.take() {
                 Some(result) => Poll::Ready(result),
                 None => {
-                    slot.1 = Some(cx.waker().clone());
+                    slot.1 = Some(crate::rt::remote_waker(cx.waker()));
                     Poll::Pending
                 }
             }
@@ -89,7 +89,7 @@ impl Finished {
         if state.running == 0 {
             Poll::Ready(())
         } else {
-            state.waiters.push(cx.waker().clone());
+            state.waiters.push(crate::rt::remote_waker(cx.waker()));
             Poll::Pending
         }
     }
@@ -185,7 +185,7 @@ impl Shutdown {
             self.waiters
                 .lock()
                 .unwrap_or_else(|e| e.into_inner()) // coverage: unreachable (nothing panics while holding this lock)
-                .push(cx.waker().clone());
+                .push(crate::rt::remote_waker(cx.waker()));
             // Check again: `fire` may have run between the load and the push.
             if self.fired.load(Ordering::Acquire) {
                 Poll::Ready(()) // coverage: unreachable (race: `fire` runs between the load and the push)

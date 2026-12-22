@@ -88,6 +88,9 @@ pub(crate) use core_local::{TryWithLocal, core_local};
 pub(crate) use cores::{check_cores, spawn_core};
 mod real;
 pub use real::*;
+// `remote_waker` is for the server's cross-thread waits.
+#[cfg_attr(not(feature = "server"), allow(unused_imports))]
+pub(crate) use real::{RemoteWaker, remote_waker};
 #[cfg(all(test, feature = "server"))]
 mod real_tests;
 #[cfg(unix)]

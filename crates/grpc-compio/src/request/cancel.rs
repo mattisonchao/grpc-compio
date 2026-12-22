@@ -6,11 +6,12 @@ use super::*;
 #[derive(Debug, Default)]
 pub(super) struct CancelState {
     fired: AtomicBool,
-    waiter: Mutex<Option<Waker>>,
+    /// Woken from the thread that cancels: through its runtime's wake gate.
+    waiter: Mutex<Option<crate::rt::RemoteWaker>>,
 }
 
 impl CancelState {
-    fn waiter(&self) -> std::sync::MutexGuard<'_, Option<Waker>> {
+    fn waiter(&self) -> std::sync::MutexGuard<'_, Option<crate::rt::RemoteWaker>> {
         self.waiter.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
@@ -22,7 +23,7 @@ impl CancellationHandle {
         self.shared.fired.store(true, Ordering::Release);
         let parked = self.shared.waiter().take();
         if let Some(waker) = parked {
-            waker.wake();
+            waker.waker().wake_by_ref();
         }
     }
 
@@ -39,7 +40,7 @@ impl CancellationHandle {
             if self.is_cancelled() {
                 return Poll::Ready(());
             }
-            self.shared.waiter().replace(cx.waker().clone());
+            crate::rt::RemoteWaker::store(&mut self.shared.waiter(), cx.waker());
             // `cancel` may have fired after the first check but before the
             // waker was stored, in which case nobody will wake us.
             if self.is_cancelled() {

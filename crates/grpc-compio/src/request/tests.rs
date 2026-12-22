@@ -1,6 +1,6 @@
 use super::*;
 use std::pin::pin;
-use std::task::{Context, Wake};
+use std::task::{Context, Wake, Waker};
 
 #[test]
 fn timeout_uses_finest_unit_that_fits_eight_digits() {

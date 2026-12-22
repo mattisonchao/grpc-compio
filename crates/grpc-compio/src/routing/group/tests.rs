@@ -1,4 +1,5 @@
 use super::*;
+use std::task::Waker;
 
 #[test]
 fn send_sync() {

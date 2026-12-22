@@ -25,7 +25,13 @@ pub fn block_on<F: Future>(future: F) -> F::Output {
         .with_proactor(proactor)
         .build()
     {
-        Ok(runtime) => runtime.block_on(future),
+        Ok(runtime) => {
+            // Wakes from other threads end before the runtime is dropped.
+            let gate = wake_gate::open();
+            let output = runtime.block_on(future);
+            runtime.block_on(gate.drain());
+            output
+        }
         Err(error) => panic!("cannot start a compio runtime: {error}"), // coverage: unreachable (the compio runtime fails to start)
     }
 }
@@ -180,7 +186,9 @@ impl Future for YieldOnce {
 }
 
 mod tcp;
+mod wake_gate;
 pub use tcp::*;
+pub(crate) use wake_gate::{RemoteWaker, remote_waker};
 
 /// A UDP socket on this core; the simulated machine's on compio-sim.
 #[derive(Debug)]
