@@ -17,6 +17,8 @@
 
 use super::slot_body::{Shape, SlotStart, Sockets, run};
 use super::*;
+use std::task::{Context, Poll};
+use std::time::Instant;
 
 impl PerSlot {
     /// Starts every slot serving the servers `factory` returns for it.
@@ -38,60 +40,62 @@ impl PerSlot {
             }
         }
 
-        // Slot 0's servers name the addresses.
-        let first = &started.slots[0];
-        let shapes = match first.shapes.wait_until(deadline).await {
-            Some(Ok(shapes)) => shapes,
-            Some(Err(error)) => return Err(started.abort(error, &finished, count).await),
-            None => {
-                let error = self.stuck(0);
+        // Every slot at once: the first error of any fails the start, not
+        // held up by a slot still busy before it. Slot 0's servers name the
+        // addresses; each slot gets its sockets once they are bound and it
+        // reported its servers.
+        let mut waits: Vec<Wait> = (0..count).map(|_| Wait::Servers).collect();
+        let mut per_slot: Vec<Option<Vec<Sockets>>> = Vec::new();
+        let mut local_addrs = Vec::new();
+        loop {
+            let event = match started.take_any(&waits) {
+                Some(event) => Some(event),
+                None => {
+                    let Some(next) = next_deadline(&waits, deadline) else {
+                        break;
+                    };
+                    let any = poll_fn(|cx| started.poll_any(&waits, cx));
+                    // A report that came in just as time ran out still counts.
+                    rt::timeout_at(next, any)
+                        .await
+                        .ok()
+                        .or_else(|| started.take_any(&waits))
+                }
+            };
+            let failed = match event {
+                Some((index, Event::Servers(Ok(shapes)))) => {
+                    waits[index] = Wait::Reported;
+                    let bound = if index == 0 {
+                        bind_all(&shapes, count).map(|(addrs, sockets)| {
+                            local_addrs = addrs;
+                            per_slot = sockets.into_iter().map(Some).collect();
+                        })
+                    } else {
+                        Ok(())
+                    };
+                    match bound {
+                        Ok(()) => {
+                            started.hand_sockets(&mut waits, &mut per_slot, deadline);
+                            None
+                        }
+                        Err(error) => Some(error),
+                    }
+                }
+                Some((_, Event::Servers(Err(error)) | Event::Ready(Err(error)))) => Some(error),
+                Some((index, Event::Ready(Ok(())))) => {
+                    waits[index] = Wait::Ready;
+                    None
+                }
+                None => self.timed_out(&mut waits, &mut per_slot, deadline),
+            };
+            if let Some(error) = failed {
                 return Err(started.abort(error, &finished, count).await);
             }
-        };
-        let (local_addrs, per_slot) = match bind_all(&shapes, count) {
-            Ok(bound) => bound,
-            Err(error) => return Err(started.abort(error, &finished, count).await),
-        };
-
-        // Each slot gets its sockets once it reported its servers; a slot
-        // that doesn't in time gets none.
-        let mut stuck = Vec::new();
-        for (index, sockets) in per_slot.into_iter().enumerate() {
-            let slot = &started.slots[index];
-            let reported = if index == 0 {
-                Some(Ok(Vec::new()))
-            } else {
-                slot.shapes.wait_until(deadline).await
-            };
-            match reported {
-                Some(Ok(_)) => slot.sockets.set(Ok(sockets)),
-                Some(Err(error)) => return Err(started.abort(error, &finished, count).await),
-                None => {
-                    // Dropped: closed, out of the reuseport groups.
-                    drop(sockets);
-                    stuck.push(index);
-                }
-            }
         }
-
-        // Every slot with its sockets ready.
-        for (index, slot) in started.slots.iter().enumerate() {
-            if stuck.contains(&index) {
-                continue;
-            }
-            // A slot that has its sockets checks them without waiting: give
-            // it a moment even when a stuck slot used up the deadline.
-            let checked = deadline.max(rt::now() + Duration::from_secs(5));
-            match slot.ready.wait_until(checked).await {
-                Some(Ok(())) => {}
-                Some(Err(error)) => return Err(started.abort(error, &finished, count).await),
-                // coverage: unreachable (a slot checks its sockets without waiting)
-                None => {
-                    let error = self.stuck(index);
-                    return Err(started.abort(error, &finished, count).await);
-                }
-            }
-        }
+        started.forget_waiters();
+        let stuck: Vec<usize> = (0..count)
+            .filter(|&index| matches!(waits[index], Wait::Stuck))
+            .collect();
 
         let mut threads = Vec::with_capacity(count);
         for (index, slot) in started.slots.into_iter().enumerate() {
@@ -114,6 +118,35 @@ impl PerSlot {
         })
     }
 
+    /// Time is up for a slot: the startup deadline, or a slot's time to check
+    /// its sockets. Slot 0 not ready fails the start, and so does a slot that
+    /// didn't check its sockets in time; another slot that didn't report its
+    /// servers is given up on.
+    fn timed_out(
+        &self,
+        waits: &mut [Wait],
+        per_slot: &mut [Option<Vec<Sockets>>],
+        deadline: Instant,
+    ) -> Option<Error> {
+        if matches!(waits[0], Wait::Servers) {
+            return Some(self.stuck(0));
+        }
+        let now = rt::now();
+        for (index, wait) in waits.iter_mut().enumerate() {
+            match wait {
+                // coverage: unreachable (a slot checks its sockets without waiting)
+                Wait::Sockets(by) if *by <= now => return Some(self.stuck(index)),
+                Wait::Servers if deadline <= now => {
+                    // Dropped: closed, out of the reuseport groups.
+                    drop(per_slot[index].take());
+                    *wait = Wait::Stuck;
+                }
+                _ => {}
+            }
+        }
+        None
+    }
+
     /// The error for slot `index` not ready within the startup timeout.
     fn stuck(&self, index: usize) -> Error {
         Error::Config(format!(
@@ -122,6 +155,39 @@ impl PerSlot {
             self.startup_timeout
         ))
     }
+}
+
+/// Where the start is with one slot.
+enum Wait {
+    /// Its closure hasn't returned its servers yet.
+    Servers,
+    /// It reported its servers, before slot 0's addresses were bound.
+    Reported,
+    /// It has its sockets, and is to have checked them by then.
+    Sockets(Instant),
+    /// It is ready to serve.
+    Ready,
+    /// It didn't report its servers in time: the start gives up on it.
+    Stuck,
+}
+
+/// What a slot reported.
+enum Event {
+    Servers(Result<Vec<Shape>, Error>),
+    Ready(Result<(), Error>),
+}
+
+/// When time is next up for a slot (see [`PerSlot::timed_out`]); `None`
+/// once every slot is ready or given up on.
+fn next_deadline(waits: &[Wait], deadline: Instant) -> Option<Instant> {
+    waits
+        .iter()
+        .filter_map(|wait| match wait {
+            Wait::Servers | Wait::Reported => Some(deadline),
+            Wait::Sockets(by) => Some(*by),
+            Wait::Ready | Wait::Stuck => None,
+        })
+        .min()
 }
 
 /// The slots started so far.
@@ -155,6 +221,67 @@ impl StartedSlot {
 }
 
 impl Started {
+    /// A report of any slot the start waits on, if one came in; never waits.
+    fn take_any(&self, waits: &[Wait]) -> Option<(usize, Event)> {
+        self.slots
+            .iter()
+            .zip(waits)
+            .enumerate()
+            .find_map(|(index, (slot, wait))| {
+                let event = match wait {
+                    Wait::Servers => slot.shapes.try_take().map(Event::Servers),
+                    Wait::Sockets(_) => slot.ready.try_take().map(Event::Ready),
+                    _ => None,
+                };
+                event.map(|event| (index, event))
+            })
+    }
+
+    /// The first report of any slot the start waits on, in any order.
+    fn poll_any(&self, waits: &[Wait], cx: &mut Context<'_>) -> Poll<(usize, Event)> {
+        for (index, (slot, wait)) in self.slots.iter().zip(waits).enumerate() {
+            let polled = match wait {
+                Wait::Servers => slot.shapes.poll_take(cx).map(Event::Servers),
+                Wait::Sockets(_) => slot.ready.poll_take(cx).map(Event::Ready),
+                _ => continue,
+            };
+            if let Poll::Ready(event) = polled {
+                return Poll::Ready((index, event));
+            }
+        }
+        Poll::Pending
+    }
+
+    /// Hands each slot that reported its servers its sockets, once slot
+    /// 0's addresses are bound.
+    fn hand_sockets(
+        &self,
+        waits: &mut [Wait],
+        per_slot: &mut [Option<Vec<Sockets>>],
+        deadline: Instant,
+    ) {
+        for ((slot, wait), sockets) in self.slots.iter().zip(waits).zip(per_slot) {
+            if matches!(wait, Wait::Reported)
+                && let Some(sockets) = sockets.take()
+            {
+                slot.sockets.set(Ok(sockets));
+                // A slot that has its sockets checks them without waiting:
+                // give it a moment even when a stuck slot used up the
+                // deadline.
+                *wait = Wait::Sockets(deadline.max(rt::now() + Duration::from_secs(5)));
+            }
+        }
+    }
+
+    /// Drops the wakers of every wait the start gave up on: a slot that
+    /// never reports must not hold on to the start's runtime.
+    fn forget_waiters(&self) {
+        for slot in &self.slots {
+            slot.shapes.forget_waiter();
+            slot.ready.forget_waiter();
+        }
+    }
+
     /// Starts `slot`.
     fn spawn<F, S>(
         &mut self,
@@ -205,6 +332,7 @@ impl Started {
     /// `error` once they have stopped: their sockets are closed then. A
     /// slot still stuck after a second is not waited for.
     async fn abort(self, error: Error, finished: &Arc<Finished>, count: usize) -> Error {
+        self.forget_waiters();
         let unstarted = count - self.slots.len();
         if unstarted > 0 {
             finished.abandon(unstarted); // coverage: unreachable (os: a slot's thread fails to start)

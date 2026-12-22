@@ -3,7 +3,7 @@
 //! held up by a stuck slot, and a slot's servers can't run on two threads.
 
 use std::net::SocketAddr;
-use std::sync::{Arc, mpsc};
+use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
 use grpc_compio::routing::Slot;
@@ -96,6 +96,35 @@ fn a_closure_that_panics_fails_the_start_at_once() {
         "{:?}",
         started.elapsed()
     );
+}
+
+/// Slot 1 never gets ready, and slot 2's closure is wrong: the start fails
+/// with slot 2's error at once, without waiting out slot 1's timeout.
+#[test]
+fn a_config_error_does_not_wait_behind_a_stuck_slot() {
+    let (release, wait) = mpsc::channel::<()>();
+    let wait = Arc::new(Mutex::new(wait));
+    let started = Instant::now();
+    let error = PerSlot::new(3)
+        .startup_timeout(Duration::from_secs(60))
+        .serve(move |slot| {
+            match slot.id().get() {
+                1 => {
+                    let _ = wait.lock().unwrap().recv();
+                }
+                2 => return [Server::builder().fallback(Okay)],
+                _ => {}
+            }
+            [okay(any())]
+        })
+        .expect_err("slot 2's server has no address");
+    assert!(error.to_string().contains("Server::listen"), "{error}");
+    assert!(
+        started.elapsed() < Duration::from_secs(10),
+        "{:?}",
+        started.elapsed()
+    );
+    drop(release);
 }
 
 /// Every server of a slot runs on one thread, which drains the slot's

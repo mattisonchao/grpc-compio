@@ -56,37 +56,21 @@ impl<T> Report<T> {
         guard.result.take()
     }
 
-    /// The value, waiting until `deadline` at most: a value set already
-    /// counts even once the deadline has passed. `None` when it timed out
-    /// (and the waiter is forgotten).
-    pub(super) async fn wait_until(
-        &self,
-        deadline: std::time::Instant,
-    ) -> Option<Result<T, Error>> {
-        if let Some(result) = self.try_take() {
-            return Some(result);
-        }
-        match crate::rt::timeout_at(deadline, self.wait()).await {
-            Ok(result) => Some(result),
-            Err(_) => {
-                self.forget_waiter();
-                self.try_take()
-            }
-        }
+    pub(super) async fn wait(&self) -> Result<T, Error> {
+        poll_fn(|cx| self.poll_take(cx)).await
     }
 
-    pub(super) async fn wait(&self) -> Result<T, Error> {
-        poll_fn(|cx| {
-            let mut guard = self.0.lock().unwrap_or_else(|e| e.into_inner());
-            match guard.result.take() {
-                Some(result) => Poll::Ready(result),
-                None => {
-                    guard.waiter = Some(crate::rt::remote_waker(cx.waker()));
-                    Poll::Pending
-                }
+    /// The value if it was set, or `cx` is woken once it is: one task can
+    /// wait on several reports at once.
+    pub(super) fn poll_take(&self, cx: &mut std::task::Context<'_>) -> Poll<Result<T, Error>> {
+        let mut guard = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        match guard.result.take() {
+            Some(result) => Poll::Ready(result),
+            None => {
+                guard.waiter = Some(crate::rt::remote_waker(cx.waker()));
+                Poll::Pending
             }
-        })
-        .await
+        }
     }
 }
 
