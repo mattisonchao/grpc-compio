@@ -40,6 +40,7 @@ The notable changes of each release, from 0.8.0 on; older releases are on [GitHu
 - `SlotAwareChannel::to_slot(SlotId)`: a copy of the channel whose calls all go to one slot, so generated clients can target a slot.
 - Slot lanes: several servers can serve as one slot, one per port (#219). A call handed between slots, or a connection steered with `CONNECT slot-K`, stays on the port it arrived on, and gets `UNAVAILABLE` if the target slot doesn't serve that port. Slots that each run a single server hand off across ports as before. The server skill shows how to run the control plane as its own `PerSlot` group, on CPUs disjoint from the data group's.
 - `Server::listen(SocketAddr)`, `Server::http3(bool)` and `PerSlot::startup_timeout(Duration)` (default 30 s). If slot 0 isn't ready in time, the start fails. Another slot that isn't ready is given up on: it gets no sockets, its inbox is closed, it's left out of `join`, and the other slots serve.
+- A bridge between two servers in one process (#224): `server::Bridge` (`Bridge::new()`, `.label(..)`), `Server::bridge(&Bridge)` and `Route::Bridge`. It joins, for example, a data port served on many slots to a control port on a slot of its own, so old clients that still send control calls to the data port keep working with no network hop. A call the router sends to `Route::Bridge` crosses, unread, to the server at the other end, whose own router routes it. A call that crossed carries a `server::BridgePeer` request extension, and its response names no owner slot. Until the other end's first server starts, a call waits at most 1 s (never past its deadline or the server's shutdown). After that, or once the other end has stopped, it fails `Unavailable`, as do HTTP/3 calls and calls routed to cross a second time. Stop the data end before the control end.
 
 ### Fixed
 
@@ -52,6 +53,7 @@ The notable changes of each release, from 0.8.0 on; older releases are on [GitHu
   - The start waits on every slot at once, so one slot's config error fails it immediately rather than waiting behind a slot that is still starting.
   - Serving one slot's servers on two threads is `Error::Config`, since every server of a slot runs on the slot's thread, which takes its hand-offs.
   - When one of a slot's servers stops with an error, it's logged with its slot while the others serve on.
+- server: a stopping server now also waits for the calls other slots handed it, and its shutdown grace cancels them (#224). Before, a server with no connections left could return while those calls still ran, and the slot that accepted them waited for them forever.
 
 ### Dependencies
 
