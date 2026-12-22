@@ -30,9 +30,9 @@ grpc-compio-build.workspace = true
 futures-util.workspace = true
 grpc-compio = { workspace = true, features = ["default"] }
 # The log recipes of the observability skill.
-opentelemetry-appender-tracing = { version = "0.33", default-features = false }
+opentelemetry-appender-tracing.workspace = true
 opentelemetry_sdk = { workspace = true, features = ["logs", "testing"] }
-tracing-appender = "0.2"
+tracing-appender.workspace = true
 tracing-core.workspace = true
 tracing-subscriber = { workspace = true, features = ["fmt", "json", "registry", "std"] }
 

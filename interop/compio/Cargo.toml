@@ -50,7 +50,7 @@ opentelemetry = { workspace = true, features = ["metrics", "trace"] }
 opentelemetry_sdk = { workspace = true, features = ["metrics", "testing", "trace"] }
 prost.workspace = true
 prost-types.workspace = true
-serde = { version = "1", features = ["derive"] }
+serde = { workspace = true, features = ["derive"] }
 serde_json.workspace = true
 tracing.workspace = true
 tracing-opentelemetry.workspace = true
