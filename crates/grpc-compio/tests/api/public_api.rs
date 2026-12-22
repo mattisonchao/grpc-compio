@@ -1,7 +1,10 @@
 //! Names every public path of grpc-compio, so that moving an item (or a
 //! module) without re-exporting it at its old path fails to compile here.
-//! A new public item should be added here too.
+//! A new public item should be added here too; `just public-api-names` (part
+//! of `just check` and CI) fails when one is missing.
 #![allow(unused_imports)]
+
+mod metrics;
 
 use grpc_compio::BoxError as _;
 use grpc_compio::CancellationHandle as _;
@@ -411,6 +414,76 @@ use grpc_compio::transport::ServerNameCheck as _;
 use grpc_compio::transport::SubjectAltNames as _;
 #[cfg(all(feature = "tls", feature = "client"))]
 use grpc_compio::transport::TransportSecurity as _;
+
+// Audit logging, per-call credentials and compression levels, trace
+// propagation, HTTP adapters, handshakers, CRLs and SPIFFE bundles.
+use grpc_compio::PropagationOptions as _;
+use grpc_compio::authz::AuditCondition as _;
+use grpc_compio::authz::AuditContext as _;
+use grpc_compio::authz::AuditLogger as _;
+use grpc_compio::authz::AuditLoggerFactory as _;
+use grpc_compio::authz::PolicyFileWatcher as _;
+use grpc_compio::authz::StdoutAuditLogger as _;
+use grpc_compio::authz::create_audit_logger as _;
+use grpc_compio::authz::register_audit_logger_factory as _;
+#[cfg(feature = "client")]
+use grpc_compio::client::RetryStats as _;
+#[cfg(feature = "client")]
+use grpc_compio::client::TelemetryLabel as _;
+#[cfg(feature = "client")]
+use grpc_compio::client::lb::CallEnd as _;
+#[cfg(feature = "client")]
+use grpc_compio::client::lb::EndpointLabels as _;
+#[cfg(feature = "client")]
+use grpc_compio::client::lb::GrpclbBalancer as _;
+#[cfg(feature = "client")]
+use grpc_compio::client::lb::GrpclbBalancers as _;
+#[cfg(feature = "client")]
+use grpc_compio::client::lb::Hostname as _;
+#[cfg(feature = "client")]
+use grpc_compio::client::lb::LOCALITY_LABEL as _;
+#[cfg(feature = "client")]
+use grpc_compio::client::lb::OwnEndpoints as _;
+#[cfg(feature = "client")]
+use grpc_compio::client::lb::locality_label as _;
+#[cfg(feature = "client")]
+use grpc_compio::client::service_config::FieldErrors as _;
+use grpc_compio::codec::CompressionLevel as _;
+#[cfg(feature = "client")]
+use grpc_compio::credentials::PerCallCredentials as _;
+#[cfg(feature = "server")]
+use grpc_compio::server::Adapt as _;
+#[cfg(feature = "server")]
+use grpc_compio::server::BodyTranslator as _;
+#[cfg(feature = "server")]
+use grpc_compio::server::HttpAdapter as _;
+#[cfg(feature = "server")]
+use grpc_compio::server::Routes as _;
+#[cfg(feature = "server")]
+use grpc_compio::server::RoutesBuilder as _;
+use grpc_compio::service::TracePropagator as _;
+use grpc_compio::transport::BoxedIo as _;
+#[cfg(feature = "client")]
+use grpc_compio::transport::ClientHandshaker as _;
+#[cfg(feature = "http3")]
+use grpc_compio::transport::CongestionControl as _;
+#[cfg(feature = "tls")]
+use grpc_compio::transport::Crl as _;
+#[cfg(feature = "tls")]
+use grpc_compio::transport::CrlProvider as _;
+#[cfg(feature = "tls")]
+use grpc_compio::transport::DirectoryCrlProvider as _;
+#[cfg(feature = "tls")]
+use grpc_compio::transport::DirectoryCrlProviderBuilder as _;
+use grpc_compio::transport::Handshaken as _;
+#[cfg(feature = "server")]
+use grpc_compio::transport::ServerHandshaker as _;
+#[cfg(feature = "tls")]
+use grpc_compio::transport::SpiffeBundleMap as _;
+#[cfg(feature = "tls")]
+use grpc_compio::transport::StaticCrlProvider as _;
+#[cfg(unix)]
+use grpc_compio::transport::UCred as _;
 
 // Methods whose signatures are part of the API: TLS trust roots and key logs.
 #[cfg(all(feature = "tls", feature = "client"))]
