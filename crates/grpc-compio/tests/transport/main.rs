@@ -27,6 +27,8 @@ mod http3;
 #[cfg(feature = "http3")]
 mod http3_addr;
 #[cfg(feature = "http3")]
+mod http3_authenticate;
+#[cfg(feature = "http3")]
 mod http3_both;
 #[cfg(feature = "http3")]
 mod http3_discovery;

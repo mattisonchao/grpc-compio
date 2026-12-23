@@ -13,6 +13,7 @@ use std::time::{Duration, Instant};
 use http::{HeaderMap, HeaderValue, StatusCode};
 use tracing::Instrument;
 
+use super::authenticate::{Authenticate, Check};
 use super::call::Budget;
 use super::listener::{Listener, ListenerOptions};
 use super::load::{LoadShed, SlotLoad};
@@ -20,7 +21,7 @@ use super::owner::queue::ConcurrencyLimit;
 use super::shutdown::Watch;
 use super::stop::CallStop;
 use super::stream::ServerStream;
-use crate::channelz::SocketNode;
+use crate::channelz::SocketCounters;
 use crate::codec::DEFAULT_MAX_RECV_MESSAGE_SIZE;
 use crate::request::{CallArrived, ConnectInfo, ParentCall};
 use crate::routing::{Gauge, Placement, Router as RouteRouter};
@@ -194,6 +195,9 @@ pub struct Server {
     layers: ServerLayers,
     authz: crate::authz::Policies,
     call_filter: Option<Filter>,
+    authenticate: Option<Check>,
+    /// `authenticate` was called again: a mistake, found at serve.
+    authenticate_twice: bool,
     /// Reads each call's trace context from its metadata.
     propagator: Option<crate::service::Propagator>,
     pub(super) slot: SlotRouting,
@@ -239,6 +243,9 @@ pub(super) struct SlotRoutes {
     pub(super) authz: crate::authz::Policies,
     /// The server-wide call filter, if any.
     pub(super) call_filter: Option<Filter>,
+    /// The check calls wait for before they are routed, if any.
+    pub(super) authenticate: Option<Check>,
+    authenticate_twice: bool,
     /// Parents each call's span on the trace context it carries.
     pub(super) propagator: Option<crate::service::Propagator>,
     pub(super) slot: SlotRouting,
@@ -262,7 +269,7 @@ pub(super) struct PanicSlot {
 impl PanicSlot {
     /// Keeps `payload` (the first, if several handlers panic) and wakes the
     /// slot.
-    fn put(&self, payload: Box<dyn std::any::Any + Send>) {
+    pub(super) fn put(&self, payload: Box<dyn std::any::Any + Send>) {
         self.payload.borrow_mut().get_or_insert(payload);
         if let Some(waker) = self.waker.borrow_mut().take() {
             waker.wake();
@@ -281,6 +288,31 @@ impl PanicSlot {
 }
 
 impl SlotRoutes {
+    /// Fails on settings that can't be meant.
+    fn check(&self) -> Result<(), Error> {
+        if self.authenticate_twice {
+            return Err(Error::Config(
+                "Server::authenticate was called twice: a server has one check, and dropping \
+                 either would let its callers in; make one that does both"
+                    .to_owned(),
+            ));
+        }
+        self.slot.check()
+    }
+
+    /// Runs the server's `check` on a new call.
+    pub(super) async fn authenticate<S: ServerStream>(
+        &self,
+        check: &Check,
+        head: &mut http::request::Parts,
+        stream: &mut S,
+        deadline: Option<Instant>,
+    ) -> Result<(), Status> {
+        let cancel = self.stop.watch();
+        let panics = (self.handler_panics, &*self.panicked);
+        check.run(head, stream, deadline, &cancel, panics).await
+    }
+
     /// Runs the call filters on a new call: the connection's, if it has one,
     /// then the server's. On the slot that accepted the call, before it is
     /// routed.

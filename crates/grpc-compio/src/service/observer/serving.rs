@@ -87,7 +87,7 @@ impl Observer {
         head: &mut http::request::Parts,
         call_type: Option<CallType>,
         deadline: Option<Instant>,
-        socket: Option<&SocketNode>,
+        socket: Option<&Rc<SocketCounters>>,
     ) -> Option<ObservedCall> {
         let serving = self
             .channelz
@@ -106,7 +106,7 @@ impl Observer {
         let tally = serving.map(|serving| {
             let calls = serving.server.calls_rc().clone();
             calls.call_started_at(start);
-            let socket = socket.map(|socket| socket.counters_rc().clone());
+            let socket = socket.cloned();
             if let Some(socket) = &socket {
                 socket.remote_stream_started_at(start);
             }

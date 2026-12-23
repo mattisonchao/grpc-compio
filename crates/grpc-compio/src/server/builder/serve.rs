@@ -158,7 +158,7 @@ impl Router {
     /// The application's own sockets, and what is left to bind; checks the
     /// settings first.
     fn prepare_sockets(&self) -> Result<(Bound, Option<Shape>), Error> {
-        self.routes.slot.check()?;
+        self.routes.check()?;
         let bound = self.own_sockets()?;
         let shape = self.shape(&bound)?;
         Ok((bound, shape))

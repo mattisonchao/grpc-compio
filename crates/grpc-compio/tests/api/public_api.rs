@@ -222,6 +222,8 @@ use grpc_compio::client::TcpConnector as _;
 #[cfg(feature = "server")]
 use grpc_compio::server::Accepted as _;
 #[cfg(feature = "server")]
+use grpc_compio::server::Authenticate as _;
+#[cfg(feature = "server")]
 use grpc_compio::server::Bridged as _;
 #[cfg(feature = "server")]
 use grpc_compio::server::Cpus as _;
@@ -229,6 +231,8 @@ use grpc_compio::server::Cpus as _;
 use grpc_compio::server::ExternalAcceptor as _;
 #[cfg(feature = "server")]
 use grpc_compio::server::FarSlots as _;
+#[cfg(feature = "server")]
+use grpc_compio::server::FromInterceptor as _;
 #[cfg(feature = "server")]
 use grpc_compio::server::HandOverError as _;
 #[cfg(feature = "server")]
@@ -243,6 +247,8 @@ use grpc_compio::server::MailErrorKind as _;
 use grpc_compio::server::Mailbox as _;
 #[cfg(feature = "server")]
 use grpc_compio::server::MailboxRef as _;
+#[cfg(feature = "server")]
+use grpc_compio::server::RequestHead as _;
 #[cfg(feature = "server")]
 use grpc_compio::server::Slot as _;
 #[cfg(feature = "server")]

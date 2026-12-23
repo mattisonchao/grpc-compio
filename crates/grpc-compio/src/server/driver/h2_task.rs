@@ -122,7 +122,7 @@ where
         info,
         certs: secured.certs.as_ref(),
         extensions: secured.extensions.as_ref(),
-        socket: socket.as_ref(),
+        socket: socket.as_ref().map(SocketNode::counters_rc),
         filter: conn.filter.as_deref(),
         header_limit: &client_header_limit,
         steered: conn.steered,

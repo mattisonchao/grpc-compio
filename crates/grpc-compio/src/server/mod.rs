@@ -11,7 +11,8 @@
 //! `transport::server::Router`.
 
 pub(crate) mod adapter;
-pub(crate) mod bridge;
+pub(crate) mod authenticate;
+mod bridge;
 pub(crate) mod builder;
 mod call;
 mod commands;
@@ -61,6 +62,7 @@ use bytes::Bytes;
 use http::HeaderMap;
 
 pub use self::adapter::{Adapt, BodyTranslator, HttpAdapter};
+pub use self::authenticate::{Authenticate, FromInterceptor, RequestHead};
 pub use self::bridge::ServerBridge;
 pub use self::builder::{HandlerPanics, Router, Server};
 pub(crate) use self::call::{CallState, Outcome, drive, trailers_only};

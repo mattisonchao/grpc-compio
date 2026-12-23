@@ -5,7 +5,9 @@ use std::cell::Cell;
 
 use super::hand_off::{arrive, run};
 use super::*;
+use crate::server::authenticate::{Authenticated, Check};
 use crate::server::bridge::{ATTACH_WAIT, Peer};
+use crate::server::builder::SlotRoutes;
 use crate::server::shutdown::Watch;
 
 /// Whether, and how far, a call has crossed a bridge.
@@ -179,6 +181,39 @@ impl SlotRouting {
             Lookup::Miss => {
                 let resolve = route.resolve(key, None, &mut moving.head);
                 Arrival::Resolve(parcel, resolve)
+            }
+        }
+    }
+}
+
+impl Parcel {
+    /// Whether it just crossed a bridge from a server without a check of who
+    /// sends its calls ([`Authenticate`](crate::server::Authenticate)).
+    pub(crate) fn is_unchecked(&self) -> bool {
+        self.0.as_ref().is_some_and(|moving| {
+            moving.crossing == Crossing::Arriving
+                && moving.head.extensions.get::<Authenticated>().is_none()
+        })
+    }
+
+    /// Runs `check` on it; `false` if that answered it.
+    pub(in crate::server) async fn authenticate(
+        &mut self,
+        check: &Check,
+        routes: &SlotRoutes,
+    ) -> bool {
+        let Some(moving) = self.0.as_mut() else {
+            return false; // coverage: unreachable (the caller checked the parcel)
+        };
+        let (head, stream) = (&mut moving.head, &mut moving.stream);
+        let checked = routes
+            .authenticate(check, head, stream, moving.deadline)
+            .await;
+        match checked {
+            Ok(()) => true,
+            Err(status) => {
+                self.refuse(status);
+                false
             }
         }
     }

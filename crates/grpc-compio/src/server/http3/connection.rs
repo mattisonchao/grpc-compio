@@ -287,6 +287,16 @@ pub(super) async fn start_request(
         refuse_call(head, stream, content_type, status, &shared.routes);
         return;
     }
+    // Then the server's check says who sends it.
+    if let Some(check) = &shared.routes.authenticate {
+        let checked = shared
+            .routes
+            .authenticate(check, &mut head, &mut stream, deadline);
+        if let Err(status) = checked.await {
+            refuse_call(head, stream, content_type, status, &shared.routes);
+            return;
+        }
+    }
     // Slot routing: a call whose key another slot owns goes there. Its h3
     // stream isn't `Send`, so this slot keeps it and relays it to the
     // owner's stream.
@@ -324,7 +334,7 @@ pub(super) async fn start_request(
         &shared.routes,
         CallSource {
             parent: None,
-            socket: shared.socket.as_ref(),
+            socket: shared.socket.as_ref().map(SocketNode::counters_rc),
         },
         || (),
     );

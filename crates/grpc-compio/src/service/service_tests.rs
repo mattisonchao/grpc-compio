@@ -228,7 +228,12 @@ mod server {
             let socket = observer.open_socket(None, None);
 
             let call = observer
-                .start(&mut head(), None, None, socket.as_ref())
+                .start(
+                    &mut head(),
+                    None,
+                    None,
+                    socket.as_ref().map(|socket| socket.counters_rc()),
+                )
                 .unwrap();
             call.received(b"hi", 7);
             call.request_end();

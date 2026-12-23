@@ -239,6 +239,26 @@ impl Server {
         self
     }
 
+    /// Has `check` say who sends each call, before the call goes anywhere:
+    /// see [`Authenticate`], which says when to use it rather than a
+    /// [`call_filter`](Self::call_filter) or an interceptor. It may wait, and
+    /// what it adds to the call's extensions reaches the handler, also on
+    /// another slot and across a [`ServerBridge`](crate::server::ServerBridge).
+    /// It runs on every transport, on the slot that accepted the call, after
+    /// the call filters and before the router; none of the call's body is
+    /// read before it is done.
+    ///
+    /// A call that crossed a bridge isn't checked again, if the server it
+    /// arrived at checked it; if that one has no check, this one checks it.
+    ///
+    /// A server has one check. A second is [`Error::Config`] when the server
+    /// starts, so that none is dropped by accident.
+    pub fn authenticate(mut self, check: impl Authenticate) -> Self {
+        self.authenticate_twice = self.authenticate.is_some();
+        self.authenticate = Some(Check::new(check));
+        self
+    }
+
     /// Checks every call against `policy` before its handler
     /// runs, and fails those it denies with `PermissionDenied`, without
     /// telling the client which rule denied it. The check comes before the

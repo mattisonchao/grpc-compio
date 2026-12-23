@@ -5,7 +5,7 @@ use super::*;
 #[derive(Clone, Copy, Default)]
 pub(in crate::server) struct CallSource<'a> {
     pub(in crate::server) parent: Option<&'a tracing::Span>,
-    pub(in crate::server) socket: Option<&'a SocketNode>,
+    pub(in crate::server) socket: Option<&'a Rc<SocketCounters>>,
 }
 
 /// Fails a checked call with `status` before anything runs it; the

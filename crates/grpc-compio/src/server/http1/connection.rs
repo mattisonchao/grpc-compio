@@ -13,6 +13,7 @@ use http::{HeaderMap, Request, Response, StatusCode, Uri};
 use hyper::body::Incoming;
 use hyper::server::conn::http1;
 use tokio::io::{AsyncRead, AsyncWrite};
+use tracing::Instrument;
 
 use super::exchange::{Aborted, H1Body, H1ServerStream, ResponseFuture, pair};
 use super::exchanges::Exchanges;
@@ -20,6 +21,7 @@ use super::sniff::Prefixed;
 use super::watched::watched;
 use crate::channelz::SocketNode;
 use crate::request::ConnectInfo;
+use crate::rt;
 use crate::server::CallFilter;
 use crate::server::adapter::{Adapted, adapt};
 use crate::server::builder::{
@@ -178,7 +180,7 @@ fn start(
         let _ = stream.send_headers(answer, true);
         return;
     }
-    let Some((head, stream, content_type, deadline)) = prepare(
+    let Some((mut head, mut stream, content_type, deadline)) = prepare(
         parts,
         stream,
         Malformed::AtOnce,
@@ -193,11 +195,27 @@ fn start(
         refuse_call(head, stream, content_type, status, routes);
         return;
     }
-    let from = CallSource {
-        parent: None,
-        socket: peer.socket,
+    let socket = peer.socket.map(SocketNode::counters_rc);
+    let Some(check) = routes.authenticate.clone() else {
+        let from = CallSource {
+            parent: None,
+            socket,
+        };
+        return start_call(head, stream, content_type, deadline, routes, from, || ());
     };
-    start_call(head, stream, content_type, deadline, routes, from, || ());
+    let (routes, socket) = (routes.clone(), socket.cloned());
+    let task = async move {
+        let checked = routes.authenticate(&check, &mut head, &mut stream, deadline);
+        if let Err(status) = checked.await {
+            return refuse_call(head, stream, content_type, status, &routes);
+        }
+        let from = CallSource {
+            parent: None,
+            socket: socket.as_ref(),
+        };
+        start_call(head, stream, content_type, deadline, &routes, from, || ());
+    };
+    rt::spawn(task.instrument(tracing::Span::current())).detach();
 }
 
 #[cfg(test)]

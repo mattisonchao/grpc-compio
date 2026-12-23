@@ -8,7 +8,7 @@ pub(super) struct Peer<'a> {
     /// What the handshaker added for every request on the connection.
     pub(super) extensions: Option<&'a http::Extensions>,
     /// The connection in channelz, when the server reports to it.
-    pub(super) socket: Option<&'a SocketNode>,
+    pub(super) socket: Option<&'a Rc<SocketCounters>>,
     /// The connection's call filter, from its gate.
     pub(super) filter: Option<&'a dyn CallFilter>,
     /// The `SETTINGS_MAX_HEADER_LIST_SIZE` the client announced.
@@ -75,8 +75,9 @@ pub(super) fn check_request(
     })
 }
 
-/// Starts the call of a checked request: here, or on the slot that owns its
-/// route key. `open` marks it open on the connection until it ends.
+/// Starts the call of a checked request, once the server's check of who
+/// sends it, if it has one, lets it through. `open` marks it open on the
+/// connection until it ends.
 pub(super) fn serve_request<G: 'static>(
     checked: Checked,
     peer: Peer<'_>,
@@ -92,7 +93,35 @@ pub(super) fn serve_request<G: 'static>(
     } = checked;
     // It runs (or is answered) now: it waits no more.
     drop(waiting);
-    let placed = match routes.slot.route(&mut head, peer.steered) {
+    let Some(check) = routes.authenticate.clone() else {
+        let call = (head, stream, content_type, deadline);
+        return route_request(call, peer.steered, peer.socket, routes, open);
+    };
+    // The call is open on its connection while the check waits.
+    let open = open();
+    let (steered, socket) = (peer.steered, peer.socket.cloned());
+    let routes = routes.clone();
+    let task = async move {
+        let checked = routes.authenticate(&check, &mut head, &mut stream, deadline);
+        if let Err(status) = checked.await {
+            return refuse_call(head, stream, content_type, status, &routes);
+        }
+        let call = (head, stream, content_type, deadline);
+        route_request(call, steered, socket.as_ref(), &routes, || open);
+    };
+    rt::spawn(task.instrument(tracing::Span::current())).detach();
+}
+
+/// Starts a call: here, or on the slot that owns its route key. `steered`
+/// and `socket` are its connection's, as in [`Peer`].
+fn route_request<G: 'static>(
+    (mut head, mut stream, content_type, deadline): CallParts,
+    steered: Option<SlotId>,
+    socket: Option<&Rc<SocketCounters>>,
+    routes: &Rc<SlotRoutes>,
+    open: impl FnOnce() -> G,
+) {
+    let placed = match routes.slot.route(&mut head, steered) {
         Routed::Placed(placed) => placed,
         Routed::Reject(status) => {
             routes.slot.reject(&mut stream, &content_type, &status);
@@ -119,12 +148,12 @@ pub(super) fn serve_request<G: 'static>(
             // The call is open on its connection while the placement
             // answers, then runs as any other.
             let open = open();
-            let routes = routes.clone();
+            let (routes, socket) = (routes.clone(), socket.cloned());
             let task = async move {
                 let placed = routes.slot.resolve(resolve, deadline).await;
                 let from = CallSource {
                     parent: None,
-                    socket: None,
+                    socket: socket.as_ref(),
                 };
                 let call = (head, stream, content_type, deadline);
                 place_call(placed, call, &routes, from, || open);
@@ -135,7 +164,7 @@ pub(super) fn serve_request<G: 'static>(
     };
     let from = CallSource {
         parent: None,
-        socket: peer.socket,
+        socket,
     };
     place_call(
         placed,

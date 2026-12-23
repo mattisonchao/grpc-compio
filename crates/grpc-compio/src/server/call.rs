@@ -46,7 +46,7 @@ use crate::{Code, Status};
 
 /// The status of a call the server cancelled when its shutdown's grace
 /// passed.
-const SHUTDOWN_CANCELLED: &str = "the server shut down";
+pub(super) const SHUTDOWN_CANCELLED: &str = "the server shut down";
 
 /// How a call ended.
 #[derive(Debug)]

@@ -92,6 +92,15 @@ async fn exchange(addr: std::net::SocketAddr, request: &[u8]) -> String {
     String::from_utf8_lossy(&answer).into_owned()
 }
 
+/// The answer to a translated call with the header lines `headers`.
+pub(crate) async fn ask_with(addr: std::net::SocketAddr, headers: &str) -> String {
+    let body = framed(b"x");
+    let framing = format!("{headers}content-length: {}\r\n", body.len());
+    let mut request = web_request(&framing);
+    request.extend_from_slice(&body);
+    exchange(addr, &request).await
+}
+
 /// A request head for the translated call, with `framing` headers.
 fn web_request(framing: &str) -> Vec<u8> {
     format!(

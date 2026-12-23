@@ -37,7 +37,7 @@ use super::shutdown::{Shutdown, Watch};
 use super::slots::Gate;
 use super::steering::{self, Steered};
 use super::stream::ServerStream;
-use crate::channelz::{Security, SocketNode};
+use crate::channelz::{Security, SocketCounters, SocketNode};
 use crate::codec::Chunk;
 use crate::credentials::AuthInfo;
 use crate::request::ConnectInfo;
@@ -152,7 +152,24 @@ fn is_temporary(error: &io::Error) -> bool {
 
 /// Starts a call another slot handed over: here, or sends it on. `running`
 /// is kept while the call runs here, and dropped once it ended or went on.
-pub(super) fn start_handed<G: 'static>(parcel: Parcel, routes: &Rc<SlotRoutes>, running: G) {
+pub(super) fn start_handed<G: 'static>(mut parcel: Parcel, routes: &Rc<SlotRoutes>, running: G) {
+    // A call from across a bridge that the server it arrived at didn't check.
+    if let Some(check) = &routes.authenticate
+        && parcel.is_unchecked()
+    {
+        let (check, routes) = (check.clone(), routes.clone());
+        let task = async move {
+            if parcel.authenticate(&check, &routes).await {
+                receive_handed(parcel, &routes, running);
+            }
+        };
+        rt::spawn(task).detach();
+        return;
+    }
+    receive_handed(parcel, routes, running);
+}
+
+fn receive_handed<G: 'static>(parcel: Parcel, routes: &Rc<SlotRoutes>, running: G) {
     match routes.slot.receive(parcel) {
         Arrival::Run(call, hint) => run_handed(call, hint, routes, running),
         Arrival::Gone => {}

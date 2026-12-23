@@ -52,6 +52,8 @@ impl Server {
                 layers: self.layers.clone(),
                 authz: self.authz.clone(),
                 call_filter: self.call_filter.clone(),
+                authenticate: self.authenticate.clone(),
+                authenticate_twice: self.authenticate_twice,
                 propagator: self.propagator.clone(),
                 slot: self.slot.clone(),
                 handler_panics: self.handler_panics,
