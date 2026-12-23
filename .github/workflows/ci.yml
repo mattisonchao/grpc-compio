@@ -1,115 +1,120 @@
-name: CI
+name: CI – Lint
 
-# Pull requests run a fast set on Linux; a pull request that changes only
-# documentation runs only the docs check. Pushes to main and release branches
-# run everything: macOS and arm64 too. A release
-# publishes only a commit whose push CI passed.
+# The fast checks of every change: formatting and the no-build checks,
+# sign-off, clippy, docs, the client-only and server-only builds, the MSRV,
+# the public API snapshots, semver, cargo-deny and the docs.rs build. The
+# tests run in the other two pipelines: unit.yml (white box) and
+# integration.yml (black box and simulation). RELEASING.md and
+# CONTRIBUTING.md ("Pull requests") list the required checks.
 #
-# Branch protection requires one check, `ci-result`, which passes when every
-# job passed or was skipped on purpose.
+# This file keeps its old name, ci.yml, so links to it (the README badge)
+# still work.
+#
+# Branch protection requires `lint-result`, which passes when every job
+# passed or was skipped on purpose (a docs-only pull request).
 on:
   pull_request:
   push:
     branches: [main, "release/**"]
+  workflow_dispatch:
 
 # One run per ref. On pull requests a new push cancels the run in progress.
 # On main and release branches a run in progress always finishes, and only
 # the newest waiting push runs after it (GitHub replaces an older waiting
 # run), so main gets a full result even while pushes keep coming.
 #
-# Releases: the release workflow needs a passing push run on the tagged
-# commit. A waiting run is replaced by any newer push, so push nothing to
-# the branch between the release commit and its tag until that commit's run
-# has started.
+# Releases: the release workflow needs a passing push run of each pipeline
+# on the tagged commit. A waiting run is replaced by any newer push, so
+# push nothing to the branch between the release commit and its tag until
+# that commit's runs have started.
 concurrency:
-  group: ci-${{ github.ref }}
+  group: lint-${{ github.ref }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/heads/release/') }}
+
+permissions:
+  contents: read
 
 env:
   CARGO_TERM_COLOR: always
   RUSTFLAGS: -D warnings
+  # Pull requests restore the caches main and release branches saved, and
+  # save none of their own, so they don't evict main's (10 GB per repository).
+  SAVE_CACHE: ${{ github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/release/') }}
 
 # Every step runs a recipe of the root justfile, so CI and a local
 # `just check` do the same thing.
 jobs:
-  # Decides whether the code jobs run: on pushes always; on a pull request
-  # unless every changed file is documentation (*.md, assets/, LICENSE).
+  # Decides whether the code jobs run (scripts/ci/changes.sh): on pushes
+  # always; on a pull request unless every changed file is documentation.
   changes:
     name: changes
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     outputs:
       code: ${{ steps.diff.outputs.code }}
     steps:
       - uses: actions/checkout@v7
-        if: github.event_name == 'pull_request'
         with:
           fetch-depth: 2
       - id: diff
-        run: |
-          if [ "${GITHUB_EVENT_NAME}" != "pull_request" ]; then
-            echo "code=true" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          # The checkout is the merge commit; its first parent is the base.
-          changed=$(git diff --name-only HEAD^1 HEAD)
-          echo "${changed}"
-          code=$(echo "${changed}" | grep -Ev '(\.md$|^assets/|^LICENSE$)' | grep -q . && echo true || echo false)
-          echo "code=${code}" | tee -a "$GITHUB_OUTPUT"
+        run: scripts/ci/changes.sh "${GITHUB_EVENT_NAME}"
 
-  docs:
-    name: docs links
+  # The checks that build nothing; they run on docs-only pull requests too.
+  static:
+    name: fmt, layout, docs links
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
-      - run: python3 scripts/doc-links.py
-      # README.md's platform table names the runners of `check` and `sim`.
-      - run: scripts/dev/platforms.sh
-
-  check:
-    name: check (${{ matrix.os }})
-    needs: changes
-    if: needs.changes.outputs.code == 'true'
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        # Pull requests: Linux x86_64. Pushes: also arm64 and macOS.
-        os: ${{ fromJSON(github.event_name == 'push' && '["ubuntu-latest","ubuntu-24.04-arm","macos-latest"]' || '["ubuntu-latest"]') }}
-    steps:
-      - uses: actions/checkout@v7
+        with:
+          # file-size compares the allowlist with the base.
+          fetch-depth: 0
       - uses: dtolnay/rust-toolchain@stable
         with:
-          components: rustfmt, clippy
+          components: rustfmt
       - uses: taiki-e/install-action@v2
         with:
           tool: just@1.40.0
-      - uses: Swatinem/rust-cache@v2
       - run: just fmt-check
       - run: just module-files
-        if: runner.os == 'Linux'
       # The repository layout: crates, test binaries, inherited dependencies (#221).
       - run: just layout-check
-        if: runner.os == 'Linux'
       # No downstream project is named in the repository (#150).
       - run: just no-downstream-names
-        if: runner.os == 'Linux'
-      - run: just lint-default
-      - run: just doc
-      # Every public item is named in the public API test (#218). Reads the
-      # docs the step above built.
-      - run: just public-api-names
-      - run: just test-default
-      # TLS, mutual TLS, compression and HTTP/3 have suites of their own
-      # behind features. On macOS too: HTTP/3 has code of its own there
-      # (server/http3/udp.rs).
-      - run: just lint
-      - run: just test
+      - run: just doc-links
+      # README.md's platform table names the runners of the unit, sim and
+      # macOS jobs.
+      - run: just platforms
+      # The file-size budget (style/api.md, "File size"). Pull requests
+      # compare the allowlist with their base, pushes with the previous head.
+      - name: just file-size
+        env:
+          BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          # A new branch's push has no previous head (all zeros).
+          case "${BASE}" in *[!0]*) ;; *) BASE= ;; esac
+          just file-size "${BASE}"
 
-  features:
-    name: client only, server only
+  # Every commit of a pull request is signed off (CONTRIBUTING.md,
+  # "Commits"). Dependabot's commits are not.
+  signoff:
+    name: sign-off
+    if: github.event_name == 'pull_request' && github.event.pull_request.user.login != 'dependabot[bot]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          ref: ${{ github.event.pull_request.head.sha }}
+      - run: scripts/ci/signoff.sh "${{ github.event.pull_request.base.sha }}" "${{ github.event.pull_request.head.sha }}"
+
+  clippy:
+    name: clippy
     needs: changes
     if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
@@ -119,13 +124,14 @@ jobs:
         with:
           tool: just@1.40.0
       - uses: Swatinem/rust-cache@v2
-      - run: just features-check
+        with:
+          save-if: ${{ env.SAVE_CACHE }}
+      - run: just lint-default
+      # TLS, mutual TLS, compression and HTTP/3 have code behind features.
+      - run: just lint
 
-  # Every skill crate builds, and each runnable example runs as its docs say
-  # (scripts/examples.sh): the servers and clients of getting-started,
-  # streaming and load-balancing, and the custom transport.
-  examples:
-    name: examples
+  docs:
+    name: docs
     needs: changes
     if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
@@ -137,7 +143,31 @@ jobs:
         with:
           tool: just@1.40.0
       - uses: Swatinem/rust-cache@v2
-      - run: just examples
+        with:
+          save-if: ${{ env.SAVE_CACHE }}
+      - run: just doc
+      # Every public item is named in the public API test (#218). Reads the
+      # docs the step above built.
+      - run: just public-api-names
+
+  features:
+    name: client only, server only
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: just@1.40.0
+      - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ env.SAVE_CACHE }}
+      - run: just features-check
 
   # The MSRV, as Cargo.toml's rust-version. RUSTUP_TOOLCHAIN overrides
   # rust-toolchain.toml (channel = stable), which would otherwise build this
@@ -150,6 +180,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     env:
       RUSTUP_TOOLCHAIN: "1.95"
     steps:
@@ -164,6 +195,8 @@ jobs:
         with:
           tool: just@1.40.0
       - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ env.SAVE_CACHE }}
       - run: just msrv-check
       # Clippy 1.95 fires some lints newer stable ones skip, such as the
       # collapsible_if of http1 without http3 (c5c82fdf).
@@ -175,6 +208,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     env:
       RUSTUP_TOOLCHAIN: "1.99"
     steps:
@@ -184,49 +218,46 @@ jobs:
         with:
           tool: just@1.40.0
       - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ env.SAVE_CACHE }}
       - run: just msrv-check-1-99
       - run: rustc --version && rustc --version | grep -q "^rustc 1\.99\."
 
-  # grpc-compio-otel's histograms and its `prometheus` feature
-  # need an OpenTelemetry SDK with MetricProducer (opentelemetry-rust#3802,
-  # unreleased): tests/otel-histograms is a workspace of its own that patches
-  # the SDK, so the main workspace never builds against the patch.
-  otel-histograms:
-    name: otel histograms (patched SDK)
+  # Fails when a published crate's public API differs from its snapshot in
+  # api/, so every API change shows up in the pull request's diff
+  # (CONTRIBUTING.md, "Public API snapshots").
+  api:
+    name: public API snapshot
     needs: changes
     if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
-    env:
-      RUSTUP_TOOLCHAIN: "1.99"
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@1.99
-        with:
-          components: clippy
-      # The action installs e.g. 1.95.0; RUSTUP_TOOLCHAIN names the 1.95
-      # channel, which rustup installs on its own without clippy.
-      - run: rustup component add clippy
       - uses: taiki-e/install-action@v2
         with:
           tool: just@1.40.0
-      - uses: Swatinem/rust-cache@v2
+      # The justfile pins the nightly and the cargo-public-api version
+      # (cargo-public-api 0.53 reads the rustdoc JSON of nightly-2025-11-22
+      # and later), so CI and `just api-snapshot` produce the same files.
+      - name: Read the pinned versions
+        run: |
+          echo "API_NIGHTLY=$(just --evaluate api_nightly)" >> "$GITHUB_ENV"
+          echo "API_TOOL=$(just --evaluate api_tool)" >> "$GITHUB_ENV"
+      - uses: dtolnay/rust-toolchain@master
         with:
-          workspaces: tests/otel-histograms
-      - run: just otel-histograms
-
-  polling:
-    name: compio polling driver
-    needs: changes
-    if: needs.changes.outputs.code == 'true'
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@stable
+          toolchain: ${{ env.API_NIGHTLY }}
       - uses: taiki-e/install-action@v2
         with:
-          tool: just@1.40.0
+          tool: cargo-public-api@${{ env.API_TOOL }}
       - uses: Swatinem/rust-cache@v2
-      - run: just test-polling
+        with:
+          shared-key: api
+          save-if: ${{ env.SAVE_CACHE }}
+      - run: just api-check
+      # grpc-compio-otel with `prometheus` (HistogramCollector), built against
+      # the patched SDK in tests/otel-histograms: the snapshot above can't see it.
+      - run: just otel-histograms-api-check
 
   # cargo-semver-checks against the previous release (CONTRIBUTING.md,
   # "Semver checks"): fails when the change needs a bigger version bump
@@ -236,6 +267,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v7
         with:
@@ -253,6 +285,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           shared-key: semver
+          save-if: ${{ env.SAVE_CACHE }}
       - run: just semver-check
 
   # cargo-deny against deny.toml (CONTRIBUTING.md, "Dependencies"):
@@ -264,6 +297,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
@@ -277,29 +311,6 @@ jobs:
           tool: cargo-deny@${{ env.DENY_TOOL }}
       - run: just deny
 
-  # The file-size budget (style/api.md, "File size"): strict since every file
-  # is within it (#193), and ci-result needs it. Pull requests compare the
-  # allowlist with their base, pushes with the previous head.
-  file-size:
-    name: file size
-    needs: changes
-    if: needs.changes.outputs.code == 'true'
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
-      - uses: taiki-e/install-action@v2
-        with:
-          tool: just@1.40.0
-      - name: just file-size
-        env:
-          BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
-        run: |
-          # A new branch's push has no previous head (all zeros).
-          case "${BASE}" in *[!0]*) ;; *) BASE= ;; esac
-          just file-size "${BASE}"
-
   # Each published crate's docs, built as docs.rs builds them (nightly,
   # every feature, --cfg docsrs), so a docs.rs failure shows up before
   # publishing, not after. On the justfile's pinned api_nightly, not the
@@ -309,6 +320,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
       - uses: taiki-e/install-action@v2
@@ -321,89 +333,20 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           shared-key: docs-rs
+          save-if: ${{ env.SAVE_CACHE }}
       - run: just docs-rs
 
-  # compio-sim (#160): the whole workspace builds and lints with
-  # `--cfg compio_sim`, and the sim e2e scenarios (grpc-compio-sim-e2e, the
-  # only tests that run on the simulator) run 64 seeds, each twice to check
-  # that it replays. Unit and integration tests run on real compio only; the
-  # deep seed sweep runs nightly (sim-nightly.yml).
-  sim:
-    name: compio-sim e2e, 64 seeds (${{ matrix.os }})
-    needs: changes
-    if: needs.changes.outputs.code == 'true'
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        # Pull requests: Linux x86_64. Pushes: also arm64.
-        os: ${{ fromJSON(github.event_name == 'push' && '["ubuntu-latest","ubuntu-24.04-arm"]' || '["ubuntu-latest"]') }}
-    steps:
-      - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          components: clippy
-      - uses: taiki-e/install-action@v2
-        with:
-          tool: just@1.40.0
-      - uses: Swatinem/rust-cache@v2
-      - run: just sim-lint
-      - run: just sim-e2e 64
-        env:
-          GRPC_COMPIO_SIM_REPORT: ${{ github.workspace }}/target/sim-report
-      # What the run explored (#116). Every fault site has a forcing
-      # scenario, so a site that never fired means one stopped reaching it.
-      - run: just sim-report "${{ github.workspace }}/target/sim-report" --require-fired all >> "$GITHUB_STEP_SUMMARY"
-        if: always()
-
-  # Line and region coverage of the library crates (issue #46), on real
-  # compio only (#160), on pushes only. Every library crate must reach 100%
-  # of its lines after exclusions and 97% of its regions; ci-result needs
-  # this job. The reports are uploaded.
-  coverage:
-    name: coverage
-    if: github.event_name == 'push'
-    runs-on: ubuntu-latest
-    env:
-      COVERAGE_RUNS: "2"
-    steps:
-      - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          components: llvm-tools-preview
-      - uses: taiki-e/install-action@v2
-        with:
-          tool: just@1.40.0,cargo-llvm-cov@0.8.7
-      - uses: Swatinem/rust-cache@v2
-        with:
-          shared-key: coverage
-      - run: just coverage
-      - run: cat target/coverage/report.txt >> "$GITHUB_STEP_SUMMARY"
-        if: always()
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: coverage
-          path: |
-            target/coverage/report.txt
-            target/coverage/lcov.info
-
-  # The one required check. A job skipped on purpose (a docs-only pull
-  # request, the push-only jobs) counts as passed; a failed or cancelled
-  # one fails this check.
-  ci-result:
-    name: ci-result
+  # The required check of this pipeline. A job skipped on purpose (a
+  # docs-only pull request, sign-off on pushes) counts as passed; a failed
+  # or cancelled one fails this check.
+  lint-result:
+    name: lint-result
     if: always()
-    needs: [changes, docs, docs-rs, check, deny, features, examples, file-size, msrv, msrv-1-99, otel-histograms, polling, semver, sim, coverage]
+    needs: [changes, static, signoff, clippy, docs, features, msrv, msrv-1-99, api, semver, deny, docs-rs]
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
+      - uses: actions/checkout@v7
       - env:
           RESULTS: ${{ join(needs.*.result, ' ') }}
-        run: |
-          echo "job results: ${RESULTS}"
-          for result in ${RESULTS}; do
-            case "${result}" in
-              success|skipped) ;;
-              *) echo "a job ended '${result}'" >&2; exit 1 ;;
-            esac
-          done
+        run: scripts/ci/result.sh

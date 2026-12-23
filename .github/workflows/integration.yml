@@ -1,0 +1,176 @@
+name: CI – Integration (black box, simulation)
+
+# The tests that use the public API only:
+# - the integration tests (each crate's tests/ binaries, the multi-process
+#   e2e tests in tests/e2e and the codegen tests) and the doctests, on real
+#   compio with every feature and on compio's polling driver alone (`just
+#   test-integration`, `just test-integration-polling`), and the whole
+#   suite with the default features (`just test-default`: cargo can't
+#   select its integration half alone);
+# - the deterministic compio-sim scenarios (tests/sim-e2e, the only tests
+#   that run on the simulator), 64 seeds per run, each run twice to check
+#   that it replays, after the whole workspace builds and lints with
+#   `--cfg compio_sim`; the deep sweep (10,000 seeds) runs nightly in
+#   sim-nightly.yml;
+# - the skill examples, run as their docs say, and the patched-SDK
+#   histogram suite of grpc-compio-otel.
+#
+# Branch protection requires `integration-result`.
+on:
+  pull_request:
+  push:
+    branches: [main, "release/**"]
+  workflow_dispatch:
+
+# As in ci.yml: pull requests cancel the run a new push replaces; main and
+# release branches finish every run in progress.
+concurrency:
+  group: integration-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/heads/release/') }}
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  RUSTFLAGS: -D warnings
+  SAVE_CACHE: ${{ github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/release/') }}
+
+jobs:
+  changes:
+    name: changes
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      code: ${{ steps.diff.outputs.code }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+      - id: diff
+        run: scripts/ci/changes.sh "${GITHUB_EVENT_NAME}"
+
+  integration:
+    name: integration (${{ matrix.os }})
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        # Pull requests: Linux x86_64. Pushes: also arm64. macOS runs in
+        # macos.yml, outside the required checks.
+        os: ${{ fromJSON(github.event_name == 'push' && '["ubuntu-latest","ubuntu-24.04-arm"]' || '["ubuntu-latest"]') }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: just@1.40.0
+      - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ env.SAVE_CACHE }}
+      - run: just test-integration
+      # The default features, unit and integration tests together: cargo
+      # can't select the integration half alone there (the justfile's
+      # test-integration says why).
+      - run: just test-default
+      # compio's polling driver alone, without `tls`: its doctests catch a
+      # TLS example that isn't gated on the feature.
+      - run: just test-integration-polling
+
+  # compio-sim (#160): the whole workspace builds and lints with
+  # `--cfg compio_sim`, and the sim e2e scenarios run 64 seeds, each twice
+  # to check that it replays.
+  sim:
+    name: compio-sim e2e, 64 seeds (${{ matrix.os }})
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        # Pull requests: Linux x86_64. Pushes: also arm64.
+        os: ${{ fromJSON(github.event_name == 'push' && '["ubuntu-latest","ubuntu-24.04-arm"]' || '["ubuntu-latest"]') }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: just@1.40.0
+      - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ env.SAVE_CACHE }}
+      - run: just sim-lint
+      - run: just sim-e2e 64
+        env:
+          GRPC_COMPIO_SIM_REPORT: ${{ github.workspace }}/target/sim-report
+      # What the run explored (#116). Every fault site has a forcing
+      # scenario, so a site that never fired means one stopped reaching it.
+      - run: just sim-report "${{ github.workspace }}/target/sim-report" --require-fired all >> "$GITHUB_STEP_SUMMARY"
+        if: always()
+
+  # Every skill crate builds, and each runnable example runs as its docs say
+  # (scripts/examples.sh): the servers and clients of getting-started,
+  # streaming and load-balancing, and the custom transport.
+  examples:
+    name: examples
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: just@1.40.0
+      - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ env.SAVE_CACHE }}
+      - run: just examples
+
+  # grpc-compio-otel's histograms and its `prometheus` feature need an
+  # OpenTelemetry SDK with MetricProducer (opentelemetry-rust#3802,
+  # unreleased): tests/otel-histograms is a workspace of its own that patches
+  # the SDK, so the main workspace never builds against the patch.
+  otel-histograms:
+    name: otel histograms (patched SDK)
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      RUSTUP_TOOLCHAIN: "1.99"
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@1.99
+        with:
+          components: clippy
+      # The action installs e.g. 1.99.0; RUSTUP_TOOLCHAIN names the 1.99
+      # channel, which rustup installs on its own without clippy.
+      - run: rustup component add clippy
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: just@1.40.0
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: tests/otel-histograms
+          save-if: ${{ env.SAVE_CACHE }}
+      - run: just otel-histograms
+
+  integration-result:
+    name: integration-result
+    if: always()
+    needs: [changes, integration, sim, examples, otel-histograms]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      - env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: scripts/ci/result.sh
