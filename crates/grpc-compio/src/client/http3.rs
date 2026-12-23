@@ -34,6 +34,7 @@ use super::transport::{
 use crate::codec::Chunk;
 use crate::request::Idempotent;
 use crate::routing::SlotId;
+use crate::transport::http3::accept_gate::GatedConnection;
 use crate::transport::http3::cid;
 use crate::{Code, Status, rt};
 

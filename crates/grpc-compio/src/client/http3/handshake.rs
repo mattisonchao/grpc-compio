@@ -133,7 +133,9 @@ pub(super) async fn handshake(
 ) -> Result<Rc<dyn ClientTransport>, Status> {
     let (mut driver, send_request) = compio::quic::h3::client::builder()
         .max_field_section_size(u64::from(header_limit))
-        .build::<_, _, Chunk>(connection.clone())
+        // Gated: the driver polls the accept of the server's streams
+        // whenever a call wakes it (see `GatedConnection`).
+        .build::<_, _, Chunk>(GatedConnection::new(connection.clone()))
         .await
         .map_err(|e| unavailable(format!("http3 handshake: {e}")))?; // coverage: unreachable (race: the connection dies between QUIC and the h3 handshake)
     let ended = Rc::new(EndSignal::default());
