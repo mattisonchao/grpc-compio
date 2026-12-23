@@ -349,3 +349,58 @@ fn the_far_end_reads_then_resolves_where_a_call_goes() {
         stop_slots(control).await;
     });
 }
+
+/// The audit records the control end's policy wrote.
+static AUDITS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+struct CountAudits;
+
+impl grpc_compio::authz::AuditLogger for CountAudits {
+    fn log(&self, _context: &grpc_compio::authz::AuditContext<'_>) {
+        AUDITS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+const ALLOW_ALL: &str = r#"{
+  "name": "all",
+  "allow_rules": [{ "name": "all", "request": { "paths": ["*"] } }]
+}"#;
+
+#[test]
+fn a_call_read_at_the_far_end_is_audited_there_once() {
+    use grpc_compio::authz::{AuditCondition, AuthorizationPolicy};
+    use std::sync::atomic::Ordering;
+
+    rt::test(|| async {
+        let link = ServerBridge::new();
+        let data_link = link.clone();
+        // Calls cross unread; the control end's router reads them, under a
+        // policy that audits what it allows.
+        let (data, port) = on_slots(1, move |_slot, server: Server| {
+            server
+                .route_by(HashPlacement::new(1), data_router(false))
+                .bridge(&data_link)
+                .add_service(Echo { who: "data".into() })
+        })
+        .await;
+        let (control, _) = on_slots(1, move |_slot, server: Server| {
+            let policy = AuthorizationPolicy::from_json(ALLOW_ALL)
+                .unwrap()
+                .audit_condition(AuditCondition::OnAllow)
+                .audit_logger(CountAudits);
+            server
+                .authorization_policy(policy)
+                .route_by(HashPlacement::new(1), control_router)
+                .bridge(&link)
+                .add_service(Echo {
+                    who: "control".into(),
+                })
+        })
+        .await;
+        let before = AUDITS.load(Ordering::SeqCst);
+        assert_eq!(echo(port, 4).await.unwrap().text, "control");
+        assert_eq!(AUDITS.load(Ordering::SeqCst) - before, 1);
+        stop_slots(data).await;
+        stop_slots(control).await;
+    });
+}

@@ -130,6 +130,7 @@ impl ServerStream for Box<dyn ServerStream + Send> {
         (**self).read_ahead()
     }
 
+    // coverage: unreachable (a bridge clears what the call carries before boxing it)
     fn read_ahead_mut(&mut self) -> Option<&mut ReadAhead> {
         (**self).read_ahead_mut()
     }
