@@ -118,7 +118,7 @@ pub(crate) struct CallEnded(Arc<Mutex<EndState>>);
 #[derive(Default)]
 pub(super) struct EndState {
     pub(super) ended: bool,
-    pub(super) waker: Option<Waker>,
+    pub(super) waker: Option<crate::rt::RemoteWaker>,
 }
 
 pub(super) fn ended() -> (Ended, CallEnded) {
@@ -134,10 +134,7 @@ impl Future for Ended {
         if state.ended {
             return Poll::Ready(());
         }
-        match &mut state.waker {
-            Some(waker) => waker.clone_from(cx.waker()),
-            None => state.waker = Some(cx.waker().clone()),
-        }
+        crate::rt::RemoteWaker::store(&mut state.waker, cx.waker());
         Poll::Pending
     }
 }
@@ -150,7 +147,7 @@ impl Drop for CallEnded {
             state.waker.take()
         };
         if let Some(waker) = waker {
-            waker.wake();
+            waker.waker().wake_by_ref();
         }
     }
 }

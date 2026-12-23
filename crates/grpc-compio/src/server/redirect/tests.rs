@@ -68,7 +68,7 @@ fn a_moved_call_is_waited_for_until_it_ends() {
         }
     }
     let count = Arc::new(Count(AtomicUsize::new(0)));
-    let waker = Waker::from(count.clone());
+    let waker = std::task::Waker::from(count.clone());
     let mut cx = Context::from_waker(&waker);
     let (mut waiting, call_ended) = ended();
     assert!(Pin::new(&mut waiting).poll(&mut cx).is_pending());
