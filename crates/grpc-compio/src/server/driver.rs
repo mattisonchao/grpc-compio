@@ -18,7 +18,7 @@ use tracing::Instrument;
 
 use super::adapter::{Adapted, AdaptedStream, adapt};
 use super::builder::{
-    CallSource, Config, Malformed, PeerCerts, SlotRoutes, prepare, refuse_call, start_call,
+    CallSource, Config, Malformed, NotRead, PeerCerts, SlotRoutes, prepare, refuse_call, start_call,
 };
 use super::commands::{CommandSender, Commands};
 use super::conn::Conn;
@@ -42,7 +42,7 @@ use crate::codec::Chunk;
 use crate::credentials::AuthInfo;
 use crate::request::ConnectInfo;
 use crate::routing::{Gauge, Slot, SlotId};
-use crate::server::redirect::{Arrival, HandedOff, Hinted, Moving, Parcel, Placed, Routed};
+use crate::server::redirect::{Arrival, HandedOff, Hinted, Moving, Parcel, Placed, Primed, Routed};
 use crate::service::OverloadEvent;
 use crate::transport::BoxedIo;
 use crate::transport::Error;
@@ -170,7 +170,13 @@ pub(super) fn start_handed<G: 'static>(mut parcel: Parcel, routes: &Rc<SlotRoute
 }
 
 fn receive_handed<G: 'static>(parcel: Parcel, routes: &Rc<SlotRoutes>, running: G) {
-    match routes.slot.receive(parcel) {
+    let arrival = routes.slot.receive(parcel);
+    take_arrival(arrival, routes, running);
+}
+
+/// Does what `arrival` says of a handed call.
+fn take_arrival<G: 'static>(arrival: Arrival, routes: &Rc<SlotRoutes>, running: G) {
+    match arrival {
         Arrival::Run(call, hint) => run_handed(call, hint, routes, running),
         Arrival::Gone => {}
         Arrival::Resolve(parcel, resolve) => {
@@ -181,6 +187,15 @@ fn receive_handed<G: 'static>(parcel: Parcel, routes: &Rc<SlotRoutes>, running: 
                 {
                     run_handed(call, hint, &routes, running);
                 } // coverage: unreachable (race: an accept meets a slot that has taken the listener back)
+            })
+            .detach();
+        }
+        Arrival::ReadMessage(parcel) => {
+            // This end's router reads the call's first message first.
+            let routes = routes.clone();
+            rt::spawn(async move {
+                let arrival = routes.read_handed(parcel).await;
+                take_arrival(arrival, &routes, running);
             })
             .detach();
         }

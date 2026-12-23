@@ -61,7 +61,8 @@ impl SlotRouting {
             Lookup::Slot(owner) => self.settle(parcel, Some(owner)),
             Lookup::Here => self.settle(parcel, None),
             Lookup::Miss => {
-                let resolve = route.resolve(key, moving.steered, &mut moving.head);
+                let ahead = moving.stream.read_ahead();
+                let resolve = route.resolve(key, moving.steered, &mut moving.head, ahead);
                 Arrival::Resolve(parcel, resolve)
             }
         }

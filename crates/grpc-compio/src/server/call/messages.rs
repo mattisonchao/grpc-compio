@@ -31,6 +31,29 @@ impl<S: ServerStream> CallState<S> {
         }
     }
 
+    /// Starts the call with what was read of its request for its router
+    /// (`Route::ReadMessage`), if anything: as if it had just arrived, with
+    /// only the window the read did not give back still held.
+    pub(crate) fn preload(&mut self) {
+        let Some(ahead) = self.stream.take_read_ahead() else {
+            return;
+        };
+        let read = ahead.len();
+        for bytes in ahead.read {
+            self.inbound.deframer.push(bytes);
+        }
+        self.inbound.held += read - ahead.released;
+        self.inbound.ended = ahead.ended;
+        if ahead.compressed {
+            self.inbound.deframer.set_decompressed(ahead.message);
+        }
+        // Counted on the budget as bytes that just arrived are.
+        if let Err(status) = self.inbound.account() {
+            self.inbound.release();
+            self.inbound.over_budget = Some(self.fail(status));
+        }
+    }
+
     /// Records the call's end on its span.
     pub(crate) fn trace(&mut self, trace: CallTrace) {
         self.trace = Some(trace);

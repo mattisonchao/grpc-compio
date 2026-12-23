@@ -183,6 +183,10 @@ pub struct MessageDeframer {
     /// The size on the wire (compressed, without its prefix) of the last
     /// message taken.
     last_wire_len: usize,
+    /// The next message, compressed on the wire, already decompressed: a
+    /// call whose first message was read for its router.
+    #[cfg(feature = "server")]
+    decompressed: Option<Bytes>,
 }
 
 impl MessageDeframer {
@@ -195,6 +199,8 @@ impl MessageDeframer {
             encoding: None,
             last_compressed: false,
             last_wire_len: 0,
+            #[cfg(feature = "server")]
+            decompressed: None,
         }
     }
 
@@ -235,6 +241,14 @@ impl MessageDeframer {
     pub(crate) fn clear(&mut self) {
         self.arrived.clear();
         self.len = 0;
+        self.decompressed = None;
+    }
+
+    /// Takes `message` as the next message, decompressed, when that one
+    /// arrives compressed: it was decompressed already, for a router.
+    #[cfg(feature = "server")]
+    pub(crate) fn set_decompressed(&mut self, message: Bytes) {
+        self.decompressed = Some(message);
     }
 
     /// Whether the last message taken arrived compressed (its flag was 1).
@@ -296,7 +310,15 @@ impl MessageDeframer {
         self.last_wire_len = len;
         match encoding {
             None => Ok(Some(body)),
-            Some(encoding) => decompress(encoding, &body, self.max_len).map(Some),
+            Some(encoding) => {
+                #[cfg(feature = "server")]
+                if let Some(message) = self.decompressed.take()
+                    && message.len() <= self.max_len
+                {
+                    return Ok(Some(message));
+                }
+                decompress(encoding, &body, self.max_len).map(Some)
+            }
         }
     }
 

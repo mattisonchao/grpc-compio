@@ -129,6 +129,9 @@ pub(in crate::server) fn start_call<S: ServerStream, G: 'static>(
                 let observer = routes.observer.clone();
                 state.count_against(Budget::new(held, observer, peer));
             }
+            // What was read for the router, if anything, is the first to
+            // take.
+            state.preload();
             let span = trace.span().clone();
             state.trace(trace);
             let panics = (routes.handler_panics, routes.panicked.clone());

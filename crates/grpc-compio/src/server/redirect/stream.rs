@@ -63,6 +63,18 @@ impl<S: ServerStream> ServerStream for Hinted<S> {
     fn reset(&mut self, code: u32) {
         self.inner.reset(code);
     }
+
+    fn read_ahead_hold(&self) -> usize {
+        self.inner.read_ahead_hold()
+    }
+
+    fn read_ahead(&self) -> Option<&ReadAhead> {
+        self.inner.read_ahead()
+    }
+
+    fn take_read_ahead(&mut self) -> Option<ReadAhead> {
+        self.inner.take_read_ahead()
+    }
 }
 
 impl ServerStream for Box<dyn ServerStream + Send> {
@@ -106,6 +118,18 @@ impl ServerStream for Box<dyn ServerStream + Send> {
     // coverage: unreachable (reached only by compio-sim fault sites (`reset`))
     fn reset(&mut self, code: u32) {
         (**self).reset(code);
+    }
+
+    fn read_ahead_hold(&self) -> usize {
+        (**self).read_ahead_hold()
+    }
+
+    fn read_ahead(&self) -> Option<&ReadAhead> {
+        (**self).read_ahead()
+    }
+
+    fn take_read_ahead(&mut self) -> Option<ReadAhead> {
+        (**self).take_read_ahead()
     }
 }
 

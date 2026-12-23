@@ -55,3 +55,30 @@ fn a_route_request_names_the_service() {
     assert_eq!(service("pkg.Echo/Say"), "");
     assert_eq!(service("/x"), "");
 }
+
+#[cfg(feature = "server")]
+#[test]
+fn the_message_is_unread_until_set() {
+    let metadata = MetadataMap::new();
+    let req = RouteRequest::new(None, "/pkg.Echo/Say", &metadata);
+    assert_eq!(req.message(), None);
+    assert!(!req.message_missing());
+    let read = req.with_message(Some(FirstMessage {
+        bytes: b"key",
+        missing: false,
+    }));
+    assert_eq!(read.message(), Some(&b"key"[..]));
+    assert!(!read.message_missing());
+    let empty = req.with_message(Some(FirstMessage {
+        bytes: b"",
+        missing: false,
+    }));
+    assert_eq!(empty.message(), Some(&b""[..]));
+    assert!(!empty.message_missing(), "an empty message is a message");
+    let missing = req.with_message(Some(FirstMessage {
+        bytes: b"",
+        missing: true,
+    }));
+    assert_eq!(missing.message(), Some(&b""[..]));
+    assert!(missing.message_missing());
+}

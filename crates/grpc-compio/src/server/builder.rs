@@ -379,6 +379,7 @@ mod config;
 mod dispatch;
 mod policy;
 mod prepare;
+mod read_message;
 mod router;
 mod serve;
 mod services;
@@ -386,6 +387,7 @@ mod transport;
 
 pub(super) use self::dispatch::*;
 pub(super) use self::prepare::*;
+pub(super) use self::read_message::*;
 #[cfg(feature = "http1")]
 pub(in crate::server) use self::serve::Handover;
 

@@ -1,0 +1,105 @@
+use super::*;
+use crate::codec::CompressionEncoding;
+use crate::server::load::Buffered;
+use crate::server::redirect::{
+    Arrival, Parcel, ReadAhead, ReadBudget, ReadCheck, Unread, read_first,
+};
+
+/// What a read for the router holds on its slot's memory budget until the
+/// call goes where it runs: dropped then, as the call's own count takes
+/// over.
+pub(in crate::server) type ReadHold = Option<Buffered>;
+
+/// Why a call's first message wasn't read for its router.
+pub(in crate::server) enum NotRead {
+    /// The call is refused with this status, before or while reading.
+    Refused(Status),
+    /// The client reset the call, or the server's shutdown cut it.
+    Gone,
+}
+
+impl SlotRoutes {
+    /// Reads the first request message of the call with `head` on `stream`,
+    /// for the router (`Route::ReadMessage`): only once the authorization
+    /// policy lets the call through and its encoding is one its service
+    /// accepts, checked against the service's size limit and the slot's
+    /// memory budget, within `deadline`. `None` when the path has no
+    /// service: the call runs where it is, and is answered `Unimplemented`.
+    pub(in crate::server) async fn read_message<S: ServerStream>(
+        &self,
+        head: &http::request::Parts,
+        stream: &mut S,
+        deadline: Option<Instant>,
+    ) -> Result<Option<(ReadAhead, ReadHold)>, NotRead> {
+        let path = head.uri.path();
+        let Some(service) = self.route(authority_of(head), path) else {
+            return Ok(None);
+        };
+        // The policy comes before the message: a refused call makes the
+        // server read nothing.
+        self.authz.check(head).map_err(NotRead::Refused)?;
+        let settings = service.request_settings();
+        let encoding =
+            CompressionEncoding::from_encoding_header(&head.headers, settings.accepted())
+                .map_err(NotRead::Refused)?;
+        let peer = head.extensions.get::<ConnectInfo>().and_then(|i| i.remote);
+        let budget = match self.load.buffer() {
+            Ok(held) => held.map(|held| ReadBudget {
+                held,
+                observer: self.observer.clone(),
+                peer,
+            }),
+            Err(status) => {
+                tracing::debug!(
+                    peer = peer.map(tracing::field::display),
+                    "call shed past the memory budget"
+                );
+                let event = OverloadEvent::CallOverMemoryBudget { peer };
+                self.observer.overload(event);
+                return Err(NotRead::Refused(status));
+            }
+        };
+        let check = ReadCheck {
+            max_len: settings.max_len(),
+            encoding,
+            hold: stream.read_ahead_hold(),
+        };
+        let stop = self.stop.watch();
+        let (ahead, held) = read_first(stream, check, deadline, &stop, budget)
+            .await
+            .map_err(|unread| match unread {
+                Unread::Fail(status) => NotRead::Refused(status),
+                Unread::Gone => NotRead::Gone,
+            })?;
+        Ok(Some((ahead, held)))
+    }
+
+    /// Reads the first request message of a call that crossed a bridge to
+    /// this slot, for this server's router, as
+    /// [`read_message`](Self::read_message) does, and routes the call
+    /// again with it.
+    pub(in crate::server) async fn read_handed(&self, mut parcel: Parcel) -> Arrival {
+        let Some(moving) = parcel.moving_mut() else {
+            return Arrival::Gone; // coverage: unreachable (the router saw the parcel)
+        };
+        let read = self
+            .read_message(&moving.head, &mut moving.stream, moving.deadline)
+            .await;
+        match read {
+            Ok(Some((ahead, held))) => {
+                drop(held);
+                parcel.prime(ahead);
+                self.slot.arrive_read(parcel)
+            }
+            Ok(None) => self.slot.run_unrouted(parcel),
+            Err(NotRead::Refused(status)) => {
+                parcel.refuse_with(status);
+                Arrival::Gone
+            }
+            Err(NotRead::Gone) => {
+                parcel.drop_unanswered();
+                Arrival::Gone
+            }
+        }
+    }
+}

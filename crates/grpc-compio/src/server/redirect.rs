@@ -94,24 +94,36 @@ struct RouteBy {
 }
 
 impl RouteBy {
-    /// What the router says of the call with `head`.
-    fn route(&self, head: &mut Parts) -> Route {
-        with_request(head, |req| (self.router)(req))
+    /// What the router says of the call with `head`, and with `ahead`, its
+    /// first request message, once that was read.
+    fn route(&self, head: &mut Parts, ahead: Option<&ReadAhead>) -> Route {
+        with_request(head, ahead, |req| (self.router)(req))
     }
 
     /// Asks the placement for the owner of `key`, which its lookup missed,
-    /// for the call with `head`.
-    fn resolve(&self, key: RouteKey, steered: Option<SlotId>, head: &mut Parts) -> Resolve {
+    /// for the call with `head` (and `ahead`, its first message, if read).
+    fn resolve(
+        &self,
+        key: RouteKey,
+        steered: Option<SlotId>,
+        head: &mut Parts,
+        ahead: Option<&ReadAhead>,
+    ) -> Resolve {
         Resolve {
             key,
             steered,
-            answer: with_request(head, |req| self.placement.resolve(key, req)),
+            answer: with_request(head, ahead, |req| self.placement.resolve(key, req)),
         }
     }
 }
 
-/// `look` at the call with `head`, which keeps its headers.
-fn with_request<T>(head: &mut Parts, look: impl FnOnce(&RouteRequest<'_>) -> T) -> T {
+/// `look` at the call with `head` and the first message `ahead` read of
+/// it, if any; the head keeps its headers.
+fn with_request<T>(
+    head: &mut Parts,
+    ahead: Option<&ReadAhead>,
+    look: impl FnOnce(&RouteRequest<'_>) -> T,
+) -> T {
     let metadata = MetadataMap::from_headers(std::mem::take(&mut head.headers));
     // The authority as host-scoped services match it: `:authority`, else
     // the `Host` header.
@@ -119,7 +131,9 @@ fn with_request<T>(head: &mut Parts, look: impl FnOnce(&RouteRequest<'_>) -> T) 
         Some(authority) => Some(authority.as_str()),
         None => metadata.get("host").and_then(|host| host.to_str().ok()),
     };
-    let seen = look(&RouteRequest::new(authority, head.uri.path(), &metadata));
+    let req =
+        RouteRequest::new(authority, head.uri.path(), &metadata).with_message(first_of(ahead));
+    let seen = look(&req);
     head.headers = metadata.into_headers();
     seen
 }
@@ -153,6 +167,9 @@ pub(crate) enum Routed {
     Reject(Status),
     /// The placement must be asked first.
     Resolve(Resolve),
+    /// The router reads the call's first request message first
+    /// (`Route::ReadMessage`).
+    ReadMessage,
 }
 
 /// Where a call goes.
@@ -194,6 +211,9 @@ pub(crate) enum Arrival {
     Gone,
     /// The placement must be asked first.
     Resolve(Parcel, Resolve),
+    /// The router of the server at this end of a bridge reads the call's
+    /// first request message first (`Route::ReadMessage`).
+    ReadMessage(Parcel),
 }
 
 /// The owner slot to name in a call's response: none when the call came on
@@ -269,16 +289,59 @@ impl SlotRouting {
         let (Some(route), Some(slot)) = (&self.route, &self.slot) else {
             return Routed::Placed(Placed::Run { hint: None });
         };
-        let key = match route.route(head) {
+        let key = match route.route(head, None) {
             Route::Key(key) => key,
             Route::Here => return Routed::Placed(Placed::Run { hint: None }),
             Route::Reject(status) => return Routed::Reject(status),
             Route::Bridge => return Routed::Bridge,
+            Route::ReadMessage => return Routed::ReadMessage,
         };
-        match route.placement.lookup(key) {
-            Lookup::Slot(owner) => Routed::Placed(place(slot.id(), key, owner, steered)),
-            Lookup::Here => Routed::Placed(Placed::Run { hint: None }),
-            Lookup::Miss => Routed::Resolve(route.resolve(key, steered, head)),
+        place_key(route, slot, key, steered, head, None)
+    }
+
+    /// Routes a call again, on the slot that accepted it, once its first
+    /// request message, `ahead`, was read for its router
+    /// (`Route::ReadMessage`).
+    pub(crate) fn route_read(
+        &self,
+        head: &mut Parts,
+        ahead: &ReadAhead,
+        steered: Option<SlotId>,
+    ) -> Routed {
+        let (Some(route), Some(slot)) = (&self.route, &self.slot) else {
+            return Routed::Placed(Placed::Run { hint: None }); // coverage: unreachable (only a router asks for the message)
+        };
+        match self.ask_read(route, head, ahead) {
+            Ok(Route::Key(key)) => place_key(route, slot, key, steered, head, Some(ahead)),
+            Ok(Route::Bridge) => Routed::Bridge,
+            Ok(Route::Reject(status)) | Err(status) => Routed::Reject(status),
+            Ok(_) => Routed::Placed(Placed::Run { hint: None }),
+        }
+    }
+
+    /// The router's answer for a call whose first message, `ahead`, it
+    /// has: `Err` (`Internal`) when it asks for the message again.
+    fn ask_read(
+        &self,
+        route: &RouteBy,
+        head: &mut Parts,
+        ahead: &ReadAhead,
+    ) -> Result<Route, Status> {
+        match route.route(head, Some(ahead)) {
+            Route::ReadMessage => {
+                if Warned::first(&self.warned.read_again) {
+                    // coverage: unreachable (tracing arg: evaluated only when a subscriber takes the level)
+                    tracing::warn!(
+                        method = head.uri.path(),
+                        "the router answered Route::ReadMessage for a call whose request \
+                         message it had: answered INTERNAL"
+                    );
+                }
+                Err(Status::internal(
+                    "the server's router asked for the request message twice",
+                ))
+            }
+            route => Ok(route),
         }
     }
 
@@ -300,6 +363,23 @@ impl SlotRouting {
         status: &Status,
     ) {
         refuse(stream, content_type, status);
+    }
+}
+
+/// Where a call for `key` goes from `slot`, as `route`'s placement says;
+/// `ahead` is its first request message, if it was read.
+fn place_key(
+    route: &RouteBy,
+    slot: &Slot,
+    key: RouteKey,
+    steered: Option<SlotId>,
+    head: &mut Parts,
+    ahead: Option<&ReadAhead>,
+) -> Routed {
+    match route.placement.lookup(key) {
+        Lookup::Slot(owner) => Routed::Placed(place(slot.id(), key, owner, steered)),
+        Lookup::Here => Routed::Placed(Placed::Run { hint: None }),
+        Lookup::Miss => Routed::Resolve(route.resolve(key, steered, head, ahead)),
     }
 }
 
@@ -381,10 +461,12 @@ impl Drop for Parcel {
 
 mod bridge;
 mod hand_off;
+mod read_ahead;
 mod stream;
 
 use self::bridge::{Crossing, Warned};
 pub(crate) use self::hand_off::InboxHold;
+pub(crate) use self::read_ahead::*;
 pub(crate) use self::stream::*;
 
 #[cfg(test)]

@@ -340,6 +340,14 @@ impl<S: ServerStream> ServerStream for AdaptedStream<S> {
         self.done = true;
         self.inner.reset(code);
     }
+
+    fn read_ahead_hold(&self) -> usize {
+        // A translated body gives its window back as it arrives.
+        match self.translator {
+            Some(_) => 0,
+            None => self.inner.read_ahead_hold(),
+        }
+    }
 }
 
 #[cfg(test)]

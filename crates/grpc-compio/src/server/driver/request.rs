@@ -49,6 +49,7 @@ pub(super) fn check_request(
     let stream = H2ServerStream::new(body, respond)
         .advertise(config.alt_svc.clone())
         .with_peer_header_limit(peer.header_limit.get())
+        .with_window(config.initial_stream_window_size)
         .shared_across_slots(routes.slot.hands_off());
     let Adapted::Call(stream) = adapt(config.adapter.as_ref(), &mut head, stream) else {
         return None;
@@ -113,16 +114,41 @@ pub(super) fn serve_request<G: 'static>(
     rt::spawn(task.instrument(tracing::Span::current())).detach();
 }
 
-/// Starts a call: here, or on the slot that owns its route key. `steered`
+/// Starts a call: here, or on the slot that owns its route key, once the
+/// router has read the call's first message if it asks for it. `steered`
 /// and `socket` are its connection's, as in [`Peer`].
 fn route_request<G: 'static>(
-    (mut head, mut stream, content_type, deadline): CallParts,
+    (mut head, stream, content_type, deadline): CallParts,
     steered: Option<SlotId>,
     socket: Option<&Rc<SocketCounters>>,
     routes: &Rc<SlotRoutes>,
     open: impl FnOnce() -> G,
 ) {
-    let placed = match routes.slot.route(&mut head, steered) {
+    let routed = routes.slot.route(&mut head, steered);
+    if let Routed::ReadMessage = routed {
+        // The router reads the call's first message first: the call is
+        // open on its connection meanwhile.
+        let open = open();
+        let (routes, socket) = (routes.clone(), socket.cloned());
+        let call = (head, stream, content_type, deadline);
+        let task = read_then_serve(call, steered, socket, routes, open);
+        rt::spawn(task.instrument(tracing::Span::current())).detach();
+        return;
+    }
+    let call = (head, stream, content_type, deadline);
+    serve_routed(routed, call, socket, routes, open);
+}
+
+/// Starts a call as `routed` says: here, on its owner slot, across the
+/// bridge, or refused.
+fn serve_routed<S: ServerStream + Send, G: 'static>(
+    routed: Routed,
+    (head, mut stream, content_type, deadline): CallParts<S>,
+    socket: Option<&Rc<SocketCounters>>,
+    routes: &Rc<SlotRoutes>,
+    open: impl FnOnce() -> G,
+) {
+    let placed = match routed {
         Routed::Placed(placed) => placed,
         Routed::Reject(status) => {
             routes.slot.reject(&mut stream, &content_type, &status);
@@ -162,6 +188,13 @@ fn route_request<G: 'static>(
             rt::spawn(task.instrument(tracing::Span::current())).detach();
             return;
         }
+        // coverage: unreachable (a router asks for the message once: `route_read` answers a second ask)
+        Routed::ReadMessage => {
+            let status =
+                Status::internal("the server's router asked for the request message twice");
+            routes.slot.reject(&mut stream, &content_type, &status);
+            return;
+        }
     };
     let from = CallSource {
         parent: None,
@@ -176,18 +209,55 @@ fn route_request<G: 'static>(
     );
 }
 
+/// Reads a call's first request message for its router
+/// (`Route::ReadMessage`), routes it again with it, and starts it.
+/// `open` holds the call open on its connection.
+async fn read_then_serve<G: 'static>(
+    (mut head, mut stream, content_type, deadline): CallParts,
+    steered: Option<SlotId>,
+    socket: Option<Rc<SocketCounters>>,
+    routes: Rc<SlotRoutes>,
+    open: G,
+) {
+    let (ahead, held) = match routes.read_message(&head, &mut stream, deadline).await {
+        Ok(Some(read)) => read,
+        // No service serves the path: answered as any such call.
+        Ok(None) => {
+            let routed = Routed::Placed(Placed::Run { hint: None });
+            let call = (head, stream, content_type, deadline);
+            serve_routed(routed, call, socket.as_ref(), &routes, || open);
+            return;
+        }
+        Err(NotRead::Refused(status)) => {
+            refuse_call(head, stream, content_type, status, &routes);
+            return;
+        }
+        Err(NotRead::Gone) => return,
+    };
+    let routed = routes.slot.route_read(&mut head, &ahead, steered);
+    let stream = Primed {
+        inner: stream,
+        ahead: Some(ahead),
+    };
+    // The call counts its own bytes from here on (`CallState::preload`).
+    drop(held);
+    serve_routed(
+        routed,
+        (head, stream, content_type, deadline),
+        socket.as_ref(),
+        &routes,
+        || open,
+    );
+}
+
 /// A call's head, stream, response content type and deadline.
-pub(super) type CallParts = (
-    http::request::Parts,
-    AdaptedStream<H2ServerStream>,
-    http::HeaderValue,
-    Option<Instant>,
-);
+pub(super) type CallParts<S = AdaptedStream<H2ServerStream>> =
+    (http::request::Parts, S, http::HeaderValue, Option<Instant>);
 
 /// Starts a call where `placed` says: here, or on its owner slot.
-pub(super) fn place_call<G: 'static>(
+pub(super) fn place_call<S: ServerStream + Send, G: 'static>(
     placed: Placed,
-    (head, stream, content_type, deadline): CallParts,
+    (head, stream, content_type, deadline): CallParts<S>,
     routes: &Rc<SlotRoutes>,
     from: CallSource<'_>,
     open: impl FnOnce() -> G,

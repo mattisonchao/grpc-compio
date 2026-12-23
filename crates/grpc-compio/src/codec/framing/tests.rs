@@ -238,6 +238,34 @@ mod compressed {
         assert_eq!(err.code(), Code::ResourceExhausted);
     }
 
+    #[cfg(feature = "server")]
+    #[test]
+    fn a_message_decompressed_already_is_not_decompressed_again() {
+        let packed = compress(GZIP, b"first").unwrap();
+        let mut stream = frame(1, &packed);
+        stream.extend(frame(1, &packed));
+        let mut deframer = MessageDeframer::new(64);
+        deframer.set_encoding(Some(GZIP));
+        deframer.push(Bytes::from(stream));
+        // What a router read stands in for the first message, once.
+        deframer.set_decompressed(Bytes::from_static(b"as read"));
+        assert_eq!(&deframer.take_message().unwrap().unwrap()[..], b"as read");
+        assert_eq!(deframer.last_wire_len(), packed.len());
+        assert_eq!(&deframer.take_message().unwrap().unwrap()[..], b"first");
+    }
+
+    #[cfg(feature = "server")]
+    #[test]
+    fn a_decompressed_message_past_a_lower_limit_fails_as_one_decompressed_here() {
+        let packed = compress(GZIP, &[0; 500]).unwrap();
+        let mut deframer = MessageDeframer::new(100);
+        deframer.set_encoding(Some(GZIP));
+        deframer.push(Bytes::from(frame(1, &packed)));
+        deframer.set_decompressed(Bytes::from(vec![0; 500]));
+        let err = deframer.take_message().unwrap_err();
+        assert_eq!(err.code(), Code::ResourceExhausted);
+    }
+
     #[test]
     fn garbage_does_not_decompress() {
         let mut deframer = MessageDeframer::new(64);

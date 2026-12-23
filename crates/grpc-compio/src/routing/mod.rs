@@ -42,6 +42,8 @@ pub(crate) use self::counters::{Gauge, Open};
 #[cfg(feature = "server")]
 pub(crate) use self::lane::Lane;
 pub use self::placement::{Lookup, Placement};
+#[cfg(feature = "server")]
+pub(crate) use self::route::FirstMessage;
 pub(crate) use self::route::OWNER_SLOT;
 pub use self::route::{Route, RouteKey, RouteRequest, Router};
 #[cfg(feature = "server")]

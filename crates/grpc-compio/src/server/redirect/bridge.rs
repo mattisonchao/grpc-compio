@@ -28,11 +28,14 @@ pub(crate) struct Warned {
     no_bridge: Cell<bool>,
     /// A call that crossed a bridge routed to `Route::Bridge` again.
     again: Cell<bool>,
+    /// A router that asked for a request message it had already
+    /// (`Route::ReadMessage`).
+    pub(super) read_again: Cell<bool>,
 }
 
 impl Warned {
     /// Whether `flag` is warned about for the first time now.
-    fn first(flag: &Cell<bool>) -> bool {
+    pub(super) fn first(flag: &Cell<bool>) -> bool {
         !flag.replace(true)
     }
 }
@@ -116,6 +119,13 @@ impl SlotRouting {
         Some(ended)
     }
 
+    /// A call that crossed a bridge to this slot, and whose first request
+    /// message was read for this server's router (`Route::ReadMessage`):
+    /// routed again, now with its message.
+    pub(crate) fn arrive_read(&self, parcel: Parcel) -> Arrival {
+        self.arrive_across(parcel)
+    }
+
     /// A call that just crossed a bridge to this slot: routed by this
     /// server's router and placement, as a new call is.
     pub(super) fn arrive_across(&self, mut parcel: Parcel) -> Arrival {
@@ -138,8 +148,21 @@ impl SlotRouting {
                 None => Arrival::Gone, // coverage: unreachable (the parcel was there just above)
             };
         };
-        let key = match route.route(&mut moving.head) {
+        // A call whose message was read at the bridge's other end shows it
+        // to this router at once.
+        let routed = match moving.stream.read_ahead() {
+            None => route.route(&mut moving.head, None),
+            Some(ahead) => match self.ask_read(route, &mut moving.head, ahead) {
+                Ok(routed) => routed,
+                Err(status) => {
+                    parcel.refuse(status);
+                    return Arrival::Gone;
+                }
+            },
+        };
+        let key = match routed {
             Route::Key(key) => key,
+            Route::ReadMessage => return Arrival::ReadMessage(parcel),
             Route::Here => {
                 return match parcel.0.take() {
                     Some(moving) => run(moving, None),
@@ -179,7 +202,8 @@ impl SlotRouting {
                 None => Arrival::Gone, // coverage: unreachable (the parcel was there just above)
             },
             Lookup::Miss => {
-                let resolve = route.resolve(key, None, &mut moving.head);
+                let ahead = moving.stream.read_ahead();
+                let resolve = route.resolve(key, None, &mut moving.head, ahead);
                 Arrival::Resolve(parcel, resolve)
             }
         }

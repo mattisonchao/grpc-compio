@@ -68,9 +68,32 @@ pub enum Route {
     /// [`SlotAwareChannel`](crate::client::SlotAwareChannel) reads it as
     /// no key: the call goes on its ordinary connection.
     Bridge,
+    /// The key is in the request message: the server reads the call's
+    /// first request message, then asks the router again, with
+    /// [`RouteRequest::message`] set. A router that answers `ReadMessage`
+    /// again then fails the call `Internal`.
+    ///
+    /// The server reads only once the call filter, the server's check of
+    /// who sends the call
+    /// ([`Server::authenticate`](crate::server::Server::authenticate)) and
+    /// the authorization policy let the call through. The read waits within
+    /// the call's deadline, and ends with a client reset or the server's
+    /// shutdown.
+    /// The message is checked as the call's handler checks it: its
+    /// service's size limit and the encodings it accepts
+    /// ([`Service::request_settings`](crate::server::Service::request_settings)),
+    /// and its framing, with the same statuses. The handler then reads it
+    /// as if nothing had happened, on whichever slot runs the call. For a
+    /// stream, the first message routes the whole stream.
+    ///
+    /// A [`SlotAwareChannel`](crate::client::SlotAwareChannel) reads it as
+    /// no key: the call goes on its ordinary connection, and the server
+    /// routes it by its message.
+    ReadMessage,
 }
 
-/// What a [`Router`] sees of a call: its headers, before any of its body.
+/// What a [`Router`] sees of a call: its headers, and its first request
+/// message once the router asked for it ([`Route::ReadMessage`]).
 ///
 /// Its fields are private, so later versions can tell routers more without
 /// breaking them.
@@ -80,6 +103,16 @@ pub struct RouteRequest<'a> {
     authority: Option<&'a str>,
     path: &'a str,
     metadata: &'a MetadataMap,
+    message: Option<FirstMessage<'a>>,
+}
+
+/// A call's first request message, as a router sees it.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct FirstMessage<'a> {
+    /// Without its prefix, decompressed; empty when it is missing.
+    pub(crate) bytes: &'a [u8],
+    /// The request ended without a message.
+    pub(crate) missing: bool,
 }
 
 impl<'a> RouteRequest<'a> {
@@ -93,7 +126,16 @@ impl<'a> RouteRequest<'a> {
             authority,
             path,
             metadata,
+            message: None,
         }
+    }
+
+    /// The same call, with its first request message read (`None`: not
+    /// read).
+    #[cfg(feature = "server")]
+    pub(crate) fn with_message(mut self, message: Option<FirstMessage<'a>>) -> Self {
+        self.message = message;
+        self
     }
 
     /// The call's authority. On a server, its `:authority` (or its `Host`
@@ -122,15 +164,37 @@ impl<'a> RouteRequest<'a> {
     pub fn metadata(&self) -> &'a MetadataMap {
         self.metadata
     }
+
+    /// The call's first request message: its bytes without the gRPC
+    /// message prefix, decompressed. `None` until the router has asked for
+    /// it with [`Route::ReadMessage`]; a [`Placement`](super::Placement)
+    /// that resolves the call's key sees it too.
+    ///
+    /// When the client ended the request without sending a message, it is
+    /// empty, as an empty message is (a message whose fields all hold
+    /// their defaults encodes to no bytes): [`message_missing`] tells the
+    /// two apart.
+    ///
+    /// [`message_missing`]: Self::message_missing
+    pub fn message(&self) -> Option<&'a [u8]> {
+        self.message.map(|message| message.bytes)
+    }
+
+    /// Whether the client ended the request without sending a message,
+    /// once the router asked for it ([`Route::ReadMessage`]).
+    pub fn message_missing(&self) -> bool {
+        self.message.is_some_and(|message| message.missing)
+    }
 }
 
 /// Finds the key a call is for, from its [`RouteRequest`]: its service and
 /// method path, its authority and its request metadata.
 ///
-/// It runs for every call before any of the call's body is read, so it
-/// sees only headers: a key carried only in the request message can't be
-/// routed on. Clients send the key as metadata too. The server runs the
-/// router on the slot that accepted the call; a
+/// It runs for every call before any of the call's body is read, so at
+/// first it sees only headers. When the key is only in the request
+/// message, it answers [`Route::ReadMessage`]: the server reads the first
+/// message and asks again, with [`RouteRequest::message`] set. The server
+/// runs the router on the slot that accepted the call; a
 /// [`SlotAwareChannel`](crate::client::SlotAwareChannel) runs the same
 /// router on each outgoing call, to learn which slot owns its key. A
 /// closure `Fn(&RouteRequest) -> Route` is a router:

@@ -12,6 +12,7 @@ use bytes::Bytes;
 use http::{HeaderMap, Response};
 
 use crate::codec::Chunk;
+use crate::server::redirect::ReadAhead;
 
 /// Why a stream failed: the peer reset it, or the connection broke.
 #[derive(Debug, PartialEq, Eq)]
@@ -88,4 +89,23 @@ pub(crate) trait ServerStream: 'static {
         )
     )]
     fn reset(&mut self, code: u32);
+
+    /// How many request bytes a read ahead of the handler (a router's
+    /// `Route::ReadMessage`) may hold without giving their window back:
+    /// half the stream's receive window. `0`, the default, for a
+    /// transport with no window to keep, or that keeps it itself.
+    fn read_ahead_hold(&self) -> usize {
+        0
+    }
+
+    /// What was read of the request ahead of the handler, if anything.
+    fn read_ahead(&self) -> Option<&ReadAhead> {
+        None
+    }
+
+    /// Takes what was read of the request ahead of the handler: the call's
+    /// engine starts with it.
+    fn take_read_ahead(&mut self) -> Option<ReadAhead> {
+        None
+    }
 }
