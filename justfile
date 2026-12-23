@@ -533,6 +533,12 @@ bench-qps *args:
 bench-regress base head:
     benches/regress.sh {{base}} {{head}}
 
+# Compare the benchmark server of two git refs (e.g. v0.11.1 main), both
+# driven by one client build (CLIENT=base by default); builds each ref in a
+# temporary worktree. Set ROUNDS, CLIENT, MAX_LOAD and more as in the script.
+bench-versions base head:
+    benches/versions.sh {{base}} {{head}}
+
 # Check that every published crate packages and builds.
 publish-check:
     cargo publish --dry-run --workspace

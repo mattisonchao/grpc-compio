@@ -2,5 +2,6 @@
 target
 **/*.rs.bk
 /benches/regress/
+/benches/versions/
 interop/grpc-web/node_modules
 /soak-out
