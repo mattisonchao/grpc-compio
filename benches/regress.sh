@@ -19,12 +19,16 @@
 #   QPS_THRESHOLD=0.10 P99_THRESHOLD=0.25 ALPHA=0.05
 #   OUT=benches/regress  where raw.tsv, compare.md and compare.json go
 #   FIELDS="key=value ..." extra fields for compare.json (commits, date)
+#   CLIENT_DIR=        a directory whose compio-client drives BOTH servers
+#                      (default: each side's own client). Set it when the
+#                      two builds' clients differ, so that only the servers
+#                      are compared (benches/versions.sh does).
 #
 # Exits with 1 when a workload regressed or broke, 2 on a usage error.
 set -euo pipefail
 
 if [ $# -ne 2 ]; then
-    sed -n '2,24p' "$0" >&2
+    sed -n '2,28p' "$0" >&2
     exit 2
 fi
 BASE=$1
@@ -36,6 +40,7 @@ WARMUP=${WARMUP:-0.5}
 WORKLOADS=${WORKLOADS:-unary:0:16:h2:none unary:1024:256:h2:none unary:65536:16:h2:none server-stream:1024:16:h2:none ping-pong:1024:16:h2:none unary:1024:16:h3:none unary:0:256:h2:hop unary:0:256:h2:steer}
 OUT=${OUT:-benches/regress}
 PORT=${PORT:-52051}
+CLIENT_DIR=${CLIENT_DIR:-}
 
 mkdir -p "$OUT"
 RAW=$OUT/raw.tsv
@@ -56,7 +61,8 @@ port=$PORT
 # for the cleanup.)
 attempt() {
     local bin=$1 rpc=$2 size=$3 conc=$4 transport=$5 routing=$6
-    port=$((port + 1))
+    # Two ports per run: `--routing bridge` puts its far end on port + 1.
+    port=$((port + 2))
     "$bin/compio-server" --addr "127.0.0.1:$port" --threads "$THREADS" \
         --transport "$transport" --routing "$routing" --tls-dir "$TLS" 2>"$LOG" &
     SERVER=$!
@@ -68,7 +74,7 @@ attempt() {
     done
     LINE=
     if [ -n "$up" ]; then
-        LINE=$(timeout $((${DURATION%.*} + 30)) "$bin/compio-client" --addr "127.0.0.1:$port" \
+        LINE=$(timeout $((${DURATION%.*} + 30)) "${CLIENT_DIR:-$bin}/compio-client" --addr "127.0.0.1:$port" \
             --threads "$THREADS" --rpc "$rpc" --size "$size" --concurrency "$conc" \
             --transport "$transport" --routing "$routing" --tls-dir "$TLS" \
             --duration "$DURATION" --warmup "$WARMUP" 2>/dev/null | grep '^RESULT' || true)
@@ -115,6 +121,7 @@ done
 
 fields=()
 for f in ${FIELDS:-}; do fields+=(--field "$f"); done
+[ -z "$CLIENT_DIR" ] || fields+=(--field "client_dir=$CLIENT_DIR")
 fields+=(--field "load=$(cut -d ' ' -f 1-3 /proc/loadavg)" --field "cpus=$(nproc)")
 "$HEAD/bench-compare" --input "$RAW" --markdown "$OUT/compare.md" --json "$OUT/compare.json" \
     --qps-threshold "${QPS_THRESHOLD:-0.10}" --p99-threshold "${P99_THRESHOLD:-0.25}" \
