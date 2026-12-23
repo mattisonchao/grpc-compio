@@ -26,6 +26,7 @@ use http::{HeaderMap, Response};
 use super::load::Buffered;
 use super::stream::{ServerStream, StreamGone};
 use crate::codec::Chunk;
+use crate::rt;
 
 /// How many response bytes may wait in the relay before the owner slot's
 /// sends wait for room: about one HTTP/2 frame window.
@@ -212,9 +213,11 @@ impl Relay {
 #[derive(Default)]
 struct Shared {
     relay: Relay,
-    /// The owner slot's call task, waiting for data, room or the end.
+    /// The owner slot's call task, waiting for data, room or the end:
+    /// woken from the accepting slot, so through [`rt::RemoteWaker`].
     owner: Option<Waker>,
-    /// The relay task on the accepting slot.
+    /// The relay task on the accepting slot: woken from the owner slot,
+    /// so through [`rt::RemoteWaker`].
     relayer: Option<Waker>,
 }
 
@@ -228,16 +231,26 @@ impl Handle {
     }
 }
 
-/// The stream a moved call gets on its owner slot. `Send`.
-pub(crate) struct RelayedStream(Handle);
+/// The stream a moved call gets on its owner slot, and the waker it gives
+/// the relay task to wake it with. `Send`.
+pub(crate) struct RelayedStream(Handle, Option<rt::RemoteWaker>);
 
 /// The accepting slot's end, which [`run`] drives.
 pub(crate) struct RelayEnd(Handle);
 
+/// The waker of `cx`'s task for the other slot to wake: through the wake
+/// gate, so a wake from that slot's thread never waits for this one, and
+/// is safe as this slot's runtime ends or while that thread panics. Kept
+/// in `kept` while the task stays the same.
+fn remote(kept: &mut Option<rt::RemoteWaker>, cx: &Context<'_>) -> Waker {
+    rt::RemoteWaker::store(kept, cx.waker());
+    kept.as_ref().expect("stored just above").waker().clone()
+}
+
 /// A new relay: the owner slot's stream, and the accepting slot's end.
 pub(crate) fn pair() -> (RelayedStream, RelayEnd) {
     let handle = Handle::default();
-    (RelayedStream(handle.clone()), RelayEnd(handle))
+    (RelayedStream(handle.clone(), None), RelayEnd(handle))
 }
 
 impl RelayedStream {
@@ -260,7 +273,7 @@ impl ServerStream for RelayedStream {
         match shared.relay.take_data() {
             Some(data) => Poll::Ready(data),
             None => {
-                shared.owner = Some(cx.waker().clone());
+                shared.owner = Some(remote(&mut self.1, cx));
                 Poll::Pending
             }
         }
@@ -275,7 +288,7 @@ impl ServerStream for RelayedStream {
         if shared.relay.is_gone() {
             return Poll::Ready(());
         }
-        shared.owner = Some(cx.waker().clone());
+        shared.owner = Some(remote(&mut self.1, cx));
         Poll::Pending
     }
 
@@ -289,7 +302,7 @@ impl ServerStream for RelayedStream {
             Err(gone) => Poll::Ready(Err(gone)),
             Ok(true) => Poll::Ready(Ok(())),
             Ok(false) => {
-                shared.owner = Some(cx.waker().clone());
+                shared.owner = Some(remote(&mut self.1, cx));
                 Poll::Pending
             }
         }
@@ -327,9 +340,10 @@ pub(crate) async fn run<S: ServerStream>(end: RelayEnd, mut stream: S, mut held:
         .lock()
         .relay
         .set_inbound_limit(stream.receive_window());
+    let mut wakes = None;
     poll_fn(|cx| {
         let mut shared = handle.lock();
-        shared.relayer = Some(cx.waker().clone());
+        shared.relayer = Some(remote(&mut wakes, cx));
         let mut wake_owner = false;
         let finished = step(&mut shared.relay, &mut stream, cx, &mut wake_owner);
         // What waits for the owner counts on this slot's budget.

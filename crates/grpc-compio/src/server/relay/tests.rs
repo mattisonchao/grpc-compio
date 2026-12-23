@@ -1,5 +1,7 @@
 use std::cell::RefCell;
+use std::pin::pin;
 use std::rc::Rc;
+use std::thread::ThreadId;
 use std::time::Duration;
 
 use super::*;
@@ -598,5 +600,97 @@ fn what_waits_for_the_owner_counts_on_the_budget() {
             .expect("the relay ends with the call")
             .unwrap();
         assert_eq!(load.buffered(), 0, "the owner took it");
+    });
+}
+
+/// Records the thread that woke it.
+#[derive(Default)]
+struct WokenOn(Mutex<Option<ThreadId>>);
+
+impl std::task::Wake for WokenOn {
+    fn wake(self: Arc<Self>) {
+        self.wake_by_ref();
+    }
+
+    fn wake_by_ref(self: &Arc<Self>) {
+        *self.0.lock().expect("not poisoned") = Some(std::thread::current().id());
+    }
+}
+
+impl WokenOn {
+    /// The thread that woke it, waiting a while for the wake.
+    async fn thread(&self) -> Option<ThreadId> {
+        for _ in 0..10_000 {
+            if let Some(thread) = *self.0.lock().expect("not poisoned") {
+                return Some(thread);
+            }
+            rt::sleep(Duration::from_millis(1)).await;
+        }
+        None
+    }
+}
+
+// The two ends of a relay run on two slots, so each wakes the other from
+// its own thread. Those wakes go through the wake gate: the woken task is
+// woken from its own thread, never through compio's bounded queue from the
+// other (and never while that runtime is being dropped, or from a thread
+// that panics).
+
+#[test]
+fn the_owner_wakes_the_relay_task_through_the_gate() {
+    rt::test(|| async {
+        let (mut owner, end) = pair();
+        let mut relaying = pin!(run(end, Fake::default(), None));
+        let woken_on = Arc::new(WokenOn::default());
+        let waker = Waker::from(woken_on.clone());
+        assert!(
+            relaying
+                .as_mut()
+                .poll(&mut Context::from_waker(&waker))
+                .is_pending(),
+            "nothing to relay yet",
+        );
+        std::thread::spawn(move || {
+            owner.send_headers(Response::new(()), false).unwrap();
+            owner
+        })
+        .join()
+        .expect("the owner slot ran");
+        assert_eq!(
+            woken_on.thread().await,
+            Some(std::thread::current().id()),
+            "woken from the owner slot's thread, through compio's queue",
+        );
+    });
+}
+
+#[test]
+fn the_relay_task_wakes_the_owner_through_the_gate() {
+    rt::test(|| async {
+        let (mut owner, end) = pair();
+        let woken_on = Arc::new(WokenOn::default());
+        let waker = Waker::from(woken_on.clone());
+        assert!(
+            owner
+                .poll_data(&mut Context::from_waker(&waker))
+                .is_pending(),
+            "no request data yet",
+        );
+        std::thread::spawn(move || {
+            let fake = Fake::default();
+            fake.push(b"hello");
+            let mut relaying = pin!(run(end, fake, None));
+            let _ = relaying
+                .as_mut()
+                .poll(&mut Context::from_waker(Waker::noop()));
+        })
+        .join()
+        .expect("the accepting slot ran");
+        assert_eq!(
+            woken_on.thread().await,
+            Some(std::thread::current().id()),
+            "woken from the accepting slot's thread, through compio's queue",
+        );
+        drop(owner);
     });
 }
