@@ -249,6 +249,33 @@ fn shutdown_with_grace_ends_every_server_in_turn() {
     });
 }
 
+/// The same on servers that serve a listener of their own on each slot.
+#[test]
+fn shutdown_with_grace_reaches_servers_on_own_listeners() {
+    rt::test(|| async {
+        let sleeper = Sleeper::default();
+        let service = sleeper.clone();
+        let (handle, addrs) = crate::common::on_own_ports(2, move |_slot| {
+            Server::builder().add_service(service.clone())
+        })
+        .await;
+        let calls: Vec<_> = addrs
+            .into_iter()
+            .map(|addr| rt::spawn(sleep_call(addr)))
+            .collect();
+        while sleeper.0.load(std::sync::atomic::Ordering::SeqCst) < 2 {
+            rt::sleep(Duration::from_millis(1)).await;
+        }
+        let start = rt::now();
+        handle.shutdown_with_grace(GRACE);
+        handle.await.unwrap();
+        about_the_grace(rt::now() - start);
+        for call in calls {
+            assert_eq!(call.await.unwrap().code(), grpc_compio::Code::Cancelled);
+        }
+    });
+}
+
 /// CPUs that can't be had fail before anything binds.
 #[test]
 fn impossible_cpus_fail_before_binding() {

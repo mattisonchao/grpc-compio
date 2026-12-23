@@ -15,7 +15,7 @@ use crate::common::placements::{HashPlacement, shard_router};
 use std::cell::Cell;
 use std::net::SocketAddr;
 use std::rc::Rc;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::task::{Poll, Waker};
 use std::time::Duration;
@@ -105,8 +105,11 @@ fn hint(metadata: &MetadataMap) -> Option<u32> {
 struct Probe {
     /// Every call an observer saw end: the slot, the method and the code.
     ended: Mutex<Vec<(u32, String, Code)>>,
-    /// Handlers of `Sleep` that were dropped before they finished.
+    /// Handlers of `Sleep` that ran, and those dropped before they finished.
+    sleeping: AtomicU32,
     sleepers_dropped: AtomicU32,
+    /// The slots whose server ended.
+    servers_ended: Mutex<Vec<u32>>,
     /// The deadline `Deadline` saw, as the time left when it ran, and on
     /// which slot.
     deadline: Mutex<Option<(u32, Option<Duration>)>>,
@@ -122,8 +125,18 @@ impl Drop for Sleeper {
     }
 }
 
+/// Dropped with its slot's server.
+struct ServerEnd(u32, Arc<Probe>);
+
+impl Drop for ServerEnd {
+    fn drop(&mut self) {
+        self.1.servers_ended.lock().unwrap().push(self.0);
+    }
+}
+
 /// The test service, built on each slot; every answer names that slot.
 struct Shard {
+    _end: ServerEnd,
     slot: u32,
     probe: Arc<Probe>,
 }
@@ -225,6 +238,7 @@ impl Service for Shard {
             "/test.Shard/Sleep" => {
                 let probe = self.probe.clone();
                 grpc.unary(call, move |_req| async move {
+                    probe.sleeping.fetch_add(1, Ordering::SeqCst);
                     let _sleeper = Sleeper(probe);
                     rt::sleep(Duration::from_secs(3600)).await;
                     Ok(Response::new(msg(0)))
@@ -330,6 +344,18 @@ impl CallSpan for Span {
     }
 }
 
+/// An HTTP/3 client of the slot at `addr`.
+fn connect_to(addr: SocketAddr, tls: ClientTlsConfig) -> Client<Channel> {
+    let endpoint = Endpoint::from_shared(format!("https://{addr}"))
+        .unwrap()
+        .http3(true)
+        .tls_config(tls)
+        .unwrap();
+    Client::new(endpoint.connect_lazy())
+        .max_decoding_message_size(LIMIT)
+        .max_encoding_message_size(LIMIT)
+}
+
 /// `n` slots, each serving HTTP/3 on its own UDP port.
 struct Cluster {
     addrs: Vec<SocketAddr>,
@@ -357,7 +383,11 @@ impl Cluster {
                         probe: probe.clone(),
                     })
                     .route_by(HashPlacement::new(n), shard_router)
-                    .add_service(Shard { slot, probe });
+                    .add_service(Shard {
+                        slot,
+                        _end: ServerEnd(slot, probe.clone()),
+                        probe,
+                    });
                 Ok::<_, BoxError>(server)
             })
             .serve();
@@ -374,14 +404,7 @@ impl Cluster {
 
     /// A client of slot `slot`, taking messages up to [`LIMIT`].
     fn client(&self, slot: u32) -> Client<Channel> {
-        let endpoint = Endpoint::from_shared(format!("https://{}", self.addrs[slot as usize]))
-            .unwrap()
-            .http3(true)
-            .tls_config(self.client_tls.clone())
-            .unwrap();
-        Client::new(endpoint.connect_lazy())
-            .max_decoding_message_size(LIMIT)
-            .max_encoding_message_size(LIMIT)
+        connect_to(self.addrs[slot as usize], self.client_tls.clone())
     }
 
     /// The calls to `method` the observers saw end.
@@ -416,16 +439,23 @@ impl Cluster {
         rt::block_on(self.slots).unwrap();
     }
 
-    /// Stops every slot, which must finish within `limit`; how long it
-    /// took. It runs on a runtime of its own, so the client can't close its
-    /// connection meanwhile: the slots finish only once no call is left open
-    /// on it.
-    fn stop_within(self, limit: Duration) -> Duration {
+    /// Shuts the slots down and waits until slot `slot`'s server has ended,
+    /// which it must within `limit`. Another slot that still runs a call of
+    /// its own serves on meanwhile, so its end doesn't cut off a call it owns
+    /// for `slot`. It blocks the calling thread, so a client on it can't
+    /// close its connection: the slot finishes only once no call is left open
+    /// on that connection.
+    fn slot_ends_within(&self, slot: u32, limit: Duration) {
         let start = rt::now();
         self.slots.shutdown();
-        let ended = rt::block_on(rt::timeout(limit, self.slots));
-        ended.expect("a call is still open").unwrap();
-        rt::now() - start
+        while !self.probe.servers_ended.lock().unwrap().contains(&slot) {
+            assert!(
+                rt::now() - start < limit,
+                "slot {slot} did not stop within {limit:?}: a call is still open"
+            );
+            // Blocks the thread, and the client's runtime on it, on purpose.
+            std::thread::sleep(Duration::from_millis(10));
+        }
     }
 }
 

@@ -33,8 +33,7 @@ fn assert_config_error(result: Result<(), Error>) {
     }
 }
 
-/// Before it binds: an address in use, or HTTP/3 without TLS, still gives the
-/// configuration error.
+/// Before it binds: an address in use still gives the configuration error.
 #[test]
 fn route_by_without_slots_is_a_config_error() {
     rt::test(|| async {
@@ -48,5 +47,22 @@ fn route_by_without_slots_is_a_config_error() {
             .listener(taken)
             .serve_with_shutdown(stopped);
         assert_config_error(served.await);
+    });
+}
+
+/// HTTP/3 checks the settings first too: before binding UDP, and before the
+/// missing TLS config would fail it with `Error::Tls`.
+#[cfg(feature = "http3")]
+#[test]
+fn http3_with_route_by_and_no_slots_is_a_config_error() {
+    rt::test(|| async {
+        let any = "127.0.0.1:0".parse().unwrap();
+        let http3: [fn(Server) -> Server; 2] = [|s| s.http3(true), |s| s.http3_only(true)];
+        for http3 in http3 {
+            let router = http3(Server::builder().listen(any))
+                .route_by(HashPlacement::new(2), shard_router)
+                .fallback(Okay);
+            assert_config_error(router.serve().await);
+        }
     });
 }

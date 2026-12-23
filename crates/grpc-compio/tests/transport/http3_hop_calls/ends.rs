@@ -37,11 +37,40 @@ fn http3_client_cancel_mid_stream_reaches_the_owner_and_frees_the_relay() {
         assert_from(&reply.into_inner().text, 1);
         c
     });
-    // The client stays connected (and, blocked here, can't close): the
-    // slots drain and stop only once the cancelled call and its relay have
-    // ended.
-    let took = cluster.stop_within(Duration::from_secs(10));
-    assert!(took < Duration::from_secs(5), "took {took:?} to stop");
+    // The client stays connected (and, blocked here, can't close), and the
+    // owner slot serves on, for a call of its own: the accepting slot drains
+    // and stops only once the relay of the cancelled call has ended.
+    let release = Arc::new(AtomicBool::new(false));
+    let own_call = {
+        let (addr, tls) = (cluster.addrs[1], cluster.client_tls.clone());
+        let release = release.clone();
+        std::thread::spawn(move || {
+            rt::block_on(async {
+                let own = connect_to(addr, tls);
+                let call = own.unary(keyed(msg(0), key), "/test.Shard/Sleep", Codec::default());
+                let released = async {
+                    while !release.load(Ordering::Acquire) {
+                        rt::sleep(Duration::from_millis(5)).await;
+                    }
+                };
+                futures_util::pin_mut!(call, released);
+                let first = futures_util::future::select(call, released).await;
+                assert!(
+                    matches!(first, futures_util::future::Either::Right(_)),
+                    "the owner's own call ended before it was released"
+                );
+                own.inner().close();
+            });
+        })
+    };
+    while cluster.probe.sleeping.load(Ordering::SeqCst) == 0 {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    cluster.slot_ends_within(0, Duration::from_secs(5));
+    assert_eq!(cluster.probe.sleepers_dropped.load(Ordering::SeqCst), 0);
+    release.store(true, Ordering::Release);
+    own_call.join().unwrap();
+    cluster.stop();
     drop(c);
 }
 

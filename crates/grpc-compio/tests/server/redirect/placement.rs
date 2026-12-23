@@ -227,7 +227,7 @@ fn a_handed_call_runs_where_the_slot_that_has_it_says() {
 }
 
 /// One slot's placement: looks up as [`Says`], and resolves by the call:
-/// `NewTerm` places the key on slot 1, any other method doesn't.
+/// `Create` places the key on slot 1, any other method doesn't.
 #[derive(Clone)]
 struct ByMethod {
     says: Says,
@@ -251,7 +251,7 @@ impl Placement for ByMethod {
         let shard = shard.to_str().unwrap().to_owned();
         let call = (self.me.get(), req.path().to_owned(), shard);
         self.resolved.lock().unwrap().push(call);
-        let creates = req.path().ends_with("/NewTerm");
+        let creates = req.path().ends_with("/Create");
         Box::pin(async move { creates.then_some(SlotId::new(1)) })
     }
 }
@@ -265,20 +265,20 @@ fn resolve_places_a_key_only_for_a_call_that_creates_it() {
         // The method, what slots 0 (which accepts) and 1 look up, which slot
         // resolves, which runs the call, and the owner the response names.
         let cases = [
-            ("Read", vec![Lookup::Miss], vec![to(1)], 0, 0, None),
-            ("NewTerm", vec![Lookup::Miss], vec![to(1)], 0, 1, Some(1)),
+            ("Get", vec![Lookup::Miss], vec![to(1)], 0, 0, None),
+            ("Create", vec![Lookup::Miss], vec![to(1)], 0, 1, Some(1)),
             // The owner misses.
-            ("NewTerm", vec![to(1)], vec![Lookup::Miss], 1, 1, Some(1)),
+            ("Create", vec![to(1)], vec![Lookup::Miss], 1, 1, Some(1)),
             // A stale owner gives it back.
             (
-                "NewTerm",
+                "Create",
                 vec![to(1), Lookup::Miss],
                 vec![to(0), to(1)],
                 0,
                 1,
                 Some(1),
             ),
-            ("Read", vec![to(1), Lookup::Miss], vec![to(0)], 0, 0, None),
+            ("Get", vec![to(1), Lookup::Miss], vec![to(0)], 0, 0, None),
         ];
         for (method, zero, one, resolves, ran, named) in cases {
             let says = [zero, one];
