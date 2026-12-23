@@ -168,7 +168,11 @@ impl fmt::Debug for OtelObserver {
 
 impl OtelObserver {
     /// A server observer, recording into instruments of `provider`'s
-    /// `grpc-compio` meter.
+    /// `grpc-compio` meter. Keep the provider alive for as long as you
+    /// export: once the app's last `SdkMeterProvider` handle drops, the SDK
+    /// shuts it down and its series (the counters) leave the exporter. Keep
+    /// one in `main`, or clone it (cheaply) into the closures that build
+    /// observers.
     pub fn new<P: MeterProvider + ?Sized>(provider: &P) -> Self {
         let meter = attributes::nano_meter(provider);
         OtelObserver {

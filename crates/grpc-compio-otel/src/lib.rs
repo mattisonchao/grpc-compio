@@ -72,6 +72,11 @@
 //! - **One provider per process.** nanometer's metrics are process-wide: a
 //!   metric exports through the provider of the first observer that made
 //!   it. Give every observer the same provider.
+//! - **Keep the provider alive for as long as you export.** Once the app's
+//!   last `SdkMeterProvider` handle drops, the SDK shuts it down: its
+//!   series (the counters, `OtelSlots`'s gauges, `OtelMetrics`) leave the
+//!   exporter, while `HistogramCollector`'s histograms stay. Keep one in
+//!   `main`, or clone it (cheaply) into the closures that build observers.
 //! - **Durations** use nanometer's latency buckets: five per decade from
 //!   100 ns to 63 s (Renard's R5: 100, 160, 250, 400, 630 ns, 1 µs, ...),
 //!   fixed, and not A66's. Sizes and retry counts keep A66's and A96's

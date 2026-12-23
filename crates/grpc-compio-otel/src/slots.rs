@@ -41,6 +41,11 @@ use crate::attributes::{self, SLOT, SLOTS};
 /// - **Registered for good.** The metrics stay registered as long as the
 ///   provider, whatever happens to the `OtelSlots` value, and report the
 ///   counts a set left after it stops.
+/// - **Keep the provider alive for as long as you export.** When the app's
+///   last `SdkMeterProvider` handle drops, the SDK shuts it down and these
+///   series leave the exporter (a Prometheus registry keeps only
+///   `HistogramCollector`'s histograms). The provider is cheap to clone:
+///   keep one in `main`, or clone it into the `add_server` closures.
 ///
 /// ```no_run
 /// use grpc_compio::server::{Server, Slot, Slots};
