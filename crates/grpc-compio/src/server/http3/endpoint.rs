@@ -27,8 +27,16 @@ pub(super) async fn run(
         let waiter = closing.watch();
         let mut signal = pin!(signal);
         let mut signalled = false;
+        // Polled whenever this task wakes, which it shares with HTTP/2 when
+        // both are served (see `AcceptGate`).
+        let mut gate = AcceptGate::default();
         let mut accepting = pin!(async {
-            while let Some(Some(incoming)) = waiter.until(endpoint.wait_incoming()).await {
+            loop {
+                let next =
+                    poll_fn(|cx| gate.poll(cx, |cx| pin!(endpoint.wait_incoming()).poll(cx)));
+                let Some(Some(incoming)) = waiter.until(next).await else {
+                    break;
+                };
                 let connection = serve_connection(
                     incoming,
                     local,
