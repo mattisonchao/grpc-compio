@@ -420,6 +420,7 @@ pub const grpc_compio_xds::control_plane::AdsServer::NAME: &'static str
 impl grpc_compio::server::Service for grpc_compio_xds::control_plane::AdsServer
 pub fn grpc_compio_xds::control_plane::AdsServer::call<'a>(&'a self, grpc_compio::server::service_call::Call) -> impl core::future::future::Future<Output = grpc_compio::status::Status> + 'a
 pub fn grpc_compio_xds::control_plane::AdsServer::call_type(&self, &str) -> core::option::Option<grpc_compio::service::observer::CallType>
+pub fn grpc_compio_xds::control_plane::AdsServer::is_idempotent(&self, &str) -> bool
 pub fn grpc_compio_xds::control_plane::AdsServer::request_settings(&self) -> grpc_compio::server::request_settings::RequestSettings
 #[non_exhaustive] pub struct grpc_compio_xds::control_plane::ClusterLoad
 pub grpc_compio_xds::control_plane::ClusterLoad::cluster: alloc::string::String
@@ -448,6 +449,7 @@ pub const grpc_compio_xds::control_plane::LrsServer::NAME: &'static str
 impl grpc_compio::server::Service for grpc_compio_xds::control_plane::LrsServer
 pub fn grpc_compio_xds::control_plane::LrsServer::call<'a>(&'a self, grpc_compio::server::service_call::Call) -> impl core::future::future::Future<Output = grpc_compio::status::Status> + 'a
 pub fn grpc_compio_xds::control_plane::LrsServer::call_type(&self, &str) -> core::option::Option<grpc_compio::service::observer::CallType>
+pub fn grpc_compio_xds::control_plane::LrsServer::is_idempotent(&self, &str) -> bool
 pub fn grpc_compio_xds::control_plane::LrsServer::request_settings(&self) -> grpc_compio::server::request_settings::RequestSettings
 pub struct grpc_compio_xds::control_plane::NoDelta
 impl futures_core::stream::Stream for grpc_compio_xds::control_plane::NoDelta
