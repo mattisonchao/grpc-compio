@@ -2610,6 +2610,16 @@ impl core::fmt::Debug for grpc_compio::server::HandlerPanics
 pub fn grpc_compio::server::HandlerPanics::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl core::marker::Copy for grpc_compio::server::HandlerPanics
 impl core::marker::StructuralPartialEq for grpc_compio::server::HandlerPanics
+#[non_exhaustive] pub enum grpc_compio::server::HttpBodyError
+pub grpc_compio::server::HttpBodyError::Read(grpc_compio::BoxError)
+#[non_exhaustive] pub grpc_compio::server::HttpBodyError::TooLarge
+pub grpc_compio::server::HttpBodyError::TooLarge::limit: usize
+impl core::error::Error for grpc_compio::server::HttpBodyError
+pub fn grpc_compio::server::HttpBodyError::source(&self) -> core::option::Option<&(dyn core::error::Error + 'static)>
+impl core::fmt::Debug for grpc_compio::server::HttpBodyError
+pub fn grpc_compio::server::HttpBodyError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for grpc_compio::server::HttpBodyError
+pub fn grpc_compio::server::HttpBodyError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 #[non_exhaustive] pub enum grpc_compio::server::MailErrorKind
 pub grpc_compio::server::MailErrorKind::Full
 pub grpc_compio::server::MailErrorKind::NoBridge
@@ -2724,6 +2734,49 @@ impl core::fmt::Debug for grpc_compio::server::HandOverError
 pub fn grpc_compio::server::HandOverError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl core::fmt::Display for grpc_compio::server::HandOverError
 pub fn grpc_compio::server::HandOverError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub struct grpc_compio::server::HttpBody(_)
+impl grpc_compio::server::HttpBody
+pub async fn grpc_compio::server::HttpBody::collect(self, usize) -> core::result::Result<bytes::bytes::Bytes, grpc_compio::server::HttpBodyError>
+pub async fn grpc_compio::server::HttpBody::data(&mut self) -> core::option::Option<core::result::Result<bytes::bytes::Bytes, grpc_compio::server::HttpBodyError>>
+pub fn grpc_compio::server::HttpBody::empty() -> Self
+pub fn grpc_compio::server::HttpBody::size_hint(&self) -> core::option::Option<u64>
+impl core::convert::From<&'static str> for grpc_compio::server::HttpBody
+pub fn grpc_compio::server::HttpBody::from(&'static str) -> Self
+impl core::convert::From<alloc::string::String> for grpc_compio::server::HttpBody
+pub fn grpc_compio::server::HttpBody::from(alloc::string::String) -> Self
+impl core::convert::From<alloc::vec::Vec<u8>> for grpc_compio::server::HttpBody
+pub fn grpc_compio::server::HttpBody::from(alloc::vec::Vec<u8>) -> Self
+impl core::convert::From<bytes::bytes::Bytes> for grpc_compio::server::HttpBody
+pub fn grpc_compio::server::HttpBody::from(bytes::bytes::Bytes) -> Self
+impl core::default::Default for grpc_compio::server::HttpBody
+pub fn grpc_compio::server::HttpBody::default() -> Self
+impl core::fmt::Debug for grpc_compio::server::HttpBody
+pub fn grpc_compio::server::HttpBody::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub struct grpc_compio::server::HttpServer
+impl grpc_compio::server::HttpServer
+pub fn grpc_compio::server::HttpServer::add_service(self, &str, impl grpc_compio::server::HttpService) -> Self
+pub fn grpc_compio::server::HttpServer::authenticate(self, impl grpc_compio::server::Authenticate) -> Self
+pub fn grpc_compio::server::HttpServer::builder() -> Self
+pub fn grpc_compio::server::HttpServer::connection_gate(self, impl grpc_compio::server::ConnectionGate) -> Self
+pub fn grpc_compio::server::HttpServer::handler_panics(self, grpc_compio::server::HandlerPanics) -> Self
+pub fn grpc_compio::server::HttpServer::handshake_timeout(self, impl core::convert::Into<core::option::Option<core::time::Duration>>) -> Self
+pub fn grpc_compio::server::HttpServer::listen(self, core::net::socket_addr::SocketAddr) -> Self
+pub fn grpc_compio::server::HttpServer::listener(self, grpc_compio::server::Listener) -> Self
+pub fn grpc_compio::server::HttpServer::max_connections(self, impl core::convert::Into<core::option::Option<usize>>) -> Self
+pub fn grpc_compio::server::HttpServer::max_header_size(self, impl core::convert::Into<core::option::Option<u32>>) -> Self
+pub fn grpc_compio::server::HttpServer::shutdown_grace(self, impl core::convert::Into<core::option::Option<core::time::Duration>>) -> Self
+pub fn grpc_compio::server::HttpServer::tcp_keepalive(self, impl core::convert::Into<core::option::Option<core::time::Duration>>) -> Self
+pub fn grpc_compio::server::HttpServer::tcp_keepalive_interval(self, impl core::convert::Into<core::option::Option<core::time::Duration>>) -> Self
+pub fn grpc_compio::server::HttpServer::tcp_keepalive_retries(self, impl core::convert::Into<core::option::Option<u32>>) -> Self
+pub fn grpc_compio::server::HttpServer::tcp_nodelay(self, bool) -> Self
+pub fn grpc_compio::server::HttpServer::tls_config(self, grpc_compio::transport::ServerTlsConfig) -> core::result::Result<Self, grpc_compio::transport::Error>
+impl grpc_compio::server::HttpServer
+pub async fn grpc_compio::server::HttpServer::serve(self) -> core::result::Result<(), grpc_compio::transport::Error>
+pub async fn grpc_compio::server::HttpServer::serve_with_shutdown(self, impl core::future::future::Future<Output = ()>) -> core::result::Result<(), grpc_compio::transport::Error>
+impl core::clone::Clone for grpc_compio::server::HttpServer
+pub fn grpc_compio::server::HttpServer::clone(&self) -> Self
+impl core::fmt::Debug for grpc_compio::server::HttpServer
+pub fn grpc_compio::server::HttpServer::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub struct grpc_compio::server::IncomingCall<'a>
 impl<'a> grpc_compio::server::IncomingCall<'a>
 pub fn grpc_compio::server::IncomingCall<'a>::auth_info(&self) -> core::option::Option<grpc_compio::credentials::AuthInfo>
@@ -3093,6 +3146,20 @@ impl<F: core::ops::function::Fn(&grpc_compio::server::IncomingConnection) -> grp
 pub fn F::admit(&self, &grpc_compio::server::IncomingConnection) -> grpc_compio::server::Admission
 pub trait grpc_compio::server::HttpAdapter: 'static
 pub fn grpc_compio::server::HttpAdapter::adapt(&self, &mut http::request::Parts) -> grpc_compio::server::Adapt
+pub trait grpc_compio::server::HttpRequestExt: grpc_compio::server::http_server::request_ext::sealed::Sealed
+pub fn grpc_compio::server::HttpRequestExt::auth_info(&self) -> core::option::Option<grpc_compio::credentials::AuthInfo>
+pub fn grpc_compio::server::HttpRequestExt::local_addr(&self) -> core::option::Option<core::net::socket_addr::SocketAddr>
+pub fn grpc_compio::server::HttpRequestExt::peer_certs(&self) -> core::option::Option<alloc::rcs::arc::Arc<alloc::vec::Vec<rustls_pki_types::CertificateDer<'static>>>>
+pub fn grpc_compio::server::HttpRequestExt::remote_addr(&self) -> core::option::Option<core::net::socket_addr::SocketAddr>
+impl<T> grpc_compio::server::HttpRequestExt for http::request::Request<T>
+pub fn http::request::Request<T>::auth_info(&self) -> core::option::Option<grpc_compio::credentials::AuthInfo>
+pub fn http::request::Request<T>::local_addr(&self) -> core::option::Option<core::net::socket_addr::SocketAddr>
+pub fn http::request::Request<T>::peer_certs(&self) -> core::option::Option<alloc::rcs::arc::Arc<alloc::vec::Vec<rustls_pki_types::CertificateDer<'static>>>>
+pub fn http::request::Request<T>::remote_addr(&self) -> core::option::Option<core::net::socket_addr::SocketAddr>
+pub trait grpc_compio::server::HttpService: 'static
+pub fn grpc_compio::server::HttpService::call(&self, http::request::Request<grpc_compio::server::HttpBody>) -> impl core::future::future::Future<Output = http::response::Response<grpc_compio::server::HttpBody>>
+impl<F> grpc_compio::server::HttpService for F where F: core::ops::async_function::AsyncFn(http::request::Request<grpc_compio::server::HttpBody>) -> http::response::Response<grpc_compio::server::HttpBody> + 'static
+pub fn F::call(&self, http::request::Request<grpc_compio::server::HttpBody>) -> impl core::future::future::Future<Output = http::response::Response<grpc_compio::server::HttpBody>>
 pub trait grpc_compio::server::IntoMailbox<M, Kind>: grpc_compio::server::slots::into::sealed::MakesMailbox<M, Kind>
 impl<T: grpc_compio::server::slots::into::sealed::MakesMailbox<M, Kind>, M, Kind> grpc_compio::server::IntoMailbox<M, Kind> for T
 pub trait grpc_compio::server::IntoServer<Kind>: grpc_compio::server::slots::into::sealed::MakesServer<Kind>
@@ -3314,6 +3381,16 @@ impl core::fmt::Debug for grpc_compio::server::HandlerPanics
 pub fn grpc_compio::server::HandlerPanics::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl core::marker::Copy for grpc_compio::server::HandlerPanics
 impl core::marker::StructuralPartialEq for grpc_compio::server::HandlerPanics
+#[non_exhaustive] pub enum grpc_compio::transport::server::HttpBodyError
+pub grpc_compio::transport::server::HttpBodyError::Read(grpc_compio::BoxError)
+#[non_exhaustive] pub grpc_compio::transport::server::HttpBodyError::TooLarge
+pub grpc_compio::transport::server::HttpBodyError::TooLarge::limit: usize
+impl core::error::Error for grpc_compio::server::HttpBodyError
+pub fn grpc_compio::server::HttpBodyError::source(&self) -> core::option::Option<&(dyn core::error::Error + 'static)>
+impl core::fmt::Debug for grpc_compio::server::HttpBodyError
+pub fn grpc_compio::server::HttpBodyError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for grpc_compio::server::HttpBodyError
+pub fn grpc_compio::server::HttpBodyError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 #[non_exhaustive] pub enum grpc_compio::transport::server::MailErrorKind
 pub grpc_compio::transport::server::MailErrorKind::Full
 pub grpc_compio::transport::server::MailErrorKind::NoBridge
@@ -3428,6 +3505,49 @@ impl core::fmt::Debug for grpc_compio::server::HandOverError
 pub fn grpc_compio::server::HandOverError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl core::fmt::Display for grpc_compio::server::HandOverError
 pub fn grpc_compio::server::HandOverError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub struct grpc_compio::transport::server::HttpBody(_)
+impl grpc_compio::server::HttpBody
+pub async fn grpc_compio::server::HttpBody::collect(self, usize) -> core::result::Result<bytes::bytes::Bytes, grpc_compio::server::HttpBodyError>
+pub async fn grpc_compio::server::HttpBody::data(&mut self) -> core::option::Option<core::result::Result<bytes::bytes::Bytes, grpc_compio::server::HttpBodyError>>
+pub fn grpc_compio::server::HttpBody::empty() -> Self
+pub fn grpc_compio::server::HttpBody::size_hint(&self) -> core::option::Option<u64>
+impl core::convert::From<&'static str> for grpc_compio::server::HttpBody
+pub fn grpc_compio::server::HttpBody::from(&'static str) -> Self
+impl core::convert::From<alloc::string::String> for grpc_compio::server::HttpBody
+pub fn grpc_compio::server::HttpBody::from(alloc::string::String) -> Self
+impl core::convert::From<alloc::vec::Vec<u8>> for grpc_compio::server::HttpBody
+pub fn grpc_compio::server::HttpBody::from(alloc::vec::Vec<u8>) -> Self
+impl core::convert::From<bytes::bytes::Bytes> for grpc_compio::server::HttpBody
+pub fn grpc_compio::server::HttpBody::from(bytes::bytes::Bytes) -> Self
+impl core::default::Default for grpc_compio::server::HttpBody
+pub fn grpc_compio::server::HttpBody::default() -> Self
+impl core::fmt::Debug for grpc_compio::server::HttpBody
+pub fn grpc_compio::server::HttpBody::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub struct grpc_compio::transport::server::HttpServer
+impl grpc_compio::server::HttpServer
+pub fn grpc_compio::server::HttpServer::add_service(self, &str, impl grpc_compio::server::HttpService) -> Self
+pub fn grpc_compio::server::HttpServer::authenticate(self, impl grpc_compio::server::Authenticate) -> Self
+pub fn grpc_compio::server::HttpServer::builder() -> Self
+pub fn grpc_compio::server::HttpServer::connection_gate(self, impl grpc_compio::server::ConnectionGate) -> Self
+pub fn grpc_compio::server::HttpServer::handler_panics(self, grpc_compio::server::HandlerPanics) -> Self
+pub fn grpc_compio::server::HttpServer::handshake_timeout(self, impl core::convert::Into<core::option::Option<core::time::Duration>>) -> Self
+pub fn grpc_compio::server::HttpServer::listen(self, core::net::socket_addr::SocketAddr) -> Self
+pub fn grpc_compio::server::HttpServer::listener(self, grpc_compio::server::Listener) -> Self
+pub fn grpc_compio::server::HttpServer::max_connections(self, impl core::convert::Into<core::option::Option<usize>>) -> Self
+pub fn grpc_compio::server::HttpServer::max_header_size(self, impl core::convert::Into<core::option::Option<u32>>) -> Self
+pub fn grpc_compio::server::HttpServer::shutdown_grace(self, impl core::convert::Into<core::option::Option<core::time::Duration>>) -> Self
+pub fn grpc_compio::server::HttpServer::tcp_keepalive(self, impl core::convert::Into<core::option::Option<core::time::Duration>>) -> Self
+pub fn grpc_compio::server::HttpServer::tcp_keepalive_interval(self, impl core::convert::Into<core::option::Option<core::time::Duration>>) -> Self
+pub fn grpc_compio::server::HttpServer::tcp_keepalive_retries(self, impl core::convert::Into<core::option::Option<u32>>) -> Self
+pub fn grpc_compio::server::HttpServer::tcp_nodelay(self, bool) -> Self
+pub fn grpc_compio::server::HttpServer::tls_config(self, grpc_compio::transport::ServerTlsConfig) -> core::result::Result<Self, grpc_compio::transport::Error>
+impl grpc_compio::server::HttpServer
+pub async fn grpc_compio::server::HttpServer::serve(self) -> core::result::Result<(), grpc_compio::transport::Error>
+pub async fn grpc_compio::server::HttpServer::serve_with_shutdown(self, impl core::future::future::Future<Output = ()>) -> core::result::Result<(), grpc_compio::transport::Error>
+impl core::clone::Clone for grpc_compio::server::HttpServer
+pub fn grpc_compio::server::HttpServer::clone(&self) -> Self
+impl core::fmt::Debug for grpc_compio::server::HttpServer
+pub fn grpc_compio::server::HttpServer::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub struct grpc_compio::transport::server::IncomingCall<'a>
 impl<'a> grpc_compio::server::IncomingCall<'a>
 pub fn grpc_compio::server::IncomingCall<'a>::auth_info(&self) -> core::option::Option<grpc_compio::credentials::AuthInfo>
@@ -3797,6 +3917,20 @@ impl<F: core::ops::function::Fn(&grpc_compio::server::IncomingConnection) -> grp
 pub fn F::admit(&self, &grpc_compio::server::IncomingConnection) -> grpc_compio::server::Admission
 pub trait grpc_compio::transport::server::HttpAdapter: 'static
 pub fn grpc_compio::transport::server::HttpAdapter::adapt(&self, &mut http::request::Parts) -> grpc_compio::server::Adapt
+pub trait grpc_compio::transport::server::HttpRequestExt: grpc_compio::server::http_server::request_ext::sealed::Sealed
+pub fn grpc_compio::transport::server::HttpRequestExt::auth_info(&self) -> core::option::Option<grpc_compio::credentials::AuthInfo>
+pub fn grpc_compio::transport::server::HttpRequestExt::local_addr(&self) -> core::option::Option<core::net::socket_addr::SocketAddr>
+pub fn grpc_compio::transport::server::HttpRequestExt::peer_certs(&self) -> core::option::Option<alloc::rcs::arc::Arc<alloc::vec::Vec<rustls_pki_types::CertificateDer<'static>>>>
+pub fn grpc_compio::transport::server::HttpRequestExt::remote_addr(&self) -> core::option::Option<core::net::socket_addr::SocketAddr>
+impl<T> grpc_compio::server::HttpRequestExt for http::request::Request<T>
+pub fn http::request::Request<T>::auth_info(&self) -> core::option::Option<grpc_compio::credentials::AuthInfo>
+pub fn http::request::Request<T>::local_addr(&self) -> core::option::Option<core::net::socket_addr::SocketAddr>
+pub fn http::request::Request<T>::peer_certs(&self) -> core::option::Option<alloc::rcs::arc::Arc<alloc::vec::Vec<rustls_pki_types::CertificateDer<'static>>>>
+pub fn http::request::Request<T>::remote_addr(&self) -> core::option::Option<core::net::socket_addr::SocketAddr>
+pub trait grpc_compio::transport::server::HttpService: 'static
+pub fn grpc_compio::transport::server::HttpService::call(&self, http::request::Request<grpc_compio::server::HttpBody>) -> impl core::future::future::Future<Output = http::response::Response<grpc_compio::server::HttpBody>>
+impl<F> grpc_compio::server::HttpService for F where F: core::ops::async_function::AsyncFn(http::request::Request<grpc_compio::server::HttpBody>) -> http::response::Response<grpc_compio::server::HttpBody> + 'static
+pub fn F::call(&self, http::request::Request<grpc_compio::server::HttpBody>) -> impl core::future::future::Future<Output = http::response::Response<grpc_compio::server::HttpBody>>
 pub trait grpc_compio::transport::server::IntoMailbox<M, Kind>: grpc_compio::server::slots::into::sealed::MakesMailbox<M, Kind>
 impl<T: grpc_compio::server::slots::into::sealed::MakesMailbox<M, Kind>, M, Kind> grpc_compio::server::IntoMailbox<M, Kind> for T
 pub trait grpc_compio::transport::server::IntoServer<Kind>: grpc_compio::server::slots::into::sealed::MakesServer<Kind>
