@@ -16,7 +16,10 @@
 //! tenants, thermal state, frequency scaling), because both builds see it
 //! within seconds of each other; the median and the sign test ignore the
 //! occasional outlier round. A workload whose head run fails or reports
-//! errors where the base run didn't is flagged as broken.
+//! errors where the base run didn't is flagged as broken. A workload the
+//! base build can't run at all (a routing newer than the base) is listed
+//! as new, with the head's numbers alone; one only the head can't run is
+//! broken.
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -50,6 +53,18 @@ pub struct Run {
     pub errors: u64,
 }
 
+/// What became of one side of one round.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Outcome {
+    /// The run produced numbers.
+    Ran(Run),
+    /// The run failed (`-`).
+    Failed,
+    /// The build, or the client that drives it, doesn't know the
+    /// workload (`unsupported`), so it wasn't run.
+    Unsupported,
+}
+
 /// The thresholds of a verdict.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Thresholds {
@@ -80,8 +95,13 @@ pub enum Verdict {
     Improved,
     /// Consistently worse than a threshold.
     Regressed,
-    /// The head build failed or reported errors where the base didn't.
+    /// The head build failed or reported errors where the base didn't, or
+    /// can't run a workload the base runs.
     Broken,
+    /// The base build (or the client that drives it) can't run the
+    /// workload, such as a routing newer than the base: nothing to compare
+    /// with. The head's numbers, if it ran, are listed alone.
+    New,
 }
 
 impl Verdict {
@@ -91,6 +111,7 @@ impl Verdict {
             Verdict::Improved => "improved",
             Verdict::Regressed => "regressed",
             Verdict::Broken => "broken",
+            Verdict::New => "new: no base",
         }
     }
 }
@@ -121,13 +142,15 @@ pub struct Comparison {
 /// Every run of one workload, by round and side.
 #[derive(Debug, Default)]
 struct Pairs {
-    base: BTreeMap<u32, Option<Run>>,
-    head: BTreeMap<u32, Option<Run>>,
+    base: BTreeMap<u32, Outcome>,
+    head: BTreeMap<u32, Outcome>,
 }
 
 /// Reads `regress.sh`'s lines: `round, side, RESULT, framework, workload,
 /// size, concurrency, qps, p50, p99, p999, errors`, tab-separated. A run
-/// whose numbers are `-` failed. Other lines are ignored.
+/// whose numbers are `-` failed; one whose throughput is `unsupported`
+/// wasn't run, as its build doesn't know the workload. Other lines are
+/// ignored.
 fn parse(input: &str) -> Result<BTreeMap<Workload, Pairs>, String> {
     let mut workloads: BTreeMap<Workload, Pairs> = BTreeMap::new();
     for (n, line) in input.lines().enumerate() {
@@ -147,8 +170,9 @@ fn parse(input: &str) -> Result<BTreeMap<Workload, Pairs>, String> {
             fields[9].parse::<f64>(),
             fields[11].parse::<u64>(),
         ) {
-            (Ok(qps), Ok(p99), Ok(errors)) => Some(Run { qps, p99, errors }),
-            _ => None,
+            _ if fields[7] == "unsupported" => Outcome::Unsupported,
+            (Ok(qps), Ok(p99), Ok(errors)) => Outcome::Ran(Run { qps, p99, errors }),
+            _ => Outcome::Failed,
         };
         let pairs = workloads.entry(workload).or_default();
         match fields[1] {
@@ -190,19 +214,48 @@ pub fn sign_test(k: usize, n: usize) -> f64 {
     tail / 2f64.powi(n as i32)
 }
 
+/// A workload its base can't run: the head's runs alone, nothing compared.
+fn new_workload(workload: Workload, head: &BTreeMap<u32, Outcome>) -> Comparison {
+    let mut head_qps: Vec<f64> = head
+        .values()
+        .filter_map(|o| match o {
+            Outcome::Ran(run) => Some(run.qps),
+            Outcome::Failed | Outcome::Unsupported => None,
+        })
+        .collect();
+    Comparison {
+        workload,
+        rounds: head_qps.len(),
+        qps_ratio: f64::NAN,
+        p99_ratio: f64::NAN,
+        base_qps: f64::NAN,
+        head_qps: median(&mut head_qps),
+        qps_p: f64::NAN,
+        p99_p: f64::NAN,
+        verdict: Verdict::New,
+    }
+}
+
 /// Compares every workload in `input` (see the module docs).
 pub fn compare(input: &str, thresholds: Thresholds) -> Result<Vec<Comparison>, String> {
     let mut out = Vec::new();
     for (workload, pairs) in parse(input)? {
+        let unsupported = |side: &BTreeMap<u32, Outcome>| {
+            !side.is_empty() && side.values().all(|o| *o == Outcome::Unsupported)
+        };
+        if unsupported(&pairs.base) {
+            out.push(new_workload(workload, &pairs.head));
+            continue;
+        }
         let mut qps = Vec::new();
         let mut p99 = Vec::new();
         let mut base_qps = Vec::new();
         let mut head_qps = Vec::new();
         let mut broken = false;
         for (round, base) in &pairs.base {
-            let Some(base) = base else { continue };
+            let Outcome::Ran(base) = base else { continue };
             match pairs.head.get(round) {
-                Some(Some(head)) => {
+                Some(Outcome::Ran(head)) => {
                     if head.errors > 0 && base.errors == 0 {
                         broken = true;
                     }
@@ -213,7 +266,7 @@ pub fn compare(input: &str, thresholds: Thresholds) -> Result<Vec<Comparison>, S
                         head_qps.push(head.qps);
                     }
                 }
-                Some(None) => broken = true,
+                Some(Outcome::Failed | Outcome::Unsupported) => broken = true,
                 None => {}
             }
         }
@@ -281,19 +334,35 @@ pub fn markdown(comparisons: &[Comparison], thresholds: Thresholds) -> String {
     for c in comparisons {
         let _ = writeln!(
             s,
-            "| {} | {} | {:.0} | {:.0} | {:.3} (p={:.3}) | {:.3} (p={:.3}) | {} |",
+            "| {} | {} | {} | {} | {} | {} | {} |",
             c.workload,
             c.rounds,
-            c.base_qps,
-            c.head_qps,
-            c.qps_ratio,
-            c.qps_p,
-            c.p99_ratio,
-            c.p99_p,
+            cell(c.base_qps, 0),
+            cell(c.head_qps, 0),
+            ratio_cell(c.qps_ratio, c.qps_p),
+            ratio_cell(c.p99_ratio, c.p99_p),
             c.verdict.as_str()
         );
     }
     s
+}
+
+/// `x` with `decimals` decimals, or `-` when there is no number.
+fn cell(x: f64, decimals: usize) -> String {
+    if x.is_finite() {
+        format!("{x:.decimals$}")
+    } else {
+        "-".to_string()
+    }
+}
+
+/// A ratio and its sign test's p-value, or `-` when nothing was compared.
+fn ratio_cell(ratio: f64, p: f64) -> String {
+    if ratio.is_finite() {
+        format!("{ratio:.3} (p={p:.3})")
+    } else {
+        "-".to_string()
+    }
 }
 
 fn json_number(x: f64) -> String {

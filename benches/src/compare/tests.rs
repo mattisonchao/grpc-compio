@@ -145,3 +145,51 @@ fn workloads_are_separate_and_sorted() {
     assert!(js.contains("\"verdict\":\"ok\""));
     assert_eq!(median(&mut [3.0, 1.0, 2.0, 4.0]), 2.5);
 }
+
+#[test]
+fn a_workload_the_base_cannot_run_is_new() {
+    let mut input = String::new();
+    for i in 0..4 {
+        input += &line(i, "base", "unary/forward", "unsupported", "-", "-");
+        input += &line(
+            i,
+            "head",
+            "unary/forward",
+            &format!("{}", 1000 * (i + 1)),
+            "100.0",
+            "0",
+        );
+    }
+    let c = &compare(&input, Thresholds::default()).unwrap()[0];
+    assert_eq!((c.rounds, c.verdict), (4, Verdict::New));
+    assert_eq!(c.head_qps, 2500.0);
+    assert!(c.base_qps.is_nan() && c.qps_ratio.is_nan());
+    assert!(!failed(std::slice::from_ref(c)));
+    let md = markdown(std::slice::from_ref(c), Thresholds::default());
+    assert!(
+        md.contains("| unary/forward 1024 B c16 | 4 | - | 2500 | - | - | new: no base |"),
+        "{md}"
+    );
+    assert!(!md.contains("NaN"), "{md}");
+}
+
+#[test]
+fn a_new_workload_whose_client_cannot_run_it_has_no_numbers() {
+    let mut input = String::new();
+    for i in 0..2 {
+        input += &line(i, "base", "unary/forward", "unsupported", "-", "-");
+        input += &line(i, "head", "unary/forward", "unsupported", "-", "-");
+    }
+    let c = &compare(&input, Thresholds::default()).unwrap()[0];
+    assert_eq!((c.rounds, c.verdict), (0, Verdict::New));
+    let md = markdown(std::slice::from_ref(c), Thresholds::default());
+    assert!(md.contains("| 0 | - | - | - | - | new: no base |"), "{md}");
+}
+
+#[test]
+fn a_workload_only_the_head_cannot_run_is_broken() {
+    let mut input = rounds("unary/hop", &[1.0; 3]);
+    input += &line(3, "base", "unary/hop", "10000", "100.0", "0");
+    input += &line(3, "head", "unary/hop", "unsupported", "-", "-");
+    assert_eq!(verdict(&input), Verdict::Broken);
+}

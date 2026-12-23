@@ -24,11 +24,15 @@
 #                      two builds' clients differ, so that only the servers
 #                      are compared (benches/versions.sh does).
 #
+# A workload a build (or the client that drives it) doesn't know, such as a
+# routing newer than the base, isn't run on that side: the comparison lists
+# it as "new: no base", with the head's numbers when the head can run it.
+#
 # Exits with 1 when a workload regressed or broke, 2 on a usage error.
 set -euo pipefail
 
 if [ $# -ne 2 ]; then
-    sed -n '2,28p' "$0" >&2
+    sed -n '2,31p' "$0" >&2
     exit 2
 fi
 BASE=$1
@@ -85,9 +89,35 @@ attempt() {
     SERVER=
 }
 
+# supports BIN_DIR RPC TRANSPORT ROUTING: whether the build's server and the
+# client that drives it know the workload (an older build may lack a newer
+# routing). Each binary parses the options and stops at the unknown one
+# after them, without serving or calling.
+supports() {
+    local bin=$1 rpc=$2 transport=$3 routing=$4 exe out
+    for exe in "$bin/compio-server" "${CLIENT_DIR:-$bin}/compio-client"; do
+        out=$(timeout 10 "$exe" --rpc "$rpc" --transport "$transport" --routing "$routing" \
+            --regress-probe 1 2>&1 || true)
+        case $out in
+            *"unknown rpc"* | *"unknown transport"* | *"unknown routing"*) return 1 ;;
+        esac
+    done
+}
+
 # run ROUND SIDE BIN_DIR RPC SIZE CONCURRENCY TRANSPORT ROUTING
 run() {
     local round=$1 side=$2 bin=$3 rpc=$4 size=$5 conc=$6 transport=$7 routing=$8
+    local name=$rpc
+    [ "$transport" = h2 ] || name=$name/$transport
+    [ "$routing" = none ] || name=$name/$routing
+    if ! supports "$bin" "$rpc" "$transport" "$routing"; then
+        # Not run: bench-compare reports a workload its base can't run as
+        # new, and one only its head can't run as broken.
+        echo "round $round $side $rpc $size $conc $transport $routing: not supported by this build or its client" >&2
+        printf '%s\t%s\tRESULT\tgrpc-compio\t%s\t%s\t%s\tunsupported\t-\t-\t-\t-\n' \
+            "$round" "$side" "$name" "$size" "$conc" | tee -a "$RAW"
+        return
+    fi
     attempt "$bin" "$rpc" "$size" "$conc" "$transport" "$routing"
     if [ -z "$LINE" ]; then
         # Once more: a crash fails again, a slow start on a loaded machine
@@ -98,9 +128,6 @@ run() {
     local line=$LINE
     if [ -z "$line" ]; then
         # A failed run: no numbers. bench-compare counts it against the side.
-        local name=$rpc
-        [ "$transport" = h2 ] || name=$name/$transport
-        [ "$routing" = none ] || name=$name/$routing
         line=$(printf 'RESULT\tgrpc-compio\t%s\t%s\t%s\t-\t-\t-\t-\t-' "$name" "$size" "$conc")
     fi
     printf '%s\t%s\t%s\n' "$round" "$side" "$line" | tee -a "$RAW"
