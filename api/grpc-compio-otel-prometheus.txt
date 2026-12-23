@@ -1,0 +1,89 @@
+pub mod grpc_compio_otel
+pub struct grpc_compio_otel::HistogramCollector
+impl grpc_compio_otel::HistogramCollector
+pub fn grpc_compio_otel::HistogramCollector::new() -> Self
+impl core::default::Default for grpc_compio_otel::HistogramCollector
+pub fn grpc_compio_otel::HistogramCollector::default() -> Self
+impl core::fmt::Debug for grpc_compio_otel::HistogramCollector
+pub fn grpc_compio_otel::HistogramCollector::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl prometheus::metrics::Collector for grpc_compio_otel::HistogramCollector
+pub fn grpc_compio_otel::HistogramCollector::collect(&self) -> alloc::vec::Vec<prometheus::proto::MetricFamily>
+pub fn grpc_compio_otel::HistogramCollector::desc(&self) -> alloc::vec::Vec<&prometheus::desc::Desc>
+pub struct grpc_compio_otel::OtelMetrics
+impl grpc_compio_otel::OtelMetrics
+pub fn grpc_compio_otel::OtelMetrics::builder() -> grpc_compio_otel::OtelMetricsBuilder
+pub fn grpc_compio_otel::OtelMetrics::is_enabled(&self, &str) -> bool
+impl core::clone::Clone for grpc_compio_otel::OtelMetrics
+pub fn grpc_compio_otel::OtelMetrics::clone(&self) -> Self
+impl core::fmt::Debug for grpc_compio_otel::OtelMetrics
+pub fn grpc_compio_otel::OtelMetrics::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl grpc_compio::metrics::MetricsRecorder for grpc_compio_otel::OtelMetrics
+pub fn grpc_compio_otel::OtelMetrics::add_counter(&self, &grpc_compio::metrics::MetricDescriptor, u64, &[&str], &[&str])
+pub fn grpc_compio_otel::OtelMetrics::add_up_down_counter(&self, &grpc_compio::metrics::MetricDescriptor, i64, &[&str], &[&str])
+pub fn grpc_compio_otel::OtelMetrics::record_gauge(&self, &grpc_compio::metrics::MetricDescriptor, i64, &[&str], &[&str])
+pub fn grpc_compio_otel::OtelMetrics::record_histogram(&self, &grpc_compio::metrics::MetricDescriptor, f64, &[&str], &[&str])
+pub fn grpc_compio_otel::OtelMetrics::register_callback(&self, grpc_compio::metrics::CallbackId, alloc::rcs::arc::Arc<grpc_compio::metrics::MetricsCallback>)
+pub fn grpc_compio_otel::OtelMetrics::unregister_callback(&self, grpc_compio::metrics::CallbackId)
+pub struct grpc_compio_otel::OtelMetricsBuilder
+impl grpc_compio_otel::OtelMetricsBuilder
+pub fn grpc_compio_otel::OtelMetricsBuilder::build<P: opentelemetry::metrics::meter::MeterProvider + ?core::marker::Sized>(&self, &P) -> grpc_compio_otel::OtelMetrics
+pub fn grpc_compio_otel::OtelMetricsBuilder::disable_all_metrics(self) -> Self
+pub fn grpc_compio_otel::OtelMetricsBuilder::disable_metrics<I, S>(self, I) -> Self where I: core::iter::traits::collect::IntoIterator<Item = S>, S: core::convert::Into<alloc::string::String>
+pub fn grpc_compio_otel::OtelMetricsBuilder::enable_metrics<I, S>(self, I) -> Self where I: core::iter::traits::collect::IntoIterator<Item = S>, S: core::convert::Into<alloc::string::String>
+pub fn grpc_compio_otel::OtelMetricsBuilder::optional_labels<I, S>(self, I) -> Self where I: core::iter::traits::collect::IntoIterator<Item = S>, S: core::convert::Into<alloc::string::String>
+impl core::clone::Clone for grpc_compio_otel::OtelMetricsBuilder
+pub fn grpc_compio_otel::OtelMetricsBuilder::clone(&self) -> Self
+impl core::default::Default for grpc_compio_otel::OtelMetricsBuilder
+pub fn grpc_compio_otel::OtelMetricsBuilder::default() -> Self
+impl core::fmt::Debug for grpc_compio_otel::OtelMetricsBuilder
+pub fn grpc_compio_otel::OtelMetricsBuilder::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub struct grpc_compio_otel::OtelObserver
+impl grpc_compio_otel::OtelObserver
+pub fn grpc_compio_otel::OtelObserver::client<P: opentelemetry::metrics::meter::MeterProvider + ?core::marker::Sized>(&P, impl core::convert::Into<alloc::string::String>) -> Self
+pub fn grpc_compio_otel::OtelObserver::enable_metrics<'a>(self, impl core::iter::traits::collect::IntoIterator<Item = &'a str>) -> Self
+pub fn grpc_compio_otel::OtelObserver::new<P: opentelemetry::metrics::meter::MeterProvider + ?core::marker::Sized>(&P) -> Self
+pub fn grpc_compio_otel::OtelObserver::optional_labels<'a>(self, impl core::iter::traits::collect::IntoIterator<Item = &'a str>) -> Self
+pub fn grpc_compio_otel::OtelObserver::record_all_methods(self, bool) -> Self
+pub fn grpc_compio_otel::OtelObserver::slot<M>(self, &grpc_compio::server::slots::context::SlotContext<M>) -> Self
+pub fn grpc_compio_otel::OtelObserver::target(&self) -> core::option::Option<&str>
+impl core::clone::Clone for grpc_compio_otel::OtelObserver
+pub fn grpc_compio_otel::OtelObserver::clone(&self) -> Self
+impl core::fmt::Debug for grpc_compio_otel::OtelObserver
+pub fn grpc_compio_otel::OtelObserver::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl grpc_compio::service::observer::CallObserver for grpc_compio_otel::OtelObserver
+pub type grpc_compio_otel::OtelObserver::Span = grpc_compio_otel::OtelSpan
+pub fn grpc_compio_otel::OtelObserver::on_overload(&self, grpc_compio::service::observer::OverloadEvent)
+pub fn grpc_compio_otel::OtelObserver::on_start(&self, &grpc_compio::service::observer::CallInfo<'_>) -> grpc_compio_otel::OtelSpan
+pub struct grpc_compio_otel::OtelPropagator
+impl grpc_compio_otel::OtelPropagator
+pub fn grpc_compio_otel::OtelPropagator::grpc_trace_bin(self, bool) -> Self
+pub fn grpc_compio_otel::OtelPropagator::new() -> Self
+pub fn grpc_compio_otel::OtelPropagator::w3c(self, bool) -> Self
+impl core::clone::Clone for grpc_compio_otel::OtelPropagator
+pub fn grpc_compio_otel::OtelPropagator::clone(&self) -> Self
+impl core::default::Default for grpc_compio_otel::OtelPropagator
+pub fn grpc_compio_otel::OtelPropagator::default() -> Self
+impl core::fmt::Debug for grpc_compio_otel::OtelPropagator
+pub fn grpc_compio_otel::OtelPropagator::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl grpc_compio::service::propagator::TracePropagator for grpc_compio_otel::OtelPropagator
+pub fn grpc_compio_otel::OtelPropagator::extract(&self, &grpc_compio::metadata::map::MetadataMap, &tracing::span::Span)
+pub fn grpc_compio_otel::OtelPropagator::inject(&self, &tracing::span::Span, &mut grpc_compio::metadata::map::MetadataMap)
+pub struct grpc_compio_otel::OtelSlots(_)
+impl grpc_compio_otel::OtelSlots
+pub fn grpc_compio_otel::OtelSlots::new<P: opentelemetry::metrics::meter::MeterProvider + ?core::marker::Sized>(&P) -> Self
+impl core::clone::Clone for grpc_compio_otel::OtelSlots
+pub fn grpc_compio_otel::OtelSlots::clone(&self) -> Self
+impl core::fmt::Debug for grpc_compio_otel::OtelSlots
+pub fn grpc_compio_otel::OtelSlots::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl grpc_compio::server::slots::observe::SlotsObserver for grpc_compio_otel::OtelSlots
+pub fn grpc_compio_otel::OtelSlots::on_start(&self, grpc_compio::server::slots::stats::SlotsStats)
+pub struct grpc_compio_otel::OtelSpan(_)
+impl core::fmt::Debug for grpc_compio_otel::OtelSpan
+pub fn grpc_compio_otel::OtelSpan::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl grpc_compio::service::observer::CallSpan for grpc_compio_otel::OtelSpan
+pub fn grpc_compio_otel::OtelSpan::on_attempt_end(&self, &grpc_compio::status::Status)
+pub fn grpc_compio_otel::OtelSpan::on_end(self, &grpc_compio::status::Status, core::time::Duration)
+pub fn grpc_compio_otel::OtelSpan::on_message_received_bytes(&self, usize)
+pub fn grpc_compio_otel::OtelSpan::on_message_sent_bytes(&self, usize)
+pub fn grpc_compio_otel::OtelSpan::on_optional_label(&self, &str, &str)
+pub fn grpc_compio_otel::OtelSpan::on_retry_stats(&self, grpc_compio::client::call::RetryStats)

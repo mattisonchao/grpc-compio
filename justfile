@@ -83,6 +83,20 @@ otel-histograms *args:
     cargo clippy --manifest-path tests/otel-histograms/Cargo.toml --all-targets -- -D warnings
     cargo test --manifest-path tests/otel-histograms/Cargo.toml {{args}}
 
+# The public API of grpc-compio-otel with its `prometheus` feature
+# (HistogramCollector), which api/grpc-compio-otel.txt can't show: built in
+# tests/otel-histograms, against the patched SDK, into
+# api/grpc-compio-otel-prometheus.txt. Needs what `api-snapshot` needs.
+otel-histograms-api:
+    scripts/dev/with-toolchain.sh "{{api_nightly}}" cargo public-api --manifest-path tests/otel-histograms/Cargo.toml \
+        -p grpc-compio-otel \
+        -ss --color never > api/grpc-compio-otel-prometheus.txt
+
+# Fail when that API differs from its snapshot.
+otel-histograms-api-check: otel-histograms-api
+    @git diff --exit-code -- api/grpc-compio-otel-prometheus.txt \
+        || { echo "the API of grpc-compio-otel with its prometheus feature changed: run just otel-histograms-api and commit it."; exit 1; }
+
 # Lint with clippy, warnings as errors.
 lint:
     cargo clippy --workspace --all-targets $(scripts/dev/features.sh) -- -D warnings

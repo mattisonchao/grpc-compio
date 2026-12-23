@@ -41,3 +41,6 @@ jobs:
         with:
           shared-key: api
       - run: just api-check
+      # grpc-compio-otel with `prometheus` (HistogramCollector), built against
+      # the patched SDK in tests/otel-histograms: the snapshot above can't see it.
+      - run: just otel-histograms-api-check

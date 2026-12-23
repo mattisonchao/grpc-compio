@@ -19,18 +19,20 @@ license = "Apache-2.0"
 publish = false
 
 [dependencies]
+# Normal dependencies, not dev ones, so that their features apply when the
+# API snapshot documents grpc-compio-otel alone (`just otel-histograms-api`).
+grpc-compio-otel = { path = "../../crates/grpc-compio-otel", features = ["prometheus"] }
+opentelemetry_sdk = { version = "=0.33.1", default-features = false, features = ["metrics", "experimental_metrics_custom_reader", "experimental_metrics_producer"] }
 
 [dev-dependencies]
 bytes = "1"
 futures-util = { version = "0.3", default-features = false, features = ["std", "alloc"] }
 grpc-compio = { path = "../../crates/grpc-compio", features = ["default", "gzip"] }
-grpc-compio-otel = { path = "../../crates/grpc-compio-otel", features = ["prometheus"] }
 h2 = "0.4.21"
 http = "1"
 nanometer = { version = "0.2", features = ["sdk"] }
 opentelemetry = { version = "=0.33.1", default-features = false, features = ["metrics"] }
 opentelemetry-prometheus = "0.33.1"
-opentelemetry_sdk = { version = "=0.33.1", default-features = false, features = ["metrics", "experimental_metrics_custom_reader", "experimental_metrics_producer"] }
 prometheus = { version = "0.14", default-features = false }
 prost = "0.14"
 serde_json = "1"

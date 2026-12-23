@@ -110,6 +110,8 @@ mod attributes;
 mod client;
 #[cfg(feature = "prometheus")]
 mod collector;
+#[cfg(all(docsrs, not(feature = "prometheus")))]
+mod collector_stub;
 mod metrics;
 mod observer;
 mod propagator;
@@ -120,6 +122,9 @@ mod slots;
 #[cfg(feature = "prometheus")]
 #[cfg_attr(docsrs, doc(cfg(feature = "prometheus")))]
 pub use self::collector::HistogramCollector;
+#[cfg(all(docsrs, not(feature = "prometheus")))]
+#[doc(cfg(feature = "prometheus"))]
+pub use self::collector_stub::HistogramCollector;
 pub use self::metrics::{OtelMetrics, OtelMetricsBuilder};
 pub use self::observer::{OtelObserver, OtelSpan};
 pub use self::propagator::OtelPropagator;
