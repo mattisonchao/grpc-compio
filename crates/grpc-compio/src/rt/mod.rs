@@ -154,6 +154,18 @@ pub fn on_the_real_disk<T>(f: impl FnOnce() -> T) -> T {
     f()
 }
 
+/// Runs `f` against the real machine's clocks: a library's one-time
+/// calibration of its own clock against the monotonic one (the CPU counter
+/// that nanometer's latency histograms read). Under compio-sim it runs
+/// outside the simulation, so its busy reads of the clock neither move
+/// virtual time nor depend on how fast the real machine is.
+pub fn on_the_real_clock<T>(f: impl FnOnce() -> T) -> T {
+    #[cfg(compio_sim)]
+    return compio_sim::outside_simulation(f);
+    #[cfg(not(compio_sim))]
+    f()
+}
+
 /// An address nothing listens on, for a test that needs its dial refused
 /// at once: port 1 on the loopback address (TCP or UDP).
 ///
