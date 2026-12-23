@@ -124,3 +124,24 @@ fn nothing_answering_fails_unavailable() {
         cluster.stop().await;
     });
 }
+
+#[test]
+fn a_redirect_no_server_takes_fails_unavailable() {
+    grpc_compio::rt::test(|| async {
+        let mut cluster = Cluster::start(3).await;
+        cluster.place(150, 1);
+        let channel = cluster.channel(&[0]);
+        let c = Client::new(channel.clone());
+        assert_eq!(unary(&c, 150).await.unwrap(), 1, "the range is cached");
+        // The seed and the range's next owner die; the cached owner sends
+        // the call to the dead one, and the seed can't take it either.
+        cluster.kill(0).await;
+        cluster.kill(2).await;
+        cluster.place(150, 2);
+        let status = unary(&c, 150).await.unwrap_err();
+        assert_eq!(status.code(), Code::Unavailable);
+        assert!(status.message().contains("no server took it"), "{status:?}");
+        channel.shutdown();
+        cluster.stop().await;
+    });
+}

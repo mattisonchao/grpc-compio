@@ -65,73 +65,115 @@ impl SlotAwareChannel {
         let (first, slot) = shared.place(key);
         let slot = self.slot.or(slot);
         // The key's server, then the seeds.
-        let candidates: Vec<ServerId> = {
+        let mut candidates: Vec<ServerId> = {
             let servers = shared.servers.borrow();
             let seeds = servers.seeds_from(shared.preferred.get());
             std::iter::once(first)
                 .chain(seeds.filter(|&seed| seed != first))
                 .collect()
         };
-        let mut unsent = Unsent::new(Status::unavailable("no server"), Some(request));
-        for (i, &server) in candidates.iter().enumerate() {
-            let last = i + 1 == candidates.len();
+        let last = candidates
+            .pop()
+            .expect("the seeds hold the endpoint's server");
+        // Whether `request` carries the channel's call credentials already.
+        let mut credentialed = false;
+        for (i, server) in candidates.into_iter().enumerate() {
             // The key's slot on its own server; a seed hands the call on.
             let slot = if i == 0 { slot } else { self.slot };
-            if let Some((slot, channel)) = shared.connection(server, slot) {
-                // A steered channel never waits for ready, whatever the call
-                // or the service config ask (`Channel::call`): one that
-                // broke fails the call at once. Such an error means nothing
-                // of the call was sent, and the request comes back as it
-                // went, so the ordinary connection takes the call, waiting
-                // for ready there if the call asked to. No copy of the
-                // request is kept for that.
-                match channel.try_resend(path, unsent, max_response_size).await {
-                    Ok(stream) => return Ok(self.tapped(stream, key, server, Some(slot))),
-                    Err(back) if back.status.code() == Code::Unavailable => {
-                        let status = &back.status;
-                        tracing::debug!(%slot, %status, "steered connection unavailable");
-                        unsent = back;
-                    }
-                    Err(back) => return Err(back.status),
-                }
-            }
-            let base = shared.servers.borrow().base(server);
-            if last {
-                if let Some(request) = &mut unsent.request {
-                    request.extensions_mut().remove::<NoWaitForReady>();
-                }
-                let stream = match base.resend(path, unsent, max_response_size).await {
-                    Ok(stream) => stream,
-                    Err(status) => {
-                        if status.code() == Code::Unavailable {
-                            shared.forget(server);
-                        }
-                        return Err(status);
-                    }
-                };
-                shared.reached(server);
-                return Ok(self.tapped(stream, key, server, None));
-            }
-            // Another server is left: this one doesn't wait for a
-            // connection that can't be made.
-            if let Some(request) = &mut unsent.request {
-                request.extensions_mut().insert(NoWaitForReady);
-            }
-            match base.try_resend(path, unsent, max_response_size).await {
-                Ok(stream) => {
-                    shared.reached(server);
-                    return Ok(self.tapped(stream, key, server, None));
-                }
-                Err(back) if back.status.code() == Code::Unavailable && back.request.is_some() => {
+            match self
+                .try_server(path, request, credentialed, server, slot, max_response_size)
+                .await
+            {
+                Ok((stream, steered)) => return Ok(self.tapped(stream, key, server, steered)),
+                Err(back) => {
                     tracing::debug!(server, status = %back.status, "server unavailable; trying the next");
+                    (request, credentialed) = next_server(back)?;
                     shared.forget(server);
-                    unsent = back;
                 }
-                Err(back) => return Err(back.status),
             }
         }
-        // coverage: unreachable (there is always one candidate, the last of which returns)
-        Err(unsent.status)
+        let slot = if first == last { slot } else { self.slot };
+        let fallback = match self
+            .try_steered(path, request, credentialed, last, slot, max_response_size)
+            .await
+        {
+            Ok((stream, steered)) => return Ok(self.tapped(stream, key, last, Some(steered))),
+            Err(back) => back,
+        };
+        // The last server waits for a ready connection if the call asks.
+        let (mut request, credentialed) = next_server(fallback)?;
+        request.extensions_mut().remove::<NoWaitForReady>();
+        let mut unsent = Unsent::new(Status::unavailable("no server"), Some(request));
+        unsent.credentialed = credentialed;
+        let base = shared.servers.borrow().base(last);
+        let stream = base
+            .resend(path, unsent, max_response_size)
+            .await
+            .inspect_err(|status| shared.forget_if_unreachable(last, status))?;
+        shared.reached(last);
+        Ok(self.tapped(stream, key, last, None))
+    }
+
+    /// Sends the call to `server`, on its connection steered to `slot` if
+    /// one is ready, else on its ordinary one, without waiting for a ready
+    /// connection; one that can't take it hands the request back.
+    async fn try_server(
+        &self,
+        path: &str,
+        request: Request<()>,
+        credentialed: bool,
+        server: ServerId,
+        slot: Option<SlotId>,
+        max_response_size: usize,
+    ) -> Result<(ClientStream, Option<SlotId>), Unsent> {
+        let (mut request, credentialed) = match self
+            .try_steered(path, request, credentialed, server, slot, max_response_size)
+            .await
+        {
+            Ok((stream, steered)) => return Ok((stream, Some(steered))),
+            Err(back) => next_server(back).map_err(|status| Unsent::new(status, None))?,
+        };
+        request.extensions_mut().insert(NoWaitForReady);
+        let base = self.shared.servers.borrow().base(server);
+        let stream = base
+            .try_resend(path, request, credentialed, max_response_size)
+            .await?;
+        self.shared.reached(server);
+        Ok((stream, None))
+    }
+
+    /// Sends the call on `server`'s connection steered to `slot`, when one
+    /// is ready; hands the request back otherwise, or when that connection
+    /// can't take it.
+    ///
+    /// A steered channel never waits for ready, whatever the call or the
+    /// service config ask (`Channel::call`): one that broke fails the call
+    /// at once. Such an error means nothing of the call was sent, and the
+    /// request comes back as it went, so the ordinary connection takes the
+    /// call, waiting for ready there if the call asked to. No copy of the
+    /// request is kept for that.
+    async fn try_steered(
+        &self,
+        path: &str,
+        request: Request<()>,
+        credentialed: bool,
+        server: ServerId,
+        slot: Option<SlotId>,
+        max_response_size: usize,
+    ) -> Result<(ClientStream, SlotId), Unsent> {
+        let Some((slot, channel)) = self.shared.connection(server, slot) else {
+            let mut back = Unsent::new(Status::unavailable("no steered connection"), Some(request));
+            back.credentialed = credentialed;
+            return Err(back);
+        };
+        let stream = channel
+            .try_resend(path, request, credentialed, max_response_size)
+            .await
+            .inspect_err(|back| {
+                let status = &back.status;
+                tracing::debug!(%slot, %status, "steered connection unavailable");
+            })?;
+        Ok((stream, slot))
     }
 
     /// `stream`, hearing the hints its response gives for `key`.
@@ -152,5 +194,18 @@ impl SlotAwareChannel {
             }));
         }
         stream
+    }
+}
+
+/// What a server that couldn't take the call handed back: the request and
+/// whether it carries the channel's call credentials, for the next server;
+/// or the status the call fails with, when the server answered otherwise
+/// than `UNAVAILABLE` or the request was lost.
+pub(super) fn next_server(back: Unsent) -> Result<(Request<()>, bool), Status> {
+    match back.request {
+        Some(request) if back.status.code() == Code::Unavailable => {
+            Ok((request, back.credentialed))
+        }
+        _ => Err(back.status),
     }
 }

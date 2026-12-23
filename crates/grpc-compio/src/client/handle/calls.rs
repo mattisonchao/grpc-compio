@@ -200,19 +200,18 @@ impl Channel {
         })
     }
 
-    /// [`resend`](Self::resend), handing the request back again when the
-    /// call fails before any of it was sent, for yet another channel. One
-    /// that came with no request fails with the status it failed with.
+    /// Sends `request`, which another channel of the same endpoint handed
+    /// back (`credentialed`: with this channel's call credentials already),
+    /// as [`resend`](Self::resend) does, handing it back again when the
+    /// call fails before any of it was sent, for yet another channel.
     pub(crate) async fn try_resend(
         &self,
         path: &str,
-        unsent: Unsent,
+        request: Request<()>,
+        credentialed: bool,
         max_response_size: usize,
     ) -> Result<ClientStream, Unsent> {
-        let Some(request) = unsent.request else {
-            return Err(unsent);
-        };
-        if !unsent.credentialed {
+        if !credentialed {
             return self
                 .call_or_hand_back(path, request, max_response_size)
                 .await;

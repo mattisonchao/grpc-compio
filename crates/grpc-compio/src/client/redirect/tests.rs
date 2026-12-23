@@ -179,6 +179,8 @@ struct Channel {
     /// The servers it was told it lost.
     lost: RefCell<Vec<ServerRef>>,
     max: u32,
+    /// While set, opens wait.
+    hold: Rc<std::cell::Cell<bool>>,
 }
 
 impl Follow for Channel {
@@ -191,7 +193,13 @@ impl Follow for Channel {
         self.followed.borrow_mut().push(to);
         let server = u32::try_from(self.followed.borrow().len()).expect("few");
         let next = self.streams.borrow_mut().pop_front();
+        let hold = self.hold.clone();
         Box::pin(async move {
+            poll_fn(|_| match hold.get() {
+                true => Poll::Pending,
+                false => Poll::Ready(()),
+            })
+            .await;
             match next {
                 Some(fake) => Ok((fake.stream(), server)),
                 None => Err(Status::unavailable("out of reach")),
@@ -219,6 +227,7 @@ fn setup(first: &Fake, next: &[&Fake], limit: usize) -> Setup {
         followed: RefCell::default(),
         lost: RefCell::default(),
         max: 3,
+        hold: Rc::default(),
     });
     let follow: Rc<dyn Follow> = channel.clone();
     let call = Rc::new(RedirectedCall {
@@ -426,6 +435,8 @@ fn a_target_out_of_reach_fails_the_call() {
     assert!(stream.send_data(chunk(b"x")).is_err());
     let capacity = block_on(poll_fn(|cx| stream.poll_capacity(cx, 1)));
     assert!(capacity.is_err());
+    // Nothing to end.
+    stream.close_send();
 }
 
 #[test]
@@ -441,6 +452,8 @@ fn other_answers_go_through() {
     assert!(channel.followed.borrow().is_empty());
     // Committed: sends go straight through.
     stream.send_data(chunk(b"x")).expect("sent");
+    stream.send_last_data(chunk(b"y")).expect("sent");
+    stream.close_send();
     stream.release_capacity(3);
     assert_eq!(a.0.borrow().released, 3);
     stream.reset(Reset::Cancel);
@@ -538,4 +551,136 @@ fn a_first_stream_that_fails_unanswered_loses_its_server() {
     a.set(|w| w.head = Some(Err(Status::unavailable("broken pipe"))));
     assert!(head_of(&mut stream).is_err());
     assert_eq!(*channel.lost.borrow(), [0]);
+}
+
+#[test]
+fn headers_and_trailers_without_a_message_end_as_they_came() {
+    let a = Fake::default();
+    let Setup {
+        channel,
+        mut stream,
+    } = setup(&a, &[], 1024);
+    a.respond(&[], status(Code::NotFound));
+    head_of(&mut stream).expect("headers");
+    assert!(data_of(&mut stream).is_none());
+    assert!(data_of(&mut stream).is_none(), "and stays ended");
+    assert_eq!(trailers_of(&mut stream), Some(status(Code::NotFound)));
+    assert!(channel.followed.borrow().is_empty());
+}
+
+#[test]
+fn a_target_that_redirects_after_headers_went_up_is_followed_again() {
+    let (a, b, c) = (Fake::default(), Fake::default(), Fake::default());
+    let Setup {
+        channel,
+        mut stream,
+    } = setup(&a, &[&b, &c], 1024);
+    stream.close_send();
+    a.respond(&[], redirect("b:2"));
+    b.trailers_only(redirect("c:3"));
+    c.respond(&[b"m"], status(Code::Ok));
+    head_of(&mut stream).expect("a's headers");
+    assert_eq!(data_of(&mut stream).expect("data").expect("ok"), "m");
+    assert_eq!(channel.followed.borrow().len(), 2);
+    assert!(c.ended());
+}
+
+#[test]
+fn a_target_out_of_reach_after_headers_fails_the_body() {
+    let a = Fake::default();
+    let Setup {
+        channel: _channel,
+        mut stream,
+    } = setup(&a, &[], 1024);
+    a.respond(&[], redirect("b:2"));
+    head_of(&mut stream).expect("a's headers");
+    let failed = data_of(&mut stream)
+        .expect("an error")
+        .expect_err("unreachable");
+    assert_eq!(failed.code(), Code::Unavailable);
+    let again = data_of(&mut stream).expect("an error").expect_err("still");
+    assert_eq!(again.code(), Code::Unavailable);
+    stream.release_capacity(1);
+}
+
+#[test]
+fn a_lost_stream_without_its_channel_tells_no_one() {
+    let a = Fake::default();
+    let Setup {
+        channel,
+        mut stream,
+    } = setup(&a, &[], 1024);
+    drop(channel);
+    a.set(|w| w.head = Some(Err(Status::unavailable("broken pipe"))));
+    assert!(head_of(&mut stream).is_err());
+}
+
+/// After `a` redirects past its headers, with the target's open held.
+fn held(limit: usize) -> (Fake, Fake, Rc<Channel>, Box<dyn CallStream>) {
+    let (a, b) = (Fake::default(), Fake::default());
+    let Setup {
+        channel,
+        mut stream,
+    } = setup(&a, &[&b], limit);
+    channel.hold.set(true);
+    a.respond(&[], redirect("b:2"));
+    head_of(&mut stream).expect("a's headers");
+    let mut cx = Context::from_waker(Waker::noop());
+    assert!(stream.poll_data(&mut cx, false).is_pending(), "opening");
+    (a, b, channel, stream)
+}
+
+#[test]
+fn what_is_sent_while_the_target_opens_waits_for_it() {
+    let (_a, b, channel, mut stream) = held(1024);
+    let mut cx = Context::from_waker(Waker::noop());
+    assert!(stream.poll_capacity(&mut cx, 1).is_pending());
+    assert!(stream.poll_head(&mut cx, false).is_pending());
+    stream.send_data(chunk(b"one")).expect("kept");
+    stream.send_last_data(chunk(b"two")).expect("kept");
+    stream.release_capacity(1);
+    channel.hold.set(false);
+    b.respond(&[b"m"], status(Code::Ok));
+    assert_eq!(data_of(&mut stream).expect("data").expect("ok"), "m");
+    assert_eq!(b.sent(), [&b"one"[..], b"two"]);
+    assert!(b.ended());
+}
+
+#[test]
+fn a_request_that_outgrows_the_buffer_while_the_target_opens_fails() {
+    let (_a, _b, channel, mut stream) = held(4);
+    stream
+        .send_data(chunk(b"12345"))
+        .expect_err("can't be sent whole");
+    assert!(stream.send_last_data(chunk(b"x")).is_err());
+    channel.hold.set(false);
+    let failed = data_of(&mut stream).expect("an error").expect_err("failed");
+    assert_eq!(failed.code(), Code::Unavailable);
+}
+
+#[test]
+fn a_reset_while_the_target_opens_drops_the_open() {
+    let (_a, b, channel, mut stream) = held(1024);
+    stream.reset(Reset::Cancel);
+    stream.reset(Reset::Cancel);
+    channel.hold.set(false);
+    let failed = data_of(&mut stream).expect("an error").expect_err("reset");
+    assert_eq!(failed.code(), Code::Cancelled);
+    assert!(b.0.borrow().resets.is_empty(), "never opened");
+}
+
+#[test]
+fn a_last_message_the_answered_stream_refuses_is_kept() {
+    let (a, b) = (Fake::default(), Fake::default());
+    let Setup {
+        channel: _channel,
+        mut stream,
+    } = setup(&a, &[&b], 1024);
+    a.set(|w| w.closed_for_sending = true);
+    stream.send_last_data(chunk(b"last")).expect("kept");
+    a.trailers_only(redirect("b:2"));
+    b.respond(&[b"m"], status(Code::Ok));
+    head_of(&mut stream).expect("b's head");
+    assert_eq!(b.sent(), [&b"last"[..]]);
+    assert!(b.ended());
 }

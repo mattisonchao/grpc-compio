@@ -77,7 +77,7 @@ const DEFAULT_MAX_REDIRECTS: u32 = 3;
 ///
 /// Every server's connections take `endpoint`'s settings, with the
 /// server's own address in place of its host and port (its
-/// [`authority`](Endpoint::authority), if set, stays). Redirects are
+/// [`origin`](Endpoint::origin), if set, stays). Redirects are
 /// followed only for an endpoint that dials TCP itself (not over a Unix
 /// socket, in process, or with a connector of your own).
 ///

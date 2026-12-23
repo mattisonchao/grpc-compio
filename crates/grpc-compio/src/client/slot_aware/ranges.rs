@@ -153,9 +153,11 @@ impl RangeCache {
     }
 
     fn remove(&mut self, start: u64) {
-        if let Some(entry) = self.entries.remove(&start) {
-            self.by_use.remove(&entry.used);
-        }
+        let entry = self
+            .entries
+            .remove(&start)
+            .expect("only ranges held are removed");
+        self.by_use.remove(&entry.used);
     }
 
     fn next_tick(&mut self) -> u64 {

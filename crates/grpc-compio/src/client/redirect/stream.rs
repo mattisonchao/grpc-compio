@@ -126,6 +126,13 @@ impl Redirecting {
             _ => {
                 tracing::debug!("the request outgrew the redirect buffer");
                 self.sent = None;
+                if matches!(self.inner, Inner::Opening(_)) {
+                    // The target can't be sent the whole request now.
+                    let status = Status::unavailable(
+                        "the call was redirected, and its request outgrew the buffer to send it again",
+                    );
+                    self.inner = Inner::Failed(status);
+                }
             }
         }
     }
@@ -153,14 +160,14 @@ impl Redirecting {
         let Some(follow) = self.call.follow.upgrade() else {
             return; // coverage: unreachable (`can_follow` checked it just before)
         };
+        let Inner::Open(old) = &mut self.inner else {
+            return; // coverage: unreachable (a redirect is read from the open stream)
+        };
+        // It has ended; this frees it.
+        old.reset(Reset::NoError);
         self.hops += 1;
         tracing::debug!(to = %to.addr(), hops = self.hops, "following a redirect");
-        let opening = follow.follow(to, &self.call, self.head.request());
-        if let Inner::Open(old) = &mut self.inner {
-            // It has ended; this frees it.
-            old.reset(Reset::NoError);
-        }
-        self.inner = Inner::Opening(opening);
+        self.inner = Inner::Opening(follow.follow(to, &self.call, self.head.request()));
     }
 
     /// Finishes a reopen in progress, sending the request again on the new
@@ -174,15 +181,20 @@ impl Redirecting {
             self.inner = match opened {
                 Ok((mut stream, server)) => {
                     self.server = server;
-                    if let Some(sent) = &self.sent {
-                        for chunk in &sent.chunks {
-                            if stream.send_data(chunk.duplicate()).is_err() {
-                                break;
-                            }
-                        }
-                        if sent.closed {
-                            stream.close_send();
-                        }
+                    // A call that can no longer be sent again failed the
+                    // open (`keep`), or dropped it (`reset`).
+                    let sent = self
+                        .sent
+                        .as_ref()
+                        .expect("an open in progress keeps the request");
+                    // The transport holds what it can't send yet; a stream
+                    // that can't send at all answers why.
+                    let _ = sent
+                        .chunks
+                        .iter()
+                        .try_for_each(|chunk| stream.send_data(chunk.duplicate()));
+                    if sent.closed {
+                        stream.close_send();
                     }
                     Inner::Open(stream)
                 }
@@ -201,6 +213,7 @@ impl Redirecting {
         Poll::Ready(match &mut self.inner {
             Inner::Open(stream) => Ok(stream),
             Inner::Failed(status) => Err(status.clone()),
+            // coverage: unreachable (finished just above)
             Inner::Opening(_) => unreachable!("finished just above"),
         })
     }
@@ -332,9 +345,6 @@ impl CallStream for Redirecting {
                     return Poll::Ready(Err(status));
                 }
             };
-            if self.phase == Phase::Committed {
-                return Poll::Ready(Ok(head));
-            }
             if !head.end_stream {
                 self.phase = Phase::Body;
                 return Poll::Ready(Ok(head));

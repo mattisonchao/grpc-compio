@@ -39,9 +39,7 @@ impl Shared {
         *request.headers_mut() = head.headers().clone();
         let authority = self.servers.borrow().authority(server).cloned();
         let mut parts: Parts = head.uri().clone().into_parts();
-        if authority.is_some() {
-            parts.authority = authority;
-        }
+        parts.authority = authority.or(parts.authority);
         *request.uri_mut() = Uri::from_parts(parts).unwrap_or_else(|_| head.uri().clone());
         request
     }
@@ -69,38 +67,22 @@ impl Follow for Shared {
                 )
                 .collect()
         };
-        let me = self.me.upgrade();
+        let shared = self.me.upgrade().expect("a channel's state lives in an Rc");
         let call = call.clone();
         Box::pin(async move {
-            let shared = me.ok_or_else(|| Status::cancelled("the channel was dropped"))?;
             for (server, slot) in candidates {
-                // The target's steered connection when ready; its ordinary
-                // one if that is not, or broke.
-                if let Some((slot, steered)) = shared.connection(server, slot) {
-                    let opened = steered
-                        .open_redirected(&call, shared.head_for(server, &head))
-                        .await;
-                    match opened {
-                        Ok(stream) => return Ok((stream, server)),
-                        Err(status) if status.code() == Code::Unavailable => {
-                            tracing::debug!(%slot, %status, "steered connection unavailable");
-                        }
-                        Err(status) => return Err(status),
-                    }
-                }
+                // The server's steered connection when ready, then its
+                // ordinary one.
+                let steered = shared.connection(server, slot).map(|(_, channel)| channel);
                 let base = shared.servers.borrow().base(server);
-                match base
-                    .open_redirected(&call, shared.head_for(server, &head))
-                    .await
-                {
-                    Ok(stream) => return Ok((stream, server)),
-                    Err(status) if status.code() == Code::Unavailable => {
-                        let addr = shared.servers.borrow().addr(server).cloned();
-                        tracing::debug!(?addr, %status, "a redirect's server is out of reach");
-                        shared.forget(server);
+                for channel in steered.into_iter().chain([base]) {
+                    let head = shared.head_for(server, &head);
+                    match channel.open_redirected(&call, head).await {
+                        Ok(stream) => return Ok((stream, server)),
+                        Err(status) => next_connection(status)?,
                     }
-                    Err(status) => return Err(status),
                 }
+                shared.forget(server);
             }
             Err(Status::unavailable(format!(
                 "the call was redirected to {}, and no server took it",
@@ -115,5 +97,16 @@ impl Follow for Shared {
 
     fn lost(&self, server: ServerRef) {
         self.forget(server);
+    }
+}
+
+/// After a connection couldn't open a redirected call with `status`: `Ok`
+/// to try the next connection when it was out of reach (`UNAVAILABLE`), or
+/// the status the call fails with.
+pub(super) fn next_connection(status: Status) -> Result<(), Status> {
+    tracing::debug!(%status, "a redirect's connection didn't take the call");
+    match status.code() {
+        Code::Unavailable => Ok(()),
+        _ => Err(status),
     }
 }

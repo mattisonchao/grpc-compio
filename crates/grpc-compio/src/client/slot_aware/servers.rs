@@ -24,9 +24,6 @@ pub(super) struct Servers {
 
 /// One server, and the connections to it.
 pub(super) struct Server {
-    /// Its address, as seeds and redirects name it; `None` for an endpoint
-    /// that names none (a Unix socket, say).
-    addr: Option<Authority>,
     /// `:authority` its calls carry.
     authority: Option<Authority>,
     endpoint: Endpoint,
@@ -56,17 +53,11 @@ fn steerable(endpoint: &Endpoint) -> bool {
 }
 
 impl Server {
-    fn new(
-        id: ServerId,
-        addr: Option<Authority>,
-        endpoint: Endpoint,
-        follow: Weak<dyn Follow>,
-    ) -> Self {
+    fn new(id: ServerId, endpoint: Endpoint, follow: Weak<dyn Follow>) -> Self {
         let base = endpoint.connect_lazy();
         base.follow_redirects(Following { follow, server: id });
         Server {
             authority: endpoint.authority_value().cloned(),
-            addr,
             steerable: steerable(&endpoint),
             endpoint,
             base,
@@ -81,7 +72,7 @@ impl Servers {
             Target::Tcp => endpoint.uri().authority().cloned(),
             _ => None,
         };
-        let home = Server::new(HOME, addr.clone(), endpoint.clone(), follow);
+        let home = Server::new(HOME, endpoint.clone(), follow);
         let mut by_addr = HashMap::new();
         if let Some(addr) = addr {
             by_addr.insert(addr, HOME);
@@ -136,8 +127,7 @@ impl Servers {
         }
         let at = endpoint.at(addr)?;
         let id = ServerId::try_from(self.list.len()).expect("at most MAX_SERVERS");
-        self.list
-            .push(Server::new(id, Some(addr.clone()), at, follow));
+        self.list.push(Server::new(id, at, follow));
         self.by_addr.insert(addr.clone(), id);
         Some(id)
     }
@@ -169,11 +159,6 @@ impl Servers {
     /// The `:authority` calls to `server` carry.
     pub(super) fn authority(&self, server: ServerId) -> Option<&Authority> {
         self.list[server as usize].authority.as_ref()
-    }
-
-    /// `server`'s address, if it has one.
-    pub(super) fn addr(&self, server: ServerId) -> Option<&Authority> {
-        self.list[server as usize].addr.as_ref()
     }
 
     /// The steered connection of `server` for a call whose key `slot` owns,
@@ -283,6 +268,16 @@ impl Shared {
     pub(super) fn reached(&self, server: ServerId) {
         if self.servers.borrow().is_seed(server) {
             self.preferred.set(server);
+        }
+    }
+}
+
+impl Shared {
+    /// [`forget`](Self::forget)s `server` when `status` says it couldn't be
+    /// reached.
+    pub(super) fn forget_if_unreachable(&self, server: ServerId, status: &Status) {
+        if status.code() == crate::Code::Unavailable {
+            self.forget(server);
         }
     }
 }

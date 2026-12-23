@@ -27,6 +27,7 @@ use grpc_compio::server::{Call, Grpc, NamedService, Server, Service, SlotsHandle
 use grpc_compio::{Code, Request, Response, Status};
 
 mod failures;
+mod settings;
 mod streams;
 
 #[derive(Clone, PartialEq, prost::Message)]
@@ -116,6 +117,10 @@ struct Counts {
     ran: AtomicUsize,
     /// Request messages its handlers read.
     messages: AtomicUsize,
+    /// `authorization` values the calls carried.
+    authorizations: AtomicUsize,
+    /// `Flaky` calls it failed: it fails the first.
+    flaked: AtomicUsize,
 }
 
 /// The cluster's router, on servers and clients alike: the `shard-id`
@@ -160,7 +165,11 @@ impl Service for Where {
         let me = self.me as i64;
         let mut grpc = Grpc::new(Codec::default());
         match call.path() {
-            "/test.Where/Unary" => {
+            // Fails the first call that reaches it, `UNAVAILABLE`.
+            "/test.Where/Flaky" if self.counts.flaked.fetch_add(1, Ordering::SeqCst) == 0 => {
+                Status::unavailable("flaky")
+            }
+            "/test.Where/Unary" | "/test.Where/Flaky" => {
                 let counts = self.counts.clone();
                 grpc.unary(call, move |_req: Request<Msg>| async move {
                     counts.messages.fetch_add(1, Ordering::SeqCst);
@@ -257,6 +266,8 @@ impl Cluster {
                     // asked again with it.
                     if req.message().is_none() {
                         counted.arrived.fetch_add(1, Ordering::SeqCst);
+                        let auth = req.metadata().get_all("authorization").iter().count();
+                        counted.authorizations.fetch_add(auth, Ordering::SeqCst);
                     }
                     if req.message().is_none() && req.follows_redirects() {
                         counted.following.fetch_add(1, Ordering::SeqCst);
@@ -316,7 +327,17 @@ impl Cluster {
 
     /// A channel whose seeds are `seeds`, the first as its endpoint.
     fn channel(&self, seeds: &[usize]) -> SlotAwareChannel {
+        self.channel_with(seeds, |endpoint| endpoint)
+    }
+
+    /// [`channel`](Self::channel), its endpoint tuned by `tune`.
+    fn channel_with(
+        &self,
+        seeds: &[usize],
+        tune: impl FnOnce(Endpoint) -> Endpoint,
+    ) -> SlotAwareChannel {
         let endpoint = Endpoint::from_shared(format!("http://{}", self.addr(seeds[0]))).unwrap();
+        let endpoint = tune(endpoint);
         let more = seeds[1..]
             .iter()
             .map(|&s| self.addr(s).to_string().parse().unwrap());
