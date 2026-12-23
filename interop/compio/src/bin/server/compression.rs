@@ -38,6 +38,10 @@ impl Service for WithCompression {
         self.0.call_type(method)
     }
 
+    fn is_idempotent(&self, method: &str) -> bool {
+        self.0.is_idempotent(method)
+    }
+
     // The raw methods take gzip, the generated ones what they were given.
     fn request_settings(&self) -> grpc_compio::server::RequestSettings {
         self.0
