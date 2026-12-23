@@ -674,6 +674,26 @@ no-downstream-names:
 release-notes milestone *since:
     scripts/release/notes.sh {{milestone}} {{since}}
 
+# `just release-prep 0.13.1`: on main (X.Y.0) or release/X.Y (a patch), set the
+# version, draft and date the CHANGELOG entry, move SECURITY.md and the
+# snippets for a new minor, and commit it on a new release-prep/X.Y.Z branch
+# (RELEASING.md). `--here` commits on the current branch.
+# Make a release pull request's commit
+release-prep *args:
+    scripts/release/prep.sh {{args}}
+
+# `just release-tag 0.13.1 --push`: after the release pull request merged and
+# CI passed on it, tag its commit and push the tag, which publishes the
+# release. Without `--push` it only checks and prints the commands.
+# Tag a merged release
+release-tag version *flags:
+    scripts/release/tag.sh {{flags}} {{version}}
+
+# Set every crate's version and the lockfiles, e.g. when main moves to the
+# next minor right after a release: `just release-version 0.14.0`.
+release-version version:
+    scripts/release/version.sh {{version}}
+
 # Check that README.md's platform table names the runners CI tests on.
 platforms:
     scripts/dev/platforms.sh
