@@ -16,6 +16,7 @@ mod example_kv;
 mod fault;
 mod history;
 mod http1;
+mod http_server;
 mod otel;
 mod placements;
 mod sites;
