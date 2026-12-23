@@ -1,20 +1,14 @@
 use std::sync::Arc;
 
 use super::*;
-use crate::credentials::SecurityLevel;
+use crate::credentials::Protection;
 use crate::metrics::TestRecorder;
 
 #[test]
 fn security_levels() {
-    assert_eq!(security_label(SecurityLevel::NoSecurity), "none");
-    assert_eq!(
-        security_label(SecurityLevel::IntegrityOnly),
-        "integrity_only"
-    );
-    assert_eq!(
-        security_label(SecurityLevel::PrivacyAndIntegrity),
-        "privacy_and_integrity"
-    );
+    assert_eq!(security_label(Protection::None), "none");
+    assert_eq!(security_label(Protection::Integrity), "integrity_only");
+    assert_eq!(security_label(Protection::Privacy), "privacy_and_integrity");
 }
 
 #[test]

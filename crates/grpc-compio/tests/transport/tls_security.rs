@@ -15,7 +15,7 @@ use common::*;
 use grpc_compio::authz::AuthorizationPolicy;
 use grpc_compio::client::{Channel, Endpoint, Grpc as Client};
 use grpc_compio::codec::ProstCodec;
-use grpc_compio::credentials::{AuthType, BearerToken, ChannelCredentials, SecurityLevel};
+use grpc_compio::credentials::{AuthKind, BearerToken, ChannelCredentials, Protection};
 use grpc_compio::rt;
 use grpc_compio::server::Server;
 use grpc_compio::server::{Call, Grpc, NamedService, Service};
@@ -142,9 +142,9 @@ impl Service for Whoami {
         Grpc::new(ProstCodec::<Reply, Empty>::default())
             .unary(call, |req: Request<Empty>| async move {
                 let auth = req.auth_info().unwrap();
-                let auth = match (auth.auth_type(), auth.security_level()) {
-                    (AuthType::Tls, SecurityLevel::PrivacyAndIntegrity) => "tls/privacy",
-                    (AuthType::Insecure, SecurityLevel::NoSecurity) => "insecure/none",
+                let auth = match (auth.kind(), auth.protection()) {
+                    (AuthKind::Tls, Protection::Privacy) => "tls/privacy",
+                    (AuthKind::Insecure, Protection::None) => "insecure/none",
                     other => panic!("unexpected security: {other:?}"),
                 };
                 let authorization = req

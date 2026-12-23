@@ -19,8 +19,8 @@ use std::time::Duration;
 use common::start;
 use grpc_compio::client::{Channel, DialTarget, Endpoint, Grpc as Client};
 use grpc_compio::codec::ProstCodec;
-use grpc_compio::credentials::SecurityLevel;
-use grpc_compio::credentials::{AuthInfo, AuthType, BearerToken, ChannelCredentials};
+use grpc_compio::credentials::Protection;
+use grpc_compio::credentials::{AuthInfo, AuthKind, BearerToken, ChannelCredentials};
 use grpc_compio::rt;
 use grpc_compio::server::{Admission, IncomingConnection, Server};
 use grpc_compio::server::{Call, Grpc, NamedService, Service};
@@ -189,7 +189,7 @@ impl ServerHandshaker for ToyServer {
 struct IntegrityOnly;
 
 impl ClientHandshaker for IntegrityOnly {
-    const AUTH_INFO: AuthInfo = AuthInfo::new(AuthType::Alts, SecurityLevel::IntegrityOnly);
+    const AUTH_INFO: AuthInfo = AuthInfo::new(AuthKind::Alts, Protection::Integrity);
 
     async fn handshake(&self, io: BoxedIo, target: &DialTarget) -> io::Result<Handshaken> {
         let client = ToyClient {
@@ -232,7 +232,7 @@ impl Service for Whoami {
             .unary(call, |req: Request<Empty>| async move {
                 let auth = req.auth_info().expect("servers know the auth info");
                 Ok(Response::new(Reply {
-                    auth: format!("{:?}/{:?}", auth.auth_type(), auth.security_level()),
+                    auth: format!("{:?}/{:?}", auth.kind(), auth.protection()),
                     peer: req
                         .extensions()
                         .get::<PeerName>()
@@ -287,7 +287,7 @@ fn calls_run_over_the_handshakers_stream_and_see_what_it_learned() {
         let (endpoint, attempts) = toy_endpoint(server.addr, "alice");
         let channel = endpoint.connect_lazy();
         let reply = whoami(&channel).await.unwrap();
-        assert_eq!(reply.auth, "Alts/PrivacyAndIntegrity");
+        assert_eq!(reply.auth, "Alts/Privacy");
         assert_eq!(reply.peer, "alice");
         let again = whoami(&channel).await.unwrap();
         assert_eq!(again.peer, "alice", "every request carries the extensions");
@@ -396,7 +396,7 @@ fn a_gate_that_picks_plaintext_skips_the_handshaker() {
             .unwrap()
             .connect_lazy();
         let reply = whoami(&plain).await.unwrap();
-        assert_eq!(reply.auth, "Insecure/NoSecurity");
+        assert_eq!(reply.auth, "Insecure/None");
         assert_eq!(reply.peer, "");
         drop(plain);
         server.shutdown().await;

@@ -59,7 +59,7 @@ impl Service for Svc {
                         let auth = req.auth_info().expect("servers know");
                         Ok(Response::new(Seen {
                             context: context.map(AltsContext::to_proto),
-                            auth: format!("{:?}/{:?}", auth.auth_type(), auth.security_level()),
+                            auth: format!("{:?}/{:?}", auth.kind(), auth.protection()),
                             authorization: req
                                 .metadata()
                                 .get("authorization")
@@ -173,7 +173,7 @@ fn calls_go_over_alts_and_handlers_see_the_peer() {
         let server = alts_server(hs).await;
         let channel = alts_channel(server, client_to(hs));
         let seen = who(&channel).await.unwrap();
-        assert_eq!(seen.auth, "Alts/PrivacyAndIntegrity");
+        assert_eq!(seen.auth, "Alts/Privacy");
         assert_eq!(seen.attribute, ATTRIBUTE.1);
         let context = seen.context.expect("an ALTS context");
         assert_eq!(context.peer_service_account, DEFAULT_CLIENT_ACCOUNT);

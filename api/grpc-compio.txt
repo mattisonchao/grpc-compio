@@ -1811,45 +1811,49 @@ pub fn grpc_compio::codec::decode_message<D>(&mut D, bytes::bytes::Bytes) -> cor
 pub fn grpc_compio::codec::encode_message<E>(&mut E, <E as grpc_compio::codec::Encoder>::Item, usize) -> core::result::Result<bytes::bytes::Bytes, grpc_compio::Status> where E: grpc_compio::codec::Encoder<Error = grpc_compio::Status>
 pub fn grpc_compio::codec::message_prefix(usize) -> core::result::Result<[u8; 5], grpc_compio::Status>
 pub mod grpc_compio::credentials
-#[non_exhaustive] pub enum grpc_compio::credentials::AuthType
-pub grpc_compio::credentials::AuthType::Alts
-pub grpc_compio::credentials::AuthType::Insecure
-pub grpc_compio::credentials::AuthType::Local
-pub grpc_compio::credentials::AuthType::Tls
-impl core::clone::Clone for grpc_compio::credentials::AuthType
-pub fn grpc_compio::credentials::AuthType::clone(&self) -> Self
-impl core::cmp::Eq for grpc_compio::credentials::AuthType
-impl core::cmp::PartialEq for grpc_compio::credentials::AuthType
-pub fn grpc_compio::credentials::AuthType::eq(&self, &Self) -> bool
-impl core::default::Default for grpc_compio::credentials::AuthType
-pub fn grpc_compio::credentials::AuthType::default() -> Self
-impl core::fmt::Debug for grpc_compio::credentials::AuthType
-pub fn grpc_compio::credentials::AuthType::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-impl core::hash::Hash for grpc_compio::credentials::AuthType
-pub fn grpc_compio::credentials::AuthType::hash<__H: core::hash::Hasher>(&self, &mut __H)
-impl core::marker::Copy for grpc_compio::credentials::AuthType
-impl core::marker::StructuralPartialEq for grpc_compio::credentials::AuthType
-pub enum grpc_compio::credentials::SecurityLevel
-pub grpc_compio::credentials::SecurityLevel::IntegrityOnly
-pub grpc_compio::credentials::SecurityLevel::NoSecurity
-pub grpc_compio::credentials::SecurityLevel::PrivacyAndIntegrity
-impl core::clone::Clone for grpc_compio::credentials::SecurityLevel
-pub fn grpc_compio::credentials::SecurityLevel::clone(&self) -> Self
-impl core::cmp::Eq for grpc_compio::credentials::SecurityLevel
-impl core::cmp::Ord for grpc_compio::credentials::SecurityLevel
-pub fn grpc_compio::credentials::SecurityLevel::cmp(&self, &Self) -> core::cmp::Ordering
-impl core::cmp::PartialEq for grpc_compio::credentials::SecurityLevel
-pub fn grpc_compio::credentials::SecurityLevel::eq(&self, &Self) -> bool
-impl core::cmp::PartialOrd for grpc_compio::credentials::SecurityLevel
-pub fn grpc_compio::credentials::SecurityLevel::partial_cmp(&self, &Self) -> core::option::Option<core::cmp::Ordering>
-impl core::default::Default for grpc_compio::credentials::SecurityLevel
-pub fn grpc_compio::credentials::SecurityLevel::default() -> Self
-impl core::fmt::Debug for grpc_compio::credentials::SecurityLevel
-pub fn grpc_compio::credentials::SecurityLevel::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-impl core::hash::Hash for grpc_compio::credentials::SecurityLevel
-pub fn grpc_compio::credentials::SecurityLevel::hash<__H: core::hash::Hasher>(&self, &mut __H)
-impl core::marker::Copy for grpc_compio::credentials::SecurityLevel
-impl core::marker::StructuralPartialEq for grpc_compio::credentials::SecurityLevel
+#[non_exhaustive] pub enum grpc_compio::credentials::AuthKind
+pub grpc_compio::credentials::AuthKind::Alts
+pub grpc_compio::credentials::AuthKind::Insecure
+pub grpc_compio::credentials::AuthKind::Local
+pub grpc_compio::credentials::AuthKind::Tls
+impl core::clone::Clone for grpc_compio::credentials::AuthKind
+pub fn grpc_compio::credentials::AuthKind::clone(&self) -> Self
+impl core::cmp::Eq for grpc_compio::credentials::AuthKind
+impl core::cmp::PartialEq for grpc_compio::credentials::AuthKind
+pub fn grpc_compio::credentials::AuthKind::eq(&self, &Self) -> bool
+impl core::default::Default for grpc_compio::credentials::AuthKind
+pub fn grpc_compio::credentials::AuthKind::default() -> Self
+impl core::fmt::Debug for grpc_compio::credentials::AuthKind
+pub fn grpc_compio::credentials::AuthKind::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for grpc_compio::credentials::AuthKind
+pub fn grpc_compio::credentials::AuthKind::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::Copy for grpc_compio::credentials::AuthKind
+impl core::marker::StructuralPartialEq for grpc_compio::credentials::AuthKind
+pub enum grpc_compio::credentials::Protection
+pub grpc_compio::credentials::Protection::Integrity
+pub grpc_compio::credentials::Protection::None
+pub grpc_compio::credentials::Protection::Privacy
+impl grpc_compio::credentials::Protection
+pub const grpc_compio::credentials::Protection::IntegrityOnly: grpc_compio::credentials::Protection
+pub const grpc_compio::credentials::Protection::NoSecurity: grpc_compio::credentials::Protection
+pub const grpc_compio::credentials::Protection::PrivacyAndIntegrity: grpc_compio::credentials::Protection
+impl core::clone::Clone for grpc_compio::credentials::Protection
+pub fn grpc_compio::credentials::Protection::clone(&self) -> Self
+impl core::cmp::Eq for grpc_compio::credentials::Protection
+impl core::cmp::Ord for grpc_compio::credentials::Protection
+pub fn grpc_compio::credentials::Protection::cmp(&self, &Self) -> core::cmp::Ordering
+impl core::cmp::PartialEq for grpc_compio::credentials::Protection
+pub fn grpc_compio::credentials::Protection::eq(&self, &Self) -> bool
+impl core::cmp::PartialOrd for grpc_compio::credentials::Protection
+pub fn grpc_compio::credentials::Protection::partial_cmp(&self, &Self) -> core::option::Option<core::cmp::Ordering>
+impl core::default::Default for grpc_compio::credentials::Protection
+pub fn grpc_compio::credentials::Protection::default() -> Self
+impl core::fmt::Debug for grpc_compio::credentials::Protection
+pub fn grpc_compio::credentials::Protection::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for grpc_compio::credentials::Protection
+pub fn grpc_compio::credentials::Protection::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::Copy for grpc_compio::credentials::Protection
+impl core::marker::StructuralPartialEq for grpc_compio::credentials::Protection
 #[non_exhaustive] pub enum grpc_compio::credentials::TokenError
 pub grpc_compio::credentials::TokenError::NotVisibleAscii
 impl core::clone::Clone for grpc_compio::credentials::TokenError
@@ -1869,9 +1873,11 @@ impl grpc_compio::credentials::AuthInfo
 pub const grpc_compio::credentials::AuthInfo::ALTS: grpc_compio::credentials::AuthInfo
 pub const grpc_compio::credentials::AuthInfo::INSECURE: grpc_compio::credentials::AuthInfo
 pub const grpc_compio::credentials::AuthInfo::TLS: grpc_compio::credentials::AuthInfo
-pub fn grpc_compio::credentials::AuthInfo::auth_type(&self) -> grpc_compio::credentials::AuthType
-pub const fn grpc_compio::credentials::AuthInfo::new(grpc_compio::credentials::AuthType, grpc_compio::credentials::SecurityLevel) -> grpc_compio::credentials::AuthInfo
-pub fn grpc_compio::credentials::AuthInfo::security_level(&self) -> grpc_compio::credentials::SecurityLevel
+pub fn grpc_compio::credentials::AuthInfo::auth_type(&self) -> grpc_compio::credentials::AuthKind
+pub fn grpc_compio::credentials::AuthInfo::kind(&self) -> grpc_compio::credentials::AuthKind
+pub const fn grpc_compio::credentials::AuthInfo::new(grpc_compio::credentials::AuthKind, grpc_compio::credentials::Protection) -> grpc_compio::credentials::AuthInfo
+pub fn grpc_compio::credentials::AuthInfo::protection(&self) -> grpc_compio::credentials::Protection
+pub fn grpc_compio::credentials::AuthInfo::security_level(&self) -> grpc_compio::credentials::Protection
 impl core::clone::Clone for grpc_compio::credentials::AuthInfo
 pub fn grpc_compio::credentials::AuthInfo::clone(&self) -> Self
 impl core::cmp::Eq for grpc_compio::credentials::AuthInfo
@@ -1918,7 +1924,8 @@ pub fn grpc_compio::credentials::PerCallCredentials::fmt(&self, &mut core::fmt::
 pub struct grpc_compio::credentials::RequestInfo<'a>
 impl<'a> grpc_compio::credentials::RequestInfo<'a>
 pub fn grpc_compio::credentials::RequestInfo<'a>::method_name(&self) -> &'a str
-pub fn grpc_compio::credentials::RequestInfo<'a>::security_level(&self) -> grpc_compio::credentials::SecurityLevel
+pub fn grpc_compio::credentials::RequestInfo<'a>::protection(&self) -> grpc_compio::credentials::Protection
+pub fn grpc_compio::credentials::RequestInfo<'a>::security_level(&self) -> grpc_compio::credentials::Protection
 pub fn grpc_compio::credentials::RequestInfo<'a>::service_url(&self) -> &'a str
 impl<'a> core::clone::Clone for grpc_compio::credentials::RequestInfo<'a>
 pub fn grpc_compio::credentials::RequestInfo<'a>::clone(&self) -> Self
@@ -1931,6 +1938,8 @@ pub fn grpc_compio::credentials::CallCredentials::requires_transport_security(&s
 impl grpc_compio::credentials::CallCredentials for grpc_compio::credentials::BearerToken
 pub async fn grpc_compio::credentials::BearerToken::metadata(&self, &grpc_compio::credentials::RequestInfo<'_>) -> core::result::Result<grpc_compio::metadata::MetadataMap, grpc_compio::Status>
 pub fn grpc_compio::credentials::BearerToken::requires_transport_security(&self) -> bool
+pub type grpc_compio::credentials::AuthType = grpc_compio::credentials::AuthKind
+pub type grpc_compio::credentials::SecurityLevel = grpc_compio::credentials::Protection
 pub mod grpc_compio::metadata
 pub mod grpc_compio::metadata::errors
 pub struct grpc_compio::metadata::errors::InvalidMetadataKey

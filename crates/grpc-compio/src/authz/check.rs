@@ -4,7 +4,7 @@ use super::names;
 use super::rbac::AuthorizationPolicy;
 use super::rbac::{Decision, Facts, Peer};
 use crate::Status;
-use crate::credentials::AuthType;
+use crate::credentials::AuthKind;
 use crate::request::ConnectInfo;
 
 /// What a denied call fails with.
@@ -30,7 +30,7 @@ pub(super) fn check_all(
         return Ok(());
     }
     let info = head.extensions.get::<ConnectInfo>();
-    let tls = info.is_some_and(|i| i.auth.auth_type() == AuthType::Tls);
+    let tls = info.is_some_and(|i| i.auth.kind() == AuthKind::Tls);
     let peer = if !tls {
         Peer::Plaintext
     } else if policies.iter().any(|p| p.needs_principals()) {

@@ -200,10 +200,10 @@ impl Endpoint {
     /// handshaker says when it has one; privacy and integrity over TLS, or
     /// with local credentials over a Unix socket or in-process; none
     /// otherwise.
-    pub(crate) fn security_level(&self) -> crate::credentials::SecurityLevel {
-        use crate::credentials::SecurityLevel;
+    pub(crate) fn protection(&self) -> crate::credentials::Protection {
+        use crate::credentials::Protection;
         if let Some(handshaker) = &self.handshaker {
-            return handshaker.auth_info().security_level();
+            return handshaker.auth_info().protection();
         }
         let on_machine = !matches!(self.target, Target::Tcp | Target::Custom(_));
         // A TLS config, not the `https` scheme: without a config the dial
@@ -213,9 +213,9 @@ impl Endpoint {
         #[cfg(not(feature = "tls"))]
         let tls = false;
         if tls || (self.local && on_machine) {
-            SecurityLevel::PrivacyAndIntegrity
+            Protection::Privacy
         } else {
-            SecurityLevel::NoSecurity
+            Protection::None
         }
     }
 
@@ -225,7 +225,7 @@ impl Endpoint {
         crate::credentials::Binding::new(
             &self.call_credentials,
             authority,
-            self.security_level(),
+            self.protection(),
             self.timeout,
         )
     }

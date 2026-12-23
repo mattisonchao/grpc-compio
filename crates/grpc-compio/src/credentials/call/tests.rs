@@ -37,7 +37,7 @@ impl CallCredentials for Probe {
             "{} {} {:?}",
             info.service_url(),
             info.method_name(),
-            info.security_level()
+            info.protection()
         ));
         let (key, value) = self.answer.map_err(|code| Status::new(code, "no"))?;
         let mut metadata = MetadataMap::new();
@@ -87,19 +87,14 @@ fn credentials_are_asked_in_order_and_merged() {
     let mut list = CallCredentialsList::default();
     list.push(a);
     list.push(b);
-    let binding = Binding::new(
-        &list,
-        "example.com:443",
-        SecurityLevel::PrivacyAndIntegrity,
-        None,
-    );
+    let binding = Binding::new(&list, "example.com:443", Protection::Privacy, None);
     let metadata = apply(&binding, "/pkg.Svc/Get").unwrap();
     let values: Vec<_> = metadata.get_all("x-a").iter().collect();
     assert_eq!(values, ["1", "2"]);
     assert_eq!(metadata.get("x-app").unwrap(), "1");
     assert_eq!(
         *seen_a.lock().unwrap(),
-        ["https://example.com/pkg.Svc Get PrivacyAndIntegrity"]
+        ["https://example.com/pkg.Svc Get Privacy"]
     );
     assert_eq!(seen_b.lock().unwrap().len(), 1);
 }
@@ -109,12 +104,9 @@ fn the_port_stays_in_the_service_url_unless_443() {
     let (a, seen) = probe(Ok(("x-a", "1")), true);
     let mut list = CallCredentialsList::default();
     list.push(a);
-    let binding = Binding::new(&list, "host:8443", SecurityLevel::PrivacyAndIntegrity, None);
+    let binding = Binding::new(&list, "host:8443", Protection::Privacy, None);
     apply(&binding, "/a.b.C/D").unwrap();
-    assert_eq!(
-        *seen.lock().unwrap(),
-        ["https://host:8443/a.b.C D PrivacyAndIntegrity"]
-    );
+    assert_eq!(*seen.lock().unwrap(), ["https://host:8443/a.b.C D Privacy"]);
 }
 
 #[test]
@@ -124,13 +116,13 @@ fn secure_credentials_are_never_asked_on_an_insecure_channel() {
     let mut list = CallCredentialsList::default();
     list.push(open);
     list.push(secure);
-    let binding = Binding::new(&list, "h", SecurityLevel::NoSecurity, None);
+    let binding = Binding::new(&list, "h", Protection::None, None);
     let err = apply(&binding, "/p.S/M").unwrap_err();
     assert_eq!(err.code(), Code::Unauthenticated);
     assert!(seen_open.lock().unwrap().is_empty());
     assert!(seen_secure.lock().unwrap().is_empty());
     // Integrity alone isn't enough either.
-    let binding = Binding::new(&list, "h", SecurityLevel::IntegrityOnly, None);
+    let binding = Binding::new(&list, "h", Protection::Integrity, None);
     assert_eq!(
         apply(&binding, "/p.S/M").unwrap_err().code(),
         Code::Unauthenticated
@@ -142,10 +134,10 @@ fn insecure_credentials_go_over_plaintext() {
     let (open, seen) = probe(Ok(("x-a", "1")), false);
     let mut list = CallCredentialsList::default();
     list.push(open);
-    let binding = Binding::new(&list, "h", SecurityLevel::NoSecurity, None);
+    let binding = Binding::new(&list, "h", Protection::None, None);
     let metadata = apply(&binding, "/p.S/M").unwrap();
     assert_eq!(metadata.get("x-a").unwrap(), "1");
-    assert_eq!(*seen.lock().unwrap(), ["https://h/p.S M NoSecurity"]);
+    assert_eq!(*seen.lock().unwrap(), ["https://h/p.S M None"]);
 }
 
 #[test]
@@ -167,7 +159,7 @@ fn failures_keep_their_code_unless_reserved_for_servers() {
         let (failing, _) = probe(Err(returned), true);
         let mut list = CallCredentialsList::default();
         list.push(failing);
-        let binding = Binding::new(&list, "h", SecurityLevel::PrivacyAndIntegrity, None);
+        let binding = Binding::new(&list, "h", Protection::Privacy, None);
         let err = apply(&binding, "/p.S/M").unwrap_err();
         assert_eq!(err.code(), expected, "{returned:?}");
     }
@@ -176,7 +168,7 @@ fn failures_keep_their_code_unless_reserved_for_servers() {
 #[test]
 fn a_binding_without_credentials_adds_nothing() {
     let list = CallCredentialsList::default();
-    let binding = Binding::new(&list, "h", SecurityLevel::NoSecurity, None);
+    let binding = Binding::new(&list, "h", Protection::None, None);
     let metadata = apply(&binding, "/p.S/M").unwrap();
     assert_eq!(metadata.len(), 1);
 }
@@ -189,12 +181,12 @@ fn per_call_credentials_are_asked_in_order_under_the_channels_rules() {
     per_call.push(b);
     assert_eq!(format!("{per_call:?}"), "PerCallCredentials(2)");
     let list = CallCredentialsList::default();
-    let binding = Binding::new(&list, "h:443", SecurityLevel::NoSecurity, None);
+    let binding = Binding::new(&list, "h:443", Protection::None, None);
     let mut metadata = MetadataMap::new();
     ready(binding.apply_per_call(&per_call, "/p.S/M", Some("other"), &mut metadata)).unwrap();
     let values: Vec<_> = metadata.get_all("x-a").iter().collect();
     assert_eq!(values, ["1", "2"]);
-    assert_eq!(*seen_a.lock().unwrap(), ["https://other/p.S M NoSecurity"]);
+    assert_eq!(*seen_a.lock().unwrap(), ["https://other/p.S M None"]);
     assert_eq!(seen_b.lock().unwrap().len(), 1);
 
     // Credentials that need a secure connection are never asked on an

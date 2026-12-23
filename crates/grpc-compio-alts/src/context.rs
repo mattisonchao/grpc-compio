@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 
 use grpc_compio::Request;
-use grpc_compio::credentials::SecurityLevel;
+use grpc_compio::credentials::Protection;
 
 use crate::handshake::HandshakeResult;
 use crate::pb;
@@ -59,8 +59,14 @@ impl AltsContext {
     }
 
     /// How well the connection is protected: always privacy and integrity.
-    pub fn security_level(&self) -> SecurityLevel {
-        SecurityLevel::PrivacyAndIntegrity
+    pub fn protection(&self) -> Protection {
+        Protection::Privacy
+    }
+
+    /// The old name of [`protection`](Self::protection).
+    #[deprecated(since = "0.13.0", note = "renamed to `protection`")]
+    pub fn security_level(&self) -> Protection {
+        Protection::Privacy
     }
 
     /// The service account the peer authenticated as.

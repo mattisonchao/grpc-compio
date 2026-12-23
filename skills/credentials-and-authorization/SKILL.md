@@ -40,7 +40,7 @@ let channel = Endpoint::from_static("https://api.example.com")
 - `ChannelCredentials::tls(config)`, `::local()` or `::insecure()`, then `.call_credentials(c)` as many times as needed (composite credentials). `Endpoint::credentials` **replaces** any earlier TLS setting and **adds** the call credentials.
 - `Endpoint::call_credentials(c)` adds call credentials alone. `call_credentials_with(|| make())` builds them on the channel's slot, so they need not be `Send`.
 - **`BearerToken::new(token)`** sends `authorization: Bearer <token>`, marked sensitive. It fails with `TokenError` if the token is empty or not visible ASCII.
-- **Your own credentials.** Implement `CallCredentials`. Its `metadata(&RequestInfo)` is async and returns the metadata to add. `RequestInfo` gives `service_url()` (`https://host/pkg.Service`), `method_name()` (the bare `Method`) and `security_level()`.
+- **Your own credentials.** Implement `CallCredentials`. Its `metadata(&RequestInfo)` is async and returns the metadata to add. `RequestInfo` gives `service_url()` (`https://host/pkg.Service`), `method_name()` (the bare `Method`) and `protection()`.
 - **Local credentials** only dial Unix sockets, in-process transports or loopback addresses. Any other address fails with `Unavailable`.
 - **Balanced channels** use the first endpoint's call credentials for every call.
 - **Per-call credentials.** `request.set_call_credentials(c)` (`c: CallCredentials + Send + Sync`) adds credentials to one call, asked after the channel's (gRPC C++ `ClientContext::set_credentials`); setting them again replaces them. To send several, build a `credentials::PerCallCredentials` (`new`, then `push`) and insert it in `request.extensions_mut()`. A route filter can do the same through `FilterRequest::extensions`: the channel reads them after the filters run. The rules in the table below apply to them too.
@@ -49,22 +49,22 @@ let channel = Endpoint::from_static("https://api.example.com")
 
 | Situation | Status |
 |---|---|
-| The connection is weaker than `PrivacyAndIntegrity` and a credential requires transport security (the default; `BearerToken::allow_insecure(true)` lifts it) | `Unauthenticated`, before any credential runs. Loopback TCP counts as insecure. |
+| The connection is weaker than `Privacy` and a credential requires transport security (the default; `BearerToken::allow_insecure(true)` lifts it) | `Unauthenticated`, before any credential runs. Loopback TCP counts as insecure. |
 | A credential takes longer than the call's timeout | `DeadlineExceeded` |
 | A credential fails | its code, except codes reserved for servers (`InvalidArgument`, `NotFound`, `AlreadyExists`, `FailedPrecondition`, `Aborted`, `OutOfRange`, `DataLoss`), which become `Internal` |
 
 Credentials run in the order added, and their metadata is merged.
 
-## Security levels on the server
+## Connection protection on the server
 
 `request.auth_info()` (or `call.auth_info()`) tells a handler how the connection was secured:
 
 | `AuthInfo` | Connection |
 |---|---|
-| `AuthType::Tls`, `PrivacyAndIntegrity` | TLS |
-| `AuthType::Local`, `PrivacyAndIntegrity` | Unix socket, in-process |
-| `AuthType::Local`, `NoSecurity` | loopback TCP |
-| `AuthType::Insecure`, `NoSecurity` | plaintext |
+| `AuthKind::Tls`, `Privacy` | TLS |
+| `AuthKind::Local`, `Privacy` | Unix socket, in-process |
+| `AuthKind::Local`, `None` | loopback TCP |
+| `AuthKind::Insecure`, `None` | plaintext |
 
 `Server::builder().local_credentials(true)` closes every connection that isn't local as soon as it is accepted.
 

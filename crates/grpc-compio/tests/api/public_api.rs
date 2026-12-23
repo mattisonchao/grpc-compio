@@ -419,6 +419,8 @@ use grpc_compio::client::resolver::TargetUri as _;
 #[cfg(feature = "client")]
 use grpc_compio::client::service_config::RetryPolicyError as _;
 use grpc_compio::credentials::AuthInfo as _;
+use grpc_compio::credentials::AuthKind as _;
+#[allow(deprecated)]
 use grpc_compio::credentials::AuthType as _;
 #[cfg(feature = "client")]
 use grpc_compio::credentials::BearerToken as _;
@@ -428,6 +430,8 @@ use grpc_compio::credentials::CallCredentials as _;
 use grpc_compio::credentials::ChannelCredentials as _;
 #[cfg(feature = "client")]
 use grpc_compio::credentials::RequestInfo as _;
+use grpc_compio::credentials::Protection as _;
+#[allow(deprecated)]
 use grpc_compio::credentials::SecurityLevel as _;
 #[cfg(feature = "client")]
 use grpc_compio::credentials::TokenError as _;

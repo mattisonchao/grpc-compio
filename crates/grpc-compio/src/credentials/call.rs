@@ -8,7 +8,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
-use super::SecurityLevel;
+use super::Protection;
 use crate::metadata::{MetadataMap, MetadataValue};
 use crate::{Code, Status, rt};
 
@@ -17,7 +17,7 @@ use crate::{Code, Status, rt};
 pub struct RequestInfo<'a> {
     service_url: &'a str,
     method_name: &'a str,
-    security_level: SecurityLevel,
+    protection: Protection,
 }
 
 impl<'a> RequestInfo<'a> {
@@ -37,8 +37,14 @@ impl<'a> RequestInfo<'a> {
     }
 
     /// How well the channel's connections are protected.
-    pub fn security_level(&self) -> SecurityLevel {
-        self.security_level
+    pub fn protection(&self) -> Protection {
+        self.protection
+    }
+
+    /// The old name of [`protection`](Self::protection).
+    #[deprecated(since = "0.13.0", note = "renamed to `protection`")]
+    pub fn security_level(&self) -> Protection {
+        self.protection
     }
 }
 
@@ -286,7 +292,7 @@ pub(crate) struct Binding {
     list: Vec<Rc<dyn DynCallCredentials>>,
     /// `https://<authority>`, the start of every service URL.
     origin: String,
-    level: SecurityLevel,
+    level: Protection,
     default_timeout: Option<Duration>,
 }
 
@@ -307,7 +313,7 @@ impl Binding {
     pub(crate) fn new(
         list: &CallCredentialsList,
         authority: &str,
-        level: SecurityLevel,
+        level: Protection,
         default_timeout: Option<Duration>,
     ) -> Rc<Binding> {
         Rc::new(Binding {
@@ -365,8 +371,7 @@ impl Binding {
         authority: Option<&str>,
         metadata: &mut MetadataMap,
     ) -> Result<(), Status> {
-        if self.level < SecurityLevel::PrivacyAndIntegrity
-            && list.iter().any(|c| c.requires_transport_security())
+        if self.level < Protection::Privacy && list.iter().any(|c| c.requires_transport_security())
         {
             return Err(Status::unauthenticated(
                 "transport: cannot send secure credentials on an insecure connection",
@@ -383,7 +388,7 @@ impl Binding {
         let info = RequestInfo {
             service_url: &service_url,
             method_name: method,
-            security_level: self.level,
+            protection: self.level,
         };
         let requested = metadata
             .get("grpc-timeout")

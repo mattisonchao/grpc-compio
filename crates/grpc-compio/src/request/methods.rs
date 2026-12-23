@@ -122,7 +122,7 @@ impl<T> Request<T> {
 
     /// On the server, how the connection this call arrived on is secured:
     /// plaintext, TLS or local credentials, and the
-    /// [`SecurityLevel`](crate::credentials::SecurityLevel) that gives.
+    /// [`Protection`](crate::credentials::Protection) that gives.
     ///
     /// `None` on the client side.
     pub fn auth_info(&self) -> Option<crate::credentials::AuthInfo> {
@@ -220,7 +220,7 @@ impl<T> Request<T> {
     }
 
     /// Client side: sets this call's `:authority`, in place of the
-    /// channel's (`Endpoint::authority`, else its target's `host:port`).
+    /// channel's (`Endpoint::origin`, else its target's `host:port`).
     /// As gRPC C++'s `ClientContext::set_authority` and tonic's
     /// `with_origin`.
     ///

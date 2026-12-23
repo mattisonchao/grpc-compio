@@ -9,7 +9,7 @@ use std::path::PathBuf;
 use common::Trigger;
 use grpc_compio::client::{Channel, Endpoint, Grpc as Client};
 use grpc_compio::codec::ProstCodec;
-use grpc_compio::credentials::{AuthType, SecurityLevel};
+use grpc_compio::credentials::{AuthKind, Protection};
 use grpc_compio::rt;
 use grpc_compio::server::{Call, Grpc, NamedService, Service};
 use grpc_compio::server::{Listener, ListenerOptions, Server};
@@ -35,17 +35,17 @@ fn describe(auth: Option<grpc_compio::credentials::AuthInfo>) -> String {
     let Some(auth) = auth else {
         return "none".to_owned();
     };
-    let kind = match auth.auth_type() {
-        AuthType::Insecure => "insecure",
-        AuthType::Tls => "tls",
-        AuthType::Local => "local",
-        AuthType::Alts => "alts",
+    let kind = match auth.kind() {
+        AuthKind::Insecure => "insecure",
+        AuthKind::Tls => "tls",
+        AuthKind::Local => "local",
+        AuthKind::Alts => "alts",
         other => panic!("unexpected auth type: {other:?}"),
     };
-    let level = match auth.security_level() {
-        SecurityLevel::NoSecurity => "none",
-        SecurityLevel::IntegrityOnly => "integrity",
-        SecurityLevel::PrivacyAndIntegrity => "privacy",
+    let level = match auth.protection() {
+        Protection::None => "none",
+        Protection::Integrity => "integrity",
+        Protection::Privacy => "privacy",
     };
     format!("{kind}/{level}")
 }

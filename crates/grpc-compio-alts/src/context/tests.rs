@@ -29,7 +29,7 @@ fn the_context_says_what_the_handshake_found() {
     let context = AltsContext::of(&result);
     assert_eq!(context.application_protocol(), "grpc");
     assert_eq!(context.record_protocol(), "ALTSRP_GCM_AES128");
-    assert_eq!(context.security_level(), SecurityLevel::PrivacyAndIntegrity);
+    assert_eq!(context.protection(), Protection::Privacy);
     assert_eq!(
         context.peer_service_account(),
         "peer@example.iam.gserviceaccount.com"

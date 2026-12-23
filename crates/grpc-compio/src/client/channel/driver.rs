@@ -229,7 +229,7 @@ pub(super) async fn run(
                         let metrics = SubchannelMetrics {
                             scope: metrics.clone(),
                             labels,
-                            security_level: subchannel::security_label(endpoint.security_level()),
+                            security_level: subchannel::security_label(endpoint.protection()),
                         };
                         let handle = SubchannelHandle::new(
                             endpoint,

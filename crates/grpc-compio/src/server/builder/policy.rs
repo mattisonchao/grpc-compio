@@ -192,7 +192,7 @@ impl Server {
     /// domain socket, an in-process transport or loopback TCP, and closes
     /// any other connection as soon as it is accepted.
     ///
-    /// Handlers see [`AuthType::Local`](crate::credentials::AuthType::Local)
+    /// Handlers see [`AuthKind::Local`](crate::credentials::AuthKind::Local)
     /// through [`Request::auth_info`](crate::Request::auth_info), with
     /// privacy and integrity on Unix sockets and in-process transports, and
     /// no security on loopback TCP, as gRPC rates them. With

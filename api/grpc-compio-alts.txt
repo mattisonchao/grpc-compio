@@ -495,8 +495,9 @@ pub fn grpc_compio_alts::AltsContext::peer_attribute(&self, &str) -> core::optio
 pub fn grpc_compio_alts::AltsContext::peer_attributes(&self) -> impl core::iter::traits::iterator::Iterator<Item = (&str, &str)>
 pub fn grpc_compio_alts::AltsContext::peer_rpc_versions(&self) -> &grpc_compio_alts::pb::RpcProtocolVersions
 pub fn grpc_compio_alts::AltsContext::peer_service_account(&self) -> &str
+pub fn grpc_compio_alts::AltsContext::protection(&self) -> grpc_compio::credentials::auth_info::Protection
 pub fn grpc_compio_alts::AltsContext::record_protocol(&self) -> &str
-pub fn grpc_compio_alts::AltsContext::security_level(&self) -> grpc_compio::credentials::auth_info::SecurityLevel
+pub fn grpc_compio_alts::AltsContext::security_level(&self) -> grpc_compio::credentials::auth_info::Protection
 pub fn grpc_compio_alts::AltsContext::to_proto(&self) -> grpc_compio_alts::pb::AltsContext
 impl core::clone::Clone for grpc_compio_alts::AltsContext
 pub fn grpc_compio_alts::AltsContext::clone(&self) -> Self

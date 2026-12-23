@@ -2,35 +2,26 @@ use super::*;
 
 #[test]
 fn levels_are_ordered_weakest_first() {
-    assert!(SecurityLevel::NoSecurity < SecurityLevel::IntegrityOnly);
-    assert!(SecurityLevel::IntegrityOnly < SecurityLevel::PrivacyAndIntegrity);
+    assert!(Protection::None < Protection::Integrity);
+    assert!(Protection::Integrity < Protection::Privacy);
     assert_eq!(AuthInfo::default(), AuthInfo::INSECURE);
 }
 
 #[test]
 fn local_tcp_is_not_private() {
-    assert_eq!(
-        AuthInfo::local(true).security_level(),
-        SecurityLevel::NoSecurity
-    );
-    assert_eq!(
-        AuthInfo::local(false).security_level(),
-        SecurityLevel::PrivacyAndIntegrity
-    );
-    assert_eq!(AuthInfo::local(false).auth_type(), AuthType::Local);
-    assert_eq!(AuthInfo::TLS.auth_type(), AuthType::Tls);
+    assert_eq!(AuthInfo::local(true).protection(), Protection::None);
+    assert_eq!(AuthInfo::local(false).protection(), Protection::Privacy);
+    assert_eq!(AuthInfo::local(false).kind(), AuthKind::Local);
+    assert_eq!(AuthInfo::TLS.kind(), AuthKind::Tls);
 }
 
 #[test]
 fn alts_is_private_and_others_say_what_they_give() {
-    assert_eq!(AuthInfo::ALTS.auth_type(), AuthType::Alts);
-    assert_eq!(
-        AuthInfo::ALTS.security_level(),
-        SecurityLevel::PrivacyAndIntegrity
-    );
-    const SIGNED: AuthInfo = AuthInfo::new(AuthType::Alts, SecurityLevel::IntegrityOnly);
-    assert_eq!(SIGNED.auth_type(), AuthType::Alts);
-    assert_eq!(SIGNED.security_level(), SecurityLevel::IntegrityOnly);
+    assert_eq!(AuthInfo::ALTS.kind(), AuthKind::Alts);
+    assert_eq!(AuthInfo::ALTS.protection(), Protection::Privacy);
+    const SIGNED: AuthInfo = AuthInfo::new(AuthKind::Alts, Protection::Integrity);
+    assert_eq!(SIGNED.kind(), AuthKind::Alts);
+    assert_eq!(SIGNED.protection(), Protection::Integrity);
 }
 #[cfg(feature = "client")]
 mod client {
@@ -68,7 +59,7 @@ mod client {
         let binding = Binding::new(
             &credentials.calls,
             "example.com:443",
-            SecurityLevel::NoSecurity,
+            Protection::None,
             None,
         );
         let err = ready(binding.apply("/s.S/M", None, &mut MetadataMap::new())).unwrap_err();
@@ -87,12 +78,12 @@ mod client {
         let binding = Binding::new(
             &credentials.calls,
             "example.com:443",
-            SecurityLevel::PrivacyAndIntegrity,
+            Protection::Privacy,
             None,
         );
         assert_eq!(
             format!("{binding:?}"),
-            r#"Binding { credentials: 1, origin: "https://example.com", level: PrivacyAndIntegrity }"#
+            r#"Binding { credentials: 1, origin: "https://example.com", level: Privacy }"#
         );
     }
 }

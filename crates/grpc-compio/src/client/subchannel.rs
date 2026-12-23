@@ -141,12 +141,12 @@ impl SubchannelMetrics {
 }
 
 /// The `grpc.security_level` label of `level` (gRFC A94).
-pub(crate) fn security_label(level: crate::credentials::SecurityLevel) -> &'static str {
-    use crate::credentials::SecurityLevel;
+pub(crate) fn security_label(level: crate::credentials::Protection) -> &'static str {
+    use crate::credentials::Protection;
     match level {
-        SecurityLevel::NoSecurity => "none",
-        SecurityLevel::IntegrityOnly => "integrity_only",
-        SecurityLevel::PrivacyAndIntegrity => "privacy_and_integrity",
+        Protection::None => "none",
+        Protection::Integrity => "integrity_only",
+        Protection::Privacy => "privacy_and_integrity",
     }
 }
 

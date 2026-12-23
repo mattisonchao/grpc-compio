@@ -1,6 +1,6 @@
 //! Credentials: how a connection is secured, and what each call carries.
 //!
-//! - [`SecurityLevel`] and [`AuthInfo`] say how well a connection is
+//! - [`Protection`] and [`AuthInfo`] say how well a connection is
 //!   protected. Servers report them to handlers through
 //!   [`Request::auth_info`](crate::Request::auth_info).
 //! - Local credentials accept only connections that never leave the
@@ -19,7 +19,8 @@ mod channel;
 #[cfg(test)]
 mod tests;
 
-pub use self::auth_info::{AuthInfo, AuthType, SecurityLevel};
+#[allow(deprecated)]
+pub use self::auth_info::{AuthInfo, AuthKind, AuthType, Protection, SecurityLevel};
 #[cfg(feature = "client")]
 pub use call::{BearerToken, CallCredentials, PerCallCredentials, RequestInfo, TokenError};
 #[cfg(feature = "client")]

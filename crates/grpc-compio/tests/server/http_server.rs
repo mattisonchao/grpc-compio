@@ -557,7 +557,7 @@ mod tls {
             let pki = certs::Pki::new();
             let certs = async |request: Request<HttpBody>| {
                 let chain = request.peer_certs().map_or(0, |chain| chain.len());
-                let level = request.auth_info().map(|auth| auth.security_level());
+                let level = request.auth_info().map(|auth| auth.protection());
                 answer(StatusCode::OK, format!("{chain} {level:?}"))
             };
             let tls = pki
@@ -590,7 +590,7 @@ mod tls {
                 .unwrap();
             send(&mut tls, get("/certs").as_bytes()).await;
             let answer = read_answer(&mut tls, false).await.unwrap();
-            assert_eq!(answer.text(), "1 Some(PrivacyAndIntegrity)");
+            assert_eq!(answer.text(), "1 Some(Privacy)");
             server.shutdown().await;
         });
     }
@@ -630,7 +630,7 @@ async fn peer(request: Request<HttpBody>) -> Response<HttpBody> {
         "{:?} {:?} {:?}",
         request.remote_addr(),
         request.local_addr(),
-        request.auth_info().map(|auth| auth.security_level()),
+        request.auth_info().map(|auth| auth.protection()),
     );
     answer(StatusCode::OK, text)
 }
@@ -643,7 +643,7 @@ fn a_service_reads_what_the_connection_knows() {
         let client = tcp.local_addr();
         send(&mut tcp, get("/peer").as_bytes()).await;
         let answer = read_answer(&mut tcp, false).await.unwrap();
-        let expected = format!("Some({client}) Some({}) Some(NoSecurity)", server.addr);
+        let expected = format!("Some({client}) Some({}) Some(None)", server.addr);
         assert_eq!(answer.text(), expected);
         // A request no server handled knows nothing.
         let bare = Request::new(());
