@@ -264,3 +264,36 @@ fn a_read_waiting_for_its_message_counts_as_a_running_call() {
         cluster.stop().await;
     });
 }
+
+fn one_call_and_a_short_wait(server: Server) -> Server {
+    server
+        .load_shed(grpc_compio::server::LoadShed::new().concurrency_limit(1))
+        .handshake_timeout(Duration::from_millis(200))
+}
+
+#[test]
+fn a_read_without_a_deadline_gives_its_place_back_in_time() {
+    rt::test(|| async {
+        let n = 2;
+        let cluster = cluster(n, one_call_and_a_short_wait).await;
+        let here = HashPlacement::new(n).key_on(0);
+        let mut send = connect(cluster.addrs[0]).await;
+        // No deadline and no message: the read waits the server's handshake
+        // timeout, then gives up and frees the slot's one place.
+        let (silent, _body) = send
+            .send_request(request("/test.Shard/Where", &[]), false)
+            .unwrap();
+        let answer = rt::timeout(Duration::from_secs(5), read_answer(silent))
+            .await
+            .expect("the server gives up on the message");
+        assert_eq!(code_of(&answer), Some(Code::Cancelled as i32));
+        let c = cluster.client(0);
+        let reply = c
+            .unary(keyed(msg(0), here), "/test.Shard/Where", Codec::default())
+            .await
+            .unwrap();
+        assert_from(&reply.into_inner().text, 0);
+        c.inner().close();
+        cluster.stop().await;
+    });
+}

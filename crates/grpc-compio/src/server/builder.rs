@@ -257,6 +257,9 @@ pub(super) struct SlotRoutes {
     pub(super) load: Rc<SlotLoad>,
     /// How a shutdown ends the calls of this slot.
     pub(super) stop: Rc<CallStop>,
+    /// How long a read for the router waits for the first message of a call
+    /// without a deadline: the server's handshake timeout.
+    pub(super) read_wait: Duration,
     /// The services of an [`HttpServer`](crate::server::HttpServer): when
     /// set, its connections speak HTTP/1.1 to them alone.
     #[cfg(feature = "http1")]

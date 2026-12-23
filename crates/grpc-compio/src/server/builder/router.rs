@@ -217,6 +217,7 @@ impl Router {
         routes.authz.serve();
         routes.load = Rc::new(SlotLoad::new(self.config.load_shed));
         routes.stop = Rc::default();
+        routes.read_wait = self.config.handshake_timeout;
         let mut config = self.config;
         config.start_metrics();
         (Rc::new(routes), Rc::new(config))

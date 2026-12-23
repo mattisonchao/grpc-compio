@@ -63,6 +63,7 @@ impl Router {
         routes.observer.serve(socket.local_addr().ok());
         routes.authz.serve();
         routes.load = Rc::new(SlotLoad::new(self.config.load_shed));
+        routes.read_wait = self.config.handshake_timeout;
         let routes = Rc::new(routes);
         // Takes the calls other slots hand to this one, until serving ends.
         let _handed = {

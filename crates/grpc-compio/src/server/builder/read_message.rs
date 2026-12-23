@@ -79,8 +79,18 @@ impl SlotRoutes {
             max_len: settings.max_len(),
             encoding,
         };
+        // The call's deadline ends the wait; without one, the server's
+        // handshake timeout does, so a client that never sends gives its
+        // place back.
+        let wait = match deadline {
+            Some(at) => (at, Status::deadline_exceeded("deadline exceeded")),
+            None => (
+                rt::now() + self.read_wait,
+                Status::cancelled("no request message within the server's handshake timeout"),
+            ),
+        };
         let stop = self.stop.watch();
-        let (mut ahead, buffered) = read_first(stream, check, deadline, &stop, budget)
+        let (mut ahead, buffered) = read_first(stream, check, wait, &stop, budget)
             .await
             .map_err(|unread| match unread {
                 Unread::Fail(status) => NotRead::Refused(status),

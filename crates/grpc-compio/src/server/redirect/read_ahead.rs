@@ -202,12 +202,12 @@ pub(crate) struct ReadBudget {
 }
 
 /// Reads `stream` until its first request message is whole, as `check`
-/// says, within `deadline`, until `stop` fires (the server's shutdown cut
-/// its calls) or the client resets the call.
+/// says: until `until` (then it fails with `late`), until `stop` fires (the
+/// server's shutdown cut its calls), or until the client resets the call.
 pub(crate) async fn read_first<S: ServerStream>(
     stream: &mut S,
     check: ReadCheck,
-    deadline: Option<Instant>,
+    (until, late): (Instant, Status),
     stop: &Watch,
     mut budget: Option<ReadBudget>,
 ) -> Result<(ReadAhead, Option<Buffered>), Unread> {
@@ -275,12 +275,9 @@ pub(crate) async fn read_first<S: ServerStream>(
             }
         }
     });
-    let ahead = match deadline {
-        Some(at) => match rt::timeout_at(at, reading).await {
-            Ok(result) => result,
-            Err(_) => Err(Unread::Fail(Status::deadline_exceeded("deadline exceeded"))),
-        },
-        None => reading.await,
+    let ahead = match rt::timeout_at(until, reading).await {
+        Ok(result) => result,
+        Err(_) => Err(Unread::Fail(late)),
     }?;
     Ok((ahead, budget.map(|budget| budget.held)))
 }

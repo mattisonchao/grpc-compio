@@ -77,8 +77,9 @@ pub enum Route {
     /// who sends the call
     /// ([`Server::authenticate`](crate::server::Server::authenticate)) and
     /// the authorization policy let the call through. The read waits within
-    /// the call's deadline, and ends with a client reset or the server's
-    /// shutdown. While it waits, the call counts as running on the slot
+    /// the call's deadline (`DeadlineExceeded`), or, for a call without one,
+    /// the server's handshake timeout (`Server::handshake_timeout`,
+    /// `Cancelled`), and ends with a client reset or the server's shutdown. While it waits, the call counts as running on the slot
     /// (`LoadShed::concurrency_limit`), and what was read counts on the
     /// slot's memory budget until the call is placed.
     /// The message is checked as the call's handler checks it: its
