@@ -133,6 +133,20 @@ fn a_temporary_accept_failure_keeps_the_server_accepting() {
     });
 }
 
+/// A connection reset while it waited to be accepted: Linux still hands it
+/// over, and asking it for its peer fails with `ENOTCONN`. That one
+/// connection is dropped; the server goes on serving the others.
+#[test]
+fn a_connection_reset_before_it_is_accepted_keeps_the_server_accepting() {
+    rt::test(|| async {
+        fault::inject(Rule::new(Site::ServerAccept, io(ErrorKind::NotConnected)).times(3)).unwrap();
+        let (cluster, calls) = counted().await;
+        who(&cluster[0].channel()).await.unwrap();
+        assert_eq!(calls.get(), 1);
+        assert_eq!(stats(Site::ServerAccept).fired, 3);
+    });
+}
+
 #[test]
 fn a_fatal_accept_failure_ends_serve_with_the_error() {
     rt::test(|| async {

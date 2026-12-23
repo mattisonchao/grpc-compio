@@ -5,6 +5,7 @@ fn temporary_accept_errors() {
     for kind in [
         io::ErrorKind::ConnectionAborted,
         io::ErrorKind::ConnectionReset,
+        io::ErrorKind::NotConnected,
         io::ErrorKind::Interrupted,
     ] {
         assert!(is_temporary(&kind.into()), "{kind:?}");

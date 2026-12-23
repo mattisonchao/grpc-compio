@@ -137,11 +137,13 @@ fn timer_at(deadline: Option<Instant>) -> Option<impl Future<Output = ()>> {
 
 /// Whether an accept failure clears up by itself: the connection went away
 /// before it was taken, or the process ran out of descriptors for a moment.
+/// A connection reset while it waited to be accepted is still handed over
+/// on Linux, and asking it for its peer then fails with `ENOTCONN`.
 fn is_temporary(error: &io::Error) -> bool {
     use io::ErrorKind::*;
     let gone_before_taken = matches!(
         error.kind(),
-        Interrupted | WouldBlock | ConnectionAborted | ConnectionReset | TimedOut
+        Interrupted | WouldBlock | ConnectionAborted | ConnectionReset | NotConnected | TimedOut
     );
     #[cfg(unix)]
     let out_of_descriptors = matches!(error.raw_os_error(), Some(libc::EMFILE | libc::ENFILE));
