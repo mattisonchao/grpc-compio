@@ -178,7 +178,7 @@ struct Header {
 /// out as a slice of it, without a copy; only a message spread over several
 /// arrivals is copied together.
 #[derive(Debug)]
-pub struct MessageDeframer {
+pub(crate) struct MessageDeframer {
     arrived: VecDeque<Bytes>,
     /// The bytes in `arrived`.
     len: usize,
@@ -228,6 +228,7 @@ impl MessageDeframer {
     }
 
     /// Sets the longest message taken.
+    #[cfg_attr(not(feature = "server"), allow(dead_code))]
     pub fn set_max_len(&mut self, max_len: usize) {
         self.max_len = max_len;
     }

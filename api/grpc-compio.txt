@@ -1696,18 +1696,6 @@ pub fn grpc_compio::codec::EncodeBuf<'_>::put_slice(&mut self, &[u8])
 pub fn grpc_compio::codec::EncodeBuf<'_>::remaining_mut(&self) -> usize
 impl<'a> core::fmt::Debug for grpc_compio::codec::EncodeBuf<'a>
 pub fn grpc_compio::codec::EncodeBuf<'a>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-pub struct grpc_compio::codec::MessageDeframer
-impl grpc_compio::codec::MessageDeframer
-pub fn grpc_compio::codec::MessageDeframer::buffered(&self) -> usize
-pub fn grpc_compio::codec::MessageDeframer::is_last_compressed(&self) -> bool
-pub fn grpc_compio::codec::MessageDeframer::new(usize) -> Self
-pub fn grpc_compio::codec::MessageDeframer::next_len(&self) -> core::option::Option<usize>
-pub fn grpc_compio::codec::MessageDeframer::push(&mut self, bytes::bytes::Bytes)
-pub fn grpc_compio::codec::MessageDeframer::set_encoding(&mut self, core::option::Option<grpc_compio::codec::CompressionEncoding>)
-pub fn grpc_compio::codec::MessageDeframer::set_max_len(&mut self, usize)
-pub fn grpc_compio::codec::MessageDeframer::take_message(&mut self) -> core::result::Result<core::option::Option<bytes::bytes::Bytes>, grpc_compio::Status>
-impl core::fmt::Debug for grpc_compio::codec::MessageDeframer
-pub fn grpc_compio::codec::MessageDeframer::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub struct grpc_compio::codec::Outgoing<T>
 impl<T> grpc_compio::codec::Outgoing<T>
 pub fn grpc_compio::codec::Outgoing<T>::into_parts(self) -> (T, grpc_compio::codec::WriteOptions)

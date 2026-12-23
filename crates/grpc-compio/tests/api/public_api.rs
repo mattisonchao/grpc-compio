@@ -79,7 +79,6 @@ use grpc_compio::codec::EnabledCompressionEncodings as _;
 use grpc_compio::codec::EncodeBuf as _;
 use grpc_compio::codec::Encoder as _;
 use grpc_compio::codec::MAX_SEND_MESSAGE_LEN as _;
-use grpc_compio::codec::MessageDeframer as _;
 use grpc_compio::codec::Outgoing as _;
 use grpc_compio::codec::PREFIX_LEN as _;
 #[cfg(feature = "prost")]

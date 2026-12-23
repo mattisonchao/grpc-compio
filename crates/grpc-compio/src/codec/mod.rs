@@ -27,10 +27,9 @@ pub use self::compression::{
     CompressionEncoding, CompressionLevel, EnabledCompressionEncodings,
     SingleMessageCompressionOverride,
 };
-pub(crate) use self::framing::{Chunk, encode_message_in};
+pub(crate) use self::framing::{Chunk, MessageDeframer, encode_message_in};
 pub use self::framing::{
-    MAX_SEND_MESSAGE_LEN, MessageDeframer, PREFIX_LEN, decode_message, encode_message,
-    message_prefix,
+    MAX_SEND_MESSAGE_LEN, PREFIX_LEN, decode_message, encode_message, message_prefix,
 };
 pub(crate) use self::outbox::Outbox;
 #[cfg(feature = "prost")]

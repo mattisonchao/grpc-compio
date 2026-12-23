@@ -3,7 +3,7 @@
 use bytes::{BufMut, BytesMut};
 use grpc_compio::Code;
 use grpc_compio::codec::{
-    Codec, MessageDeframer, ProstCodec, decode_message, encode_message, message_prefix,
+    Codec, PREFIX_LEN, ProstCodec, decode_message, encode_message, message_prefix,
 };
 
 #[derive(Clone, PartialEq, prost::Message)]
@@ -30,13 +30,10 @@ fn prost_round_trip_through_framing() {
     };
 
     let bytes = encode_message(&mut codec.encoder(), want.clone(), usize::MAX).unwrap();
-    let mut deframer = MessageDeframer::new(4 * 1024 * 1024);
-    // Deliver the framed message one byte at a time, as a slow network might.
-    for b in framed(&bytes).iter() {
-        deframer.push(bytes::Bytes::copy_from_slice(&[*b]));
-    }
-    let message = deframer.take_message().unwrap().unwrap();
-    let got = decode_message(&mut codec.decoder(), message).unwrap();
+    // The prefix says how long the message is; the message follows it.
+    let framed = framed(&bytes);
+    assert_eq!(framed.len(), PREFIX_LEN + bytes.len());
+    let got = decode_message(&mut codec.decoder(), framed.slice(PREFIX_LEN..)).unwrap();
     assert_eq!(got, want);
 }
 
