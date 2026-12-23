@@ -55,3 +55,35 @@ fn a_waiting_call_wakes_when_the_far_end_attaches() {
     let _control = link.attach(&control[0], Lane::default()).unwrap();
     assert!(waiting.as_mut().poll(&mut cx).is_ready());
 }
+
+// The far end attaches on its own slot, so it wakes a call waiting for it
+// from that slot's thread: through the wake gate, the call's task is woken
+// from its own thread, never through compio's bounded queue from the other.
+#[test]
+fn a_waiting_call_is_woken_through_the_gate() {
+    crate::rt::test(|| async {
+        let (data, control) = (slots(1), slots(1));
+        let link = ServerBridge::new();
+        let _data = link.attach(&data[0], Lane::default()).unwrap();
+        let me = (data[0].set_id(), Lane::default());
+        let mut waiting = std::pin::pin!(link.attached(me));
+        let (woken_on, waker) = crate::test_support::WokenOn::waker();
+        assert!(
+            waiting
+                .as_mut()
+                .poll(&mut std::task::Context::from_waker(&waker))
+                .is_pending()
+        );
+        let far = link.clone();
+        let control = std::thread::spawn(move || far.attach(&control[0], Lane::default()))
+            .join()
+            .expect("the far end's slot ran")
+            .unwrap();
+        assert_eq!(
+            woken_on.thread().await,
+            Some(std::thread::current().id()),
+            "woken from the far end's thread, through compio's queue",
+        );
+        drop(control);
+    });
+}

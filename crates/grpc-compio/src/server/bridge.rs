@@ -13,6 +13,7 @@ use std::task::{Poll, Waker};
 use std::time::Duration;
 
 use crate::routing::{Lane, Slot};
+use crate::rt;
 use crate::transport::Error;
 
 /// How long a call sent across a bridge waits, at most, for the far end's
@@ -61,7 +62,8 @@ struct Inner {
 #[derive(Default)]
 struct Ends {
     ends: Vec<End>,
-    /// Calls waiting for the far end's first server.
+    /// Calls waiting for the far end's first server, woken from the slot
+    /// it attaches on ([`rt::remote_waker`]).
     waiting: Vec<Waker>,
 }
 
@@ -166,7 +168,8 @@ impl ServerBridge {
             if ends.ends.iter().any(|end| end.id != me) {
                 return Poll::Ready(());
             }
-            ends.waiting.push(cx.waker().clone());
+            // Woken from the far end's slot, so through the wake gate.
+            ends.waiting.push(rt::remote_waker(cx.waker()));
             Poll::Pending
         })
         .await;
