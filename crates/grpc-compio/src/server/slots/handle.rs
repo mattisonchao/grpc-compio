@@ -2,6 +2,7 @@
 
 use std::fmt;
 use std::future::{Future, poll_fn};
+use std::io;
 use std::marker::PhantomData;
 use std::net::SocketAddr;
 use std::pin::Pin;
@@ -11,7 +12,7 @@ use std::time::Duration;
 
 use super::context::Boxes;
 use super::mailbox::{Mailbox, MailboxRef, mailbox_ref};
-use super::set::{Phase, Set, State, Stop, copy};
+use super::set::{Phase, Set, State, Stop};
 use super::stats::SlotsStats;
 use super::watching::Watching;
 use crate::routing::SlotId;
@@ -43,6 +44,10 @@ const NOTICE: Duration = Duration::from_secs(5);
 /// compio runtime.
 ///
 /// Dropping it shuts the slots down gracefully, without waiting for them.
+///
+/// `M` is the slots' [`Mailbox`]. `N` tells the handle of one
+/// [`Slot`](super::Slot) ([`SlotHandle`]) from that of several; it is never
+/// named.
 #[must_use = "dropping the handle shuts the slots down; await it"]
 pub struct SlotsHandle<M = (), N = Many> {
     set: Arc<Set>,
@@ -68,12 +73,13 @@ impl<M, N> SlotsHandle<M, N> {
 
     /// Slots that couldn't start.
     pub(super) fn failed(error: Error, boxes: Boxes) -> Self {
-        let set = Arc::new(Set::new(Vec::new(), 0, false));
+        let set = Arc::new(Set::new(Vec::new(), 0, &Boxes::default()));
         set.not_started(0, error);
         SlotsHandle::new(set, SlotsStats::new(&[]), boxes)
     }
 
-    /// Completes once every server serves on every slot.
+    /// Completes once every server serves on every slot; at once if they
+    /// all did, even if they stopped since.
     ///
     /// # Errors
     ///
@@ -86,6 +92,10 @@ impl<M, N> SlotsHandle<M, N> {
                 return Poll::Pending;
             }
             let state = self.set.lock();
+            // First: they may have stopped, or failed, since.
+            if state.open {
+                return Poll::Ready(Ok(()));
+            }
             if let Some(error) = &state.error {
                 return Poll::Ready(Err(copy(error)));
             }
@@ -93,9 +103,6 @@ impl<M, N> SlotsHandle<M, N> {
                 return Poll::Ready(Err(Error::Config(
                     "the slots stopped before all of them served".to_owned(),
                 )));
-            }
-            if state.open {
-                return Poll::Ready(Ok(()));
             }
             Poll::Pending
         })
@@ -197,14 +204,17 @@ impl<M, N> Future for SlotsHandle<M, N> {
             );
             done = true;
         }
-        if done {
-            return Poll::Ready(match &state.error {
-                Some(error) => Err(copy(error)),
-                None if failed => Err(Error::Config("a slot never ran".to_owned())), // coverage: unreachable (os: a thread that started runs)
-                None => Ok(()),
-            });
-        }
+        let ended = done.then(|| match &state.error {
+            Some(error) => Err(copy(error)),
+            None if failed => Err(Error::Config("a slot never ran".to_owned())), // coverage: unreachable (os: a thread that started runs)
+            None => Ok(()),
+        });
         drop(state);
+        if let Some(ended) = ended {
+            // A slot left behind keeps no other set off the bridge.
+            this.set.leave_bridge();
+            return Poll::Ready(ended);
+        }
         if failed && this.notice.is_none() {
             let mut notice: Pin<Box<dyn Future<Output = ()>>> = Box::pin(rt::sleep(NOTICE));
             let _ = notice.as_mut().poll(cx);
@@ -227,3 +237,28 @@ impl<M, N> fmt::Debug for SlotsHandle<M, N> {
             .finish_non_exhaustive()
     }
 }
+
+/// `error` again, for each who asks: an I/O error keeps its kind, OS code
+/// and message.
+fn copy(error: &Error) -> Error {
+    let io = |error: &io::Error| match error.raw_os_error() {
+        Some(code) => io::Error::from_raw_os_error(code),
+        None => io::Error::new(error.kind(), error.to_string()),
+    };
+    match error {
+        Error::Bind { addr, source } => Error::Bind {
+            addr: *addr,
+            source: io(source),
+        },
+        Error::Accept(source) => Error::Accept(io(source)),
+        Error::InvalidUri(message) => Error::InvalidUri(message.clone()),
+        Error::Connect(status) => Error::Connect(status.clone()),
+        #[cfg(feature = "tls")]
+        Error::Tls(message) => Error::Tls(message.clone()),
+        Error::Config(message) => Error::Config(message.clone()),
+        Error::Io(source) => Error::Io(io(source)),
+    }
+}
+
+#[cfg(test)]
+mod tests;

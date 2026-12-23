@@ -1,6 +1,6 @@
 //! Mailboxes of slots, and the bridge between two sets of them.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -55,8 +55,8 @@ struct Logger {
 
 enum Command {
     Note(String),
-    /// Handled once the flag is set.
-    Hold(Arc<AtomicBool>),
+    /// Sets the first flag, and is handled once the second is set.
+    Hold(Arc<AtomicBool>, Arc<AtomicBool>),
     /// Mails a note to that slot.
     Forward(u32, String),
     Panic,
@@ -81,7 +81,10 @@ impl Mailbox for Logger {
     async fn on_message(&self, slot: &SlotContext<Self>, message: Command) {
         match message {
             Command::Note(text) => self.log.add(format!("{}:{text}", slot.id())),
-            Command::Hold(release) => set(&release).await,
+            Command::Hold(held, release) => {
+                held.store(true, Ordering::Release);
+                set(&release).await;
+            }
             Command::Forward(to, text) => {
                 let _ = slot.mailbox(to).mail(note(text)).await;
             }
@@ -145,11 +148,13 @@ fn messages_come_one_at_a_time_in_each_senders_order() {
 }
 
 /// Fills slot 0's mailbox behind a held message; the flag that releases it.
-async fn fill<N>(mailbox: MailboxRef<Command>, _of: &SlotsHandle<Logger, N>) -> Arc<AtomicBool> {
-    let release = Arc::new(AtomicBool::new(false));
-    mailbox.mail(Command::Hold(release.clone())).await.unwrap();
-    // The held message is out of the mailbox once its slot runs it.
-    rt::sleep(Duration::from_millis(50)).await;
+async fn fill<N>(mailbox: MailboxRef<Command>, of: &SlotsHandle<Logger, N>) -> Arc<AtomicBool> {
+    of.ready().await.unwrap();
+    let (held, release) = <(Arc<AtomicBool>, Arc<AtomicBool>)>::default();
+    let hold = Command::Hold(held.clone(), release.clone());
+    mailbox.mail(hold).await.unwrap();
+    // It is out of the mailbox once its slot runs it.
+    set(&held).await;
     for n in 0..CAPACITY {
         mailbox.try_mail(note(format!("{n}"))).unwrap();
     }
@@ -437,11 +442,12 @@ fn mailboxes_outlive_the_servers_of_every_slot() {
         go_on.store(true, Ordering::Release);
         assert_eq!(call.await.unwrap().message(), "1");
         end_within(handle, SOON).await.unwrap();
-        let mut last = log.lines().split_off(4);
+        let last = log.lines().split_off(4);
         assert_eq!(last[0], "call");
-        assert_eq!(last[1], "1:from a call");
-        last[2..].sort();
-        assert_eq!(last[2..], ["0:stop", "1:stop"]);
+        // Slot 0 may stop while slot 1 handles the message.
+        let of_1: Vec<_> = last.iter().filter(|line| line.starts_with("1:")).collect();
+        assert_eq!(of_1, ["1:from a call", "1:stop"]);
+        assert!(last.contains(&"0:stop".to_owned()));
     });
 }
 
@@ -466,10 +472,12 @@ fn two_sets_mail_each_other_through_refs() {
     rt::block_on(async {
         let log = Log::default();
         let first = loggers(2, &log);
+        first.ready().await.unwrap();
         let back = first.mailbox(1);
         let second = Slots::new("echo", 2)
             .mailbox(move |_slot| Echo { back: back.clone() })
             .serve();
+        second.ready().await.unwrap();
         second.mailbox(0).mail("hello".to_owned()).await.unwrap();
         log.reach(1).await;
         assert_eq!(log.lines(), ["1:echo hello"]);
@@ -674,5 +682,59 @@ fn a_bridge_has_two_sides() {
         control.ready().await.unwrap();
         stop(control).await;
         stop(one).await;
+    });
+}
+
+/// A set may take the place of one that ended, or that never started; the
+/// other side's refs reach it.
+#[test]
+fn a_set_takes_the_place_of_one_that_ended() {
+    rt::block_on(async {
+        let (link, log) = (Link::new(), Log::default());
+        for name in ["", "a\0b"] {
+            let failed = Slots::new(name, 2).mailbox(|_slot| Shards).bridge(&link);
+            expect_config(end_within(failed.serve(), SOON).await, "name");
+        }
+        let none = Slots::new("data", 0).mailbox(|_slot| Shards).bridge(&link);
+        expect_config(end_within(none.serve(), SOON).await, "at least one slot");
+        let lost = Slots::new("data", 2)
+            .mailbox(|slot| match slot.id().get() {
+                0 => Ok(Shards),
+                _ => Err("no disk"),
+            })
+            .bridge(&link);
+        end_within(lost.serve(), SOON)
+            .await
+            .unwrap_err()
+            .to_string();
+
+        let control = control(&link, &log);
+        // Control's answer to one more shard assigned to slot 2.
+        let shard = Cell::new(0);
+        let assigned = async || {
+            shard.set(shard.get() + 1);
+            let assign = Event::Assign(shard.get(), 2);
+            control.mailbox().mail(assign).await.unwrap();
+            log.reach(shard.get() as usize).await;
+            log.lines().pop().unwrap()
+        };
+        for _ in 0..3 {
+            let data = data(&link);
+            assert_eq!(assigned().await, format!("shard {} on 2", shard.get()));
+            stop(data).await;
+            // Until another starts, the side has stopped.
+            let gone = format!("shard {}: the slot has stopped", shard.get() + 1);
+            assert_eq!(assigned().await, gone);
+        }
+        // The other side may be replaced as well.
+        let data = data(&link);
+        stop(control).await;
+        let control = self::control(&link, &log);
+        let before = log.lines().len();
+        data.mailbox(3).mail(Open(99)).await.unwrap();
+        log.reach(before + 1).await;
+        assert_eq!(log.lines().pop().unwrap(), "shard 99 on 3");
+        stop(data).await;
+        stop(control).await;
     });
 }

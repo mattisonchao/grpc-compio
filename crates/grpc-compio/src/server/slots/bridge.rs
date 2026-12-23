@@ -40,8 +40,9 @@ pub trait Bridged: Mailbox {
 /// Give a clone, or a reference, to each with
 /// [`bridge`](super::Slots::bridge); their code then reaches the
 /// other side with [`SlotContext::bridge`](super::SlotContext::bridge). It
-/// has two sides: another set that joins fails with [`Error::Config`]. It
-/// keeps neither side running.
+/// has two sides: another set that joins fails with [`Error::Config`], unless
+/// the one on its side has ended; then it takes its place, and mail across
+/// goes to it. It keeps neither side running.
 ///
 /// It carries messages. For gRPC calls between two servers, see
 /// [`ServerBridge`](crate::server::ServerBridge).
@@ -81,7 +82,9 @@ impl<A: Bridged<Peer = B>, B: Bridged<Peer = A>> Clone for SlotBridge<A, B> {
 
 impl<A: Bridged<Peer = B>, B: Bridged<Peer = A>> fmt::Debug for SlotBridge<A, B> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let joined = self.link.lock().sides.iter().flatten().count();
+        let state = self.link.lock();
+        let joined = state.sides.iter().flatten().filter(|side| !side.left);
+        let joined = joined.count();
         f.debug_struct("SlotBridge")
             .field("joined", &joined)
             .finish()
@@ -128,6 +131,9 @@ impl<P: Mailbox> fmt::Debug for FarSlots<P> {
 pub(super) struct End {
     link: Arc<Link>,
     side: usize,
+    /// Which set to join the bridge this is: not to take the one that took
+    /// its place for itself.
+    joined: u64,
 }
 
 /// A set's mailboxes, whatever their message type.
@@ -142,6 +148,7 @@ struct Sides {
     sides: [Option<Side>; 2],
     waiting: Vec<(u64, Waker)>,
     next: u64,
+    joined: u64,
 }
 
 struct Side {
@@ -150,6 +157,10 @@ struct Side {
     posts: Option<AnyPosts>,
     /// It has begun to stop: it waits for the other side no more.
     stopping: bool,
+    /// It has ended: another set may take its place. Until then its
+    /// mailboxes stay, closed.
+    left: bool,
+    joined: u64,
 }
 
 impl Link {
@@ -162,21 +173,29 @@ impl Link {
     pub(super) fn join<M: Bridged>(self: &Arc<Self>) -> Result<End, Error> {
         let mailbox = TypeId::of::<M>();
         let mut state = self.lock();
-        let free = state.sides.iter().position(Option::is_none);
-        let taken = state.sides.iter().flatten().any(|s| s.mailbox == mailbox);
-        let Some(side) = free.filter(|_| !taken) else {
+        let is_mine = |side: &Option<Side>| side.as_ref().is_some_and(|s| s.mailbox == mailbox);
+        // Its two mailbox types have a side each, given as they first join.
+        let mine = state.sides.iter().position(is_mine);
+        let side = mine.or_else(|| state.sides.iter().position(Option::is_none));
+        let is_free = |side: &usize| state.sides[*side].as_ref().is_none_or(|s| s.left);
+        let Some(side) = side.filter(is_free) else {
             return Err(Error::Config(
                 "this SlotBridge has a set of slots on that side already; it joins two".to_owned(),
             ));
         };
+        state.joined += 1;
+        let joined = state.joined;
         state.sides[side] = Some(Side {
             mailbox,
             posts: None,
             stopping: false,
+            left: false,
+            joined,
         });
         Ok(End {
             link: self.clone(),
             side,
+            joined,
         })
     }
 
@@ -191,22 +210,29 @@ impl Link {
 }
 
 impl End {
+    /// Changes this set's side, unless another set took its place.
+    fn change(&self, change: impl FnOnce(&mut Side)) {
+        self.link.change(|state| {
+            let side = state.sides[self.side].as_mut();
+            if let Some(side) = side.filter(|side| side.joined == self.joined) {
+                change(side);
+            }
+        });
+    }
+
     /// This side's mailboxes are made.
     pub(super) fn fill(&self, posts: AnyPosts) {
-        self.link.change(|state| {
-            if let Some(side) = &mut state.sides[self.side] {
-                side.posts = Some(posts);
-            } // coverage: unreachable (a side joined before it is filled)
-        });
+        self.change(|side| side.posts = Some(posts));
     }
 
     /// This side stops.
     pub(super) fn stopping(&self) {
-        self.link.change(|state| {
-            if let Some(side) = &mut state.sides[self.side] {
-                side.stopping = true;
-            } // coverage: unreachable (a side joined before it stops)
-        });
+        self.change(|side| side.stopping = true);
+    }
+
+    /// This side has ended.
+    pub(super) fn leave(&self) {
+        self.change(|side| (side.stopping, side.left) = (true, true));
     }
 
     /// The other side's mailboxes, if it has started.
@@ -241,7 +267,7 @@ impl Waiting<'_> {
         }
         if state.sides[self.end.side]
             .as_ref()
-            .is_some_and(|s| s.stopping)
+            .is_none_or(|s| s.stopping || s.joined != self.end.joined)
         {
             return Poll::Ready(None);
         }

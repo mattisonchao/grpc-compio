@@ -131,7 +131,7 @@ enum To<T> {
         id: SlotId,
     },
     /// Nowhere.
-    None(Reason),
+    None(MailErrorKind),
 }
 
 impl<T> Clone for To<T> {
@@ -152,16 +152,16 @@ impl<T: Send + 'static> MailboxRef<T> {
     /// one.
     pub(super) fn far(end: Option<End>, id: SlotId, from: Arc<str>) -> Self {
         MailboxRef {
-            to: end.map_or(To::None(Reason::NoBridge), |end| To::Far { end, id }),
+            to: end.map_or(To::None(MailErrorKind::NoBridge), |end| To::Far { end, id }),
             from: Some(from),
         }
     }
 
     /// The mailbox now; or why there is none.
-    fn post(&self) -> Result<Arc<Post<T>>, Reason> {
+    fn post(&self) -> Result<Arc<Post<T>>, MailErrorKind> {
         match &self.to {
             To::Slot(post) => Ok(post.clone()),
-            To::Far { end, id } => find(&end.far().ok_or(Reason::NotStarted)?, *id),
+            To::Far { end, id } => find(&end.far().ok_or(MailErrorKind::NotStarted)?, *id),
             To::None(reason) => Err(*reason),
         }
     }
@@ -184,7 +184,7 @@ impl<T: Send + 'static> MailboxRef<T> {
         let post = match &self.to {
             To::Far { end, id } => match end.started().await {
                 Some(posts) => find(&posts, *id),
-                None => Err(Reason::NotStarted),
+                None => Err(MailErrorKind::NotStarted),
             },
             _ => self.post(),
         };
@@ -197,7 +197,7 @@ impl<T: Send + 'static> MailboxRef<T> {
         let sent =
             poll_fn(|cx| post.poll_send(&mut ticket, &mut message, self.from.as_deref(), cx));
         match (sent.await, message) {
-            (Err(refused), Some(message)) => Err(MailError::new(message, Reason::Refused(refused))),
+            (Err(refused), Some(message)) => Err(MailError::new(message, refused.into())),
             _ => Ok(()),
         }
     }
@@ -212,7 +212,7 @@ impl<T: Send + 'static> MailboxRef<T> {
         match self.post() {
             Ok(post) => post
                 .try_send(message)
-                .map_err(|(message, refused)| MailError::new(message, Reason::Refused(refused))),
+                .map_err(|(message, refused)| MailError::new(message, refused.into())),
             Err(reason) => Err(MailError::new(message, reason)),
         }
     }
@@ -243,26 +243,49 @@ impl<T> fmt::Debug for MailboxRef<T> {
 #[must_use]
 pub struct MailError<T> {
     message: T,
-    reason: Reason,
+    kind: MailErrorKind,
 }
 
+/// Why a message wasn't sent: [`MailError::kind`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Reason {
+#[non_exhaustive]
+pub enum MailErrorKind {
+    /// The mailbox is full ([`MailboxRef::try_mail`] only).
+    Full,
+    /// The slot has stopped.
+    Stopped,
+    /// There is no slot with that number.
     NoSlot,
-    NoBridge,
+    /// The other side of the bridge hasn't started
+    /// ([`MailboxRef::try_mail`]), or this side stopped before it did.
     NotStarted,
-    Refused(Refused),
+    /// These slots joined no [`SlotBridge`](super::SlotBridge).
+    NoBridge,
+}
+
+impl From<Refused> for MailErrorKind {
+    fn from(refused: Refused) -> Self {
+        match refused {
+            Refused::Full => MailErrorKind::Full,
+            Refused::Closed => MailErrorKind::Stopped,
+        }
+    }
 }
 
 impl<T> MailError<T> {
-    fn new(message: T, reason: Reason) -> Self {
-        MailError { message, reason }
+    fn new(message: T, kind: MailErrorKind) -> Self {
+        MailError { message, kind }
+    }
+
+    /// Why it wasn't sent.
+    pub fn kind(&self) -> MailErrorKind {
+        self.kind
     }
 
     /// The mailbox was full ([`MailboxRef::try_mail`] only); otherwise the
     /// slot has stopped, or there is none with that number.
     pub fn is_full(&self) -> bool {
-        self.reason == Reason::Refused(Refused::Full)
+        self.kind == MailErrorKind::Full
     }
 
     /// The message.
@@ -273,18 +296,18 @@ impl<T> MailError<T> {
 
 impl<T> fmt::Debug for MailError<T> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_tuple("MailError").field(&self.reason).finish()
+        f.debug_tuple("MailError").field(&self.kind).finish()
     }
 }
 
 impl<T> fmt::Display for MailError<T> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(match self.reason {
-            Reason::NoSlot => "there is no slot with that number",
-            Reason::NoBridge => "these slots joined no SlotBridge (bridge)",
-            Reason::NotStarted => "the other side of the bridge hasn't started",
-            Reason::Refused(Refused::Full) => "the slot's mailbox is full",
-            Reason::Refused(Refused::Closed) => "the slot has stopped",
+        f.write_str(match self.kind {
+            MailErrorKind::NoSlot => "there is no slot with that number",
+            MailErrorKind::NoBridge => "these slots joined no SlotBridge (bridge)",
+            MailErrorKind::NotStarted => "the other side of the bridge hasn't started",
+            MailErrorKind::Full => "the slot's mailbox is full",
+            MailErrorKind::Stopped => "the slot has stopped",
         })
     }
 }
@@ -302,7 +325,7 @@ pub(super) fn mailbox_ref<T: Send + 'static>(
 ) -> MailboxRef<T> {
     let post = match &boxes.posts {
         Some(posts) => find(posts, id),
-        None => Err(Reason::NoSlot), // coverage: unreachable (only sets with mailboxes get here)
+        None => Err(MailErrorKind::NoSlot), // coverage: unreachable (only sets with mailboxes get here)
     };
     MailboxRef {
         to: post.map_or_else(To::None, To::Slot),
@@ -311,10 +334,10 @@ pub(super) fn mailbox_ref<T: Send + 'static>(
 }
 
 /// Slot `id`'s mailbox of `posts`, whose messages are `T`.
-fn find<T: Send + 'static>(posts: &AnyPosts, id: SlotId) -> Result<Arc<Post<T>>, Reason> {
+fn find<T: Send + 'static>(posts: &AnyPosts, id: SlotId) -> Result<Arc<Post<T>>, MailErrorKind> {
     let posts = posts.downcast_ref::<Posts<T>>();
     let post = posts.and_then(|posts| posts.get(id.index()));
-    post.cloned().ok_or(Reason::NoSlot)
+    post.cloned().ok_or(MailErrorKind::NoSlot)
 }
 
 /// A slot's `mailbox` closure.

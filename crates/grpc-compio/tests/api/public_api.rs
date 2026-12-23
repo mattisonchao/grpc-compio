@@ -238,6 +238,8 @@ use grpc_compio::server::IntoServer as _;
 #[cfg(feature = "server")]
 use grpc_compio::server::MailError as _;
 #[cfg(feature = "server")]
+use grpc_compio::server::MailErrorKind as _;
+#[cfg(feature = "server")]
 use grpc_compio::server::Mailbox as _;
 #[cfg(feature = "server")]
 use grpc_compio::server::MailboxRef as _;

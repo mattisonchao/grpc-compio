@@ -40,7 +40,7 @@ pub(super) use self::gate::Gate;
 pub use self::handle::{SlotHandle, SlotsHandle};
 pub use self::into::{IntoMailbox, IntoServer};
 use self::mailbox::{Mail, MailMaker};
-pub use self::mailbox::{MailError, Mailbox, MailboxRef};
+pub use self::mailbox::{MailError, MailErrorKind, Mailbox, MailboxRef};
 use self::run::{ServerMaker, SlotPlan};
 use self::set::Set;
 pub use self::stats::{SlotStats, SlotsStats};
@@ -197,16 +197,10 @@ impl<M: 'static> Slots<M> {
             });
             of_slot.collect()
         });
-        let (end, joined) = join(self.joins);
+        let (end, planned) = plan(&self.name, self.count, &self.cpus, self.joins);
         let mail = (self.mailbox)(&names, end);
         let slots = names.into_iter().zip(threads).collect();
-        start(
-            &self.name,
-            &self.cpus,
-            slots,
-            (mail, joined),
-            servers.collect(),
-        )
+        start(&self.name, planned, slots, mail, servers.collect())
     }
 }
 
@@ -302,44 +296,33 @@ impl<M: 'static> Slot<M> {
     /// Starts the slot; see [`Slots::serve`].
     pub fn serve(self) -> SlotHandle<M> {
         let cpus = self.cpu.map_or(Cpus::Any, |cpu| Cpus::List(vec![cpu]));
-        let (end, joined) = join(self.joins);
+        let (end, planned) = plan(&self.name, 1, &cpus, self.joins);
         let mail = (self.mailbox)(std::slice::from_ref(&self.name), end);
         let slots = vec![(self.name.clone(), self.name.clone())];
-        start(&self.name, &cpus, slots, (mail, joined), vec![self.servers])
-    }
-}
-
-/// Joins the bridge, if there is one: this set's side, and whether that
-/// worked.
-fn join(joins: Option<Joins>) -> (Option<bridge::End>, Result<(), Error>) {
-    match joins.map(|join| join()) {
-        None => (None, Ok(())),
-        Some(Ok(end)) => (Some(end), Ok(())),
-        Some(Err(error)) => (None, Err(error)),
+        start(&self.name, planned, slots, mail, vec![self.servers])
     }
 }
 
 /// Starts the set `name`: a slot for each of `slots` (its name, and its
-/// thread's), with its part of `mail` and `servers`; or fails, if it didn't
-/// join its bridge.
+/// thread's), with its part of `mail` and `servers`; or fails, as `planned`
+/// did.
 fn start<M: 'static, N>(
     name: &str,
-    cpus: &Cpus,
+    planned: Result<Plan, Error>,
     slots: Vec<(String, String)>,
-    (mail, joined): (Mail<M>, Result<(), Error>),
+    mail: Mail<M>,
     servers: Vec<Vec<ServerMaker<M>>>,
 ) -> SlotsHandle<M, N> {
-    let count = slots.len();
     let (names, threads): (Vec<String>, Vec<String>) = slots.into_iter().unzip();
     let per_slot = servers.first().map_or(0, Vec::len);
-    let planned = joined.and_then(|()| names::check(name)).and_then(|()| {
-        if count > 0 && per_slot == 0 && mail.boxes.posts.is_none() {
+    let planned = planned.and_then(|plan| {
+        if per_slot == 0 && mail.boxes.posts.is_none() {
             return Err(Error::Config(format!(
                 "the slots {name:?} have nothing to run: give them a server (add_server) or a \
                  mailbox"
             )));
         }
-        plan(count, cpus)
+        Ok(plan)
     });
     let (slots, stats) = match planned {
         Ok(planned) => planned,
@@ -348,7 +331,7 @@ fn start<M: 'static, N>(
             return SlotsHandle::failed(error, mail.boxes);
         }
     };
-    let set = Arc::new(Set::new(names, per_slot, mail.boxes.posts.is_some()));
+    let set = Arc::new(Set::new(names, per_slot, &mail.boxes));
     let handle = SlotsHandle::new(set.clone(), stats, mail.boxes.clone());
     let parts = slots
         .into_iter()
@@ -377,8 +360,29 @@ fn start<M: 'static, N>(
     handle
 }
 
-/// The slots, each with its CPU, checked before any thread starts.
-fn plan(count: usize, cpus: &Cpus) -> Result<(Vec<RoutingSlot>, SlotsStats), Error> {
+/// The slots, each with its CPU, and their counts.
+type Plan = (Vec<RoutingSlot>, SlotsStats);
+
+/// Checks the set `name` of `count` slots before any thread starts, then
+/// joins its bridge, if it has one: its side, so a set that can't start
+/// takes none.
+fn plan(
+    name: &str,
+    count: usize,
+    cpus: &Cpus,
+    joins: Option<Joins>,
+) -> (Option<bridge::End>, Result<Plan, Error>) {
+    let planned = names::check(name).and_then(|()| plan_slots(count, cpus));
+    match (planned, joins) {
+        (Ok(plan), Some(join)) => match join() {
+            Ok(end) => (Some(end), Ok(plan)),
+            Err(error) => (None, Err(error)),
+        },
+        (planned, _) => (None, planned),
+    }
+}
+
+fn plan_slots(count: usize, cpus: &Cpus) -> Result<Plan, Error> {
     if count == 0 {
         return Err(Error::Config("Slots needs at least one slot".to_owned()));
     }

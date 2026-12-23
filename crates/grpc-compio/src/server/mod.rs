@@ -73,8 +73,9 @@ pub use self::responses::Responses;
 pub use self::routes::{Routes, RoutesBuilder};
 pub use self::service_call::Call;
 pub use self::slots::{
-    Bridged, Cpus, FarSlots, IntoMailbox, IntoServer, MailError, Mailbox, MailboxRef, Slot,
-    SlotBridge, SlotContext, SlotHandle, SlotStats, Slots, SlotsHandle, SlotsStats,
+    Bridged, Cpus, FarSlots, IntoMailbox, IntoServer, MailError, MailErrorKind, Mailbox,
+    MailboxRef, Slot, SlotBridge, SlotContext, SlotHandle, SlotStats, Slots, SlotsHandle,
+    SlotsStats,
 };
 use crate::Status;
 use crate::codec::{CompressionEncoding, ToSend};

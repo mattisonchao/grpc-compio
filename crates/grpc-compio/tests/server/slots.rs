@@ -15,8 +15,8 @@ use grpc_compio::transport::Error;
 use grpc_compio::{Code, Status, rt};
 
 use super::slot_lanes::ask_at;
-use crate::common::Trigger;
 use crate::common::placements::{HashPlacement, shard_router};
+use crate::common::{HeldPort, Trigger};
 
 /// Answers OK with its label (`slot/name`) in the status message.
 struct Labeled(String);
@@ -119,7 +119,8 @@ fn two_port_zero_servers_get_a_port_each() {
 #[test]
 fn nothing_accepts_until_the_last_slot_is_ready() {
     rt::block_on(async {
-        let addr = free_addr();
+        let held = HeldPort::new().await;
+        let addr = held.addr;
         let last = Arc::new(AtomicBool::new(false));
         let go = last.clone();
         let handle = Slots::new("api", 4)
@@ -153,7 +154,8 @@ fn nothing_accepts_until_the_last_slot_is_ready() {
 fn the_first_calls_are_handed_off() {
     rt::block_on(async {
         for round in 0..30 {
-            let (a, b) = (free_addr(), free_addr());
+            let held = (HeldPort::new().await, HeldPort::new().await);
+            let (a, b) = (held.0.addr, held.1.addr);
             let handle = Slots::new("api", 4)
                 .add_server(move |slot| labeled(&slot, "A", a))
                 .add_server(move |slot| labeled(&slot, "B", b))
@@ -255,7 +257,8 @@ async fn failing(failure: Failure) -> Result<(), Error> {
         .serve();
     assert!(handle.ready().await.is_err());
     let ended = end_within(handle, SOON).await;
-    assert!(started.elapsed() < Duration::from_secs(1), "promptly");
+    // Well within the time a blocked slot is given.
+    assert!(started.elapsed() < Duration::from_secs(3), "promptly");
     ended
 }
 
@@ -329,8 +332,33 @@ fn a_port_in_use_fails_every_slot() {
             .add_server(move |slot| labeled(&slot, "A", addr))
             .serve();
         assert!(matches!(handle.ready().await, Err(Error::Bind { .. })));
-        let ended = end_within(handle, SOON).await;
+        // At once, not after a wait for the others.
+        let ended = end_within(handle, Duration::from_millis(900)).await;
         assert!(matches!(ended, Err(Error::Bind { .. })), "{ended:?}");
+    });
+}
+
+/// `ready` says whether they all served, also once they stopped.
+#[test]
+fn slots_that_served_were_ready() {
+    rt::block_on(async {
+        let mut handle = Slots::new("api", 2)
+            .add_server(|slot| labeled(&slot, "A", any()))
+            .serve();
+        handle.ready().await.unwrap();
+        handle.shutdown();
+        handle.ready().await.unwrap();
+        (&mut handle).await.unwrap();
+        handle.ready().await.unwrap();
+
+        let never = Slots::new("api", 2)
+            .add_server(|slot| async move {
+                std::future::pending::<()>().await;
+                Ok(labeled(&slot, "A", any()))
+            })
+            .serve();
+        never.shutdown();
+        expect_config(never.ready().await, "before all of them served");
     });
 }
 

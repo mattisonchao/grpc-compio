@@ -3,15 +3,16 @@
 
 use std::fmt;
 use std::future::{Future, poll_fn};
-use std::io;
 use std::net::SocketAddr;
 use std::pin::pin;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::task::{Poll, Waker};
 use std::time::Duration;
 
 use super::bind::{self, Shape, Sockets};
+use super::bridge::End;
+use super::context::Boxes;
 use super::watching::Watching;
 use crate::rt;
 use crate::transport::Error;
@@ -59,6 +60,10 @@ pub(super) struct Set {
     pub(super) version: AtomicU64,
     /// Each slot's name, for messages.
     names: Vec<String>,
+    /// Its side of a bridge, which it leaves as the last slot ends.
+    bridge: Option<End>,
+    /// The slots that haven't ended.
+    left: AtomicUsize,
     state: Mutex<State>,
 }
 
@@ -154,10 +159,13 @@ impl State {
 }
 
 impl Set {
-    /// A set of the slots `names`, with `servers` servers each, and a
-    /// mailbox if `mailboxes`.
-    pub(super) fn new(names: Vec<String>, servers: usize, mailboxes: bool) -> Self {
+    /// A set of the slots `names`, with `servers` servers each, and the
+    /// mailboxes `boxes`.
+    pub(super) fn new(names: Vec<String>, servers: usize, boxes: &Boxes) -> Self {
+        let mailboxes = boxes.posts.is_some();
         Set {
+            bridge: boxes.end.clone(),
+            left: AtomicUsize::new(names.len()),
             version: AtomicU64::new(0),
             state: Mutex::new(State {
                 phases: names.iter().map(|_| Phase::Making).collect(),
@@ -392,6 +400,8 @@ impl Set {
 
     /// Slot `index` couldn't start, nor will those after it.
     pub(super) fn not_started(&self, index: usize, error: Error) {
+        // Slot `index` itself ended as its thread failed to start.
+        self.leave(self.names.len().saturating_sub(index + 1));
         self.change(|state| {
             state.error.get_or_insert(error);
             state.stop = Some(Stop::Failed);
@@ -406,8 +416,24 @@ impl Set {
         self.change(|state| state.fail(&self.names[slot], error));
     }
 
+    /// `slots` more slots end. The last ones free the set's side of its
+    /// bridge, before anyone hears that the set ended.
+    fn leave(&self, slots: usize) {
+        if self.left.fetch_sub(slots, Ordering::AcqRel) == slots {
+            self.leave_bridge();
+        }
+    }
+
+    /// Lets another set take this one's side of its bridge.
+    pub(super) fn leave_bridge(&self) {
+        if let Some(bridge) = &self.bridge {
+            bridge.leave();
+        }
+    }
+
     /// Slot `slot`'s thread is done; not `ran` if it never started.
     pub(super) fn end(&self, slot: usize, ran: bool) {
+        self.leave(1);
         self.change(|state| {
             state.phases[slot] = Phase::Ended;
             // coverage: unreachable (os: a thread fails to start)
@@ -445,28 +471,6 @@ impl fmt::Debug for Set {
             .field("stop", &state.stop)
             .field("error", &state.error)
             .finish()
-    }
-}
-
-/// `error` again, for each who asks: an I/O error keeps its kind, OS code
-/// and message.
-pub(super) fn copy(error: &Error) -> Error {
-    let io = |error: &io::Error| match error.raw_os_error() {
-        Some(code) => io::Error::from_raw_os_error(code),
-        None => io::Error::new(error.kind(), error.to_string()),
-    };
-    match error {
-        Error::Bind { addr, source } => Error::Bind {
-            addr: *addr,
-            source: io(source),
-        },
-        Error::Accept(source) => Error::Accept(io(source)),
-        Error::InvalidUri(message) => Error::InvalidUri(message.clone()),
-        Error::Connect(status) => Error::Connect(status.clone()),
-        #[cfg(feature = "tls")]
-        Error::Tls(message) => Error::Tls(message.clone()),
-        Error::Config(message) => Error::Config(message.clone()),
-        Error::Io(source) => Error::Io(io(source)),
     }
 }
 
