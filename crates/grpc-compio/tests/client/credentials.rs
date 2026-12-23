@@ -187,7 +187,9 @@ fn local_credentials_in_process_are_private() {
 
 // --- Call credentials ---------------------------------------------------------
 
-use grpc_compio::credentials::{BearerToken, CallCredentials, ChannelCredentials, RequestInfo};
+use grpc_compio::credentials::{
+    BearerToken, CallCredentials, ChannelCredentials, CredentialsRequest,
+};
 use grpc_compio::metadata::MetadataMap;
 
 /// Adds `authorization: Describe <service url> <method>`.
@@ -195,7 +197,7 @@ use grpc_compio::metadata::MetadataMap;
 struct Describe;
 
 impl CallCredentials for Describe {
-    async fn metadata(&self, info: &RequestInfo<'_>) -> Result<MetadataMap, Status> {
+    async fn metadata(&self, info: &CredentialsRequest<'_>) -> Result<MetadataMap, Status> {
         rt::yield_now().await;
         let mut metadata = MetadataMap::new();
         let value = format!("Describe {} {}", info.service_url(), info.method_name());
@@ -213,7 +215,7 @@ impl CallCredentials for Describe {
 struct Failing(Code);
 
 impl CallCredentials for Failing {
-    async fn metadata(&self, _info: &RequestInfo<'_>) -> Result<MetadataMap, Status> {
+    async fn metadata(&self, _info: &CredentialsRequest<'_>) -> Result<MetadataMap, Status> {
         Err(Status::new(self.0, "token service down"))
     }
 }
@@ -223,7 +225,7 @@ impl CallCredentials for Failing {
 struct Stuck;
 
 impl CallCredentials for Stuck {
-    async fn metadata(&self, _info: &RequestInfo<'_>) -> Result<MetadataMap, Status> {
+    async fn metadata(&self, _info: &CredentialsRequest<'_>) -> Result<MetadataMap, Status> {
         std::future::pending().await
     }
 }
@@ -432,7 +434,7 @@ fn stuck_credentials_end_at_the_deadline() {
 struct Counter(std::rc::Rc<Cell<u32>>);
 
 impl CallCredentials for Counter {
-    async fn metadata(&self, _info: &RequestInfo<'_>) -> Result<MetadataMap, Status> {
+    async fn metadata(&self, _info: &CredentialsRequest<'_>) -> Result<MetadataMap, Status> {
         self.0.set(self.0.get() + 1);
         let mut metadata = MetadataMap::new();
         let value = format!("Call {}", self.0.get());
@@ -584,7 +586,10 @@ fn failing_per_call_credentials_fail_the_call() {
             #[derive(Clone)]
             struct Plain(Code);
             impl CallCredentials for Plain {
-                async fn metadata(&self, _: &RequestInfo<'_>) -> Result<MetadataMap, Status> {
+                async fn metadata(
+                    &self,
+                    _: &CredentialsRequest<'_>,
+                ) -> Result<MetadataMap, Status> {
                     Err(Status::new(self.0, "no"))
                 }
                 fn requires_transport_security(&self) -> bool {

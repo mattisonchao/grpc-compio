@@ -1,7 +1,7 @@
 //! Compute Engine credentials.
 
 use grpc_compio::Status;
-use grpc_compio::credentials::{CallCredentials, RequestInfo};
+use grpc_compio::credentials::{CallCredentials, CredentialsRequest};
 use grpc_compio::metadata::MetadataMap;
 use http::Uri;
 
@@ -104,7 +104,7 @@ impl ComputeEngineCredentials {
 }
 
 impl CallCredentials for ComputeEngineCredentials {
-    async fn metadata(&self, info: &RequestInfo<'_>) -> Result<MetadataMap, Status> {
+    async fn metadata(&self, info: &CredentialsRequest<'_>) -> Result<MetadataMap, Status> {
         self.header(info.service_url()).await
     }
 }

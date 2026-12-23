@@ -35,7 +35,7 @@ mod client {
     struct Plain;
 
     impl CallCredentials for Plain {
-        async fn metadata(&self, _info: &RequestInfo<'_>) -> Result<MetadataMap, Status> {
+        async fn metadata(&self, _info: &CredentialsRequest<'_>) -> Result<MetadataMap, Status> {
             Ok(MetadataMap::new())
         }
     }

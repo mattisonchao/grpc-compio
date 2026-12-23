@@ -3,7 +3,7 @@
 use std::fmt;
 
 use grpc_compio::Status;
-use grpc_compio::credentials::{CallCredentials, RequestInfo};
+use grpc_compio::credentials::{CallCredentials, CredentialsRequest};
 use grpc_compio::metadata::{AsciiMetadataValue, MetadataMap};
 
 use crate::error::CredentialsError;
@@ -65,7 +65,7 @@ impl IamCredentials {
 }
 
 impl CallCredentials for IamCredentials {
-    async fn metadata(&self, _info: &RequestInfo<'_>) -> Result<MetadataMap, Status> {
+    async fn metadata(&self, _info: &CredentialsRequest<'_>) -> Result<MetadataMap, Status> {
         Ok(self.header())
     }
 }

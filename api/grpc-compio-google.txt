@@ -46,7 +46,7 @@ pub fn grpc_compio_google::ComputeEngineCredentials::default() -> Self
 impl core::fmt::Debug for grpc_compio_google::ComputeEngineCredentials
 pub fn grpc_compio_google::ComputeEngineCredentials::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl grpc_compio::credentials::call::CallCredentials for grpc_compio_google::ComputeEngineCredentials
-pub async fn grpc_compio_google::ComputeEngineCredentials::metadata(&self, &grpc_compio::credentials::call::RequestInfo<'_>) -> core::result::Result<grpc_compio::metadata::map::MetadataMap, grpc_compio::status::Status>
+pub async fn grpc_compio_google::ComputeEngineCredentials::metadata(&self, &grpc_compio::credentials::call::CredentialsRequest<'_>) -> core::result::Result<grpc_compio::metadata::map::MetadataMap, grpc_compio::status::Status>
 pub struct grpc_compio_google::DefaultCredentials
 impl grpc_compio_google::DefaultCredentials
 pub fn grpc_compio_google::DefaultCredentials::builder() -> grpc_compio_google::DefaultCredentialsBuilder
@@ -58,7 +58,7 @@ pub fn grpc_compio_google::DefaultCredentials::clone(&self) -> Self
 impl core::fmt::Debug for grpc_compio_google::DefaultCredentials
 pub fn grpc_compio_google::DefaultCredentials::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl grpc_compio::credentials::call::CallCredentials for grpc_compio_google::DefaultCredentials
-pub async fn grpc_compio_google::DefaultCredentials::metadata(&self, &grpc_compio::credentials::call::RequestInfo<'_>) -> core::result::Result<grpc_compio::metadata::map::MetadataMap, grpc_compio::status::Status>
+pub async fn grpc_compio_google::DefaultCredentials::metadata(&self, &grpc_compio::credentials::call::CredentialsRequest<'_>) -> core::result::Result<grpc_compio::metadata::map::MetadataMap, grpc_compio::status::Status>
 pub struct grpc_compio_google::DefaultCredentialsBuilder
 impl grpc_compio_google::DefaultCredentialsBuilder
 pub async fn grpc_compio_google::DefaultCredentialsBuilder::build(self) -> core::result::Result<grpc_compio_google::DefaultCredentials, grpc_compio_google::CredentialsError>
@@ -80,7 +80,7 @@ pub fn grpc_compio_google::ExternalAccountCredentials::clone(&self) -> Self
 impl core::fmt::Debug for grpc_compio_google::ExternalAccountCredentials
 pub fn grpc_compio_google::ExternalAccountCredentials::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl grpc_compio::credentials::call::CallCredentials for grpc_compio_google::ExternalAccountCredentials
-pub async fn grpc_compio_google::ExternalAccountCredentials::metadata(&self, &grpc_compio::credentials::call::RequestInfo<'_>) -> core::result::Result<grpc_compio::metadata::map::MetadataMap, grpc_compio::status::Status>
+pub async fn grpc_compio_google::ExternalAccountCredentials::metadata(&self, &grpc_compio::credentials::call::CredentialsRequest<'_>) -> core::result::Result<grpc_compio::metadata::map::MetadataMap, grpc_compio::status::Status>
 pub struct grpc_compio_google::IamCredentials
 impl grpc_compio_google::IamCredentials
 pub fn grpc_compio_google::IamCredentials::new(impl core::convert::AsRef<str>, impl core::convert::AsRef<str>) -> core::result::Result<Self, grpc_compio_google::CredentialsError>
@@ -89,7 +89,7 @@ pub fn grpc_compio_google::IamCredentials::clone(&self) -> Self
 impl core::fmt::Debug for grpc_compio_google::IamCredentials
 pub fn grpc_compio_google::IamCredentials::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl grpc_compio::credentials::call::CallCredentials for grpc_compio_google::IamCredentials
-pub async fn grpc_compio_google::IamCredentials::metadata(&self, &grpc_compio::credentials::call::RequestInfo<'_>) -> core::result::Result<grpc_compio::metadata::map::MetadataMap, grpc_compio::status::Status>
+pub async fn grpc_compio_google::IamCredentials::metadata(&self, &grpc_compio::credentials::call::CredentialsRequest<'_>) -> core::result::Result<grpc_compio::metadata::map::MetadataMap, grpc_compio::status::Status>
 pub struct grpc_compio_google::IdentityTokenCredentials
 impl grpc_compio_google::IdentityTokenCredentials
 pub fn grpc_compio_google::IdentityTokenCredentials::audience(&self) -> &str
@@ -100,7 +100,7 @@ pub fn grpc_compio_google::IdentityTokenCredentials::clone(&self) -> Self
 impl core::fmt::Debug for grpc_compio_google::IdentityTokenCredentials
 pub fn grpc_compio_google::IdentityTokenCredentials::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl grpc_compio::credentials::call::CallCredentials for grpc_compio_google::IdentityTokenCredentials
-pub async fn grpc_compio_google::IdentityTokenCredentials::metadata(&self, &grpc_compio::credentials::call::RequestInfo<'_>) -> core::result::Result<grpc_compio::metadata::map::MetadataMap, grpc_compio::status::Status>
+pub async fn grpc_compio_google::IdentityTokenCredentials::metadata(&self, &grpc_compio::credentials::call::CredentialsRequest<'_>) -> core::result::Result<grpc_compio::metadata::map::MetadataMap, grpc_compio::status::Status>
 pub struct grpc_compio_google::RefreshTokenCredentials
 impl grpc_compio_google::RefreshTokenCredentials
 pub fn grpc_compio_google::RefreshTokenCredentials::from_json(impl core::convert::AsRef<[u8]>) -> core::result::Result<Self, grpc_compio_google::CredentialsError>
@@ -110,7 +110,7 @@ pub fn grpc_compio_google::RefreshTokenCredentials::clone(&self) -> Self
 impl core::fmt::Debug for grpc_compio_google::RefreshTokenCredentials
 pub fn grpc_compio_google::RefreshTokenCredentials::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl grpc_compio::credentials::call::CallCredentials for grpc_compio_google::RefreshTokenCredentials
-pub async fn grpc_compio_google::RefreshTokenCredentials::metadata(&self, &grpc_compio::credentials::call::RequestInfo<'_>) -> core::result::Result<grpc_compio::metadata::map::MetadataMap, grpc_compio::status::Status>
+pub async fn grpc_compio_google::RefreshTokenCredentials::metadata(&self, &grpc_compio::credentials::call::CredentialsRequest<'_>) -> core::result::Result<grpc_compio::metadata::map::MetadataMap, grpc_compio::status::Status>
 pub struct grpc_compio_google::ServiceAccountJwtAccessCredentials
 impl grpc_compio_google::ServiceAccountJwtAccessCredentials
 pub fn grpc_compio_google::ServiceAccountJwtAccessCredentials::from_json(impl core::convert::AsRef<[u8]>) -> core::result::Result<Self, grpc_compio_google::CredentialsError>
@@ -120,7 +120,7 @@ pub fn grpc_compio_google::ServiceAccountJwtAccessCredentials::clone(&self) -> S
 impl core::fmt::Debug for grpc_compio_google::ServiceAccountJwtAccessCredentials
 pub fn grpc_compio_google::ServiceAccountJwtAccessCredentials::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl grpc_compio::credentials::call::CallCredentials for grpc_compio_google::ServiceAccountJwtAccessCredentials
-pub async fn grpc_compio_google::ServiceAccountJwtAccessCredentials::metadata(&self, &grpc_compio::credentials::call::RequestInfo<'_>) -> core::result::Result<grpc_compio::metadata::map::MetadataMap, grpc_compio::status::Status>
+pub async fn grpc_compio_google::ServiceAccountJwtAccessCredentials::metadata(&self, &grpc_compio::credentials::call::CredentialsRequest<'_>) -> core::result::Result<grpc_compio::metadata::map::MetadataMap, grpc_compio::status::Status>
 pub struct grpc_compio_google::StsCredentials
 impl grpc_compio_google::StsCredentials
 pub fn grpc_compio_google::StsCredentials::new(grpc_compio_google::StsOptions) -> core::result::Result<Self, grpc_compio_google::CredentialsError>
@@ -129,7 +129,7 @@ pub fn grpc_compio_google::StsCredentials::clone(&self) -> Self
 impl core::fmt::Debug for grpc_compio_google::StsCredentials
 pub fn grpc_compio_google::StsCredentials::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl grpc_compio::credentials::call::CallCredentials for grpc_compio_google::StsCredentials
-pub async fn grpc_compio_google::StsCredentials::metadata(&self, &grpc_compio::credentials::call::RequestInfo<'_>) -> core::result::Result<grpc_compio::metadata::map::MetadataMap, grpc_compio::status::Status>
+pub async fn grpc_compio_google::StsCredentials::metadata(&self, &grpc_compio::credentials::call::CredentialsRequest<'_>) -> core::result::Result<grpc_compio::metadata::map::MetadataMap, grpc_compio::status::Status>
 pub struct grpc_compio_google::StsOptions
 impl grpc_compio_google::StsOptions
 pub fn grpc_compio_google::StsOptions::actor_token_path(self, impl core::convert::Into<core::option::Option<std::path::PathBuf>>) -> Self

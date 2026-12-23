@@ -5,7 +5,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use grpc_compio::Status;
-use grpc_compio::credentials::{CallCredentials, RequestInfo};
+use grpc_compio::credentials::{CallCredentials, CredentialsRequest};
 use grpc_compio::metadata::MetadataMap;
 use http::Uri;
 use serde_json::Value;
@@ -93,7 +93,7 @@ impl IdentityTokenCredentials {
 }
 
 impl CallCredentials for IdentityTokenCredentials {
-    async fn metadata(&self, _info: &RequestInfo<'_>) -> Result<MetadataMap, Status> {
+    async fn metadata(&self, _info: &CredentialsRequest<'_>) -> Result<MetadataMap, Status> {
         self.header().await
     }
 }

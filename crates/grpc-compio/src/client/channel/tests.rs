@@ -14,7 +14,7 @@ use crate::client::config_selector::{
 };
 use crate::client::resolver::{NameResolver, ResolverUpdate};
 use crate::client::{Channel, Endpoint};
-use crate::credentials::{CallCredentials, RequestInfo};
+use crate::credentials::{CallCredentials, CredentialsRequest};
 use crate::metadata::{BinaryMetadataValue, MetadataMap};
 use crate::request::CancellationHandle;
 use crate::{Code, Request, Status, rt};
@@ -129,7 +129,7 @@ struct Token {
 }
 
 impl CallCredentials for Token {
-    async fn metadata(&self, _info: &RequestInfo<'_>) -> Result<MetadataMap, Status> {
+    async fn metadata(&self, _info: &CredentialsRequest<'_>) -> Result<MetadataMap, Status> {
         self.asked.fetch_add(1, Ordering::Relaxed);
         if self.fail {
             return Err(Status::unavailable("the token server is down"));

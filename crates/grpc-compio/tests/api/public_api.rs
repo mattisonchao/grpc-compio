@@ -431,9 +431,12 @@ use grpc_compio::credentials::BearerToken as _;
 use grpc_compio::credentials::CallCredentials as _;
 #[cfg(feature = "client")]
 use grpc_compio::credentials::ChannelCredentials as _;
-use grpc_compio::credentials::Protection as _;
 #[cfg(feature = "client")]
+use grpc_compio::credentials::CredentialsRequest as _;
+#[cfg(feature = "client")]
+#[allow(deprecated)]
 use grpc_compio::credentials::RequestInfo as _;
+use grpc_compio::credentials::Protection as _;
 #[allow(deprecated)]
 use grpc_compio::credentials::SecurityLevel as _;
 #[cfg(feature = "client")]

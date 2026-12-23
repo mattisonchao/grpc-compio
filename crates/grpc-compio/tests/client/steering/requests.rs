@@ -87,7 +87,7 @@ struct Flaky {
 }
 
 impl CallCredentials for Flaky {
-    async fn metadata(&self, _info: &RequestInfo<'_>) -> Result<MetadataMap, Status> {
+    async fn metadata(&self, _info: &CredentialsRequest<'_>) -> Result<MetadataMap, Status> {
         // One thread asks: a load then a decrement doesn't race.
         if self.fail.load(Ordering::Relaxed) > 0 {
             self.fail.fetch_sub(1, Ordering::Relaxed);
@@ -154,7 +154,7 @@ struct Refusing {
 }
 
 impl CallCredentials for Refusing {
-    async fn metadata(&self, _info: &RequestInfo<'_>) -> Result<MetadataMap, Status> {
+    async fn metadata(&self, _info: &CredentialsRequest<'_>) -> Result<MetadataMap, Status> {
         if self.refuse.load(Ordering::Relaxed) > 0 {
             self.refuse.fetch_sub(1, Ordering::Relaxed);
             return Err(Status::unauthenticated("no token for this call"));

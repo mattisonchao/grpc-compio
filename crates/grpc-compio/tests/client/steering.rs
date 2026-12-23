@@ -29,7 +29,7 @@ use std::time::Duration;
 
 use grpc_compio::client::{Endpoint, Grpc as Client, SlotAwareChannel};
 use grpc_compio::codec::ProstCodec;
-use grpc_compio::credentials::{CallCredentials, RequestInfo};
+use grpc_compio::credentials::{CallCredentials, CredentialsRequest};
 use grpc_compio::metadata::MetadataMap;
 use grpc_compio::routing::{Route, RouteKey, RouteRequest, SlotId};
 use grpc_compio::server::{Call, Grpc, NamedService, Server, Service};

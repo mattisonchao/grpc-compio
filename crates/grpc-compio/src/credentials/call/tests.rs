@@ -32,7 +32,7 @@ struct Probe {
 }
 
 impl CallCredentials for Probe {
-    async fn metadata(&self, info: &RequestInfo<'_>) -> Result<MetadataMap, Status> {
+    async fn metadata(&self, info: &CredentialsRequest<'_>) -> Result<MetadataMap, Status> {
         self.seen.lock().unwrap().push(format!(
             "{} {} {:?}",
             info.service_url(),

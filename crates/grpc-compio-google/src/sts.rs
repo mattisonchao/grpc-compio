@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 
 use grpc_compio::Status;
-use grpc_compio::credentials::{CallCredentials, RequestInfo};
+use grpc_compio::credentials::{CallCredentials, CredentialsRequest};
 use grpc_compio::metadata::MetadataMap;
 use http::Uri;
 
@@ -212,7 +212,7 @@ impl StsCredentials {
 }
 
 impl CallCredentials for StsCredentials {
-    async fn metadata(&self, _info: &RequestInfo<'_>) -> Result<MetadataMap, Status> {
+    async fn metadata(&self, _info: &CredentialsRequest<'_>) -> Result<MetadataMap, Status> {
         self.header().await
     }
 }

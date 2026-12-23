@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use grpc_compio::Status;
-use grpc_compio::credentials::{CallCredentials, ChannelCredentials, RequestInfo};
+use grpc_compio::credentials::{CallCredentials, ChannelCredentials, CredentialsRequest};
 use grpc_compio::metadata::MetadataMap;
 use grpc_compio::transport::ClientTlsConfig;
 use http::Uri;
@@ -138,7 +138,7 @@ impl DefaultCredentials {
 }
 
 impl CallCredentials for DefaultCredentials {
-    async fn metadata(&self, info: &RequestInfo<'_>) -> Result<MetadataMap, Status> {
+    async fn metadata(&self, info: &CredentialsRequest<'_>) -> Result<MetadataMap, Status> {
         self.header(info.service_url()).await
     }
 }

@@ -8,7 +8,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use grpc_compio::Status;
-use grpc_compio::credentials::{CallCredentials, RequestInfo};
+use grpc_compio::credentials::{CallCredentials, CredentialsRequest};
 use grpc_compio::metadata::MetadataMap;
 use http::Uri;
 use serde_json::{Map, Value};
@@ -181,7 +181,7 @@ impl ExternalAccountCredentials {
 }
 
 impl CallCredentials for ExternalAccountCredentials {
-    async fn metadata(&self, info: &RequestInfo<'_>) -> Result<MetadataMap, Status> {
+    async fn metadata(&self, info: &CredentialsRequest<'_>) -> Result<MetadataMap, Status> {
         self.header(info.service_url()).await
     }
 }

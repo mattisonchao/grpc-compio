@@ -22,7 +22,10 @@ mod tests;
 #[allow(deprecated)]
 pub use self::auth_info::{AuthInfo, AuthKind, AuthType, Protection, SecurityLevel};
 #[cfg(feature = "client")]
-pub use call::{BearerToken, CallCredentials, PerCallCredentials, RequestInfo, TokenError};
+#[allow(deprecated)]
+pub use call::{
+    BearerToken, CallCredentials, CredentialsRequest, PerCallCredentials, RequestInfo, TokenError,
+};
 #[cfg(feature = "client")]
 pub(crate) use call::{Binding, CallCredentialsList};
 #[cfg(feature = "client")]

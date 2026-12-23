@@ -14,13 +14,18 @@ use crate::{Code, Status, rt};
 
 /// What call credentials know about the call they are asked for.
 #[derive(Debug, Clone, Copy)]
-pub struct RequestInfo<'a> {
+pub struct CredentialsRequest<'a> {
     service_url: &'a str,
     method_name: &'a str,
     protection: Protection,
 }
 
-impl<'a> RequestInfo<'a> {
+/// The old name of [`CredentialsRequest`], after grpc-go's
+/// `credentials.RequestInfo`.
+#[deprecated(since = "0.13.0", note = "renamed to `CredentialsRequest`")]
+pub type RequestInfo<'a> = CredentialsRequest<'a>;
+
+impl<'a> CredentialsRequest<'a> {
     /// The URL of the service the call goes to, as gRPC builds it for token
     /// audiences: `https://<authority>/<package.Service>`, without the port
     /// when it is 443. The authority is the call's own when it sets one
@@ -58,7 +63,7 @@ impl<'a> RequestInfo<'a> {
 /// (the future needs no `Send`), and bounded by the call's deadline.
 ///
 /// ```
-/// use grpc_compio::credentials::{CallCredentials, RequestInfo};
+/// use grpc_compio::credentials::{CallCredentials, CredentialsRequest};
 /// use grpc_compio::metadata::MetadataMap;
 /// use grpc_compio::Status;
 ///
@@ -66,7 +71,7 @@ impl<'a> RequestInfo<'a> {
 /// struct Signed;
 ///
 /// impl CallCredentials for Signed {
-///     async fn metadata(&self, info: &RequestInfo<'_>) -> Result<MetadataMap, Status> {
+///     async fn metadata(&self, info: &CredentialsRequest<'_>) -> Result<MetadataMap, Status> {
 ///         let mut metadata = MetadataMap::new();
 ///         let signature = format!("sig-of-{}", info.method_name());
 ///         metadata.insert("x-signature", signature.parse().unwrap());
@@ -81,8 +86,10 @@ pub trait CallCredentials: 'static {
     /// reserves for the server (`InvalidArgument`, `NotFound`,
     /// `AlreadyExists`, `FailedPrecondition`, `Aborted`, `OutOfRange`,
     /// `DataLoss`), which become `Internal`.
-    fn metadata(&self, info: &RequestInfo<'_>)
-    -> impl Future<Output = Result<MetadataMap, Status>>;
+    fn metadata(
+        &self,
+        info: &CredentialsRequest<'_>,
+    ) -> impl Future<Output = Result<MetadataMap, Status>>;
 
     /// Whether the credentials may only be sent over a connection with
     /// privacy and integrity (TLS, or local credentials over a Unix
@@ -152,7 +159,7 @@ impl BearerToken {
 }
 
 impl CallCredentials for BearerToken {
-    async fn metadata(&self, _info: &RequestInfo<'_>) -> Result<MetadataMap, Status> {
+    async fn metadata(&self, _info: &CredentialsRequest<'_>) -> Result<MetadataMap, Status> {
         let mut metadata = MetadataMap::new();
         metadata.insert("authorization", self.header.clone());
         Ok(metadata)
@@ -177,7 +184,7 @@ pub enum TokenError {
 trait DynCallCredentials {
     fn metadata<'a>(
         &'a self,
-        info: &'a RequestInfo<'a>,
+        info: &'a CredentialsRequest<'a>,
     ) -> Pin<Box<dyn Future<Output = Result<MetadataMap, Status>> + 'a>>;
     fn requires_transport_security(&self) -> bool;
 }
@@ -185,7 +192,7 @@ trait DynCallCredentials {
 impl<C: CallCredentials> DynCallCredentials for C {
     fn metadata<'a>(
         &'a self,
-        info: &'a RequestInfo<'a>,
+        info: &'a CredentialsRequest<'a>,
     ) -> Pin<Box<dyn Future<Output = Result<MetadataMap, Status>> + 'a>> {
         Box::pin(CallCredentials::metadata(self, info))
     }
@@ -385,7 +392,7 @@ impl Binding {
             Some(authority) => format!("{}/{service}", origin(authority)),
             None => format!("{}/{service}", self.origin),
         };
-        let info = RequestInfo {
+        let info = CredentialsRequest {
             service_url: &service_url,
             method_name: method,
             protection: self.level,

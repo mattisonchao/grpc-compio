@@ -10,7 +10,7 @@ use grpc_compio::client::{
     CallConfig, Channel, ConfigSelector, Endpoint, FilterRequest, FilterStart, GrpcService,
     RouteFilter, RouteFilterCall,
 };
-use grpc_compio::credentials::{CallCredentials, RequestInfo};
+use grpc_compio::credentials::{CallCredentials, CredentialsRequest};
 use grpc_compio::metadata::MetadataMap;
 use grpc_compio::server::{Call, Server};
 use grpc_compio::{Code, Request, Status};
@@ -22,7 +22,7 @@ use crate::common::start;
 struct Failing;
 
 impl CallCredentials for Failing {
-    async fn metadata(&self, _: &RequestInfo<'_>) -> Result<MetadataMap, Status> {
+    async fn metadata(&self, _: &CredentialsRequest<'_>) -> Result<MetadataMap, Status> {
         Err(Status::unavailable("token service down"))
     }
 
