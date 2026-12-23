@@ -7,6 +7,7 @@ use http::{Extensions, HeaderMap, request};
 
 use super::{CallHandle, DynService, Requests, Responses, Service};
 use crate::Status;
+use crate::request::Connection;
 use crate::service::CallType;
 
 /// One call, as the router hands it to a [`Service`]: the request head, and
@@ -111,19 +112,13 @@ impl Call {
 
     /// The client's address, when the transport has one.
     pub fn remote_addr(&self) -> Option<SocketAddr> {
-        self.head
-            .extensions
-            .get::<crate::request::ConnectInfo>()
-            .and_then(|i| i.remote)
+        Connection(&self.head.extensions).remote_addr()
     }
 
     /// How the call's connection is secured: as
     /// [`Request::auth_info`](crate::Request::auth_info).
     pub fn auth_info(&self) -> Option<crate::credentials::AuthInfo> {
-        self.head
-            .extensions
-            .get::<crate::request::ConnectInfo>()
-            .map(|i| i.auth)
+        Connection(&self.head.extensions).auth_info()
     }
 
     /// The client's certificate chain, leaf first, on a server with TLS: as
@@ -132,10 +127,7 @@ impl Call {
     pub fn peer_certs(
         &self,
     ) -> Option<std::sync::Arc<Vec<crate::transport::CertificateDer<'static>>>> {
-        self.head
-            .extensions
-            .get::<crate::request::PeerCertificates>()
-            .map(|certs| certs.0.clone())
+        Connection(&self.head.extensions).peer_certs()
     }
 
     /// The request extensions, which the handler's `Request` carries. A

@@ -17,7 +17,7 @@ use super::call::SHUTDOWN_CANCELLED;
 use super::shutdown::Watch;
 use super::stream::ServerStream;
 use crate::metadata::MetadataMap;
-use crate::request::ConnectInfo;
+use crate::request::Connection;
 use crate::service::{HANDLER_PANICKED, Interceptor, panic_message};
 use crate::{Request, Status, rt};
 
@@ -119,8 +119,8 @@ impl<'a> RequestHead<'a> {
         }
     }
 
-    fn info(&self) -> Option<&ConnectInfo> {
-        self.parts.extensions.get()
+    fn connection(&self) -> Connection<'_> {
+        Connection(&self.parts.extensions)
     }
 
     /// The HTTP method: always `POST` for a gRPC call.
@@ -150,17 +150,17 @@ impl<'a> RequestHead<'a> {
 
     /// The server's address of the connection.
     pub fn local_addr(&self) -> Option<SocketAddr> {
-        self.info().and_then(|info| info.local)
+        self.connection().local_addr()
     }
 
     /// The client's address.
     pub fn remote_addr(&self) -> Option<SocketAddr> {
-        self.info().and_then(|info| info.remote)
+        self.connection().remote_addr()
     }
 
     /// How the connection is secured.
     pub fn auth_info(&self) -> Option<crate::credentials::AuthInfo> {
-        self.info().map(|info| info.auth)
+        self.connection().auth_info()
     }
 
     /// The client's certificate chain, leaf first, over mutual TLS.
@@ -168,8 +168,7 @@ impl<'a> RequestHead<'a> {
     pub fn peer_certs(
         &self,
     ) -> Option<std::sync::Arc<Vec<crate::transport::CertificateDer<'static>>>> {
-        let certs = self.parts.extensions.get();
-        certs.map(|certs: &crate::request::PeerCertificates| certs.0.clone())
+        self.connection().peer_certs()
     }
 
     /// What travels with the request to its handler.

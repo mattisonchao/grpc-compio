@@ -187,6 +187,41 @@ pub(crate) struct ConnectInfo {
 #[derive(Debug, Clone)]
 pub(crate) struct PeerCertificates(pub(crate) crate::transport::tls::PeerCerts);
 
+/// What a request's extensions say of the connection it came in on: the one
+/// place that reads them, for every type that shows a request.
+#[derive(Clone, Copy)]
+pub(crate) struct Connection<'a>(pub(crate) &'a Extensions);
+
+impl Connection<'_> {
+    fn info(self) -> Option<ConnectInfo> {
+        self.0.get().copied()
+    }
+
+    pub(crate) fn local_addr(self) -> Option<SocketAddr> {
+        self.info()?.local
+    }
+
+    pub(crate) fn remote_addr(self) -> Option<SocketAddr> {
+        self.info()?.remote
+    }
+
+    pub(crate) fn auth_info(self) -> Option<crate::credentials::AuthInfo> {
+        Some(self.info()?.auth)
+    }
+
+    #[cfg(unix)]
+    pub(crate) fn peer_cred(self) -> Option<crate::transport::UCred> {
+        self.info()?.peer_cred
+    }
+
+    /// The client's certificate chain, leaf first.
+    #[cfg(feature = "tls")]
+    pub(crate) fn peer_certs(self) -> Option<crate::transport::tls::PeerCerts> {
+        let PeerCertificates(chain) = self.0.get()?;
+        Some(chain.clone())
+    }
+}
+
 #[derive(Debug, Clone, Copy)]
 struct Deadline(Instant);
 

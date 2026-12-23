@@ -97,7 +97,7 @@ impl<T> Request<T> {
     /// `None` on the client side, and on connections that have no socket
     /// address, such as Unix sockets and in-process transports.
     pub fn local_addr(&self) -> Option<SocketAddr> {
-        self.connect_info().and_then(|info| info.local)
+        Connection(&self.extensions).local_addr()
     }
 
     /// The peer's address on the connection this call arrived on.
@@ -105,7 +105,7 @@ impl<T> Request<T> {
     /// `None` on the client side, and on connections that have no socket
     /// address, such as Unix sockets and in-process transports.
     pub fn remote_addr(&self) -> Option<SocketAddr> {
-        self.connect_info().and_then(|info| info.remote)
+        Connection(&self.extensions).remote_addr()
     }
 
     /// On the server, the credentials of the client process (its user,
@@ -117,11 +117,7 @@ impl<T> Request<T> {
     /// doesn't report them, and under compio-sim.
     #[cfg(unix)]
     pub fn peer_cred(&self) -> Option<crate::transport::UCred> {
-        self.connect_info().and_then(|info| info.peer_cred)
-    }
-
-    fn connect_info(&self) -> Option<&ConnectInfo> {
-        self.extensions.get()
+        Connection(&self.extensions).peer_cred()
     }
 
     /// On the server, how the connection this call arrived on is secured:
@@ -130,7 +126,7 @@ impl<T> Request<T> {
     ///
     /// `None` on the client side.
     pub fn auth_info(&self) -> Option<crate::credentials::AuthInfo> {
-        self.connect_info().map(|info| info.auth)
+        Connection(&self.extensions).auth_info()
     }
 
     /// On a TLS server, the certificate chain the client presented, leaf
@@ -142,8 +138,7 @@ impl<T> Request<T> {
     /// [`ServerTlsConfig::client_ca_root`](crate::transport::ServerTlsConfig::client_ca_root).
     #[cfg(feature = "tls")]
     pub fn peer_certs(&self) -> Option<Arc<Vec<crate::transport::CertificateDer<'static>>>> {
-        let PeerCertificates(chain) = self.extensions.get()?;
-        Some(Arc::clone(chain))
+        Connection(&self.extensions).peer_certs()
     }
 
     /// When a server-side call must finish.

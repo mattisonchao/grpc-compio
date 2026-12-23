@@ -11,7 +11,7 @@ use std::time::Duration;
 
 use crate::Status;
 use crate::metadata::MetadataMap;
-use crate::request::ConnectInfo;
+use crate::request::{ConnectInfo, Connection};
 
 /// Decides, for each accepted connection, whether to serve it and how.
 ///
@@ -177,8 +177,8 @@ impl<'a> IncomingCall<'a> {
         }
     }
 
-    fn info(&self) -> Option<&'a ConnectInfo> {
-        self.head.extensions.get()
+    fn connection(&self) -> Connection<'a> {
+        Connection(&self.head.extensions)
     }
 
     /// `/package.Service/Method`.
@@ -215,17 +215,17 @@ impl<'a> IncomingCall<'a> {
 
     /// The server's address of the connection.
     pub fn local_addr(&self) -> Option<SocketAddr> {
-        self.info().and_then(|i| i.local)
+        self.connection().local_addr()
     }
 
     /// The client's address.
     pub fn remote_addr(&self) -> Option<SocketAddr> {
-        self.info().and_then(|i| i.remote)
+        self.connection().remote_addr()
     }
 
     /// How the connection is secured.
     pub fn auth_info(&self) -> Option<crate::credentials::AuthInfo> {
-        self.info().map(|i| i.auth)
+        self.connection().auth_info()
     }
 
     /// The client's certificate chain, leaf first, over mutual TLS.
@@ -233,10 +233,7 @@ impl<'a> IncomingCall<'a> {
     pub fn peer_certs(
         &self,
     ) -> Option<std::sync::Arc<Vec<crate::transport::CertificateDer<'static>>>> {
-        self.head
-            .extensions
-            .get::<crate::request::PeerCertificates>()
-            .map(|c| c.0.clone())
+        self.connection().peer_certs()
     }
 }
 
