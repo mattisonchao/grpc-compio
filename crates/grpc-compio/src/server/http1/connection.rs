@@ -19,15 +19,17 @@ use super::exchange::{Aborted, H1Body, H1ServerStream, ResponseFuture, pair};
 use super::exchanges::Exchanges;
 use super::sniff::Prefixed;
 use super::watched::watched;
-use crate::channelz::SocketNode;
+use crate::channelz::{SocketCounters, SocketNode};
 use crate::request::ConnectInfo;
 use crate::rt;
 use crate::server::CallFilter;
 use crate::server::adapter::{Adapted, adapt};
 use crate::server::builder::{
-    CallSource, Config, Malformed, PeerCerts, SlotRoutes, prepare, refuse_call, start_call,
+    CallSource, Config, Malformed, Parts, PeerCerts, SlotRoutes, prepare, refuse_call,
+    serve_relayed, start_call,
 };
 use crate::server::hyper_rt::{HyperIo, RtTimer};
+use crate::server::redirect::{Hinted, Placed, Routed};
 use crate::server::shutdown::Watch;
 use crate::server::stream::ServerStream;
 
@@ -184,7 +186,9 @@ pub(crate) fn request_uri(uri: Uri, headers: &HeaderMap) -> Uri {
 }
 
 /// Starts the call of a request: through the adapter, which must translate
-/// it (plain gRPC needs HTTP/2), then as any call, on this slot.
+/// it (plain gRPC needs HTTP/2), then as any call: on this slot, or, when
+/// the server routes calls by key, on the slot that owns its key, through a
+/// relay (an HTTP/1.1 exchange can't leave its connection's slot).
 fn start(
     mut parts: http::request::Parts,
     stream: H1ServerStream,
@@ -219,11 +223,8 @@ fn start(
     }
     let socket = peer.socket.map(SocketNode::counters_rc);
     let Some(check) = routes.authenticate.clone() else {
-        let from = CallSource {
-            parent: None,
-            socket,
-        };
-        return start_call(head, stream, content_type, deadline, routes, from, || ());
+        let call = (head, stream, content_type, deadline);
+        return route_call(call, socket, routes);
     };
     let (routes, socket) = (routes.clone(), socket.cloned());
     let task = async move {
@@ -231,13 +232,42 @@ fn start(
         if let Err(status) = checked.await {
             return refuse_call(head, stream, content_type, status, &routes);
         }
-        let from = CallSource {
-            parent: None,
-            socket: socket.as_ref(),
-        };
-        start_call(head, stream, content_type, deadline, &routes, from, || ());
+        let call = (head, stream, content_type, deadline);
+        route_call(call, socket.as_ref(), &routes);
     };
     rt::spawn(task.instrument(tracing::Span::current())).detach();
+}
+
+/// Starts a call that passed its checks: on this slot, or relayed to the
+/// slot that owns its key.
+fn route_call<S: ServerStream>(
+    (mut head, stream, content_type, deadline): Parts<S>,
+    socket: Option<&Rc<SocketCounters>>,
+    routes: &Rc<SlotRoutes>,
+) {
+    let routed = routes.slot.route(&mut head, None);
+    let Routed::Placed(Placed::Run { hint }) = routed else {
+        // Elsewhere, or once the placement or the message is in.
+        let (routes, socket) = (routes.clone(), socket.cloned());
+        let call = (head, stream, content_type, deadline);
+        let task = async move {
+            let socket = socket.as_ref();
+            serve_relayed(routed, call, &routes, None, socket, "HTTP/1.1").await;
+        };
+        rt::spawn(task.instrument(tracing::Span::current())).detach();
+        return;
+    };
+    let from = CallSource {
+        parent: None,
+        socket,
+    };
+    match hint {
+        None => start_call(head, stream, content_type, deadline, routes, from, || ()),
+        Some(_) => {
+            let stream = Hinted::new(stream, hint);
+            start_call(head, stream, content_type, deadline, routes, from, || ());
+        }
+    }
 }
 
 #[cfg(test)]

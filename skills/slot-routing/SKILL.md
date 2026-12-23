@@ -146,7 +146,7 @@ fn by_shard(req: &RouteRequest<'_>) -> Route {
 - **Asking twice** (`ReadMessage` again once the message is there) fails the call `Internal`, with a warning in the log.
 - **Cost:** calls whose router doesn't ask take exactly the path they took before. A call that is read first waits for its first message before it moves, so a header key stays the cheaper choice for clients you control.
 - **On a `SlotAwareChannel`**, which routes a call before any message goes out, `ReadMessage` means no key: the call takes the ordinary connection and the server routes it.
-- HTTP/2, HTTP/3 and grpc-web over HTTP/2. HTTP/1.1 calls (grpc-web) aren't slot-routed at all; they run where they arrive.
+- HTTP/2, HTTP/3, and grpc-web over HTTP/2 and HTTP/1.1.
 - The example crate's [`by_header_or_message`](src/lib.rs) is this router in general form, with a [test](tests/routing.rs).
 
 ## The `Placement` trait
@@ -337,6 +337,8 @@ impl CallObserver for Hops {
 ## HTTP/3
 
 The hop and the hint work on HTTP/3 as on HTTP/2: an HTTP/3 call is handed to its owner slot, and its response carries `compio-owner-slot`.
+
+HTTP/1.1 (grpc-web, with `accept_http1`) gets the hop and the hint too: its exchange stays on the slot that accepted the connection, which relays the call to the owner slot, as for HTTP/3. There is no steering on HTTP/1.1, and an HTTP/1.1 or HTTP/3 call routed to `Route::Bridge` is refused `Unavailable`.
 
 `CONNECT` can't come before QUIC, so HTTP/3 steers by connection ID. The server's connection IDs name their slot, and on Linux a classic BPF program on the per-slot UDP sockets sends each datagram to the slot its ID names (no privileges needed). That also keeps a connection on its slot when the client's address changes (NAT rebinding). The format is in [wire.md](wire.md).
 

@@ -1,11 +1,12 @@
-//! grpc-web over HTTP/2 to slots that route by the request message: the
-//! accepting slot reads the translated message, binary or text, and the
-//! call runs on the slot that owns its key.
+//! grpc-web to slots that route by key: in a `shard-id` header, or, without
+//! one, in the request message, which the accepting slot reads (translated,
+//! binary or text) before routing. Over HTTP/2 the call is handed to the
+//! slot that owns its key; over HTTP/1.1 it is relayed there.
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use grpc_compio::routing::{Lookup, Placement, Route, RouteKey, RouteRequest, SlotId};
-use grpc_compio::server::Slots;
+use grpc_compio::server::{Slots, SlotsHandle};
 
 use super::*;
 
@@ -19,8 +20,14 @@ impl Placement for Modulo {
     }
 }
 
-/// The key is the value of the first message.
-fn by_message(req: &RouteRequest<'_>) -> Route {
+/// The key is the `shard-id` header, else the value of the first message.
+fn by_key(req: &RouteRequest<'_>) -> Route {
+    if let Some(id) = req.metadata().get("shard-id") {
+        return match id.to_str().ok().and_then(|id| id.parse::<u64>().ok()) {
+            Some(id) => Route::Key(RouteKey::from(id)),
+            None => Route::Reject(Status::invalid_argument("bad shard-id")),
+        };
+    }
     match req.message() {
         None => Route::ReadMessage,
         Some(bytes) => match Num::decode(bytes) {
@@ -30,32 +37,45 @@ fn by_message(req: &RouteRequest<'_>) -> Route {
     }
 }
 
+/// Two slots, each on a port of its own, serving grpc-web over HTTP/1.1 and
+/// HTTP/2; their ports, by slot.
+async fn start_routed() -> (Vec<SocketAddr>, SlotsHandle) {
+    let (sender, bound) = std::sync::mpsc::channel();
+    let sender = Arc::new(Mutex::new(sender));
+    let slots = Slots::new("web", 2)
+        .add_server(move |slot| {
+            let sender = sender.clone();
+            async move {
+                let any = "127.0.0.1:0".parse().unwrap();
+                let listener = Listener::bind(any, ListenerOptions::new()).await?;
+                let addr = listener.local_addr()?;
+                sender.lock().unwrap().send((slot.id().get(), addr))?;
+                let server = Server::builder()
+                    .accept_http1(true)
+                    .http_adapter(GrpcWebLayer::new())
+                    .route_by(Modulo, by_key)
+                    .add_service(Echo);
+                Ok::<_, grpc_compio::BoxError>(server.listener(listener))
+            }
+        })
+        .serve();
+    slots.ready().await.unwrap();
+    let mut addrs: Vec<(u32, SocketAddr)> = bound.try_iter().collect();
+    addrs.sort_unstable();
+    (addrs.into_iter().map(|(_, addr)| addr).collect(), slots)
+}
+
+const KINDS: [(bool, &str); 2] = [
+    (false, "application/grpc-web"),
+    (true, "application/grpc-web-text"),
+];
+
 #[test]
-fn grpc_web_calls_route_by_their_message() {
+fn grpc_web_over_http2_routes_by_the_message() {
     rt::test(|| async {
-        let (sender, bound) = std::sync::mpsc::channel();
-        let sender = Arc::new(std::sync::Mutex::new(sender));
-        let slots = Slots::new("web", 2)
-            .add_server(move |slot| {
-                let sender = sender.clone();
-                async move {
-                    let any = "127.0.0.1:0".parse().unwrap();
-                    let listener = Listener::bind(any, ListenerOptions::new()).await?;
-                    let addr = listener.local_addr()?;
-                    sender.lock().unwrap().send((slot.id().get(), addr))?;
-                    let server = Server::builder()
-                        .http_adapter(GrpcWebLayer::new())
-                        .route_by(Modulo, by_message)
-                        .add_service(Echo);
-                    Ok::<_, grpc_compio::BoxError>(server.listener(listener))
-                }
-            })
-            .serve();
-        slots.ready().await.unwrap();
-        let mut addrs: Vec<(u32, SocketAddr)> = bound.try_iter().collect();
-        addrs.sort_unstable();
+        let (addrs, slots) = start_routed().await;
         // Every call reaches slot 0, for keys of both slots.
-        let io = rt::TcpStream::connect(addrs[0].1).await.unwrap();
+        let io = rt::TcpStream::connect(addrs[0]).await.unwrap();
         let (h2, conn) = h2::client::handshake(io).await.unwrap();
         rt::spawn(async move {
             let _ = conn.await;
@@ -63,10 +83,7 @@ fn grpc_web_calls_route_by_their_message() {
         .detach();
         let mut h2 = h2.ready().await.unwrap();
         for value in [2, 3] {
-            for (text, content_type) in [
-                (false, "application/grpc-web"),
-                (true, "application/grpc-web-text"),
-            ] {
+            for (text, content_type) in KINDS {
                 let request = http::Request::post("http://web/test.Echo/Echo")
                     .header("content-type", content_type)
                     .body(())
@@ -91,6 +108,63 @@ fn grpc_web_calls_route_by_their_message() {
                 h2 = h2.ready().await.unwrap();
             }
         }
+        slots.shutdown();
+        slots.await.unwrap();
+    });
+}
+
+#[test]
+fn grpc_web_over_http1_is_relayed_to_the_owner_slot() {
+    rt::test(|| async {
+        let (addrs, slots) = start_routed().await;
+        // One keep-alive connection to slot 0, for keys of both slots.
+        let mut h1 = H1::connect(addrs[0]).await;
+        for value in [2, 3] {
+            for (text, content_type) in KINDS {
+                // The key in the message, then in a header (the message
+                // then names the other slot, and the header wins).
+                let header = format!("shard-id: {}\r\n", value);
+                for (extra, sent) in [("", value), (header.as_str(), value + 1)] {
+                    let body = web_body(sent, text);
+                    h1.send(&web_request("/test.Echo/Echo", content_type, &body, extra))
+                        .await;
+                    let response = h1.response().await;
+                    assert_eq!(response.status, 200);
+                    let owner = response.header("compio-owner-slot");
+                    assert_eq!(
+                        owner,
+                        Some((value % 2).to_string().as_str()),
+                        "{content_type}"
+                    );
+                    let web = parse_web(&response.body, text);
+                    assert_eq!(web.messages, [sent], "the handler read the message");
+                    assert_eq!(web.trailer("grpc-status"), Some("0"));
+                }
+            }
+        }
+        slots.shutdown();
+        slots.await.unwrap();
+    });
+}
+
+#[test]
+fn an_http1_message_that_arrives_late_is_waited_for() {
+    rt::test(|| async {
+        let (addrs, slots) = start_routed().await;
+        let mut h1 = H1::connect(addrs[0]).await;
+        // The head first; the body, the key of slot 1, a moment later.
+        let body = web_body(5, false);
+        h1.send(&web_head(
+            "/test.Echo/Echo",
+            body.len(),
+            "X-Grpc-Web: 1\r\n",
+        ))
+        .await;
+        rt::sleep(Duration::from_millis(50)).await;
+        h1.send(&body).await;
+        let response = h1.response().await;
+        assert_eq!(response.header("compio-owner-slot"), Some("1"));
+        assert_eq!(parse_web(&response.body, false).messages, [5]);
         slots.shutdown();
         slots.await.unwrap();
     });
