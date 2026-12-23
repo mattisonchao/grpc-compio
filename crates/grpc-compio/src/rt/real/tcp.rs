@@ -101,18 +101,49 @@ impl TcpListener {
         self.accept_with(&TcpOptions::default()).await
     }
 
-    /// Waits for the next connection, and sets `options` on it.
+    /// Waits for the next connection, and sets `options` on it. A connection
+    /// that can't be set up is dropped, and the next one taken: see
+    /// [`accept_set_up`].
     pub(crate) async fn accept_with(
         &self,
         options: &TcpOptions,
     ) -> io::Result<(TcpStream, SocketAddr)> {
-        let (socket, peer) = self.0.accept().await?;
-        Ok((TcpStream::wrap(socket, options)?, peer))
+        accept_set_up(
+            || self.0.accept(),
+            |socket| TcpStream::wrap(socket, options),
+        )
+        .await
     }
 
     /// Where the listener listens.
     pub fn local_addr(&self) -> io::Result<SocketAddr> {
         self.0.local_addr()
+    }
+}
+
+/// Accepts with `accept` until a connection is set up with `set_up`.
+///
+/// An error of `accept` is the listener's, and is returned: the server
+/// decides whether it clears up (`is_temporary`) or ends serving. An error
+/// of `set_up` belongs to that one connection (its addresses, read back
+/// from a socket the client may already have reset: `ENOTCONN` on Linux,
+/// `EINVAL` on macOS), so the connection is dropped and the next one taken.
+/// Whatever its errno, it never ends serving.
+async fn accept_set_up<S, T, A>(
+    mut accept: impl FnMut() -> A,
+    mut set_up: impl FnMut(S) -> io::Result<T>,
+) -> io::Result<(T, SocketAddr)>
+where
+    A: Future<Output = io::Result<(S, SocketAddr)>>,
+{
+    loop {
+        let (socket, peer) = accept().await?;
+        match set_up(socket) {
+            Ok(stream) => return Ok((stream, peer)),
+            Err(error) => {
+                tracing::debug!(%error, %peer, "an accepted connection is dropped: it can't be set up");
+            }
+        }
     }
 }
 
@@ -438,3 +469,7 @@ impl AsyncWrite for TcpStream {
         self.io.poll_close(cx)
     }
 }
+
+#[cfg(test)]
+#[path = "tcp_tests.rs"]
+mod tests;

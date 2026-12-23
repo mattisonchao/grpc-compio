@@ -137,8 +137,10 @@ fn timer_at(deadline: Option<Instant>) -> Option<impl Future<Output = ()>> {
 
 /// Whether an accept failure clears up by itself: the connection went away
 /// before it was taken, or the process ran out of descriptors for a moment.
-/// A connection reset while it waited to be accepted is still handed over
-/// on Linux, and asking it for its peer then fails with `ENOTCONN`.
+/// Only the accept's own errors come here: an accepted connection that
+/// can't be set up (its addresses read back from a socket the client
+/// already reset, `ENOTCONN` on Linux, `EINVAL` on macOS) is dropped by the
+/// listener, which takes the next one, whatever the errno.
 fn is_temporary(error: &io::Error) -> bool {
     use io::ErrorKind::*;
     let gone_before_taken = matches!(
