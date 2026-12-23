@@ -169,3 +169,58 @@ fn a_refused_call_is_answered_before_any_message() {
         }
     });
 }
+
+/// The audit records the policy below wrote.
+static AUDITS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+struct CountAudits;
+
+impl grpc_compio::authz::AuditLogger for CountAudits {
+    fn log(&self, _context: &grpc_compio::authz::AuditContext<'_>) {
+        AUDITS.fetch_add(1, Ordering::SeqCst);
+    }
+}
+
+const ALLOW_ALL: &str = r#"{
+  "name": "all",
+  "allow_rules": [{ "name": "all", "request": { "paths": ["*"] } }]
+}"#;
+
+fn audited(server: Server) -> Server {
+    let policy = AuthorizationPolicy::from_json(ALLOW_ALL)
+        .unwrap()
+        .audit_condition(grpc_compio::authz::AuditCondition::OnAllow)
+        .audit_logger(CountAudits);
+    server.authorization_policy(policy)
+}
+
+#[test]
+fn an_allowed_call_read_for_its_router_is_audited_once() {
+    rt::test(|| async {
+        let n = 2;
+        let cluster = cluster(n, audited).await;
+        let placement = HashPlacement::new(n);
+        let c = cluster.client(0);
+        for owner in 0..n {
+            let key = placement.key_on(owner);
+            // By header: checked once, where it runs.
+            let before = AUDITS.load(Ordering::SeqCst);
+            c.unary(keyed(msg(0), key), "/test.Shard/Where", Codec::default())
+                .await
+                .unwrap();
+            assert_eq!(AUDITS.load(Ordering::SeqCst) - before, 1);
+            // By message: checked once, before it is read.
+            let before = AUDITS.load(Ordering::SeqCst);
+            c.unary(
+                Request::new(msg(key as i64)),
+                "/test.Shard/Where",
+                Codec::default(),
+            )
+            .await
+            .unwrap();
+            assert_eq!(AUDITS.load(Ordering::SeqCst) - before, 1, "owner {owner}");
+        }
+        c.inner().close();
+        cluster.stop().await;
+    });
+}

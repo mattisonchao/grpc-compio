@@ -133,6 +133,11 @@ impl SlotRouting {
             return Arrival::Gone; // coverage: unreachable (the caller checked the parcel)
         };
         moving.crossing = Crossing::Crossed;
+        // This end's own policy decides: what the other end checked doesn't
+        // count here.
+        if let Some(ahead) = moving.stream.read_ahead_mut() {
+            ahead.authorized = false;
+        }
         let Some(slot) = &self.slot else {
             // coverage: unreachable (a server attaches to a bridge only with a slot)
             return match parcel.0.take() {

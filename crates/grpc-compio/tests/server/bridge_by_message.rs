@@ -256,3 +256,43 @@ fn the_far_end_answers_calls_it_reads_nothing_for() {
         stop_slots(control).await;
     });
 }
+
+const DENY_ECHO: &str = r#"{
+  "name": "no-echo",
+  "deny_rules": [{ "name": "echo", "request": { "paths": ["*/Echo"] } }],
+  "allow_rules": [{ "name": "rest", "request": { "paths": ["*"] } }]
+}"#;
+
+#[test]
+fn the_far_ends_policy_checks_a_call_read_at_the_other_end() {
+    use grpc_compio::authz::AuthorizationPolicy;
+
+    rt::test(|| async {
+        let link = ServerBridge::new();
+        let data_link = link.clone();
+        // The data end reads the message and lets it through; odd values
+        // cross to a control end whose own policy denies them.
+        let (data, port) = on_slots(1, move |_slot, server: Server| {
+            server
+                .route_by(HashPlacement::new(1), data_router(true))
+                .bridge(&data_link)
+                .add_service(Echo { who: "data".into() })
+        })
+        .await;
+        let (control, _) = on_slots(1, move |_slot, server: Server| {
+            server
+                .authorization_policy(AuthorizationPolicy::from_json(DENY_ECHO).unwrap())
+                .route_by(HashPlacement::new(1), control_router)
+                .bridge(&link)
+                .add_service(Echo {
+                    who: "control".into(),
+                })
+        })
+        .await;
+        assert_eq!(echo(port, 2).await.unwrap().text, "data");
+        let denied = echo(port, 1).await.unwrap_err();
+        assert_eq!(denied.code(), Code::PermissionDenied);
+        stop_slots(data).await;
+        stop_slots(control).await;
+    });
+}

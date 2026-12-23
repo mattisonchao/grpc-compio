@@ -66,12 +66,15 @@ impl SlotRoutes {
             hold: stream.read_ahead_hold(),
         };
         let stop = self.stop.watch();
-        let (ahead, held) = read_first(stream, check, deadline, &stop, budget)
+        let (mut ahead, held) = read_first(stream, check, deadline, &stop, budget)
             .await
             .map_err(|unread| match unread {
                 Unread::Fail(status) => NotRead::Refused(status),
                 Unread::Gone => NotRead::Gone,
             })?;
+        // The policy let it through above: it isn't checked again when the
+        // call starts.
+        ahead.authorized = true;
         Ok(Some((ahead, held)))
     }
 

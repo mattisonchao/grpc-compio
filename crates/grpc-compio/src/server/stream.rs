@@ -103,6 +103,11 @@ pub(crate) trait ServerStream: 'static {
         None
     }
 
+    /// What was read of the request ahead of the handler, to change it.
+    fn read_ahead_mut(&mut self) -> Option<&mut ReadAhead> {
+        None
+    }
+
     /// Takes what was read of the request ahead of the handler: the call's
     /// engine starts with it.
     fn take_read_ahead(&mut self) -> Option<ReadAhead> {

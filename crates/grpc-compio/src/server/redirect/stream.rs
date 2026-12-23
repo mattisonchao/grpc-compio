@@ -69,7 +69,6 @@ impl<S: ServerStream> ServerStream for Hinted<S> {
         self.inner.read_ahead_hold()
     }
 
-    // coverage: unreachable (a router reads what was read ahead off a call before it is placed, and so hinted)
     fn read_ahead(&self) -> Option<&ReadAhead> {
         self.inner.read_ahead()
     }
@@ -128,6 +127,10 @@ impl ServerStream for Box<dyn ServerStream + Send> {
 
     fn read_ahead(&self) -> Option<&ReadAhead> {
         (**self).read_ahead()
+    }
+
+    fn read_ahead_mut(&mut self) -> Option<&mut ReadAhead> {
+        (**self).read_ahead_mut()
     }
 
     fn take_read_ahead(&mut self) -> Option<ReadAhead> {

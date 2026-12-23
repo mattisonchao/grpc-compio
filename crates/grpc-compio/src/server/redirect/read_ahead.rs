@@ -46,6 +46,11 @@ pub(crate) struct ReadAhead {
     pub(crate) missing: bool,
     /// The request ended within what was read.
     pub(crate) ended: bool,
+    /// The server that read it let the call through its authorization
+    /// policy first, so it isn't checked (or audited) again when it starts
+    /// there. Cleared when the call crosses a bridge: the server at the
+    /// other end checks its own.
+    pub(crate) authorized: bool,
 }
 
 impl ReadAhead {
@@ -177,6 +182,7 @@ impl FirstRead {
             compressed,
             missing,
             ended,
+            authorized: false,
         }
     }
 }
@@ -340,6 +346,10 @@ impl<S: ServerStream> ServerStream for Primed<S> {
 
     fn read_ahead(&self) -> Option<&ReadAhead> {
         self.ahead.as_ref()
+    }
+
+    fn read_ahead_mut(&mut self) -> Option<&mut ReadAhead> {
+        self.ahead.as_mut()
     }
 
     fn take_read_ahead(&mut self) -> Option<ReadAhead> {

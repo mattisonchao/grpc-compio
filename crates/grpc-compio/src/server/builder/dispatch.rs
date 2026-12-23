@@ -116,7 +116,14 @@ pub(in crate::server) fn start_call<S: ServerStream, G: 'static>(
     });
     // The authorization policy comes first: a denied client learns nothing
     // about which methods exist.
-    let denied = routes.authz.check(&head).err();
+    // A call read for its router passed the policy then, on this server: it
+    // isn't checked, and audited, twice.
+    let authorized = stream.read_ahead().is_some_and(|ahead| ahead.authorized);
+    let denied = if authorized {
+        None
+    } else {
+        routes.authz.check(&head).err()
+    };
     let service = if denied.is_some() { None } else { service };
     match service {
         Some(service) => {
