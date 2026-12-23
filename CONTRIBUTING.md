@@ -20,6 +20,7 @@ them. The main ones:
 | `just check` | What every change must pass: fmt, clippy, tests and docs on compio, the client-only and server-only builds, the workspace build and clippy on compio-sim, and the sim e2e scenarios |
 | `just ci-lite` | Before every push: every configuration CI builds, compiled and linted with CI's flags, no tests (see [Before you push](#before-you-push)) |
 | `just test [args]` | The tests on compio, all features |
+| `just test-unit`, `just test-integration` | The two halves of `just test`: each crate's unit tests (white box), then the integration tests and doctests (black box); CI's Unit and Integration pipelines run them |
 | `just sim-e2e [seeds]` | The sim e2e scenarios (`grpc-compio-sim-e2e`), the only tests that run on compio-sim (64 seeds by default, each run twice to check it replays) |
 | `just sim-replay <seed> [filter]` | Replay one failing seed of the sim e2e scenarios exactly |
 | `just sim-lint` | The whole workspace, all targets, built and linted with `--cfg compio_sim` |
@@ -124,8 +125,8 @@ The library crates target 100% line coverage and 97% region coverage,
 measured with [cargo-llvm-cov](https://github.com/taiki-e/cargo-llvm-cov) on
 stable. Tests, benches, examples, skills, interop, generated `pb.rs` files and
 build scripts don't count. Every crate meets the target, and CI holds it: the
-coverage job, run on pushes to `main`, fails below the target, and `ci-result`
-needs it.
+coverage job of the Unit pipeline, run on every pull request and push, fails
+below the target, and `unit-result` needs it.
 
 ```sh
 cargo install cargo-llvm-cov --locked
@@ -265,20 +266,40 @@ compatibility.md.
 
 ## Pull requests
 
-`main` is protected: nothing is pushed to it directly, every change lands
-through a pull request.
+Changes land through a pull request against `main` (or a `release/X.Y`
+branch, for a fix to a released line). Branch protection turns on after
+0.13.0 ships; from then on nothing is pushed to those branches directly.
+Until then maintainers may still push to `main`, and CI runs the same
+pipelines on those pushes.
 
 1. Fork the repository (or branch, if you have write access) and make your
    change on a branch.
-2. Run `just check`. If you changed the public API, update the snapshots (see
-   below).
-3. Open a pull request against `main` and fill in the checklist. Pull requests
-   run a fast CI set on Linux; the required check is `ci-result`, which passes
-   when every job passed. Fix failures by pushing to the same branch.
-4. Once CI is green and the change is reviewed, it is merged by rebase (with
-   auto-merge, `gh pr merge --auto --rebase`). Pushes to `main` then run the
-   full matrix: macOS and arm64 too, and the sim e2e scenarios on both
-   architectures.
+2. Run `just ci-lite`, then the tests for what you touched ([Before you
+   push](#before-you-push)); `just check` runs everything. If you changed the
+   public API, update the snapshots (see below).
+3. Open a pull request and fill in the template's checklist. Fix failures by
+   pushing to the same branch; a new push cancels the run in progress.
+4. Once the required checks pass and the change is reviewed, it is merged by
+   rebase (with auto-merge, `gh pr merge --auto --rebase`).
+
+CI runs three pipelines, each with one required check:
+
+| Required check | Pipeline | What must pass |
+|---|---|---|
+| `lint-result` | CI – Lint (`ci.yml`) | fmt and the no-build checks, every commit signed off, clippy, docs, the client-only and server-only builds, both MSRVs, the public API snapshots, semver, cargo-deny, the docs.rs build |
+| `unit-result` | CI – Unit (`unit.yml`) | each crate's unit tests, on the io_uring and polling drivers, and the coverage target |
+| `integration-result` | CI – Integration (`integration.yml`) | the integration tests and doctests, the default-features suite, the sim e2e scenarios (64 seeds, each replayed), the examples |
+
+A pull request that changes only documentation (`*.md`, `assets/`,
+`LICENSE`) skips the code jobs; the checks still report. Pull requests run
+on Linux x86_64; pushes to `main` and `release/*` add arm64. Two
+workflows are not required: **CI – macOS** (on pushes, nightly, and on a
+pull request with the `ci:macos` label; add it when you touch platform
+code) and **CI – Benchmark** (on pushes, and on a pull request with the
+`benchmark` label; add it to a performance change). The nightly workflows
+(the deep sim sweep, fuzzing, sanitizers, soak, interop, benchmarks) report
+on the Actions tab and open an issue when they fail.
+[RELEASING.md](RELEASING.md#what-ci-checks) has the full list.
 
 Keep a pull request to one topic: a fix, a feature, a refactor. Several small
 pull requests are easier to review than one large one.
@@ -289,7 +310,9 @@ pull requests are easier to review than one large one.
   (`client: ...`, `server: ...`, `xds: ...`, `docs: ...`, `ci: ...`) and says
   what changed; the body says why.
 - Sign off every commit (`git commit -s`), certifying the
-  [Developer Certificate of Origin](https://developercertificate.org/).
+  [Developer Certificate of Origin](https://developercertificate.org/). CI's
+  sign-off check fails a pull request with an unsigned commit; fix it with
+  `git rebase --signoff origin/main` and push again.
 - All code is your own: don't copy code, comments or tests from other gRPC
   implementations. Specs, gRFCs and observed behaviour are fine (AGENTS.md has
   the details).
@@ -311,8 +334,9 @@ line, add `<!-- override #N [Section]: text -->` to the entry. So label each iss
 users should do, for the release's **Upgrading** section. [STABILITY.md](STABILITY.md) says what a release may break.
 
 A release that starts a new minor line also updates the supported-versions
-table in [SECURITY.md](SECURITY.md), in the same pull request as the version
-bump.
+table in [SECURITY.md](SECURITY.md), in the release pull request
+(`just release-prep` does it). [RELEASING.md](RELEASING.md) has the steps of
+a release.
 
 ## Public API snapshots
 

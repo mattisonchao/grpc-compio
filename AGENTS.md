@@ -10,6 +10,7 @@ All tasks run through [`just`](https://github.com/casey/just); `just` lists them
 |---|---|
 | `just check` | Everything a change must pass before it lands: fmt, clippy, tests and docs on compio, the workspace build and clippy on compio-sim (the simulator), and the sim e2e scenarios |
 | `just test` | Unit and integration tests, on real compio |
+| `just test-unit`, `just test-integration` | The two halves of `just test`: unit tests (white box), then integration tests and doctests (black box), as CI's Unit and Integration pipelines run them |
 | `just sim-e2e [seeds]` | The sim e2e scenarios (`grpc-compio-sim-e2e`, the only tests that run on compio-sim): 64 seeds by default, each run twice to check it replays |
 | `just sim-replay <seed> [filter]` | Replay one failing seed of the sim e2e scenarios exactly |
 | `just sim-shard <first> <seeds> [args]` | Seeds `first..first+seeds` of the sim e2e scenarios, each run twice (`COMPIO_SIM_CHECK_DETERMINISM=0`: once); the nightly deep sweep, sharded (add `--release` for many seeds) |
@@ -80,4 +81,4 @@ Our own rules, on top of the guide, are in [Code](#code): per-slot `!Send` types
 
 ## Releases
 
-Versions ship in order (0.1, 0.2, ...). A version ships only when every feature planned for it is implemented and tested; a release is never just a version bump. Pushing a `v*` tag publishes the crates and creates the GitHub release.
+Versions ship in order (0.1, 0.2, ...). A version ships only when every feature planned for it is implemented and tested; a release is never just a version bump. Pushing a `v*` tag publishes the crates and creates the GitHub release. From 0.13.1 on, a release is a pull request made by `just release-prep`, then a tag pushed by `just release-tag`: [RELEASING.md](RELEASING.md) has the steps, the branches and the CI pipelines.
