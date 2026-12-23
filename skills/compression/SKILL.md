@@ -14,7 +14,7 @@ Each algorithm is an opt-in cargo feature named after it:
 | `zstd` | `Zstd` (RFC 8878) | `zstd` | zstd's default |
 
 ```toml
-grpc-compio = { version = "0.11", features = ["gzip", "zstd"] }
+grpc-compio = { version = "0.12", features = ["gzip", "zstd"] }
 ```
 
 A variant of `grpc_compio::codec::CompressionEncoding` exists only when its feature is on. Without any of them, every message travels as `identity`.

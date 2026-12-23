@@ -2,17 +2,35 @@
 
 The notable changes of each release, from 0.8.0 on; older releases are on [GitHub Releases](https://github.com/mattisonchao/grpc-compio/releases). Each entry is drafted by `just release-notes <milestone>`; its Highlights and Upgrading sections are written by hand.
 
-## [0.12.0] - Unreleased
+## [0.12.0] - 2026-12-23
 
 ### Highlights
 
-grpc-compio 0.12 has one way to run servers on several slots, `Slots`, in place of `PerSlot` and the many `serve*` methods. It changes how every server on slots starts, and how any server is given its address; Upgrading has each change.
+grpc-compio 0.12 has one way to run servers on several slots, `Slots`, in place of `PerSlot` and the many `serve*` methods, and gives each slot state of its own that other slots can message. It also checks calls before routing them, can route by the request message, serves HTTP/1.1 with hyper, and moves grpc-compio-otel onto nanometer. It changes how every server on slots starts, how any server is given its address, and how grpc-compio-otel is set up; Upgrading has each change.
 
 - **`Slots` and `Slot`.** `Slots::new("api", 4)` names four slots, `add_server` gives each of them a server, once per port, and `serve()` starts them and returns a handle to await. No server accepts a connection before every slot is ready, and when one slot fails, all stop with its error. `Slot` is the same for a single slot.
-- **Mailboxes.** A slot can have a `Mailbox`: state its servers call directly, and that other slots, or code outside, send typed messages to. A `SlotBridge` joins the mailboxes of two sets of slots, such as a control slot and the data slots, whichever starts first.
+- **Mailboxes.** A slot can have a `Mailbox`: state its servers call directly, and that other slots, or code outside, send typed messages to. A `SlotBridge` joins the mailboxes of two sets of slots, such as a control slot and the data slots, whichever starts first. `server::Bridge`, which joins two servers, is now `ServerBridge`.
 - **`Mailbox::on_shutdown`.** It runs on every slot when a graceful shutdown starts, before any server stops, so an application can end its long streams instead of having its ports wait out their grace.
 - **`Placement::resolve` sees the call.** A placement can place an unknown key for a call that may create it, and not for one that only reads it.
-- **Routing by the request message.** A router whose key is only in the request message answers `Route::ReadMessage`: the server reads the call's first message, checked as its handler would check it, and asks the router again with `RouteRequest::message()` set. The handler then reads the message as if nothing had happened, on whichever slot runs the call. A call whose router doesn't ask takes the path it took before, with no extra allocation or wrapper around its stream; each call's message deframer is about 40 bytes larger (an empty slot for a decompressed copy). An HTTP/3 call relayed to its owner slot is read ahead of it by at most its stream's window, the bound its stream already kept.
+- **Authentication before routing.** `Server::authenticate` runs one check that may wait, an `Authenticate`, on every call: after the call filters, before the router, and before any of its body is read. It reads the call's `RequestHead` and can add the caller's identity, which the handler finds in its extensions on whichever slot it runs, also across a `ServerBridge`. A refused call costs no read, placement or hand-off. `FromInterceptor` runs an existing interceptor as the check.
+- **Routing by the request message.** A router whose key is only in the request message answers `Route::ReadMessage`: the server reads the call's first message, checked as its handler would check it, and asks the router again with `RouteRequest::message()` set. The handler then reads the message as if nothing had happened, on whichever slot runs the call. HTTP/1.1 (grpc-web) calls are now routed too, by header or by message, on a server with `route_by`; they ran on the accepting slot before. A call whose router doesn't ask takes the path it took before, with no extra allocation or wrapper around its stream; each call's message deframer is about 40 bytes larger (an empty slot for a decompressed copy). An HTTP/3 call relayed to its owner slot is read ahead of it by at most its stream's window, the bound its stream already kept.
+- **HTTP/1.1 on hyper, and `HttpServer`.** grpc-web and other HTTP/1.1 requests are served by hyper instead of our own code, with `HEAD` answered without a body and `Content-Length` on known-size responses. With the same `http1` feature, `HttpServer` serves your own `HttpService`s (a metrics page, a status page; an async closure is one) by path, on a port of its own, behind the same `Authenticate` check as gRPC. Requests and responses carry an `HttpBody`, and `HttpRequestExt` tells a service about its client. It runs on its own, or on a slot through `add_server`, beside the slot's gRPC servers.
+- **grpc-compio-otel records through nanometer.** Each slot counts calls in its own memory, without shared locks, and the slots are added up when metrics are collected. The observers take a `MeterProvider`, and `OtelSlots`, given to `Slots::observer`, reports each set's slot metrics labelled with its name (`grpc.slots`). Exporting is the app's choice: the old metrics endpoint is gone, and the `prometheus` feature now holds only `HistogramCollector`, which hands nanometer's histograms to a Prometheus registry. The histograms need an OpenTelemetry SDK with `MetricProducer`; Upgrading says how.
+- **No more stuck hand-offs.** Calls handed between slots under load could deadlock two slots for good. A wake from another slot now never waits for the woken one: it goes on a list of grpc-compio's own, which the woken slot empties, and h2's wakes on servers that hand calls off take that path too. A wake made while a thread unwinds a panic no longer aborts the process.
+
+<!-- override #226 [Breaking changes] -->
+<!-- override #227 [Added and improved] -->
+<!-- override #228 [Added and improved] -->
+<!-- override #229 [Breaking changes] -->
+<!-- override #230 [Added and improved] -->
+<!-- override #231 [Breaking changes] -->
+<!-- override #232 [Fixed] -->
+<!-- override #233 [Fixed] -->
+<!-- refs #226: a7e1a751 50665da2 4ee26a82 9f22834d 65c5a849 37eb095f 188d5d63 b67fb617 30cf9d39 47326053 92a77bb3 be6c731f fd5e3177 2c530fd5 24c20efb 7c079a47 2668e75c eefeca9d 252fdf6b 94a6026b d5332964 b83b409d 70802b32 59e3fd83 -->
+<!-- refs #229: c5c82fdf -->
+<!-- refs #231: ee3aa583 3e046d2a 51a396d8 c8ab8680 982c7070 26d781d9 e06242e6 ae65bdb8 82911e00 44ec3ef3 181004cb af319a0c 5f006999 4f608fd4 69123422 415664f2 -->
+<!-- refs #232: e8369fc3 86025c6a -->
+<!-- refs #233: 306b02f2 d0e37e25 -->
 
 ### Upgrading
 
@@ -96,6 +114,7 @@ grpc-compio 0.12 has one way to run servers on several slots, `Slots`, in place 
   - a `transfer-encoding` on an HTTP/1.0 request is refused with 400; it was taken (RFC 9112 §6.1);
   - as before: bare-LF line ends are taken (RFC 9112 §2.2), and so are repeated equal `content-length` values (RFC 9110 §8.6); obs-fold and a space before a header's colon are refused with 400 (RFC 9112 §5.1, §5.2);
   - header order: `connection` comes before `content-length` and `transfer-encoding`, and chunk sizes are in upper-case hex.
+- **HTTP/1.1 calls (grpc-web) are slot-routed** on a server with `route_by`: the router runs for them as for HTTP/2, and a call for another slot is relayed to its owner, whose response names it in `compio-owner-slot`. They ran on the accepting slot before, whatever their key. `Route::Bridge` refuses them `Unavailable`, as it does HTTP/3 calls.
 
 ### New in 0.12
 
@@ -104,12 +123,11 @@ grpc-compio 0.12 has one way to run servers on several slots, `Slots`, in place 
 - The [http-server skill](skills/http-server/SKILL.md#serving-metrics) shows `/metrics` on an `HttpServer`, with the official Prometheus exporter and `HistogramCollector`. Keep the meter provider alive while you serve: dropped, it shuts down, and the SDK's series leave the registry.
 - `Server::route(router)`: a router without a placement, for one that answers `Here`, `Reject` or `Bridge`.
 - `Route::ReadMessage`, with `RouteRequest::message()` and `message_missing()`: route a call by the key in its first request message. The read waits within the call's deadline, ends with a client reset or the server's shutdown, and starts only once the call filter, `Server::authenticate` and the authorization policy let the call through. A read for a call without a deadline waits at most the server's `handshake_timeout`, then is answered `Cancelled` and frees its place. Across a `ServerBridge`, what was read crosses with the call. On a `SlotAwareChannel`, `ReadMessage` means no key: the call takes the ordinary connection.
-- **HTTP/1.1 calls (grpc-web) are slot-routed** on a server with `route_by`: the router runs for them as for HTTP/2, and a call for another slot is relayed to its owner, whose response names it in `compio-owner-slot`. They ran on the accepting slot before, whatever their key. `Route::Bridge` refuses them `Unavailable`, as it does HTTP/3 calls.
 - `Service::request_settings()` and `server::RequestSettings`: the largest request message a service takes and the encodings it accepts, which the server checks a message read for a router against. Generated servers report their `max_decoding_message_size` and `accept_compressed` options, `InterceptedService` and `Layered` pass the inner service's on, and the default is `Grpc::new`'s (4 MiB, no compression). A service wrapper of your own should pass it on as well.
 - A server joined by a `ServerBridge` needs no address: it then takes only the calls that cross to it.
 - `Slots` runs under compio-sim as it is, on the simulated process's cores.
 
-### Fixed
+### Fixes in detail
 
 - channelz: a call whose placement had to wait (`Placement::resolve`) counts on its connection's socket.
 - Calls handed between slots (a `route_by` hop, or across a `Server::bridge`) could deadlock two slots for good under load: one spinning at 100% CPU, the other blocked. h2 wakes a connection's task while it holds the connection's lock, and compio queues at most 64 wakes from other threads by default; the waking slot spun on the full queue while the slot that had to empty it waited for the lock. grpc-compio's runtimes now queue up to 65,536 (1 MiB a runtime). `Slots` runs every slot on such a runtime.
@@ -119,11 +137,11 @@ grpc-compio 0.12 has one way to run servers on several slots, `Slots`, in place 
 - server: over HTTP/1.x, 204 and 304 responses carry neither a length nor a body; they had `content-length: 0`. This includes grpc-web's CORS preflight answer (204).
 - server: over HTTP/1.1, the rest of a request body the call didn't read is read past only while it keeps coming (a piece within the handshake timeout) and until the server shuts down; a client trickling it in kept the connection, and held a shutdown.
 
-### Dependencies
+### Dependency notes
 
 - deps: hyper 1.13 (its `server` and `http1` features only) and http-body 1, with grpc-compio's `http1` feature, which no longer uses httparse.
 
-- deps: compio-sim (and compio-sim-buggify) 0.4.11, for simulated builds (`--cfg compio_sim`) only; compio-dst stays 0.19.2-dst.5. The simulated network now behaves as Linux does for:
+- deps: compio-sim (and compio-sim-buggify) 0.4.12, for simulated builds (`--cfg compio_sim`) only; compio-dst stays 0.19.2-dst.5. Simulated sockets and files now behave as Linux does for:
   - TCP self-connect and simultaneous open;
   - closing both ways, and TIME_WAIT;
   - shutdown before connect;
@@ -131,11 +149,54 @@ grpc-compio 0.12 has one way to run servers on several slots, `Slots`, in place 
   - a write that used to hang, which now fails with EPIPE;
   - a datagram receive or Unix accept, which now ends when its socket shuts down reading;
   - a TCP connect still in its handshake, which shutdown now aborts (ECONNRESET);
-  - a late SYN-ACK, which no longer completes a later connect.
+  - a late SYN-ACK, which no longer completes a later connect;
+  - `fcntl` (`F_GETFL`/`F_SETFL`), `posix_fadvise` and `flock` on sockets and files;
+  - a TCP read of zero bytes, which returns 0 at once instead of waiting.
 
   Seeds that touch these paths can replay differently than on 0.4.8.
 
-- deps: compio-sim (and compio-sim-buggify) 0.4.12, simulated builds only, a drop-in for 0.4.11. Simulated sockets and files now answer `fcntl` (`F_GETFL`/`F_SETFL`), `posix_fadvise` and `flock` as Linux does, and a TCP read of zero bytes returns 0 at once instead of waiting.
+<!-- BEGIN GENERATED by scripts/release/notes.sh 0.12.0; edits between the markers are overwritten -->
+
+### Breaking changes
+
+- Slots: one API to run servers on many slots (replaces PerSlot) (#226; a7e1a751, 50665da2, 4ee26a82, 9f22834d, 65c5a849, 37eb095f, 188d5d63, b67fb617, 30cf9d39, 47326053, 92a77bb3, be6c731f, fd5e3177, 2c530fd5, 24c20efb, 7c079a47, 2668e75c, eefeca9d, 252fdf6b, 94a6026b, d5332964, b83b409d, 70802b32, 59e3fd83, b901650a)
+- Serve HTTP/1.1 with hyper (#229; afb54539, b0386064, f387b92b, 3ecbfd45, 98846de8, 12dafbac, 3c39bab9, 4a7de66f, 1e0c6b5c, 803f2b38, 460f54d0, 2e54ed67, 99d7caa2, 23084e5a, b9218cee, 15919a0f, 1090800d, c5c82fdf, 20d36770, 028b34b2)
+- grpc-compio-otel: record through nanometer, take a MeterProvider, slot metrics on the builder (#231; ee3aa583, 3e046d2a, 51a396d8, c8ab8680, 982c7070, 26d781d9, e06242e6, ae65bdb8, 82911e00, 44ec3ef3, 181004cb, af319a0c, 5f006999, 4f608fd4, 69123422, 415664f2)
+
+### Fixed
+
+- Slot metrics of two sets in one process write the same series (#232; e8369fc3, 86025c6a)
+- Wakes between slots can wait for room in compio's queue and deadlock two slots (#233; 306b02f2, d0e37e25, d81dec7a, 3d2292ec, 54efa9ce, 6ab86bde, 7b80b22e, 111c441f)
+
+### Added and improved
+
+- An async authentication check before routing (#227; de9b12a8, 8fc561db, bdb35071, 29463339)
+- Route a call by its first request message (#228; 39b798a2, ab3f7d0c, 98759450, c86551c1, e9dad020, 898a5cf2, d98c749f, d507cd86, 0a20f027, 5e44bad1, c01dcc4e, 5f78ccae, 3c74f3f5, 6ca2c819, 95270f6d, a430cf84, 2e98adbb, 6336309e, 6e3c8f74, 0838ce1b, 5e6cc17e, 5cf184df, 9158c363, 1a6a9959, 4e009fd6, 6b04ca1c, 1131523e, 392a8579, fa166663, f45e18fa, febce173, 846f54e8, b8c40397, 40040a42, 5107760e, dec1f5d5)
+- HttpServer: plain HTTP services next to gRPC on slots (#230; 0edca500, ec715017, 471e3688, 5cf35817, 8cad3e34, c5e2d8a6, c61301f3, c384f972, dab58927, 582f1c74, 618eb4a2, b2718140, ce2b33e5, 6068c7ea)
+
+### Documentation
+
+- docs: AGENTS.md points at CHANGELOG.md (9b6bfab3)
+- docs: README's install snippet names 0.11 (99c71151)
+- docs: the skills' dependency snippets name 0.11 (d07469b9)
+- docs: the 0.12.0 CHANGELOG Highlights and notes (289f944c)
+
+### Dependencies
+
+- deps: compio-sim 0.4.12 (291721e6)
+
+### Other
+
+- version: main moves to 0.12.0 (743f9e70)
+- benches: regress.sh can drive both servers with one client (033b02bd)
+- benches: just bench-versions compares two git refs (b710b43b)
+- just: features-lint covers http1 without http3, with and without tls (4765a070)
+- ci: the msrv job lints http1 without http3 (214c7ff2)
+- metrics: TestRecorder::sum's docs say what it adds (c434d82f)
+- ci: the msrv job installs clippy (c42616f4)
+- ci: clippy for the toolchain RUSTUP_TOOLCHAIN picks (ce833e01)
+
+<!-- END GENERATED -->
 
 ## [0.11.1] - 2026-12-22
 

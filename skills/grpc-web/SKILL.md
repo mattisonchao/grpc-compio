@@ -13,8 +13,8 @@ services unchanged.
 
 ```toml
 [dependencies]
-grpc-compio = "0.11"
-grpc-compio-web = "0.11"
+grpc-compio = "0.12"
+grpc-compio-web = "0.12"
 ```
 
 ```rust,ignore

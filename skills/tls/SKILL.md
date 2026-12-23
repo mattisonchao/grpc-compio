@@ -8,7 +8,7 @@ description: Serve and call over TLS and mutual TLS with rustls, choose the clie
 TLS is the opt-in `tls` cargo feature: rustls with the ring provider, TLS 1.2 and 1.3. `tls-aws-lc` uses aws-lc-rs instead, for post-quantum key exchange and FIPS (see [crypto provider](#crypto-provider-ring-or-aws-lc-rs)).
 
 ```toml
-grpc-compio = { version = "0.11", features = ["tls"] }
+grpc-compio = { version = "0.12", features = ["tls"] }
 ```
 
 Add `tls-webpki-roots` to bundle Mozilla's root certificates (see [trust roots](#trust-roots)).
@@ -202,7 +202,7 @@ let tls = ServerTlsConfig::new().identity(identity).spiffe_bundle_map(map);
 `tls` uses rustls's ring provider. The `tls-aws-lc` feature (tonic's name) switches every config grpc-compio builds to rustls's aws-lc-rs provider instead:
 
 ```toml
-grpc-compio = { version = "0.11", features = ["tls-aws-lc"] }
+grpc-compio = { version = "0.12", features = ["tls-aws-lc"] }
 ```
 
 - **Post-quantum key exchange (gRFC A120).** aws-lc-rs offers the hybrid X25519MLKEM768 first, so two `tls-aws-lc` peers (or a peer like gRPC C++ on BoringSSL) negotiate it with no settings. ring has no post-quantum group; a ring peer and an aws-lc-rs peer settle on a classical group.
