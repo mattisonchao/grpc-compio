@@ -26,6 +26,8 @@ use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 mod connections;
 #[path = "grpc_web/http1.rs"]
 mod http1;
+#[path = "grpc_web/routed.rs"]
+mod routed;
 #[path = "grpc_web/transports.rs"]
 mod transports;
 
