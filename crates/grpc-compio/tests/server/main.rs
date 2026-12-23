@@ -36,6 +36,10 @@ mod http1_limits;
 #[cfg(feature = "http1")]
 mod http1_serving;
 mod http_adapter;
+#[cfg(feature = "http1")]
+mod http_server;
+#[cfg(feature = "http1")]
+mod http_server_slots;
 mod interceptor;
 mod layers;
 mod observer;
