@@ -8,6 +8,7 @@
 mod authenticate;
 mod authz;
 mod bridge;
+mod bridge_by_message;
 mod builder_debug;
 mod call_filter;
 mod call_head;
