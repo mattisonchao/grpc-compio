@@ -51,3 +51,21 @@ fn a_remote_waker_is_kept_while_the_task_is_the_same() {
     assert!(!slot.as_ref().unwrap().waker().will_wake(&kept));
     assert_eq!(format!("{:?}", slot.unwrap()), "RemoteWaker { .. }");
 }
+
+/// A `Drop` that has nothing to wake, while its thread panics, does nothing.
+#[test]
+#[cfg(feature = "server")]
+fn waking_nobody_while_panicking_is_fine() {
+    struct WakesNobody;
+    impl Drop for WakesNobody {
+        fn drop(&mut self) {
+            assert!(std::thread::panicking());
+            wake_all([]);
+        }
+    }
+    let panics = std::panic::catch_unwind(|| {
+        let _guard = WakesNobody;
+        panic!("on purpose");
+    });
+    assert!(panics.is_err());
+}

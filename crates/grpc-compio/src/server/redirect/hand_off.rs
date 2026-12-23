@@ -53,7 +53,7 @@ impl SlotRouting {
             let hint = self.slot.as_ref().map(Slot::id);
             return match parcel.0.take() {
                 Some(moving) => run(moving, hint),
-                None => Arrival::Gone,
+                None => Arrival::Gone, // coverage: unreachable (the parcel was there just above)
             };
         };
         let key = moving.key;

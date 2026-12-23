@@ -190,6 +190,7 @@ impl<M, N> Future for SlotsHandle<M, N> {
             && waited
             && let Some(blocked) = blocked(&state)
         {
+            // coverage: unreachable (tracing arg: evaluated only when a subscriber takes the level)
             tracing::error!(
                 "{} blocked, so not stopping: left behind",
                 this.set.list(&blocked)

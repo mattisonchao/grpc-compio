@@ -174,7 +174,7 @@ async fn hand_over(stream: rt::TcpStream, rest: Bytes, slot: &Slot, lane: Lane, 
     let key = (slot.set_id(), to);
     if slot.send(move || arrive(key, moving)).is_err() {
         // The job, and the socket in it, are dropped: closed.
-        tracing::debug!(slot = %to, "connection closed: the slot takes no more work");
+        tracing::debug!(slot = %to, "connection closed: the slot takes no more work"); // coverage: unreachable (race: a connection steered to a slot that fails)
     }
 }
 

@@ -196,7 +196,7 @@ impl End {
         self.link.change(|state| {
             if let Some(side) = &mut state.sides[self.side] {
                 side.posts = Some(posts);
-            }
+            } // coverage: unreachable (a side joined before it is filled)
         });
     }
 
@@ -205,7 +205,7 @@ impl End {
         self.link.change(|state| {
             if let Some(side) = &mut state.sides[self.side] {
                 side.stopping = true;
-            }
+            } // coverage: unreachable (a side joined before it stops)
         });
     }
 

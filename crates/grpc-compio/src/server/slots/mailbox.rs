@@ -399,7 +399,7 @@ fn starter<M: Mailbox>(
                 on_shutdown: Some(Box::pin(async move {
                     told.local().on_shutdown(&told).await;
                 })),
-                task: Some(rt::spawn(handle_messages(context.clone(), post))),
+                task: rt::spawn(handle_messages(context.clone(), post)),
                 closing,
             };
             Ok((context, Some(running)))
@@ -419,6 +419,7 @@ async fn handle_messages<M: Mailbox>(slot: SlotContext<M>, post: Arc<Post<M::Mes
         }
         let since = rt::now();
         while rt::timeout(WARN_EVERY, handling.as_mut()).await.is_err() {
+            // coverage: unreachable (it takes 10 s; compio-sim runs it: two_slots_flooding_each_other)
             if let Some((waiting, first)) = post.waiting() {
                 tracing::warn!(
                     "slot {}'s mailbox is full, and its on_message has been at one message for \
@@ -455,8 +456,7 @@ impl Drop for Closing {
 pub(super) struct Running {
     /// [`Mailbox::on_shutdown`], until it is taken to run.
     pub(super) on_shutdown: Option<Pin<Box<dyn Future<Output = ()>>>>,
-    /// `None` once it ended.
-    pub(super) task: Option<rt::JoinHandle<()>>,
+    pub(super) task: rt::JoinHandle<()>,
     closing: Closing,
 }
 

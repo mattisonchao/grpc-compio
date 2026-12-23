@@ -9,7 +9,10 @@ use crate::certs;
 
 use grpc_compio::client::{Endpoint, Grpc as Client};
 use grpc_compio::codec::ProstCodec;
-use grpc_compio::server::{Call, Grpc, NamedService, Router, Server, Service, SlotContext, Slots};
+use grpc_compio::server::{
+    Call, Grpc, Listener, ListenerOptions, NamedService, Router, Server, Service, Slot,
+    SlotContext, Slots,
+};
 use grpc_compio::transport::{Error, ServerTlsConfig};
 use grpc_compio::{Request, Response, Status, rt};
 
@@ -109,6 +112,70 @@ fn two_http3_servers_keep_datagrams_apart() {
         }
         handle.shutdown();
         handle.await.unwrap();
+    });
+}
+
+/// HTTP/3 beside a listener of the application's own is on its port, on a
+/// slot and without slots.
+#[test]
+fn http3_serves_on_the_port_of_an_own_listener() {
+    let pki = certs::Pki::new();
+    rt::block_on(async {
+        let (sender, bound) = std::sync::mpsc::channel();
+        let tls = pki.server();
+        let slot = Slot::new("h3")
+            .add_server(move |_slot| async move {
+                let listener = Listener::bind(any(), ListenerOptions::new()).await?;
+                sender.send(listener.local_addr()?)?;
+                let server = Server::builder().listener(listener).http3(true);
+                Ok(server.tls_config(tls)?.add_service(Named("own".to_owned())))
+            })
+            .serve();
+        slot.ready().await.unwrap();
+        let addr = bound.recv().unwrap();
+        for http3 in [true, false] {
+            assert_eq!(ask(addr, &pki, http3).await.0, "own");
+        }
+        slot.shutdown();
+        slot.await.unwrap();
+    });
+}
+
+/// HTTP/3 needs a port, the same on every slot, and `http3_only` no TCP.
+#[test]
+fn http3_ports_that_cannot_work_are_config_errors() {
+    let pki = certs::Pki::new();
+    let server = || Server::builder().tls_config(pki.server()).unwrap();
+    let expect = |ended: Result<(), Error>, says: &str| match ended {
+        Err(Error::Config(message)) => assert!(message.contains(says), "{message}"),
+        other => panic!("expected Error::Config ({says}), got {other:?}"),
+    };
+    rt::block_on(async {
+        let mut nowhere = server().http3(true);
+        let nowhere = nowhere.add_service(Named(String::new()));
+        expect(nowhere.serve().await, "nothing to serve on");
+
+        let listener = Listener::bind(any(), ListenerOptions::new()).await.unwrap();
+        let mut no_tcp = server().http3_only(true).listener(listener);
+        let no_tcp = no_tcp.add_service(Named(String::new()));
+        expect(no_tcp.serve().await, "serves no TCP");
+
+        for (only, says) in [(false, "with HTTP/3"), (true, "with HTTP/3 only")] {
+            let tls = pki.server();
+            let slots = Slots::new("h3", 2)
+                .add_server(move |slot| {
+                    let server = Server::builder().listen(any());
+                    let server = server.tls_config(tls.clone())?;
+                    let mut server = match slot.id().get() {
+                        0 => server,
+                        _ if only => server.http3_only(true),
+                        _ => server.http3(true),
+                    };
+                    Ok::<_, Error>(server.add_service(Named(String::new())))
+                })
+                .serve();
+            expect(slots.await, says);
+        }
     });
 }
 

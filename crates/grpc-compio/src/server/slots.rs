@@ -367,6 +367,7 @@ fn start<M: 'static, N>(
         let started = rt::spawn_slot(index, thread, cpu, move |pinned| {
             run::run(plan, end, pinned)
         });
+        // coverage: unreachable (os: a thread fails to start)
         if let Err(error) = started {
             // The slots started already stop; the others never start.
             set.not_started(index, error);

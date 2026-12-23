@@ -175,6 +175,7 @@ async fn tell(
             return Poll::Ready(Some(ended));
         }
         if limit.as_mut().poll(cx).is_ready() {
+            // coverage: unreachable (tracing arg: evaluated only when a subscriber takes the level)
             tracing::warn!(
                 slot = set.name(slot),
                 "on_shutdown didn't return within the grace: dropped"
@@ -226,12 +227,8 @@ fn poll_ended(
     let Some(running) = mailbox else {
         return Poll::Pending;
     };
-    let Some(task) = &mut running.task else {
-        return Poll::Pending;
-    };
-    let ended = Pin::new(task).poll(cx);
+    let ended = Pin::new(&mut running.task).poll(cx);
     if ended.is_ready() {
-        running.task = None;
         *mailbox = None;
     }
     ended
@@ -270,6 +267,7 @@ async fn finish(set: &Arc<Set>, slot: usize, mailbox: Running) {
     match ended.await {
         Some(Ok(())) => {}
         Some(Err(_)) => set.fail(slot, panicked(set, SlotId::new(slot as u32))),
+        // coverage: unreachable (tracing arg: evaluated only when a subscriber takes the level)
         None => tracing::warn!(
             slot = set.name(slot),
             "the mailbox didn't stop in time: dropped"

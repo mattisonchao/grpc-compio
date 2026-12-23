@@ -65,3 +65,18 @@ fn closed_it_keeps_what_it_has_unless_told_to_discard() {
         assert_eq!(receive(&post), (!discard).then_some(0));
     }
 }
+
+/// Who waits is named, with how many wait.
+#[test]
+fn it_says_who_waits_first() {
+    let post = full();
+    assert_eq!(post.waiting(), None, "full, but nobody waits");
+    let mut cx = Context::from_waker(Waker::noop());
+    let (mut first, mut second) = (Ticket::new(&post), Ticket::new(&post));
+    let send = |ticket: &mut _, from, cx: &mut _| post.poll_send(ticket, &mut Some(0), from, cx);
+    assert!(send(&mut first, Some("api-1"), &mut cx).is_pending());
+    assert!(send(&mut second, None, &mut cx).is_pending());
+    assert_eq!(post.waiting(), Some((2, "api-1".to_owned())));
+    drop(first);
+    assert_eq!(post.waiting(), Some((1, "outside the slots".to_owned())));
+}

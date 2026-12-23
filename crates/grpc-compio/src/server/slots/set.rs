@@ -284,7 +284,7 @@ impl Set {
                 for (phase, sockets) in state.phases.iter_mut().zip(bound.per_slot) {
                     if matches!(phase, Phase::Made(_)) {
                         *phase = Phase::Bound(sockets);
-                    }
+                    } // coverage: unreachable (race: a slot stops while the last one binds)
                 }
             });
         }
@@ -323,7 +323,7 @@ impl Set {
                 if *left == 0 {
                     *phase = Phase::Registered;
                 }
-            }
+            } // coverage: unreachable (race: a slot fails while its servers register)
         });
     }
 
@@ -364,7 +364,7 @@ impl Set {
         loop {
             match rt::timeout(WARN_EVERY, wait.as_mut()).await {
                 Ok(done) => return done,
-                Err(_) => self.warn(slot, rt::now() - since),
+                Err(_) => self.warn(slot, rt::now() - since), // coverage: unreachable (it takes 10 s; compio-sim runs it: a_slow_slot_is_waited_for_and_named)
             }
         }
     }
@@ -381,6 +381,7 @@ impl Set {
             (0..self.names.len()).partition(|&slot| busy(&state.phases[slot]));
         let logs = waiting.first().or(late.first()) == Some(&slot);
         if logs && !late.is_empty() {
+            // coverage: unreachable (tracing arg: evaluated only when a subscriber takes the level)
             tracing::warn!(
                 "{} still starting after {waited:?}: its mailbox or add_server closure isn't \
                  done, and no slot serves before all can",
@@ -409,6 +410,7 @@ impl Set {
     pub(super) fn end(&self, slot: usize, ran: bool) {
         self.change(|state| {
             state.phases[slot] = Phase::Ended;
+            // coverage: unreachable (os: a thread fails to start)
             if !ran {
                 state.stop = Some(Stop::Failed);
             }
@@ -467,3 +469,6 @@ pub(super) fn copy(error: &Error) -> Error {
         Error::Io(source) => Error::Io(io(source)),
     }
 }
+
+#[cfg(test)]
+mod tests;

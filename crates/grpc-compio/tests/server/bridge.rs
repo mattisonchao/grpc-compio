@@ -26,7 +26,7 @@ const CONTROL: &str = "test.Control";
 
 /// Answers OK with its label in the status message; `/<svc>/Hold` waits
 /// for an hour first.
-struct Labeled(String);
+pub(super) struct Labeled(pub(super) String);
 
 impl Service for Labeled {
     async fn call(&self, call: Call) -> Status {

@@ -105,10 +105,8 @@ impl Slot {
     fn inbox(&self) -> MutexGuard<'_, Inbox> {
         // A job never runs under the lock, so a poisoned lock holds
         // consistent state.
-        self.shared()
-            .inbox
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
+        let inbox = self.shared().inbox.lock();
+        inbox.unwrap_or_else(|e| e.into_inner())
     }
 
     /// Queues `job` to run on this slot, in the order of its sender. Fails,

@@ -50,6 +50,7 @@ mod shutdown_handshaking;
 mod slot_lanes;
 mod slots;
 mod slots_bridge;
+mod slots_edges;
 mod slots_mailbox;
 mod slots_on_shutdown;
 mod slots_serving;
