@@ -84,6 +84,9 @@ grpc-compio 0.12 has one way to run servers on several slots, `Slots`, in place 
   - a client that closes its side while its answer is still going out loses the answer, also when the answer was ready at once;
   - an adapter's 1xx answer goes out as 500, and the connection closes (a 1xx is never a final answer, RFC 9110 §15.2);
   - the answer to a `HEAD` that a call (not an adapter) answers has no `transfer-encoding` header (RFC 9110 §9.3.2);
+  - `transfer-encoding: chunked` sent twice is taken (it was refused with 501), and `transfer-encoding: chunked, identity` is refused with 400 (was 501) (RFC 9112 §6.1);
+  - a `transfer-encoding` on an HTTP/1.0 request is refused with 400; it was taken (RFC 9112 §6.1);
+  - as before: bare-LF line ends are taken (RFC 9112 §2.2), and so are repeated equal `content-length` values (RFC 9110 §8.6); obs-fold and a space before a header's colon are refused with 400 (RFC 9112 §5.1, §5.2);
   - header order: `connection` comes before `content-length` and `transfer-encoding`, and chunk sizes are in upper-case hex.
 
 ### New in 0.12
@@ -98,6 +101,7 @@ grpc-compio 0.12 has one way to run servers on several slots, `Slots`, in place 
 - server: an HTTP adapter's answer (`Adapt::Respond`) to a `HEAD` request is the head alone, on HTTP/1.0, 1.1, 2 and 3. It sent the body, which a kept-alive HTTP/1.1 client read as the next response and an HTTP/2 client reset as a protocol error. The head carries the length a `GET` would get: the body's, or the adapter's own `content-length` when it answers with an empty body. A call answering `HEAD` over HTTP/1.x sends its head alone too.
 - server: an adapter's answer with a body says its `content-length` on every transport, and over HTTP/1.x is framed by it instead of chunked (or, on HTTP/1.0, instead of closing the connection): an HTTP/1.0 client that asked for keep-alive keeps the connection, and is told so with `connection: keep-alive`. Bodies that stream stay chunked.
 - server: over HTTP/1.x, 204 and 304 responses carry neither a length nor a body; they had `content-length: 0`. This includes grpc-web's CORS preflight answer (204).
+- server: over HTTP/1.1, the rest of a request body the call didn't read is read past only while it keeps coming (a piece within the handshake timeout) and until the server shuts down; a client trickling it in kept the connection, and held a shutdown.
 
 ### Dependencies
 
