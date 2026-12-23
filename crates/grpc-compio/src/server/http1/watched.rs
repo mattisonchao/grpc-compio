@@ -29,6 +29,10 @@ struct Inner<I> {
     ended: bool,
     /// Reads end here: hyper sees the stream's end.
     cut: bool,
+    /// hyper wrote since it last flushed: an answer is still going out.
+    unflushed: bool,
+    /// Reads end once what hyper wrote is out.
+    cut_when_flushed: bool,
 }
 
 /// `io`, for hyper and for the connection task.
@@ -38,6 +42,8 @@ pub(crate) fn watched<I>(io: I) -> (Watched<I>, Lookout<I>) {
         ahead: BytesMut::new(),
         ended: false,
         cut: false,
+        unflushed: false,
+        cut_when_flushed: false,
     }));
     (Watched(inner.clone()), Lookout(inner))
 }
@@ -74,9 +80,16 @@ impl<I: AsyncRead + Unpin> Lookout<I> {
 
 impl<I> Lookout<I> {
     /// Ends the reads: hyper sees the end of the stream, after what it
-    /// already has.
+    /// already has. While an answer is still going out, only once it is:
+    /// at the end of the reads, hyper would give the connection up and drop
+    /// the rest of the answer.
     pub(crate) fn cut(&self) {
-        self.0.borrow_mut().cut = true;
+        let mut inner = self.0.borrow_mut();
+        if inner.unflushed {
+            inner.cut_when_flushed = true;
+        } else {
+            inner.cut = true;
+        }
     }
 }
 
@@ -109,11 +122,21 @@ impl<I: AsyncWrite + Unpin> AsyncWrite for Watched<I> {
         cx: &mut Context<'_>,
         buf: &[u8],
     ) -> Poll<io::Result<usize>> {
-        Pin::new(&mut self.0.borrow_mut().io).poll_write(cx, buf)
+        let mut inner = self.0.borrow_mut();
+        inner.unflushed = true;
+        Pin::new(&mut inner.io).poll_write(cx, buf)
     }
 
     fn poll_flush(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
-        Pin::new(&mut self.0.borrow_mut().io).poll_flush(cx)
+        let mut inner = self.0.borrow_mut();
+        let flushed = Pin::new(&mut inner.io).poll_flush(cx);
+        if let Poll::Ready(Ok(())) = flushed {
+            inner.unflushed = false;
+            if inner.cut_when_flushed {
+                inner.cut = true;
+            }
+        }
+        flushed
     }
 
     fn poll_shutdown(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
@@ -129,7 +152,9 @@ impl<I: AsyncWrite + Unpin> AsyncWrite for Watched<I> {
         cx: &mut Context<'_>,
         bufs: &[io::IoSlice<'_>],
     ) -> Poll<io::Result<usize>> {
-        Pin::new(&mut self.0.borrow_mut().io).poll_write_vectored(cx, bufs)
+        let mut inner = self.0.borrow_mut();
+        inner.unflushed = true;
+        Pin::new(&mut inner.io).poll_write_vectored(cx, bufs)
     }
 }
 
