@@ -40,7 +40,8 @@ The crate only records, in the scope `grpc-compio` of the provider it is
 given: the app picks the OpenTelemetry SDK and the exporter. For Prometheus,
 use the official
 [`opentelemetry-prometheus`](https://docs.rs/opentelemetry-prometheus)
-exporter behind a small `/metrics` HTTP service, and register
+exporter behind a small `/metrics` service on grpc-compio's `HttpServer`
+(see the http-server skill), and register
 `HistogramCollector` (the `prometheus` feature) in its registry for
 the histograms.
 

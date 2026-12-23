@@ -125,7 +125,7 @@ let channel = channel.observer(
 
 ### Exporting to Prometheus
 
-grpc-compio-otel only records, into the meter of scope `grpc-compio` of the provider you give it; the app picks the OpenTelemetry SDK and the exporter. For Prometheus, use the official [`opentelemetry-prometheus`](https://docs.rs/opentelemetry-prometheus) exporter as the provider's reader, and serve its registry from a small `/metrics` HTTP service of your own:
+grpc-compio-otel only records, into the meter of scope `grpc-compio` of the provider you give it; the app picks the OpenTelemetry SDK and the exporter. For Prometheus, use the official [`opentelemetry-prometheus`](https://docs.rs/opentelemetry-prometheus) exporter as the provider's reader, and serve its registry from a small `/metrics` service of your own on an `HttpServer` (the [http-server](../http-server/SKILL.md#serving-metrics) skill has the whole example, compiled and run):
 
 ```rust
 use opentelemetry_sdk::metrics::SdkMeterProvider;

@@ -97,8 +97,10 @@
 //!
 //! For Prometheus, use the official
 //! [`opentelemetry-prometheus`](https://docs.rs/opentelemetry-prometheus)
-//! exporter behind a small `/metrics` HTTP service of the app's own, and
-//! [`HistogramCollector`] for the histograms.
+//! exporter behind a small `/metrics` service of the app's own, on
+//! grpc-compio's `HttpServer` (its `http1` feature), and
+//! [`HistogramCollector`] for the histograms. The http-server skill has the
+//! whole example.
 //!
 //! [nanometer]: https://docs.rs/nanometer
 //! [opentelemetry-rust#3802]: https://github.com/open-telemetry/opentelemetry-rust/pull/3802

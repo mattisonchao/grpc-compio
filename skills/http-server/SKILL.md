@@ -167,6 +167,82 @@ They have `Server`'s names and defaults:
 Connections are HTTP/1.1, one request at a time, kept alive between
 requests. A client that goes away drops the service's future.
 
+## Serving `/metrics`
+
+`HttpServer` knows nothing of metrics. A `/metrics` endpoint is a short
+service of your own that encodes the Prometheus registry. The official
+`opentelemetry-prometheus` exporter and grpc-compio-otel's
+`HistogramCollector` fill that registry (see
+[observability](../observability/SKILL.md#exporting-to-prometheus)). Here the
+data slots serve gRPC, and a control slot serves `/metrics`:
+
+```rust
+use grpc_compio::server::{HttpBody, HttpServer, HttpService, Server, Slot, Slots};
+use grpc_compio_otel::{HistogramCollector, OtelObserver, OtelSlots};
+use http::header::CONTENT_TYPE;
+use http::{Request, Response, StatusCode};
+use opentelemetry_sdk::metrics::SdkMeterProvider;
+use prometheus::{Registry, TextEncoder};
+
+struct Metrics {
+    registry: Registry,
+}
+
+impl HttpService for Metrics {
+    async fn call(&self, _request: Request<HttpBody>) -> Response<HttpBody> {
+        match TextEncoder::new().encode_to_string(&self.registry.gather()) {
+            Ok(text) => Response::builder()
+                .header(CONTENT_TYPE, "text/plain; version=0.0.4")
+                .body(HttpBody::from(text))
+                .expect("a valid response"),
+            Err(_) => {
+                let mut failed = Response::new(HttpBody::empty());
+                *failed.status_mut() = StatusCode::INTERNAL_SERVER_ERROR;
+                failed
+            }
+        }
+    }
+}
+
+let registry = Registry::new();
+let exporter = opentelemetry_prometheus::exporter().with_registry(registry.clone()).build()?;
+let provider = SdkMeterProvider::builder().with_reader(exporter).build();
+registry.register(Box::new(HistogramCollector::default()))?; // feature `prometheus`, patched SDK
+
+let data = Slots::new("data", 4)
+    .observer(OtelSlots::new(&provider))
+    .add_server({
+        let provider = provider.clone();
+        move |_slot| {
+            Server::builder()
+                .listen(grpc_addr)
+                .observer(OtelObserver::new(&provider))
+                .add_service(GreeterServer::new(MyGreeter))
+        }
+    })
+    .serve();
+
+let control = Slot::new("control")
+    .add_server(move |_slot| {
+        HttpServer::builder()
+            .listen(http_addr)
+            .add_service("/metrics", Metrics { registry: registry.clone() })
+    })
+    .serve();
+```
+
+- **Keep `provider` alive** while you serve, as `main` does here. Dropping its
+  last handle shuts it down, and the SDK's series (counters, gauges) leave
+  the registry. nanometer's histograms stay, since the collector reads them
+  directly.
+- `HistogramCollector` needs the patched OpenTelemetry SDK. This example runs
+  as a test in that workspace:
+  [`tests/otel-histograms/tests/metrics_endpoint.rs`](../../tests/otel-histograms/tests/metrics_endpoint.rs).
+  It scrapes the counters, the histograms with their buckets, and the
+  per-slot gauges.
+- Listen on loopback or a private address, or guard the server with
+  `authenticate`.
+
 ## Shutdown
 
 `serve_with_shutdown(signal)`, or the slot's shutdown, stops accepting and
