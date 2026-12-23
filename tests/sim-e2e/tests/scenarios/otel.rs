@@ -14,7 +14,9 @@ use grpc_compio::rt::{self};
 use grpc_compio::server::{Call, Grpc, NamedService, Server, Service};
 use grpc_compio::{Request, Response, Status};
 use grpc_compio_otel::OtelObserver;
-use opentelemetry_sdk::metrics::data::{AggregatedMetrics, MetricData, ResourceMetrics};
+use opentelemetry_sdk::metrics::data::{
+    AggregatedMetrics, MetricData, ResourceMetrics, SumDataPoint,
+};
 use opentelemetry_sdk::metrics::{ManualReader, SdkMeterProvider};
 
 #[derive(Clone, PartialEq, prost::Message)]
@@ -59,27 +61,47 @@ fn pipeline() -> &'static (SdkMeterProvider, std::sync::Arc<ManualReader>) {
     })
 }
 
-/// The counter `name`'s total over the series of `method`.
-fn total(name: &str, method: &str) -> u64 {
+/// The counter `name`'s totals: over the series of `method`, and in its
+/// overflow series.
+fn totals(name: &str, method: &str) -> (u64, u64) {
     use opentelemetry_sdk::metrics::reader::MetricReader;
     let mut collected = ResourceMetrics::default();
     pipeline().1.collect(&mut collected).unwrap();
-    collected
-        .scope_metrics()
-        .flat_map(|scope| scope.metrics())
-        .filter(|metric| metric.name() == name)
-        .map(|metric| match metric.data() {
-            AggregatedMetrics::U64(MetricData::Sum(sum)) => sum
-                .data_points()
-                .filter(|p| {
-                    p.attributes()
-                        .any(|kv| kv.key.as_str() == "grpc.method" && kv.value.as_str() == method)
-                })
-                .map(|p| p.value())
-                .sum::<u64>(),
-            other => panic!("{name}: {other:?}"),
-        })
-        .sum()
+    let has = |p: &SumDataPoint<u64>, key: &str, value: &str| {
+        p.attributes()
+            .any(|kv| kv.key.as_str() == key && kv.value.as_str() == value)
+    };
+    let mut totals = (0, 0);
+    for metric in collected.scope_metrics().flat_map(|scope| scope.metrics()) {
+        if metric.name() != name {
+            continue;
+        }
+        let AggregatedMetrics::U64(MetricData::Sum(sum)) = metric.data() else {
+            panic!("{name}: {:?}", metric.data());
+        };
+        for point in sum.data_points() {
+            if has(point, "grpc.method", method) {
+                totals.0 += point.value();
+            } else if has(point, "otel.metric.overflow", "true") {
+                totals.1 += point.value();
+            }
+        }
+    }
+    totals
+}
+
+/// Checks that the counter `name` counted `calls` calls of `method` since
+/// `before` (its [`totals`] then). The process makes at most 2000 series of
+/// a counter, and every seed of a sweep adds one: past that, the calls are
+/// counted in the overflow series, which the seeds running at the same
+/// time count in too.
+fn counted(name: &str, method: &str, before: (u64, u64), calls: u64) {
+    let now = totals(name, method);
+    if now.0 == 0 {
+        assert!(now.1 - before.1 >= calls, "{name}: {before:?} -> {now:?}");
+    } else {
+        assert_eq!(now.0 - before.0, calls, "{name}");
+    }
 }
 
 #[test]
@@ -105,8 +127,8 @@ fn observers_count_every_call_and_replay() {
         let method = &path[1..];
         // A seed runs twice (to check that it replays), with the same method.
         let before = (
-            total("grpc.server.call.started", method),
-            total("grpc.client.attempt.started", method),
+            totals("grpc.server.call.started", method),
+            totals("grpc.client.attempt.started", method),
         );
         for value in 0..40 {
             let request = Request::new(Ping { value });
@@ -114,8 +136,8 @@ fn observers_count_every_call_and_replay() {
             let reply = client.unary(request, &path, codec).await.unwrap();
             assert_eq!(reply.get_ref().value, value);
         }
-        assert_eq!(total("grpc.server.call.started", method) - before.0, 40);
-        assert_eq!(total("grpc.client.attempt.started", method) - before.1, 40);
+        counted("grpc.server.call.started", method, before.0, 40);
+        counted("grpc.client.attempt.started", method, before.1, 40);
     });
 }
 
