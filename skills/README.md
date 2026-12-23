@@ -19,7 +19,7 @@ Each skill is a folder with a `SKILL.md`: a short guide for one task, readable h
 | [health-and-reflection](health-and-reflection/SKILL.md) | Serve health checks and reflection, and have balanced clients skip unhealthy servers (gRFC A17) |
 | [retries-and-service-config](retries-and-service-config/SKILL.md) | Give a channel a service config, retry and hedge failed calls, throttle retries, and hook calls with call filters |
 | [load-balancing](load-balancing/SKILL.md) | Spread calls with a policy from service config (ring hash, weighted round robin, least request, priority, ...), or write and register your own |
-| [slot-routing](slot-routing/SKILL.md) | Run each call on the slot that owns its key: `route_by` with your own Router and Placement, the hop and the `compio-owner-slot` hint, and steering with SlotAwareChannel |
+| [slot-routing](slot-routing/SKILL.md) | Run each call on the slot that owns its key: `route_by` with your own Router and Placement, the hop and the `compio-owner-slot` hint, steering with SlotAwareChannel, and redirecting or forwarding calls for keys other servers own |
 | [performance](performance/SKILL.md) | Tune for throughput, latency and memory: slots, io_uring or polling, buffer pools, HTTP/2 windows and frames, HTTP/3, slot routing and limits, with measured numbers |
 | [errors-and-metadata](errors-and-metadata/SKILL.md) | Return statuses and rich error details, read and write metadata and trailers |
 | [interceptors-and-observers](interceptors-and-observers/SKILL.md) | Check or add metadata on every call, and observe calls for metrics |

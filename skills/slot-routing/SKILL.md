@@ -1,6 +1,6 @@
 ---
 name: slot-routing
-description: Run each call on the slot that owns its key (a shard, a tenant) with Server::route_by and your own Router and Placement, learn the owner from the compio-owner-slot hint, and send calls straight to it with SlotAwareChannel. Use when per-slot state is split by a key (in a header, or only in the request message) and calls must reach the key's slot.
+description: Run each call on the slot that owns its key (a shard, a tenant) with Server::route_by and your own Router and Placement, learn the owner from the compio-owner-slot hint, and send calls straight to it with SlotAwareChannel. Redirect or forward calls whose key another server owns (Lookup::Remote, SlotAwareChannel::seeds, Server::remote_calls). Use when per-slot state is split by a key (in a header, or only in the request message) and calls must reach the key's slot.
 ---
 
 # Slot routing
@@ -158,11 +158,13 @@ pub trait Placement: Clone + 'static {
     fn lookup(&self, key: RouteKey) -> Lookup;
     fn resolve(&self, key: RouteKey, req: &RouteRequest<'_>) -> Pin<Box<dyn Future<Output = Option<SlotId>>>> { /* None */ }
 }
-pub enum Lookup { Slot(SlotId), Here, Miss }
+pub enum Lookup { Slot(SlotId), Here, Miss, Remote(RemoteTarget) }
 ```
 
 - **`lookup` is sync and runs on every routed call**, on the slot the call is on. It reads that slot's own copy (each slot has its own clone, so no `Send` and no locks), and must never wait.
 - **`Lookup::Here`** runs the call where it is: the key has no owner (yet).
+- **`Lookup::Remote`** says another server owns the key: the call is redirected or forwarded there ([keys on other servers](#keys-on-other-servers)).
+- **`Lookup::Remote`** says another server owns the key: the call is redirected or forwarded there ([keys on other servers](#keys-on-other-servers)).
 - **`resolve` is async and runs only after `Lookup::Miss`.** It can take a lock, ask a control thread or a remote service, or place the key now. `None` runs the call where it is. The default answers `None` at once, so a placement that never misses (a hash) doesn't write it.
 - **`resolve` sees the call** (`req`, what the router saw), so it can place an unknown key only for calls that may create it, and answer `None` for a `Read`, whose handler then says `NotFound`. The future can't borrow `req`: copy what it needs first. `lookup` doesn't get the call: who owns a key doesn't depend on who asks.
 - **"Missing" covers every case that needs a wait:** a key seen for the first time, and a key that moved or was deleted. The old owner no longer has it, gives the call back, and the accepting slot asks again.
@@ -340,7 +342,7 @@ impl CallObserver for Hops {
 
 The hop and the hint work on HTTP/3 as on HTTP/2: an HTTP/3 call is handed to its owner slot, and its response carries `compio-owner-slot`.
 
-HTTP/1.1 (grpc-web, with `accept_http1`) gets the hop and the hint too: its exchange stays on the slot that accepted the connection, which relays the call to the owner slot, as for HTTP/3. There is no steering on HTTP/1.1, and an HTTP/1.1 or HTTP/3 call routed to `Route::Bridge` is refused `Unavailable`.
+HTTP/1.1 (grpc-web, with `accept_http1`) gets the hop and the hint too: its exchange stays on the slot that accepted the connection, which relays the call to the owner slot, as for HTTP/3. There is no steering on HTTP/1.1. An HTTP/1.1 or HTTP/3 call routed to `Route::Bridge` crosses the bridge the same way: the accepting slot keeps the stream and relays it (since 0.13; before, it was refused `Unavailable`).
 
 `CONNECT` can't come before QUIC, so HTTP/3 steers by connection ID. The server's connection IDs name their slot, and on Linux a classic BPF program on the per-slot UDP sockets sends each datagram to the slot its ID names (no privileges needed). That also keeps a connection on its slot when the client's address changes (NAT rebinding). The format is in [wire.md](wire.md).
 
@@ -362,7 +364,7 @@ A client that does none of it still works, through the hop.
 
 - **The first message only.** A router reads at most the first request message; a key further into a stream can't be routed on.
 - **Ownership is checked on arrival.** A running call (a long stream) stays on the slot it started on, even if its key moves.
-- **One server per channel.** A `SlotAwareChannel` steers between the slots of the server its endpoint names. Which server holds a key is the application's choice.
+- **Which server holds a key** is the servers' `Placement`'s answer: a `SlotAwareChannel` learns it from redirects ([keys on other servers](#keys-on-other-servers)), never from an assignment feed of its own.
 - **Steering needs TCP or UDP:** `CONNECT slot-K` on HTTP/2 over TCP, the connection ID on HTTP/3. Unix sockets, in-process listeners and custom connectors get the hop and the hint, not steering.
 - **At most 1,024 server slots** get steered connections from one channel, on either transport; calls for other slots take the ordinary connection. On HTTP/3, slots 65,536 and above can't be steered at all.
 - **Steering is a speed-up, never required.** A steered connection that fails (a refused `CONNECT`, a proxy that refuses the tunnel) sends its calls to the ordinary connection, and one to a slot out of range is served where it lands. Either way the calls hop.
@@ -432,10 +434,75 @@ let control = Slot::new("control")
 - **No port needed.** A server with a bridge may have no `listen` address: it then takes only the calls that cross to it.
 - **Two ends.** A bridge joins exactly two ends: each one server on every slot of its set (give both a clone of the same `ServerBridge`). A third, `.bridge()` twice on one server, or a bridge on a server without `Slots` is `transport::Error::Config`.
 - **The far end routes.** A call that crosses is routed by the other server's own `route_by` (or runs on its slot, without one), with the same deadline and flow control. It keeps the connection it arrived on: on the other server, `req.local_addr()` is the port it was called on (the data port) and `req.remote_addr()` the client that called it. Authorization checks `req.local_addr()` against the control port to tell a call that crossed from one made on the control port. Its response names no owner slot, and the crossing counts as one of its few hand-offs.
-- **Never stuck.** Until the other end's first server starts, a call waits for it at most 1 second (never past its deadline or the server's shutdown), then fails `Unavailable`. Once the other end has stopped, calls fail `Unavailable` at once, and so do calls that were crossing. `Route::Bridge` on a server without a bridge, over HTTP/3 (its streams can't leave their thread), or for a call that crossed already fails `Unavailable` too.
+- **Never stuck.** Until the other end's first server starts, a call waits for it at most 1 second (never past its deadline or the server's shutdown), then fails `Unavailable`. Once the other end has stopped, calls fail `Unavailable` at once, and so do calls that were crossing. `Route::Bridge` on a server without a bridge, or for a call that crossed already, fails `Unavailable` too.
+- **Every transport.** HTTP/2 calls cross as they are. An HTTP/3 or HTTP/1.1 stream can't leave the slot that accepted it, so that slot keeps it and relays it, as for a hop; what a `Route::ReadMessage` router read goes along.
 - **The label** (`ServerBridge::new().label("data-to-control")`) names the bridge in log lines and error messages, for people reading them; nothing looks it up, and calls don't carry it.
 - **Stopping:** stop the data end first, then the control end, so the calls that crossed finish.
 - **A migration aid.** It costs a hand-off to another thread per call, like a hop between slots; clients should move to the control port.
+
+## Keys on other servers
+
+A key can live on another server: every server has the assignments, through its own `Placement`, and a client only needs a few seed addresses. A placement says so with `Lookup::Remote(RemoteTarget)`: the server's `host:port`, and optionally the slot there (`with_slot`) and the `KeyRange` the answer covers (`with_range`, half-open), so clients can remember the whole range.
+
+```rust
+fn lookup(&self, key: RouteKey) -> Lookup {
+    match self.table.owner(key) {
+        Owner::Slot(slot) => Lookup::Slot(slot),
+        Owner::Server(addr, range) => Lookup::Remote(RemoteTarget::new(addr).with_range(range)),
+    }
+}
+```
+
+The server never runs such a call. It **redirects** it, or **forwards** it (`Server::remote_calls`):
+
+```mermaid
+flowchart LR
+    c["client"] -- "call for key 7" --> a["server A"]
+    a -- "placement: Remote(B)" --> m{"remote_calls"}
+    m -- "Redirect, or Auto and the client follows" --> r["UNAVAILABLE + grpc-compio-redirect-to: B"]
+    r -. "SlotAwareChannel resends, remembers the range" .-> b["server B"]
+    m -- "Forward, or Auto and the client doesn't" --> f["A relays the call to B"]
+    f --> b
+```
+
+- **A redirect** ends the call `UNAVAILABLE` with the `grpc-compio-redirect-to`, `-slot` and `-range` trailers ([wire.md](wire.md#redirects)). The handler never ran and none of the body was read (not even for `Route::ReadMessage`), so resending is always safe, idempotent or not. `RemoteTarget::from_status` reads the target back. Without `remote_calls`, every such call is redirected.
+- **The owner checks again.** The target runs its own placement on the key: a stale range costs another redirect, never a call run by the wrong server.
+
+**Following redirects: `SlotAwareChannel`.**
+
+```rust
+let channel = SlotAwareChannel::new(Endpoint::from_static("http://10.0.0.1:50051"))
+    .seeds(["10.0.0.2:50051".parse()?, "10.0.0.3:50051".parse()?])
+    .route_by(by_shard)       // the same Router as the servers'
+    .max_redirects(3)         // optional, the default
+    .range_memory(8 << 20);   // optional: the range cache's budget (default 8 MiB)
+```
+
+- **Where a call goes:** to the server its key's range was placed on, else the first seed that answers (the endpoint's server first). Every server's connections take the endpoint's settings with its own address; slot hints and steering work per server, as above.
+- **Following:** the channel sends `grpc-compio-redirect: 1`, and on a redirect it remembers the range (or the one key), resends the call to the target, and never shows the app the redirect. At most `max_redirects` per attempt (`0` follows none and doesn't send the header); past that, the redirect reaches the app as the `Unavailable` it is.
+- **Streams:** a stream redirected before its first response message is opened again at the target without the app noticing; the request is kept up to the endpoint's `retry_buffer_size`. After a response message, or once the request outgrew that buffer, the stream ends `Unavailable` with the redirect in its trailers, for the app to resume.
+- **A dead server** is forgotten: its ranges go back to the seeds, and the call tries the next seed. When none answers, the call fails `Unavailable`.
+- **The range cache** is a bounded LRU: each range counts as 128 bytes, so the default 8 MiB remembers 65,536. A forgotten range costs one redirect.
+- Redirects are followed only on an endpoint that dials TCP itself (not a Unix socket, in-process listener or connector of your own).
+
+**Forwarding: clients that don't follow redirects.**
+
+```rust
+Server::builder().listen(addr)
+    .route_by(placement, by_shard)
+    .remote_calls(RemoteCalls::Auto) // redirect clients that follow, forward the others
+    .forward_endpoint(move |addr| {
+        Endpoint::from_shared(format!("https://{addr}"))
+            .and_then(|e| e.tls_config(tls.clone()))
+            .expect("a host:port makes a URI")
+    })
+```
+
+- **`RemoteCalls::Redirect`** (the behaviour without the setting), **`Forward`**, or **`Auto`** (the default once set): redirect clients that send `grpc-compio-redirect: 1`, forward the others.
+- **The relay.** The slot that holds the call sends it on a channel of its own per target server (steered to the slot the target names), and streams the request and response through unread, piece by piece, for all four call kinds: metadata as it came, the deadline's time left as `grpc-timeout`, and the target's headers, messages and trailers back (without its owner-slot hint). A client that cancels, or a deadline that passes, cancels the call at the target; a target that goes away fails it `Unavailable`. It costs one more network hop per call.
+- **`forward_endpoint`** makes the endpoint per target (TLS, timeouts, HTTP/3). The default is plain `http://<addr>` over HTTP/2.
+- **Identity.** The target authenticates and authorizes a forwarded call again, with its own `Server::authenticate` and policies; nothing the first server checked is trusted. It sees the client's metadata (a bearer token passes through), but **the forwarding server's mTLS identity, not the client's**: a check of the client's certificate sees the forwarder's. Use tokens, or allow the servers' own identities, when calls may be forwarded.
+- **Loop guard.** A forwarded call carries `grpc-compio-forwarded: 1`, and a server never forwards it again: it redirects, and the forwarder passes that redirect back to the client unchanged.
 
 ## Moving a key between slots
 

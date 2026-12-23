@@ -108,6 +108,27 @@ The hint is the same on HTTP/3: `compio-owner-slot` in the response headers (or 
 
 Client rule: HTTP/3 has no `X-Slot-Id`. If calls on a connection you steered to slot K keep coming back with a hint naming K, steering didn't reach K (the server has fewer slots, or its program isn't attached). Stop steering to K, keep the connection, and send K's calls on the ordinary connection.
 
+## Redirects
+
+When a server's placement says another server owns a call's key, the server doesn't run the call and reads none of its body. It answers Trailers-Only with `grpc-status: 14` (`UNAVAILABLE`) and:
+
+| Trailer | Value | Present |
+|---|---|---|
+| `grpc-compio-redirect-to` | the owner's `host:port` | always |
+| `grpc-compio-redirect-slot` | the slot there, in decimal | when the placement knows it |
+| `grpc-compio-redirect-range` | the keys the answer covers: `<lo>..<hi>` (half-open) or `<lo>..` (to the end), lowercase hexadecimal | when the placement knows it |
+
+```
+grpc-status: 14
+grpc-compio-redirect-to: 10.0.0.3:50051
+grpc-compio-redirect-slot: 5
+grpc-compio-redirect-range: 4000..8000
+```
+
+- A client that follows redirects sends the request header `grpc-compio-redirect: 1`. A server set to forward (`RemoteCalls::Auto`) redirects only such clients and forwards the others' calls; a server set to redirect (the default) answers every client this way.
+- A redirected call never ran, so resending it is safe, idempotent or not. A client that doesn't understand the trailers sees an ordinary `UNAVAILABLE`; its retry policy decides.
+- A forwarded call carries `grpc-compio-forwarded: 1`. A server never forwards such a call again: it redirects it, and the forwarding server passes that answer back unchanged.
+
 ## Client recipes
 
 grpc-compio's `SlotAwareChannel` implements all of this. For Go (grpc-go), Java (grpc-java) and Node (@grpc/grpc-js) clients on their stock libraries, [generic-clients.md](generic-clients.md) has the code: a dialer or proxy setting that sends `CONNECT slot-K`, a connection per slot, and an interceptor that learns the hint.

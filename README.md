@@ -27,6 +27,7 @@ Thread-per-core services keep their state on each slot and never share it across
 - **Every slot serves its own connections.** All slots listen on the same port (`SO_REUSEPORT`); a connection and its calls stay on the slot that accepted it.
 - **Handlers are plain `async fn` with no `Send` bound.** Per-slot state lives in `Rc` and `RefCell`, without locks or atomics on the request path.
 - **Slot routing.** With `route_by`, the server runs each call on the slot that owns its key (a shard, a tenant), using your own `Router` and `Placement`, and names that slot in a `compio-owner-slot` header. `SlotAwareChannel` learns it and opens a connection steered to that slot, with `CONNECT slot-K` on HTTP/2 or a connection ID naming the slot on HTTP/3, so later calls skip the hop.
+- **Across servers too.** A placement can answer that another server owns a key (`Lookup::Remote`). The server then redirects the client there, or forwards the call itself (`Server::remote_calls`). `SlotAwareChannel` starts from a few `seeds`, follows the redirects and remembers each key range's server, so clients need no assignment feed of their own.
 - **Flow control stays with the application.** Window capacity is released only when a handler takes a message, so one slow stream never stalls the others on its connection.
 
 More in [the architecture overview](skills/architecture/SKILL.md).
@@ -73,7 +74,8 @@ Linux only:
 | ✅ | HTTP/3 over QUIC | [G2] | grpc-compio |
 | ✅ | grpc-web for browsers, over HTTP/1.1 and HTTP/2, with CORS | — | grpc-compio-web |
 | ✅ | Interceptors, overload protection, custom transports | — | grpc-compio |
-| ⭐ | Slot routing (server and client) | — | grpc-compio |
+| ⭐ | Slot routing (server and client), bridges between servers in one process over HTTP/2, HTTP/3 and HTTP/1.1 | — | grpc-compio |
+| ⭐ | Route-based discovery across servers: redirects that clients follow and cache by key range, or forwarding | — | grpc-compio |
 
 ✅ supported · ⭐ only in grpc-compio · [every gRFC, with notes](skills/reference/compatibility.md#grfcs)
 

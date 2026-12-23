@@ -68,6 +68,8 @@ Credentials run in the order added, and their metadata is merged.
 
 `Server::builder().local_credentials(true)` closes every connection that isn't local as soon as it is accepted.
 
+A call another server forwarded ([`Server::remote_calls`](../slot-routing/SKILL.md#keys-on-other-servers)) is authenticated and authorized again on the server that runs it, but its connection is the forwarding server's: `auth_info()`, the peer certificate and RBAC `principals` see **the forwarder's mTLS identity, not the client's**. The client's metadata (a bearer token) passes through unchanged. Where calls may be forwarded, authorize on tokens, or allow the servers' own identities.
+
 ## Reloading certificates
 
 ```rust
