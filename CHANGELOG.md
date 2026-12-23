@@ -4,6 +4,10 @@ The notable changes of each release, from 0.8.0 on; older releases are on [GitHu
 
 ## [0.12.0] - Unreleased
 
+### Fixed
+
+- Calls handed between slots (a `route_by` hop, or across a `Server::bridge`) could deadlock two slots for good under load: one spinning at 100% CPU, the other blocked. h2 wakes a connection's task while it holds the connection's lock, and compio queues at most 64 wakes from other threads by default; the waking slot spun on the full queue while the slot that had to empty it waited for the lock. grpc-compio's runtimes now queue up to 65,536 (1 MiB a runtime). A runtime you build yourself for a slot or a bridge's far end needs `RuntimeBuilder::sync_queue_size(65_536)` too.
+
 ### Dependencies
 
 - deps: compio-sim (and compio-sim-buggify) 0.4.11, for simulated builds (`--cfg compio_sim`) only; compio-dst stays 0.19.2-dst.5. The simulated network now behaves as Linux does for:
