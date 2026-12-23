@@ -302,3 +302,63 @@ fn default_stubs_send_each_message_by_its_options() {
         server.shutdown().await;
     });
 }
+
+/// A router that reads the message to route a call, and runs it here.
+fn reads_the_message(req: &grpc_compio::routing::RouteRequest<'_>) -> grpc_compio::routing::Route {
+    use grpc_compio::routing::Route;
+    match req.message() {
+        None => Route::ReadMessage,
+        Some(_) => Route::Here,
+    }
+}
+
+/// One slot whose router reads the message: the server checks it with the
+/// generated service's own limit and encodings.
+#[test]
+fn a_routed_message_is_read_with_the_generated_servers_settings() {
+    use grpc_compio::routing::{Lookup, Placement, RouteKey};
+
+    #[derive(Clone)]
+    struct Nowhere;
+    impl Placement for Nowhere {
+        fn lookup(&self, _key: RouteKey) -> Lookup {
+            Lookup::Here
+        }
+    }
+
+    rt::test(|| async {
+        // The limit counts the bytes on the wire, as in the handler.
+        let (slots, addr) = on_slots(1, |_slot, server: Server| {
+            let service = MathServer::new(Calc::default()).max_decoding_message_size(3);
+            server
+                .route_by(Nowhere, reads_the_message)
+                .add_service(service)
+        })
+        .await;
+        let client = MathClient::connect(format!("http://{addr}")).await.unwrap();
+        // Within the limit, and over it: the status the handler would give.
+        assert_eq!(client.double(num(21)).await.unwrap().into_inner().value, 42);
+        let over = client.double(num(1 << 40)).await.unwrap_err();
+        assert_eq!(over.code(), Code::ResourceExhausted);
+        drop(client);
+        stop_slots(slots).await;
+
+        let (slots, addr) = on_slots(1, |_slot, server: Server| {
+            let service =
+                MathServer::new(Calc::default()).accept_compressed(CompressionEncoding::Gzip);
+            server
+                .route_by(Nowhere, reads_the_message)
+                .add_service(service)
+        })
+        .await;
+        let client = MathClient::connect(format!("http://{addr}")).await.unwrap();
+        // Gzip is accepted, zstd isn't.
+        let gzip = client.clone().send_compressed(CompressionEncoding::Gzip);
+        assert_eq!(gzip.double(num(2)).await.unwrap().into_inner().value, 4);
+        let zstd = client.clone().send_compressed(CompressionEncoding::Zstd);
+        let refused = zstd.double(num(2)).await.unwrap_err();
+        assert_eq!(refused.code(), Code::Unimplemented);
+        drop((client, gzip, zstd));
+        stop_slots(slots).await;
+    });
+}
