@@ -18,6 +18,8 @@
 #   <!-- override #N [Section]: text -->
 # in the entry (outside the markers) replaces issue N's generated line: its
 # section, its text, or both (`[Section]` and `: text` are each optional).
+# A line `<!-- refs #N: sha sha ... -->` lists commits that landed without
+# "Refs #N" under issue N.
 #
 # The commits end at the version's tag once it exists, so a past release can
 # be drafted again. A patch release (x.y.Z) adds no API: its enhancements are
@@ -37,7 +39,7 @@ end='<!-- END GENERATED -->'
 extract() {
     awk -v v="$1" '
         /^## / { on = index($0, "## [" v "]") == 1; next }
-        on && !/^<!-- ((BEGIN|END) GENERATED|override #)/ { print }
+        on && !/^<!-- ((BEGIN|END) GENERATED|override #|refs #)/ { print }
     ' "$changelog" | cat -s | sed -e '/./,$!d' | sed -e ':a' -e '/^\n*$/{$d;N;ba' -e '}'
 }
 
@@ -100,6 +102,30 @@ commits=$(git log --reverse --no-merges --format='%h%x1f%s%x1f%B%x1e' "$range" |
         }
         printf "%s\t%s\t%s\n", $1, $2, refs
     }')
+
+# Commits that landed without "Refs #N": a line
+#   <!-- refs #N: sha sha ... -->
+# in the version's entry lists them under issue N, as if they said so.
+extra_refs=$( [ -f "$changelog" ] && awk -v v="$version" '
+    /^## / { on = index($0, "## [" v "]") == 1; next }
+    on && match($0, /^<!-- refs #[0-9]+:/) {
+        line = $0; sub(/^<!-- refs #/, "", line); sub(/ *-->[[:space:]]*$/, "", line)
+        n = line; sub(/:.*/, "", n); sub(/^[0-9]+: */, "", line)
+        k = split(line, shas, " ")
+        for (i = 1; i <= k; i++) printf "%s\t%s\n", shas[i], n
+    }' "$changelog" || true)
+if [ -n "$extra_refs" ]; then
+    commits=$(printf '%s\n' "$commits" | EXTRA="$extra_refs" awk -F'\t' -v OFS='\t' '
+        BEGIN { k = split(ENVIRON["EXTRA"], lines, "\n"); for (i = 1; i <= k; i++) { split(lines[i], p, "\t"); sha[i] = p[1]; num[i] = p[2] } }
+        {
+            for (i = 1; i <= k; i++) {
+                a = $1; b = sha[i]
+                if (length(b) < length(a)) { a = substr(a, 1, length(b)) } else { b = substr(b, 1, length(a)) }
+                if (a == b) $3 = $3 " " num[i]
+            }
+            print
+        }')
+fi
 
 # The section of a set of labels, the first that matches.
 section_of() {
