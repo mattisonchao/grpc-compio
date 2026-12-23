@@ -2486,6 +2486,7 @@ pub mod grpc_compio::routing
 #[non_exhaustive] pub enum grpc_compio::routing::Lookup
 pub grpc_compio::routing::Lookup::Here
 pub grpc_compio::routing::Lookup::Miss
+pub grpc_compio::routing::Lookup::Remote(grpc_compio::routing::RemoteTarget)
 pub grpc_compio::routing::Lookup::Slot(grpc_compio::routing::SlotId)
 impl core::clone::Clone for grpc_compio::routing::Lookup
 pub fn grpc_compio::routing::Lookup::clone(&self) -> Self
@@ -2494,7 +2495,6 @@ impl core::cmp::PartialEq for grpc_compio::routing::Lookup
 pub fn grpc_compio::routing::Lookup::eq(&self, &Self) -> bool
 impl core::fmt::Debug for grpc_compio::routing::Lookup
 pub fn grpc_compio::routing::Lookup::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-impl core::marker::Copy for grpc_compio::routing::Lookup
 impl core::marker::StructuralPartialEq for grpc_compio::routing::Lookup
 #[non_exhaustive] pub enum grpc_compio::routing::Route
 pub grpc_compio::routing::Route::Bridge
@@ -2506,6 +2506,45 @@ impl core::clone::Clone for grpc_compio::routing::Route
 pub fn grpc_compio::routing::Route::clone(&self) -> Self
 impl core::fmt::Debug for grpc_compio::routing::Route
 pub fn grpc_compio::routing::Route::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub struct grpc_compio::routing::KeyRange
+impl grpc_compio::routing::KeyRange
+pub fn grpc_compio::routing::KeyRange::contains(&self, grpc_compio::routing::RouteKey) -> bool
+pub const fn grpc_compio::routing::KeyRange::end(&self) -> core::option::Option<grpc_compio::routing::RouteKey>
+pub const fn grpc_compio::routing::KeyRange::from_start(grpc_compio::routing::RouteKey) -> Self
+pub fn grpc_compio::routing::KeyRange::is_empty(&self) -> bool
+pub const fn grpc_compio::routing::KeyRange::new(grpc_compio::routing::RouteKey, grpc_compio::routing::RouteKey) -> Self
+pub const fn grpc_compio::routing::KeyRange::start(&self) -> grpc_compio::routing::RouteKey
+impl core::clone::Clone for grpc_compio::routing::KeyRange
+pub fn grpc_compio::routing::KeyRange::clone(&self) -> Self
+impl core::cmp::Eq for grpc_compio::routing::KeyRange
+impl core::cmp::PartialEq for grpc_compio::routing::KeyRange
+pub fn grpc_compio::routing::KeyRange::eq(&self, &Self) -> bool
+impl core::fmt::Debug for grpc_compio::routing::KeyRange
+pub fn grpc_compio::routing::KeyRange::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for grpc_compio::routing::KeyRange
+pub fn grpc_compio::routing::KeyRange::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::Copy for grpc_compio::routing::KeyRange
+impl core::marker::StructuralPartialEq for grpc_compio::routing::KeyRange
+pub struct grpc_compio::routing::RemoteTarget
+impl grpc_compio::routing::RemoteTarget
+pub fn grpc_compio::routing::RemoteTarget::addr(&self) -> &http::uri::authority::Authority
+pub fn grpc_compio::routing::RemoteTarget::from_metadata(&grpc_compio::metadata::MetadataMap) -> core::option::Option<Self>
+pub fn grpc_compio::routing::RemoteTarget::from_status(&grpc_compio::Status) -> core::option::Option<Self>
+pub fn grpc_compio::routing::RemoteTarget::new(http::uri::authority::Authority) -> Self
+pub fn grpc_compio::routing::RemoteTarget::range(&self) -> core::option::Option<grpc_compio::routing::KeyRange>
+pub fn grpc_compio::routing::RemoteTarget::slot(&self) -> core::option::Option<grpc_compio::routing::SlotId>
+pub fn grpc_compio::routing::RemoteTarget::with_range(self, grpc_compio::routing::KeyRange) -> Self
+pub fn grpc_compio::routing::RemoteTarget::with_slot(self, grpc_compio::routing::SlotId) -> Self
+impl core::clone::Clone for grpc_compio::routing::RemoteTarget
+pub fn grpc_compio::routing::RemoteTarget::clone(&self) -> Self
+impl core::cmp::Eq for grpc_compio::routing::RemoteTarget
+impl core::cmp::PartialEq for grpc_compio::routing::RemoteTarget
+pub fn grpc_compio::routing::RemoteTarget::eq(&self, &Self) -> bool
+impl core::fmt::Debug for grpc_compio::routing::RemoteTarget
+pub fn grpc_compio::routing::RemoteTarget::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for grpc_compio::routing::RemoteTarget
+pub fn grpc_compio::routing::RemoteTarget::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::StructuralPartialEq for grpc_compio::routing::RemoteTarget
 pub struct grpc_compio::routing::RouteKey(_)
 impl grpc_compio::routing::RouteKey
 pub fn grpc_compio::routing::RouteKey::from_bytes(&[u8]) -> Self
@@ -2534,6 +2573,7 @@ impl core::marker::StructuralPartialEq for grpc_compio::routing::RouteKey
 #[non_exhaustive] pub struct grpc_compio::routing::RouteRequest<'a>
 impl<'a> grpc_compio::routing::RouteRequest<'a>
 pub fn grpc_compio::routing::RouteRequest<'a>::authority(&self) -> core::option::Option<&'a str>
+pub fn grpc_compio::routing::RouteRequest<'a>::follows_redirects(&self) -> bool
 pub fn grpc_compio::routing::RouteRequest<'a>::message(&self) -> core::option::Option<&'a [u8]>
 pub fn grpc_compio::routing::RouteRequest<'a>::message_missing(&self) -> bool
 pub fn grpc_compio::routing::RouteRequest<'a>::metadata(&self) -> &'a grpc_compio::metadata::MetadataMap

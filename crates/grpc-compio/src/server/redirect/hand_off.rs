@@ -65,6 +65,11 @@ impl SlotRouting {
                 let resolve = route.resolve(key, moving.steered, &mut moving.head, ahead);
                 Arrival::Resolve(parcel, resolve)
             }
+            Lookup::Remote(target) => {
+                let status = redirect(&target, &moving.head.headers);
+                parcel.refuse(status);
+                Arrival::Gone
+            }
         }
     }
 

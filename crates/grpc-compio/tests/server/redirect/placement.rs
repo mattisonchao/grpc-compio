@@ -175,7 +175,7 @@ impl Placement for Says {
         if says.len() > 1 {
             says.pop_front().expect("one")
         } else {
-            *says.front().expect("one")
+            says.front().expect("one").clone()
         }
     }
 }

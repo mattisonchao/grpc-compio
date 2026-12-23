@@ -3,6 +3,7 @@
 use std::future::Future;
 use std::pin::Pin;
 
+use super::remote::RemoteTarget;
 use super::route::{RouteKey, RouteRequest};
 use super::slots::SlotId;
 
@@ -76,7 +77,7 @@ pub trait Placement: Clone + 'static {
 }
 
 /// What a [`Placement`] knows of a key, without waiting.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Lookup {
     /// The named slot owns the key.
@@ -86,6 +87,16 @@ pub enum Lookup {
     /// This slot's copy doesn't know: the server awaits
     /// [`Placement::resolve`].
     Miss,
+    /// Another server owns the key. The call doesn't run here: its
+    /// handler never runs, none of its body is read (beyond the first
+    /// message a router asked for), and the client gets `UNAVAILABLE` with
+    /// trailers naming the target ([`RemoteTarget::from_status`] reads
+    /// them back). A call that never ran is safe to resend there, whatever
+    /// the method.
+    ///
+    /// A slot that was handed a call, or that a call reached across a
+    /// bridge, answers the same when its own lookup names another server.
+    Remote(RemoteTarget),
 }
 
 #[cfg(test)]

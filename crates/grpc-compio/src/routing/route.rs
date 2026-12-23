@@ -187,6 +187,16 @@ impl<'a> RouteRequest<'a> {
         self.message.map(|message| message.bytes)
     }
 
+    /// Whether the call's client follows redirects: it sent the request
+    /// header `grpc-compio-redirect: 1`. A server answers a call whose key
+    /// another server owns ([`Lookup::Remote`](super::Lookup::Remote)) with a
+    /// redirect whatever this says; a router or placement may use it to
+    /// decide how to treat a client that won't follow one.
+    pub fn follows_redirects(&self) -> bool {
+        let value = self.metadata.get(super::remote::OPT_IN);
+        super::remote::opts_in(value.map(|value| value.as_encoded_bytes()))
+    }
+
     /// Whether the client ended the request without sending a message,
     /// once the router asked for it ([`Route::ReadMessage`]).
     pub fn message_missing(&self) -> bool {

@@ -16,7 +16,7 @@ use grpc_compio::{Code, Status, rt};
 
 /// Answers every key with one lookup; a miss resolves to `resolved`, or
 /// never when that is `Err(())`.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 struct Fixed {
     lookup: Lookup,
     resolved: Result<Option<u32>, ()>,
@@ -24,7 +24,7 @@ struct Fixed {
 
 impl Placement for Fixed {
     fn lookup(&self, _key: RouteKey) -> Lookup {
-        self.lookup
+        self.lookup.clone()
     }
 
     fn resolve(
@@ -49,7 +49,7 @@ async fn routed(placement: Fixed, extra: &[(&str, &str)]) -> (Status, Option<Str
             }
             Status::ok("")
         });
-        server = server.route_by(placement, shard_router);
+        server = server.route_by(placement.clone(), shard_router);
         server.add_service(echo)
     })
     .await;

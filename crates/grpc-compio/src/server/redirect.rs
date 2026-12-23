@@ -36,8 +36,8 @@ use http::{HeaderMap, HeaderValue, Response, StatusCode};
 use crate::codec::Chunk;
 use crate::metadata::MetadataMap;
 use crate::routing::{
-    Gauge, Lane, Lookup, OWNER_SLOT, Open, Placement, Route, RouteKey, RouteRequest, Router, Slot,
-    SlotId,
+    Gauge, Lane, Lookup, OWNER_SLOT, Open, Placement, RemoteTarget, Route, RouteKey, RouteRequest,
+    Router, Slot, SlotId, follows_redirects,
 };
 use crate::server::bridge::ServerBridge;
 use crate::server::stream::{ServerStream, StreamGone};
@@ -380,7 +380,19 @@ fn place_key(
         Lookup::Slot(owner) => Routed::Placed(place(slot.id(), key, owner, steered)),
         Lookup::Here => Routed::Placed(Placed::Run { hint: None }),
         Lookup::Miss => Routed::Resolve(route.resolve(key, steered, head, ahead)),
+        Lookup::Remote(target) => Routed::Reject(redirect(&target, &head.headers)),
     }
+}
+
+/// The answer to a call, with request `headers`, whose key the server at
+/// `target` owns: a redirect there. The call never runs here.
+///
+/// Every client gets the redirect, whether or not it says it follows
+/// redirects ([`follows_redirects`]): one that doesn't sees an ordinary
+/// `UNAVAILABLE`, and its retry policy decides.
+fn redirect(target: &RemoteTarget, headers: &HeaderMap) -> Status {
+    let _follows = follows_redirects(headers);
+    target.to_status()
 }
 
 /// Where a call for `key`, whose owner is `owner`, goes from slot `me`.

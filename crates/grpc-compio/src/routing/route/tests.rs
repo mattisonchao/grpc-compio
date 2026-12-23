@@ -82,3 +82,13 @@ fn the_message_is_unread_until_set() {
     assert_eq!(missing.message(), Some(&b""[..]));
     assert!(missing.message_missing());
 }
+
+#[test]
+fn a_route_request_says_whether_its_client_follows_redirects() {
+    let mut metadata = MetadataMap::new();
+    let req = RouteRequest::new(None, "/pkg.Svc/M", &metadata);
+    assert!(!req.follows_redirects());
+    metadata.insert("grpc-compio-redirect", "1".parse().expect("ascii"));
+    let req = RouteRequest::new(None, "/pkg.Svc/M", &metadata);
+    assert!(req.follows_redirects());
+}

@@ -30,6 +30,8 @@ mod counters;
 #[cfg(feature = "server")]
 mod lane;
 mod placement;
+mod range;
+mod remote;
 mod route;
 #[cfg(feature = "server")]
 mod slot;
@@ -42,6 +44,10 @@ pub(crate) use self::counters::{Gauge, Open};
 #[cfg(feature = "server")]
 pub(crate) use self::lane::Lane;
 pub use self::placement::{Lookup, Placement};
+pub use self::range::KeyRange;
+pub use self::remote::RemoteTarget;
+#[cfg(feature = "server")]
+pub(crate) use self::remote::follows_redirects;
 #[cfg(feature = "server")]
 pub(crate) use self::route::FirstMessage;
 pub(crate) use self::route::OWNER_SLOT;
