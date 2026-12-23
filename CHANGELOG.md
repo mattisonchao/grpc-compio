@@ -77,6 +77,14 @@ grpc-compio 0.12 has one way to run servers on several slots, `Slots`, in place 
   - A shutdown stops the servers one after the other, in `add_server` order, each on every slot. `on_shutdown`, each server and the mailboxes get the grace in turn, so a shutdown takes up to (servers + 2) × grace.
 
 - **grpc-compio-otel's `prometheus` feature is removed**, with `MetricsEndpoint`, `MetricsQuery`, `MetricsReader`, `serve_metrics` and `AdminServer`. The crate now only records into the meter the app gives it; exporting is the app's choice. For Prometheus, use the official [`opentelemetry-prometheus`](https://docs.rs/opentelemetry-prometheus) exporter as the `SdkMeterProvider`'s reader, and serve its registry (`prometheus::TextEncoder`, content type `text/plain; version=0.0.4`) from a small `/metrics` HTTP service. The metric names follow the same OpenTelemetry-to-Prometheus rules. What the admin server did on top is up to the app now: `/live` and `/ready`, selecting families with `?name[]=`, and summing the per-slot series (`OtelObserver::slot`) unless `?per_slot=true`; sum them in the query instead (`sum without (grpc_slot)`).
+- **HTTP/1.1 is served by hyper.** `accept_http1` (the `http1` feature) now runs on hyper's `server::conn::http1` (its `server` and `http1` features only) instead of grpc-compio's own HTTP/1.1 code; HTTP/2 stays on h2, and the API doesn't change. hyper's timers run on grpc-compio's runtime, so the simulator controls them. What changes on the wire:
+  - an HTTP/1.0 client is answered with an `HTTP/1.0` status line, and without `connection: close` when the connection closes after the answer (RFC 9112 §9.3);
+  - a request with both `transfer-encoding: chunked` and `content-length` is read as chunked and the connection closed after it, so nothing smuggled behind it is served (RFC 9112 §6.3); it was refused with 400;
+  - a request in an HTTP version other than 1.0 or 1.1 is refused with 400 (was 505), and a transfer coding other than `chunked` with 400 (was 501);
+  - a client that closes its side while its answer is still going out loses the answer, also when the answer was ready at once;
+  - an adapter's 1xx answer goes out as 500, and the connection closes (a 1xx is never a final answer, RFC 9110 §15.2);
+  - the answer to a `HEAD` that a call (not an adapter) answers has no `transfer-encoding` header (RFC 9110 §9.3.2);
+  - header order: `connection` comes before `content-length` and `transfer-encoding`, and chunk sizes are in upper-case hex.
 
 ### New in 0.12
 
@@ -87,8 +95,13 @@ grpc-compio 0.12 has one way to run servers on several slots, `Slots`, in place 
 ### Fixed
 
 - Calls handed between slots (a `route_by` hop, or across a `Server::bridge`) could deadlock two slots for good under load: one spinning at 100% CPU, the other blocked. h2 wakes a connection's task while it holds the connection's lock, and compio queues at most 64 wakes from other threads by default; the waking slot spun on the full queue while the slot that had to empty it waited for the lock. grpc-compio's runtimes now queue up to 65,536 (1 MiB a runtime). `Slots` runs every slot on such a runtime.
+- server: an HTTP adapter's answer (`Adapt::Respond`) to a `HEAD` request is the head alone, on HTTP/1.0, 1.1, 2 and 3. It sent the body, which a kept-alive HTTP/1.1 client read as the next response and an HTTP/2 client reset as a protocol error. The head carries the length a `GET` would get: the body's, or the adapter's own `content-length` when it answers with an empty body. A call answering `HEAD` over HTTP/1.x sends its head alone too.
+- server: an adapter's answer with a body says its `content-length` on every transport, and over HTTP/1.x is framed by it instead of chunked (or, on HTTP/1.0, instead of closing the connection): an HTTP/1.0 client that asked for keep-alive keeps the connection, and is told so with `connection: keep-alive`. Bodies that stream stay chunked.
+- server: over HTTP/1.x, 204 and 304 responses carry neither a length nor a body; they had `content-length: 0`. This includes grpc-web's CORS preflight answer (204).
 
 ### Dependencies
+
+- deps: hyper 1.13 (its `server` and `http1` features only) and http-body 1, with grpc-compio's `http1` feature, which no longer uses httparse.
 
 - deps: compio-sim (and compio-sim-buggify) 0.4.11, for simulated builds (`--cfg compio_sim`) only; compio-dst stays 0.19.2-dst.5. The simulated network now behaves as Linux does for:
   - TCP self-connect and simultaneous open;
