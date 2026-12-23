@@ -1,0 +1,38 @@
+name: CI – macOS retry
+
+# Reruns a CI – macOS run that GitHub cancelled before its job got a runner
+# (cancelled, no step run), up to its third attempt. A run that failed or
+# was cancelled after it started (a test failure, a newer push) is left
+# alone. macos.yml says why this exists.
+on:
+  workflow_run:
+    workflows: ["CI – macOS"]
+    types: [completed]
+
+permissions:
+  actions: write
+
+jobs:
+  retry:
+    name: rerun if no runner was assigned
+    if: github.event.workflow_run.conclusion == 'cancelled' && github.event.workflow_run.run_attempt < 3
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+        run: |
+          # The jobs of the attempt that just ended: cancelled ones that ran
+          # no step never got a runner.
+          unassigned=$(gh api "repos/${GH_REPO}/actions/runs/${RUN_ID}/attempts/${ATTEMPT}/jobs" \
+            --jq '[.jobs[] | select(.conclusion == "cancelled" and (.steps | length) == 0)] | length')
+          if [ "${unassigned}" -eq 0 ]; then
+            echo "run ${RUN_ID} attempt ${ATTEMPT}: every cancelled job had started; not rerunning"
+            exit 0
+          fi
+          echo "run ${RUN_ID} attempt ${ATTEMPT}: ${unassigned} job(s) got no runner; rerunning"
+          # The workflow has one job, so a full rerun is that job.
+          gh run rerun "${RUN_ID}"

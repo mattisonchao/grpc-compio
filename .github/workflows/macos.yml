@@ -1,0 +1,62 @@
+name: CI – macOS
+
+# grpc-compio on macOS arm64 (kqueue through compio's polling driver):
+# clippy, docs and every test, with the default features and with every
+# feature (HTTP/3 has code of its own there: server/http3/udp.rs).
+#
+# Not a required check. GitHub's macOS runners are sometimes not assigned
+# for 15 minutes, and then GitHub cancels the job with no step run (seen on
+# 2026-12-23: the job waited 07:16 to 07:31 and was cancelled; its rerun got
+# a runner at once). So:
+# - pull requests don't wait for it: it runs on a pull request only with the
+#   `ci:macos` label (add it to a change that touches platform code);
+# - pushes to main and release branches run it, and macos-retry.yml reruns
+#   a run GitHub cancelled before it got a runner (up to three attempts);
+# - it runs nightly, so main is checked even on a quiet day;
+# - the release workflow requires it on the tagged commit (RELEASING.md),
+#   so no release ships untested on macOS.
+#
+# It is its own workflow so a macOS job waiting for a runner never holds up
+# the Linux pipelines' results, as it did when it was a matrix entry of ci.yml.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, labeled]
+  push:
+    branches: [main, "release/**"]
+  schedule:
+    - cron: "11 1 * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: macos-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/heads/release/') }}
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  RUSTFLAGS: -D warnings
+
+jobs:
+  macos:
+    name: macos (macos-latest)
+    if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'ci:macos')
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: just@1.40.0
+      - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/release/') }}
+      - run: just lint-default
+      - run: just doc
+      - run: just test-default
+      - run: just lint
+      - run: just test
