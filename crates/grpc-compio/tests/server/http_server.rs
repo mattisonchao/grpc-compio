@@ -24,8 +24,8 @@ const SOON: Duration = Duration::from_secs(10);
 /// An `HttpServer` serving on a free port.
 pub(super) struct Running {
     pub(super) addr: SocketAddr,
-    stop: Trigger,
-    serving: rt::JoinHandle<Result<(), Error>>,
+    pub(super) stop: Trigger,
+    pub(super) serving: rt::JoinHandle<Result<(), Error>>,
 }
 
 impl Running {

@@ -45,7 +45,7 @@ pub(in crate::server) async fn serve_connection<I>(
         http,
         exchanges,
     };
-    http1::serve_with(io, BytesMut::new(), config, goaway, make).await;
+    http1::serve_with(io, BytesMut::new(), routes, config, goaway, make).await;
 }
 
 /// Why a request got no answer: the shutdown's grace passed while its

@@ -28,6 +28,7 @@ use crate::server::builder::{
     CallSource, Config, Malformed, Parts, PeerCerts, SlotRoutes, prepare, refuse_call,
     serve_relayed, start_call,
 };
+use crate::server::driver::close_limit;
 use crate::server::hyper_rt::{HyperIo, RtTimer};
 use crate::server::redirect::{Hinted, Placed, Routed};
 use crate::server::shutdown::Watch;
@@ -69,17 +70,21 @@ pub(crate) async fn serve<I>(
         config,
         exchanges,
     };
-    serve_with(io, prefix, config, goaway, make).await;
+    serve_with(io, prefix, routes, config, goaway, make).await;
 }
 
 /// Serves HTTP/1.1 on `io` as [`serve`] does, with the requests going to
 /// the service `make` makes from the connection's exchanges: each request
 /// is in flight ([`Exchanges::start`]) until its response is all with
 /// hyper, and a request body it leaves unread goes to
-/// [`Exchanges::read_past`].
+/// [`Exchanges::read_past`]. Told to shut down, the connection closes
+/// once its answers are out, or regardless once the shutdown's grace and
+/// the margin after it have passed (a client that doesn't read would keep
+/// hyper writing forever).
 pub(crate) async fn serve_with<I, S, B>(
     io: I,
     prefix: BytesMut,
+    routes: &SlotRoutes,
     config: &Config,
     goaway: &Watch,
     make: impl FnOnce(Exchanges) -> S,
@@ -110,6 +115,7 @@ pub(crate) async fn serve_with<I, S, B>(
     let (io, lookout) = watched(Prefixed::new(prefix, io));
     let mut connection = pin!(builder.serve_connection(HyperIo(io), calls));
     let mut closing = false;
+    let mut limit = None;
     let served = poll_fn(|cx| {
         if !closing && goaway.poll_fired(cx).is_ready() {
             // A call in flight finishes, and its response says
@@ -122,7 +128,14 @@ pub(crate) async fn serve_with<I, S, B>(
             if !exchanges.in_flight() {
                 lookout.cut();
             }
+            limit = close_limit(routes).map(|limit| Box::pin(rt::sleep(limit)));
             connection.as_mut().graceful_shutdown();
+        }
+        if let Some(limit) = &mut limit
+            && limit.as_mut().poll(cx).is_ready()
+        {
+            tracing::debug!("HTTP/1.1 connection closed: the shutdown's grace has passed");
+            return Poll::Ready(Ok(()));
         }
         // hyper doesn't read while a call answers; the lookout does, to see
         // the client go, and the call is reset with the connection.

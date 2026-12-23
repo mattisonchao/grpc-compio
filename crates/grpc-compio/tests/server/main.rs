@@ -38,6 +38,8 @@ mod http1_head_length;
 mod http1_limits;
 #[cfg(feature = "http1")]
 mod http1_serving;
+#[cfg(feature = "http1")]
+mod http1_shutdown;
 mod http_adapter;
 #[cfg(feature = "http1")]
 mod http_server;

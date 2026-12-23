@@ -78,7 +78,7 @@ const CANCEL_MARGIN: Duration = Duration::from_secs(1);
 
 /// How long a connection told to shut down may stay open: the shutdown's
 /// grace and the margin after it, when it has a grace.
-fn close_limit(routes: &SlotRoutes) -> Option<Duration> {
+pub(in crate::server) fn close_limit(routes: &SlotRoutes) -> Option<Duration> {
     routes.stop.grace().map(|grace| grace + CANCEL_MARGIN)
 }
 
