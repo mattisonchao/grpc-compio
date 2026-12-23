@@ -229,3 +229,91 @@ fn wake_from_a_panicking_thread() {
         assert!(panicking.join().is_err(), "the waking thread panicked");
     });
 }
+
+// What a wake costs, bare and through the gate: on the task's own thread
+// (h2 waking a connection's task on its slot), and from another thread
+// (ping-pong: one wake in flight at a time). Run with
+// `cargo test --release -p grpc-compio --lib -- --ignored wake_costs --nocapture`.
+#[test]
+#[ignore = "a measurement, not a check"]
+fn wake_costs() {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::task::{Poll, Waker};
+
+    const N: u64 = 1_000_000;
+    let local = |gated: bool| {
+        block_on(async move {
+            let mut kept: Option<Waker> = None;
+            let mut n = 0;
+            let start = Instant::now();
+            std::future::poll_fn(|cx| {
+                n += 1;
+                if n == N {
+                    return Poll::Ready(());
+                }
+                let waker = kept.get_or_insert_with(|| {
+                    if gated {
+                        remote_waker(cx.waker())
+                    } else {
+                        cx.waker().clone()
+                    }
+                });
+                waker.wake_by_ref();
+                Poll::Pending
+            })
+            .await;
+            start.elapsed()
+        })
+    };
+    let remote = |gated: bool| {
+        let seen = Arc::new(AtomicU64::new(0));
+        let (tx, rx) = std::sync::mpsc::channel::<Waker>();
+        let waker_side = {
+            let seen = seen.clone();
+            std::thread::spawn(move || {
+                let waker = rx.recv().expect("the woken side sends its waker");
+                let start = Instant::now();
+                for i in 1..N {
+                    while seen.load(Ordering::Acquire) < i {
+                        std::hint::spin_loop();
+                    }
+                    waker.wake_by_ref();
+                }
+                start.elapsed()
+            })
+        };
+        block_on(async move {
+            let mut sent = false;
+            std::future::poll_fn(|cx| {
+                if !sent {
+                    sent = true;
+                    let waker = if gated {
+                        remote_waker(cx.waker())
+                    } else {
+                        cx.waker().clone()
+                    };
+                    tx.send(waker).expect("the waking side is there");
+                }
+                let now = seen.fetch_add(1, Ordering::AcqRel) + 1;
+                if now >= N {
+                    Poll::Ready(())
+                } else {
+                    Poll::Pending
+                }
+            })
+            .await;
+        });
+        waker_side.join().expect("the waking side ran")
+    };
+    for round in 0..3 {
+        let per = |d: Duration| d.as_nanos() as f64 / N as f64;
+        println!(
+            "round {round}: same thread bare {:.1} ns, gated {:.1} ns; other thread bare {:.1} ns, gated {:.1} ns",
+            per(local(false)),
+            per(local(true)),
+            per(remote(false)),
+            per(remote(true)),
+        );
+    }
+}
