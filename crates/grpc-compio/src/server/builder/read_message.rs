@@ -1,14 +1,18 @@
 use super::*;
 use crate::codec::CompressionEncoding;
-use crate::server::load::Buffered;
+use crate::server::load::{Buffered, Running};
 use crate::server::redirect::{
     Arrival, Parcel, ReadAhead, ReadBudget, ReadCheck, Unread, read_first,
 };
 
-/// What a read for the router holds on its slot's memory budget until the
-/// call goes where it runs: dropped then, as the call's own count takes
-/// over.
-pub(in crate::server) type ReadHold = Option<Buffered>;
+/// What a read for the router holds on its slot until the call goes where
+/// it runs: its bytes on the memory budget, and its place among the slot's
+/// running calls (`LoadShed::concurrency_limit`), as the call it starts
+/// will take. Dropped then, as the call's own counts take over.
+pub(in crate::server) struct ReadHold {
+    _buffered: Option<Buffered>,
+    _running: Option<Running>,
+}
 
 /// Why a call's first message wasn't read for its router.
 pub(in crate::server) enum NotRead {
@@ -43,6 +47,17 @@ impl SlotRoutes {
             CompressionEncoding::from_encoding_header(&head.headers, settings.accepted())
                 .map_err(NotRead::Refused)?;
         let peer = head.extensions.get::<ConnectInfo>().and_then(|i| i.remote);
+        // A read that waits counts as a running call: with no deadline, it
+        // would otherwise wait outside the slot's concurrency limit.
+        let running = match self.load.run() {
+            Ok(running) => running,
+            Err(status) => {
+                // coverage: unreachable (tracing arg: evaluated only when a subscriber takes the level)
+                tracing::debug!(peer = peer.map(tracing::field::display), "call shed");
+                self.observer.overload(OverloadEvent::CallShed { peer });
+                return Err(NotRead::Refused(status));
+            }
+        };
         let budget = match self.load.buffer() {
             Ok(held) => held.map(|held| ReadBudget {
                 held,
@@ -66,7 +81,7 @@ impl SlotRoutes {
             hold: stream.read_ahead_hold(),
         };
         let stop = self.stop.watch();
-        let (mut ahead, held) = read_first(stream, check, deadline, &stop, budget)
+        let (mut ahead, buffered) = read_first(stream, check, deadline, &stop, budget)
             .await
             .map_err(|unread| match unread {
                 Unread::Fail(status) => NotRead::Refused(status),
@@ -75,6 +90,10 @@ impl SlotRoutes {
         // The policy let it through above: it isn't checked again when the
         // call starts.
         ahead.authorized = true;
+        let held = ReadHold {
+            _buffered: buffered,
+            _running: running,
+        };
         Ok(Some((ahead, held)))
     }
 

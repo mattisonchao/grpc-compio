@@ -224,3 +224,33 @@ fn an_allowed_call_read_for_its_router_is_audited_once() {
         cluster.stop().await;
     });
 }
+
+fn one_call_at_a_time(server: Server) -> Server {
+    server
+        .load_shed(grpc_compio::server::LoadShed::new().concurrency_limit(1))
+        // The call that never sends ends with the shutdown.
+        .shutdown_grace(Duration::from_millis(100))
+}
+
+#[test]
+fn a_read_waiting_for_its_message_counts_as_a_running_call() {
+    rt::test(|| async {
+        let n = 2;
+        let cluster = cluster(n, one_call_at_a_time).await;
+        let here = HashPlacement::new(n).key_on(0);
+        let mut send = connect(cluster.addrs[0]).await;
+        // A call whose message never comes takes slot 0's one place.
+        let (_silent, _body) = send
+            .send_request(request("/test.Shard/Where", &[]), false)
+            .unwrap();
+        rt::sleep(Duration::from_millis(50)).await;
+        let c = cluster.client(0);
+        let shed = c
+            .unary(keyed(msg(0), here), "/test.Shard/Where", Codec::default())
+            .await
+            .unwrap_err();
+        assert_eq!(shed.code(), Code::ResourceExhausted);
+        c.inner().close();
+        cluster.stop().await;
+    });
+}

@@ -78,7 +78,9 @@ pub enum Route {
     /// ([`Server::authenticate`](crate::server::Server::authenticate)) and
     /// the authorization policy let the call through. The read waits within
     /// the call's deadline, and ends with a client reset or the server's
-    /// shutdown.
+    /// shutdown. While it waits, the call counts as running on the slot
+    /// (`LoadShed::concurrency_limit`), and what was read counts on the
+    /// slot's memory budget until the call is placed.
     /// The message is checked as the call's handler checks it: its
     /// service's size limit and the encodings it accepts
     /// ([`Service::request_settings`](crate::server::Service::request_settings)),
