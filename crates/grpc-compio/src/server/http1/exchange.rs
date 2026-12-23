@@ -241,12 +241,10 @@ impl ServerStream for H1ServerStream {
             };
             let frame = match Pin::new(body).poll_frame(cx) {
                 Poll::Ready(frame) => frame,
+                // hyper ends the body, with an error or not, if the
+                // connection goes.
                 Poll::Pending => {
-                    let mut state = self.state.borrow_mut();
-                    if state.gone {
-                        return Poll::Ready(Some(Err(StreamGone)));
-                    }
-                    state.call = Some(cx.waker().clone());
+                    self.state.borrow_mut().call = Some(cx.waker().clone());
                     return Poll::Pending;
                 }
             };

@@ -349,3 +349,30 @@ fn a_shutdown_ends_reading_past_an_unread_body() {
             .unwrap();
     });
 }
+
+/// A call that ends after the shutdown began, its body unread: the body
+/// isn't read past, and the connection closes after the answer.
+#[test]
+fn a_body_left_unread_during_a_shutdown_is_not_read_past() {
+    rt::test(|| async {
+        let handler = script(|_call| async {
+            rt::sleep(Duration::from_millis(300)).await;
+            Status::unimplemented("not here")
+        });
+        let server_ = start(handler, server()).await;
+        let mut tcp = rt::TcpStream::connect(server_.addr).await.unwrap();
+        let mut request = head("content-length: 100\r\n");
+        request.extend_from_slice(&[0u8; 10]);
+        send(&mut tcp, &request).await;
+        rt::sleep(Duration::from_millis(100)).await;
+        server_.stop.fire();
+        let answer = read_all(&mut tcp).await;
+        assert!(answer.contains("grpc-status: 12"), "{answer}");
+        assert!(answer.contains("connection: close"), "{answer}");
+        rt::timeout(Duration::from_secs(5), server_.serving)
+            .await
+            .expect("the shutdown returns")
+            .unwrap()
+            .unwrap();
+    });
+}

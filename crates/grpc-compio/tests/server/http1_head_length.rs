@@ -297,3 +297,20 @@ fn an_informational_answer_goes_out_as_500() {
         server.shutdown().await;
     });
 }
+
+/// A request target in absolute form (`http://host/path`) is served by its
+/// path, keeping its own authority.
+#[test]
+fn an_absolute_form_target_is_served() {
+    rt::test(|| async {
+        let server = serve().await;
+        let mut tcp = rt::TcpStream::connect(server.addr).await.unwrap();
+        send(
+            &mut tcp,
+            "GET http://test/ping HTTP/1.1\r\nhost: test\r\nconnection: close\r\n\r\n",
+        )
+        .await;
+        assert_eq!(read_to_close(&mut tcp).await, CLOSING_PONG);
+        server.shutdown().await;
+    });
+}

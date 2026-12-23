@@ -264,3 +264,22 @@ fn a_shutdown_closes_a_connection_with_half_a_head() {
             .unwrap();
     });
 }
+
+/// A chunked body with trailer fields: the call gets the body, and the
+/// trailers are dropped.
+#[test]
+fn a_chunked_body_with_trailers() {
+    rt::test(|| async {
+        let server = start(echo(), server()).await;
+        let body = framed(b"trailed");
+        let mut request = web_request("transfer-encoding: chunked\r\n");
+        request.extend_from_slice(format!("{:x}\r\n", body.len()).as_bytes());
+        request.extend_from_slice(&body);
+        request.extend_from_slice(b"\r\n0\r\nx-note: 1\r\n\r\n");
+        let answer = exchange(server.addr, &request).await;
+        assert!(answer.starts_with("HTTP/1.1 200"), "{answer}");
+        assert!(answer.contains("trailed"), "{answer}");
+        assert!(answer.contains("grpc-status:0"), "{answer}");
+        server.shutdown().await;
+    });
+}

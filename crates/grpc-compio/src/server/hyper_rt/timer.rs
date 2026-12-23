@@ -155,6 +155,7 @@ async fn timing(handle: Handle) {
             let mut shared = handle.lock();
             // A reset while the timer ran: wait for the new deadline.
             if shared.deadline != deadline {
+                // coverage: unreachable (race: only a reset from another thread lands between the timer firing and this check; hyper's sleeps stay on their slot)
                 continue;
             }
             shared.fired = true;

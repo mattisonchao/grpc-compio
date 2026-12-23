@@ -90,10 +90,7 @@ pub(crate) async fn serve<I>(
             // `connection: close`; no other call starts. With none in
             // flight, the connection closes at once, even with a head half
             // read: hyper sees the reads end there.
-            tracing::debug!(
-                reason = "the server is shutting down",
-                "HTTP/1.1 connection closing"
-            );
+            tracing::debug!("HTTP/1.1 connection closing: the server is shutting down");
             closing = true;
             exchanges.close();
             if !exchanges.in_flight() {
@@ -136,7 +133,7 @@ impl hyper::service::Service<Request<Incoming>> for Calls<'_> {
         if self.exchanges.closing() {
             // A head that came in as the server began to shut down: hyper
             // closes the connection unanswered.
-            drop(stream);
+            // coverage: unreachable (hyper hands a head over in the poll that reads it, and reads none once the shutdown cut the reads or turned keep-alive off)
             return response;
         }
         start(parts, stream, self.peer, self.routes, self.config);
