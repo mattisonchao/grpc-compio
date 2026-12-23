@@ -125,8 +125,12 @@ soak *args:
 
 # Lint grpc-compio and the crates with client/server features with only the
 # client, then with only the server: the clippy half of `features-check`, no
-# tests (part of `ci-lite`).
-features-lint:
+# tests (part of `ci-lite`). Then grpc-compio's `http1` without `http3`, with
+# and without `tls`, which every other build turns on together (the library
+# alone: the tests need `prost`).
+features-lint: features-lint-sides features-lint-http1
+
+features-lint-sides:
     for side in client server; do \
         echo "== $side only"; \
         cargo clippy -p grpc-compio --all-targets --no-default-features --features "$side,prost,io-uring,polling,tls,tls-webpki-roots,gzip,deflate,zstd,http3" -- -D warnings; \
@@ -135,6 +139,13 @@ features-lint:
         for crate in codegen-tests grpc-compio-health grpc-compio-reflection grpc-compio-types; do \
             cargo clippy -p "$crate" --all-targets --no-default-features --features "$side" -- -D warnings; \
         done; \
+    done
+
+# grpc-compio's `http1` without `http3`: without `tls`, then with it.
+features-lint-http1:
+    for tls in "" ",tls"; do \
+        echo "== http1 without http3${tls:+, with tls}"; \
+        cargo clippy -p grpc-compio --lib --no-default-features --features "server,io-uring,polling,http1$tls" -- -D warnings; \
     done
 
 # Build, lint and test with only the client, then with only the server (the
