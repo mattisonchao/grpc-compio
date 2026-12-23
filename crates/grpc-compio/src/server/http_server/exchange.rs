@@ -14,9 +14,10 @@ use http_body::{Body, Frame, SizeHint};
 use hyper::body::Incoming;
 use tokio::io::{AsyncRead, AsyncWrite};
 
-use super::auth::{RequestHead, refusal, status_only};
+use super::auth::{refusal, status_only};
 use super::{HttpBody, HttpBodyError, HttpRoutes};
 use crate::Status;
+use crate::server::RequestHead;
 use crate::server::builder::{Config, SlotRoutes};
 use crate::server::http1::{self, Exchanges, Flight, Peer, request_uri};
 use crate::server::shutdown::Watch;

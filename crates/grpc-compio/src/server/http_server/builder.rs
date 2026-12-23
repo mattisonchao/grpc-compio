@@ -5,10 +5,9 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use super::HttpService;
-use super::auth::Authenticate;
 use super::routes::HttpRoutes;
 use crate::server::builder::{Config, DEFAULT_HANDSHAKE_TIMEOUT, Gate};
-use crate::server::{HandlerPanics, Listener};
+use crate::server::{Authenticate, HandlerPanics, Listener};
 #[cfg(feature = "tls")]
 use crate::transport::Error;
 
@@ -20,7 +19,7 @@ use crate::transport::Error;
 /// ([`Slot::add_server`](crate::server::Slot::add_server)), where it opens
 /// its port with the others and stops in its turn.
 ///
-/// A request is checked by `authenticate`, if set,
+/// A request is checked by [`authenticate`](Self::authenticate), if set,
 /// then goes to the service of its path: the one added at that path, else
 /// the one at its longest prefix that ends in `/`. A request no service
 /// takes gets 404. HTTP/1.1 only, one request at a time per connection.
@@ -79,15 +78,32 @@ impl HttpServer {
 
     /// Checks every request before anything else is done with it, even
     /// before its path is looked up, so a caller it refuses doesn't learn
-    /// which paths exist. Takes the same value as
-    /// [`Server::authenticate`](crate::server::Server). A refusal is
-    /// answered 401 for `Unauthenticated`, with a `WWW-Authenticate`
-    /// challenge (the status's `www-authenticate` metadata entry, else
-    /// `Bearer`); 403 for `PermissionDenied`; 503 for `Unavailable`; 500 for
-    /// the rest. Off by default; set twice, it is [`Error::Config`](crate::transport::Error::Config).
-    // PLACEHOLDER(item B): public, taking B's trait, once it lands.
-    #[cfg_attr(not(test), allow(dead_code, reason = "public once item B lands"))]
-    pub(crate) fn authenticate(mut self, check: impl Authenticate) -> Self {
+    /// which paths exist. Takes the same check as
+    /// [`Server::authenticate`](crate::server::Server::authenticate) (see
+    /// [`Authenticate`]), so one value can guard both servers of a slot.
+    /// What it adds to the request's extensions, the caller's identity say,
+    /// reaches the service. It may wait; a client that goes away, or the end
+    /// of a shutdown's grace, drops it.
+    ///
+    /// A refusal is answered 401 for `Unauthenticated`, with a
+    /// `WWW-Authenticate` challenge (the status's `www-authenticate`
+    /// metadata entry, else `Bearer`); 403 for `PermissionDenied`; 503 for
+    /// `Unavailable`; 500 for the rest, with no body. Off by default; set
+    /// twice, it is [`Error::Config`](crate::transport::Error::Config) when
+    /// the server starts.
+    ///
+    /// ```
+    /// use grpc_compio::Status;
+    /// use grpc_compio::server::{HttpServer, RequestHead};
+    ///
+    /// let server = HttpServer::builder().authenticate(async |request: &mut RequestHead<'_>| {
+    ///     match request.headers().get("authorization") {
+    ///         Some(token) if token == "Bearer ops" => Ok(()),
+    ///         _ => Err(Status::unauthenticated("no valid token")),
+    ///     }
+    /// });
+    /// ```
+    pub fn authenticate(mut self, check: impl Authenticate) -> Self {
         if self.routes.authenticate.is_some() {
             self.error
                 .get_or_insert_with(|| "HttpServer::authenticate is set once".to_owned());
@@ -196,7 +212,7 @@ impl HttpServer {
     /// and with which TLS, as
     /// [`Server::connection_gate`](crate::server::Server::connection_gate).
     /// The [`CallFilter`](crate::server::CallFilter) it gives checks each
-    /// request's head, before `authenticate`; its
+    /// request's head, before [`authenticate`](Self::authenticate); its
     /// refusals are answered as that check's are.
     pub fn connection_gate(mut self, gate: impl crate::server::ConnectionGate) -> Self {
         self.config.gate = Some(Gate(Rc::new(gate)));

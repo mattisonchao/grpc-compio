@@ -1,10 +1,5 @@
-//! The authentication check of an [`HttpServer`](super::HttpServer), and
+//! The [`Authenticate`] check of an [`HttpServer`](super::HttpServer), and
 //! how its refusals are answered over HTTP.
-//!
-//! PLACEHOLDER(item B): `Authenticate` and `RequestHead` below stand in for
-//! `grpc_compio::server::Authenticate` and its `RequestHead`, with the
-//! same shape, until those land. Swap them in here; nothing else names
-//! these two.
 
 use std::future::Future;
 use std::pin::Pin;
@@ -13,39 +8,8 @@ use http::header::WWW_AUTHENTICATE;
 use http::{HeaderValue, Response, StatusCode};
 
 use super::HttpBody;
+use crate::server::{Authenticate, RequestHead};
 use crate::{Code, Status};
-
-/// PLACEHOLDER(item B): checks a request before it is served.
-pub(crate) trait Authenticate: 'static {
-    fn authenticate(
-        &self,
-        request: &mut RequestHead<'_>,
-    ) -> impl Future<Output = Result<(), Status>>;
-}
-
-/// PLACEHOLDER(item B): a request's head, as the check sees it.
-pub(crate) struct RequestHead<'a> {
-    parts: &'a mut http::request::Parts,
-}
-
-#[allow(dead_code, reason = "a placeholder for item B's RequestHead")]
-impl<'a> RequestHead<'a> {
-    pub(crate) fn new(parts: &'a mut http::request::Parts) -> Self {
-        RequestHead { parts }
-    }
-
-    pub(crate) fn path(&self) -> &str {
-        self.parts.uri.path()
-    }
-
-    pub(crate) fn headers(&self) -> &http::HeaderMap {
-        &self.parts.headers
-    }
-
-    pub(crate) fn extensions_mut(&mut self) -> &mut http::Extensions {
-        &mut self.parts.extensions
-    }
-}
 
 /// The future of one check.
 pub(super) type Checking<'a> = Pin<Box<dyn Future<Output = Result<(), Status>> + 'a>>;

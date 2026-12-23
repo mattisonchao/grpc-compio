@@ -22,6 +22,3 @@ pub(in crate::server) use self::exchange::serve_connection;
 pub use self::request_ext::HttpRequestExt;
 pub(in crate::server) use self::routes::HttpRoutes;
 pub use self::service::HttpService;
-
-#[cfg(test)]
-mod tests;

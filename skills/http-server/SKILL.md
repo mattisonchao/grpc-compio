@@ -118,8 +118,25 @@ does a gRPC one.
 `authenticate` takes the same value as `Server::authenticate`, so one check
 guards both servers of a slot. It runs before the path is looked up, so a
 caller it refuses doesn't learn which paths exist. What it adds to the
-request's extensions (an identity, say) is there for the service. A refusal
-is answered as follows:
+request's extensions (an identity, say) is there for the service.
+
+```rust
+let check = Tokens::new(keys); // impl Authenticate + Clone
+let control = Slot::new("control")
+    .add_server({
+        let check = check.clone();
+        move |_slot| Server::builder().listen(grpc_addr).authenticate(check.clone()).add_service(control_service())
+    })
+    .add_server(move |_slot| {
+        HttpServer::builder()
+            .listen(http_addr)
+            .authenticate(check.clone())
+            .add_service("/shards", shards_page())
+    })
+    .serve();
+```
+
+A refusal is answered as follows:
 
 | The check's status | HTTP answer |
 |---|---|
