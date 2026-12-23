@@ -1,0 +1,153 @@
+name: CI – Benchmark
+
+# The benchmark server of this commit against the last release (the newest
+# `v*` tag before it), both driven by ONE client build, the release's
+# (`just bench-versions`: benches/versions.sh with CLIENT=base, then
+# benches/regress.sh's paired, interleaved rounds), so only the servers
+# differ. A workload whose throughput or p99 latency is worse past
+# regress.sh's thresholds in nearly every round is a regression: the run
+# fails, and on main or a release branch it opens (or comments on) an issue
+# labeled performance-regression.
+#
+# Not a required check: shared runners are noisy, so a result is a flag to
+# look at, not a verdict. Runs on pushes to main and release branches that
+# change code, on pull requests labeled `benchmark`, and by hand. The
+# nightly benchmarks (bench-nightly.yml) compare each night's head with the
+# previous night's and run the tonic and gRPC C++ comparisons.
+on:
+  push:
+    branches: [main, "release/**"]
+    paths-ignore: ["**.md", "assets/**", "LICENSE"]
+  pull_request:
+    types: [opened, synchronize, reopened, labeled]
+  workflow_dispatch:
+    inputs:
+      base:
+        description: Base ref (default the newest v* tag before this commit)
+        default: ""
+      rounds:
+        description: Paired rounds
+        default: "8"
+
+concurrency:
+  group: benchmark-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/heads/release/') }}
+
+permissions:
+  contents: read
+  issues: write
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  benchmark:
+    name: benchmark against the last release
+    if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'benchmark')
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    env:
+      # Both builds share one target directory, so the dependencies build once.
+      CARGO_TARGET_DIR: ${{ github.workspace }}/target-bench
+      OUT: ${{ github.workspace }}/bench-out
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # The release tags, and the base's tree for its worktree.
+          fetch-depth: 0
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: just@1.40.0
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: benchmark
+          workspaces: ". -> target-bench"
+          save-if: ${{ github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/release/') }}
+
+      - name: Pick the base
+        id: base
+        env:
+          BASE_INPUT: ${{ inputs.base }}
+        run: |
+          base=${BASE_INPUT}
+          if [ -z "${base}" ]; then
+            # Before HEAD: a release commit's own tag is not its base.
+            base=$(git describe --tags --abbrev=0 --match 'v*' HEAD^)
+          fi
+          sha=$(git rev-parse "${base}^{commit}")
+          echo "ref=${base}" >> "$GITHUB_OUTPUT"
+          echo "sha=${sha}" >> "$GITHUB_OUTPUT"
+          echo "base ${base} (${sha}), head $(git rev-parse HEAD)"
+
+      # The release's binaries (its client drives both servers) only change
+      # with the toolchain, so they are kept between runs.
+      - name: Restore the base build
+        uses: actions/cache@v6
+        with:
+          path: bench-out/bin/
+          key: bench-base-${{ runner.os }}-${{ runner.arch }}-${{ steps.base.outputs.sha }}-${{ hashFiles('rust-toolchain.toml') }}
+
+      - name: Compare with the release
+        id: compare
+        env:
+          CLIENT: base
+          ROUNDS: ${{ inputs.rounds || '8' }}
+          # A runner has nothing else running; don't refuse on its load.
+          MAX_LOAD: "0"
+        run: |
+          set +e
+          just bench-versions "${{ steps.base.outputs.ref }}" HEAD
+          status=$?
+          echo "status=${status}" >> "$GITHUB_OUTPUT"
+          # The head's binaries are new each run; keep only the base's in the cache.
+          head=$(git rev-parse HEAD)
+          rm -rf "bench-out/bin/${head:0:12}"
+          exit 0
+
+      - name: Summary
+        if: always()
+        run: |
+          {
+            echo "### Head $(git rev-parse HEAD) against ${{ steps.base.outputs.ref }} (${{ steps.base.outputs.sha }}), one client build (the base's)"
+            echo
+            cat bench-out/*-*/compare.md 2>/dev/null || echo "No comparison: the run broke before measuring (see the log)."
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: benchmark
+          path: |
+            bench-out/*-*/
+            !bench-out/bin/
+
+      - name: Flag a regression
+        # regress.sh exits 1 on a regression, with a compare.md; without one
+        # it broke itself, which fails the run without an issue.
+        if: steps.compare.outputs.status == '1' && github.event_name == 'push' && hashFiles('bench-out/*-*/compare.md') != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          body=$(mktemp)
+          {
+            echo "CI – Benchmark: $(git rev-parse HEAD) on ${GITHUB_REF_NAME} against ${{ steps.base.outputs.ref }}"
+            echo "(run ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }})."
+            echo
+            cat bench-out/*-*/compare.md
+          } > "$body"
+          gh label create performance-regression --color B60205 \
+            --description "Flagged by the benchmarks" 2>/dev/null || true
+          open=$(gh issue list --label performance-regression --state open --json number --jq '.[0].number')
+          if [ -n "$open" ]; then
+            gh issue comment "$open" --body-file "$body"
+          else
+            gh issue create --title "Performance regression flagged by the benchmarks" \
+              --label performance-regression --body-file "$body"
+          fi
+
+      - name: Fail on a regression
+        if: steps.compare.outputs.status != '0'
+        run: |
+          echo "benches/versions.sh exited ${{ steps.compare.outputs.status }}: a regression (1) or a broken run; see the summary." >&2
+          exit 1
