@@ -132,10 +132,11 @@ impl RemoteTarget {
     #[cfg_attr(not(feature = "server"), allow(dead_code))]
     pub(crate) fn to_status(&self) -> Status {
         let mut metadata = MetadataMap::new();
+        // An authority, a decimal and lowercase hexadecimal are all
+        // visible ASCII, which every header value may hold.
         let mut put = |name, value: String| {
-            if let Ok(value) = MetadataValue::try_from(value) {
-                metadata.insert(name, value);
-            }
+            let value = MetadataValue::try_from(value).expect("visible ASCII is a valid value");
+            metadata.insert(name, value);
         };
         put(TO, self.addr.to_string());
         if let Some(slot) = self.slot {
