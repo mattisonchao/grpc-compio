@@ -350,7 +350,6 @@ mod transport;
 
 pub(super) use self::dispatch::*;
 pub(super) use self::prepare::*;
-pub(super) use self::serve::Prepared;
 
 #[cfg(test)]
 mod tests;

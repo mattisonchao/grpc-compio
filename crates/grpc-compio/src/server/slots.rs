@@ -25,6 +25,7 @@ mod mailbox;
 mod names;
 mod post;
 mod run;
+mod server;
 mod set;
 mod sockets;
 mod stats;
@@ -42,6 +43,7 @@ pub use self::into::{IntoMailbox, IntoServer};
 use self::mailbox::{Mail, MailMaker};
 pub use self::mailbox::{MailError, MailErrorKind, Mailbox, MailboxRef};
 use self::run::{ServerMaker, SlotPlan};
+pub(super) use self::server::{Prepared, Serving, Signal, SlotServer};
 use self::set::Set;
 pub use self::stats::{SlotStats, SlotsStats};
 
@@ -49,7 +51,7 @@ pub use self::stats::{SlotStats, SlotsStats};
 type Joins = Box<dyn FnOnce() -> Result<bridge::End, Error>>;
 
 /// A server closure, run once on each slot.
-type SharedMaker<M> = Arc<dyn Fn(SlotContext<M>) -> into::Making<super::Router> + Send + Sync>;
+type SharedMaker<M> = Arc<dyn Fn(SlotContext<M>) -> into::Making<server::AnyServer> + Send + Sync>;
 
 /// Servers on several slots, each slot one OS thread with one compio
 /// runtime.

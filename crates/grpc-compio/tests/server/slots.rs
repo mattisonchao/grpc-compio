@@ -314,7 +314,7 @@ fn a_blocked_slot_does_not_hold_the_error_back() {
                         std::thread::sleep(Duration::from_secs(60));
                     }
                     set(&blocked).await;
-                    Err("slot 1 fails".into())
+                    Err::<Router, _>("slot 1 fails".into())
                 }
             })
             .serve();

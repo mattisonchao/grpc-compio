@@ -3,7 +3,7 @@
 
 use super::*;
 use crate::routing::{Lane, Slot};
-use crate::server::slots::{Gate, Shape, Sockets};
+use crate::server::slots::{Gate, Prepared, Serving, Shape, Signal, SlotServer, Sockets};
 
 /// A listener or socket in the server's settings, for the one server that
 /// serves on it.
@@ -45,28 +45,44 @@ impl<T> fmt::Debug for Handover<T> {
     }
 }
 
+impl SlotServer for Router {
+    fn prepare(mut self: Box<Self>, slot: &Slot, index: usize) -> Result<Box<dyn Prepared>, Error> {
+        self.routes.slot.set_slot(slot, Lane::new(index));
+        let (bound, shape) = self.prepare_sockets()?;
+        Ok(Box::new(Ready {
+            router: *self,
+            bound,
+            shape,
+        }))
+    }
+}
+
 /// A server of a slot, ready for its sockets.
-pub(in crate::server) struct Prepared {
+struct Ready {
     router: Router,
     bound: Bound,
     shape: Option<Shape>,
 }
 
-impl Prepared {
-    /// What it needs bound; `None` if it has its own.
-    pub(in crate::server) fn shape(&self) -> Option<Shape> {
+impl Prepared for Ready {
+    fn shape(&self) -> Option<Shape> {
         self.shape
     }
 
-    pub(in crate::server) fn shutdown_grace(&self) -> Option<Duration> {
+    fn shutdown_grace(&self) -> Option<Duration> {
         self.router.config.shutdown_grace
     }
 
-    /// Serves on `sockets` once `gate` opens, until `signal`.
-    pub(in crate::server) async fn serve(
+    fn serve(self: Box<Self>, sockets: Option<Sockets>, signal: Signal, gate: Gate) -> Serving {
+        Box::pin(self.serve_on(sockets, signal, gate))
+    }
+}
+
+impl Ready {
+    async fn serve_on(
         self,
         sockets: Option<Sockets>,
-        signal: impl Future<Output = Option<Duration>>,
+        signal: Signal,
         gate: Gate,
     ) -> Result<(), Error> {
         let (router, mut bound) = (self.router, self.bound);
@@ -135,22 +151,6 @@ impl Router {
             self.bind(shape, &mut bound).await?;
         }
         self.run(bound, no_override(signal), Gate::default()).await
-    }
-
-    /// This server, checked, to serve as `slot`'s `index`th with the sockets
-    /// it needs.
-    pub(in crate::server) fn prepare(
-        mut self,
-        slot: &Slot,
-        index: usize,
-    ) -> Result<Prepared, Error> {
-        self.routes.slot.set_slot(slot, Lane::new(index));
-        let (bound, shape) = self.prepare_sockets()?;
-        Ok(Prepared {
-            router: self,
-            bound,
-            shape,
-        })
     }
 
     /// The application's own sockets, and what is left to bind; checks the

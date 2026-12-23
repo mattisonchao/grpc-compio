@@ -14,13 +14,12 @@ use super::context::SlotContext;
 use super::gate::Gate;
 use super::into::Making;
 use super::mailbox::{Running, Starter};
+use super::server::{AnyServer, Prepared};
 use super::set::{Phase, Set, Stop};
 use super::watching::Watching;
 use crate::BoxError;
 use crate::routing::{Slot as RoutingSlot, SlotId};
 use crate::rt;
-use crate::server::Router;
-use crate::server::builder::Prepared;
 use crate::server::redirect::InboxHold;
 use crate::transport::Error;
 
@@ -28,7 +27,7 @@ use crate::transport::Error;
 const CLEAN_UP: Duration = Duration::from_secs(5);
 
 /// An `add_server` closure, for one slot.
-pub(super) type ServerMaker<M> = Box<dyn FnOnce(SlotContext<M>) -> Making<Router> + Send>;
+pub(super) type ServerMaker<M> = Box<dyn FnOnce(SlotContext<M>) -> Making<AnyServer> + Send>;
 
 /// What one slot is to run.
 pub(super) struct SlotPlan<M> {
@@ -287,17 +286,17 @@ async fn serve<M: 'static>(
     let making = async {
         let mut servers = Vec::with_capacity(makers.len());
         for (index, make) in makers.into_iter().enumerate() {
-            let router = make(context.clone()).await.map_err(into_error)?;
-            servers.push(router.prepare(context.routing(), index)?);
+            let server = make(context.clone()).await.map_err(into_error)?;
+            servers.push(server.0.prepare(context.routing(), index)?);
         }
-        Ok::<Vec<Prepared>, Error>(servers)
+        Ok::<Vec<Box<dyn Prepared>>, Error>(servers)
     };
     let Some(servers) = set.unless_stopped(set.warning(slot, making)).await else {
         return Ok(());
     };
     let servers = servers?;
-    grace.set(servers.first().and_then(Prepared::shutdown_grace));
-    let shapes = servers.iter().map(Prepared::shape).collect();
+    grace.set(servers.first().and_then(|first| first.shutdown_grace()));
+    let shapes = servers.iter().map(|server| server.shape()).collect();
     let Some(sockets) = set.sockets(slot, shapes).await? else {
         return Ok(());
     };
@@ -317,11 +316,11 @@ fn serve_one(
     set: &Arc<Set>,
     slot: usize,
     index: usize,
-    server: Prepared,
+    server: Box<dyn Prepared>,
     sockets: Option<Sockets>,
 ) -> impl Future<Output = Result<(), Error>> + use<> {
     let signal = set.clone().stopping(index, server.shutdown_grace());
-    server.serve(sockets, signal, Gate::new(set, slot))
+    server.serve(sockets, Box::pin(signal), Gate::new(set, slot))
 }
 
 /// Waits for every server of slot `id` to stop. The first error stops the
