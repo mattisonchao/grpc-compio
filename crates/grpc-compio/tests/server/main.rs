@@ -29,6 +29,8 @@ mod http1_dispatch;
 #[cfg(feature = "http1")]
 mod http1_exchange;
 #[cfg(feature = "http1")]
+mod http1_head_length;
+#[cfg(feature = "http1")]
 mod http1_serving;
 mod http_adapter;
 mod interceptor;

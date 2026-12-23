@@ -1,3 +1,8 @@
+//! The exchange's state on its own: what hyper gets of the call's response,
+//! and what the call hears of hyper. The request body (hyper's `Incoming`)
+//! has no constructor outside hyper, so its paths run on the wire, in the
+//! server's tests.
+
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::task::Wake;
@@ -25,176 +30,181 @@ fn wakes(count: &Count) -> usize {
     count.0.load(Ordering::Relaxed)
 }
 
-/// What the connection task would write next.
-fn written(exchange: &Exchange) -> (Vec<u8>, Option<bool>) {
-    let mut cx = Context::from_waker(Waker::noop());
-    let mut taken = Vec::new();
-    let finished = match exchange.poll_response(&mut cx, &mut taken) {
-        Poll::Ready(finished) => Some(finished),
-        Poll::Pending => None,
+/// A stream for a request with `method` whose body has already ended.
+fn exchange(method: &Method) -> (ResponseFuture, H1ServerStream) {
+    let state = Rc::new(RefCell::new(State::default()));
+    let stream = H1ServerStream {
+        state: state.clone(),
+        body: None,
+        leftover: Leftover::default(),
+        head_only: method == Method::HEAD,
     };
-    (taken.concat(), finished)
+    (ResponseFuture(state), stream)
+}
+
+fn noop() -> Context<'static> {
+    Context::from_waker(Waker::noop())
+}
+
+/// The head hyper gets, once there is one.
+fn head(response: &mut ResponseFuture) -> Poll<Result<Response<H1Body>, Aborted>> {
+    Pin::new(response).poll(&mut noop())
+}
+
+/// The body's frames until it waits or ends, and whether it ended.
+fn frames(body: &mut H1Body) -> (Vec<u8>, Option<bool>) {
+    let mut data = Vec::new();
+    loop {
+        match Pin::new(&mut *body).poll_frame(&mut noop()) {
+            Poll::Ready(Some(Ok(frame))) => {
+                data.extend_from_slice(&frame.into_data().expect("only data"));
+            }
+            Poll::Ready(Some(Err(Aborted))) => return (data, Some(false)),
+            Poll::Ready(None) => return (data, Some(true)),
+            Poll::Pending => return (data, None),
+        }
+    }
 }
 
 #[test]
-fn carries_the_request_body_and_its_window() {
-    let (exchange, mut stream) = pair(Version::HTTP_11, false);
-    let (count, call) = waker();
-    let mut cx = Context::from_waker(&call);
-    assert!(stream.poll_data(&mut cx).is_pending());
-    exchange.push_body(Bytes::from_static(b"abcd"));
-    assert_eq!(wakes(&count), 1);
-
-    let (conn_count, conn) = waker();
-    let mut conn_cx = Context::from_waker(&conn);
-    assert!(exchange.poll_room(&mut conn_cx, 8).is_ready());
-    assert!(exchange.poll_room(&mut conn_cx, 4).is_pending());
-    assert_eq!(
-        stream.poll_data(&mut cx),
-        Poll::Ready(Some(Ok(Bytes::from_static(b"abcd"))))
-    );
-    stream.release_capacity(4);
-    assert_eq!(wakes(&conn_count), 1);
-    assert!(exchange.poll_room(&mut conn_cx, 4).is_ready());
-    // More given back than held is harmless.
-    stream.release_capacity(100);
-
-    exchange.end_body();
-    assert_eq!(stream.poll_data(&mut cx), Poll::Ready(None));
-}
-
-/// HTTP/1.1 has no stream resets: a reset aborts the exchange, so the
-/// connection closes, and the call can send nothing more.
-#[test]
-fn a_reset_aborts_the_exchange() {
-    let (exchange, mut stream) = pair(Version::HTTP_11, false);
-    let (count, connection) = waker();
-    let mut cx = Context::from_waker(&connection);
-    assert!(!exchange.aborted());
-    assert!(exchange.poll_room(&mut cx, 0).is_pending());
-    stream.send_headers(Response::new(()), false).unwrap();
-    stream.reset(8);
-    assert!(exchange.aborted());
-    assert!(wakes(&count) >= 1);
-    assert_eq!(stream.finish_body(), Err(StreamGone));
-}
-
-#[test]
-fn a_lost_connection_resets_the_call() {
-    let (exchange, mut stream) = pair(Version::HTTP_11, false);
-    let (count, call) = waker();
-    let mut cx = Context::from_waker(&call);
-    assert!(stream.poll_reset(&mut cx).is_pending());
-    exchange.gone();
-    assert_eq!(wakes(&count), 1);
-    assert!(stream.poll_reset(&mut cx).is_ready());
-    assert_eq!(
-        stream.poll_data(&mut cx),
-        Poll::Ready(Some(Err(StreamGone)))
-    );
-    assert_eq!(
-        stream.send_headers(Response::new(()), false),
-        Err(StreamGone)
-    );
-    assert!(matches!(
-        stream.poll_capacity(&mut cx, 1),
-        Poll::Ready(Err(StreamGone))
-    ));
-    assert_eq!(
-        stream.send_data(Chunk::raw(Bytes::from_static(b"x"))),
-        Err(StreamGone)
-    );
-    assert_eq!(stream.finish_body(), Err(StreamGone));
-}
-
-#[test]
-fn writes_a_chunked_response_with_trailers() {
-    let (exchange, mut stream) = pair(Version::HTTP_11, false);
-    assert_eq!(written(&exchange), (Vec::new(), None));
+fn a_streamed_response_goes_to_hyper_without_framing_headers() {
+    let (mut response, mut stream) = exchange(&Method::POST);
+    assert!(head(&mut response).is_pending());
     // Nothing goes before the head.
     assert_eq!(
         stream.send_data(Chunk::raw(Bytes::from_static(b"x"))),
         Err(StreamGone)
     );
     assert_eq!(stream.finish_body(), Err(StreamGone));
-
-    let mut head = Response::new(());
-    head.headers_mut().insert(
-        "content-type",
-        HeaderValue::from_static("application/grpc-web"),
-    );
-    stream.send_headers(head, false).unwrap();
+    let mut sent = Response::new(());
+    for (name, value) in [
+        ("content-type", "application/grpc-web"),
+        ("content-length", "9"),
+        ("transfer-encoding", "chunked"),
+        ("connection", "close"),
+    ] {
+        sent.headers_mut()
+            .insert(name, HeaderValue::from_static(value));
+    }
+    stream.send_headers(sent, false).unwrap();
     assert_eq!(
         stream.send_headers(Response::new(()), false),
         Err(StreamGone)
     );
+    let Poll::Ready(Ok(got)) = head(&mut response) else {
+        panic!("the head is out");
+    };
+    assert_eq!(got.headers().len(), 1);
+    let mut body = got.into_body();
+    assert_eq!(body.size_hint().exact(), None);
     stream
         .send_data(Chunk::raw(Bytes::from_static(b"hello")))
         .unwrap();
-    // An empty chunk would end the body: it is skipped.
     stream.send_data(Chunk::raw(Bytes::new())).unwrap();
-    let mut trailers = HeaderMap::new();
-    trailers.insert("grpc-status", HeaderValue::from_static("0"));
-    stream.send_trailers(trailers).unwrap();
+    assert!(!body.is_end_stream());
+    assert_eq!(frames(&mut body), (b"hello".to_vec(), None));
+    stream.send_trailers(HeaderMap::new()).unwrap();
     assert_eq!(stream.finish_body(), Err(StreamGone));
-    let (bytes, finished) = written(&exchange);
-    assert_eq!(
-        String::from_utf8(bytes).unwrap(),
-        "HTTP/1.1 200 OK\r\ncontent-type: application/grpc-web\r\ntransfer-encoding: chunked\r\n\r\n5\r\nhello\r\n0\r\ngrpc-status: 0\r\n\r\n"
-    );
-    assert_eq!(finished, Some(true));
-    assert!(!exchange.closes());
-    // Ended stays ended.
-    assert_eq!(written(&exchange), (Vec::new(), Some(true)));
+    assert!(body.is_end_stream());
+    assert_eq!(frames(&mut body), (Vec::new(), Some(true)));
+    // All of it went: the call hears nothing.
+    drop(body);
+    drop(response);
+    assert!(stream.poll_reset(&mut noop()).is_pending());
 }
 
 #[test]
-fn an_http10_client_gets_a_body_until_close() {
-    let (exchange, mut stream) = pair(Version::HTTP_10, true);
-    stream.send_headers(Response::new(()), false).unwrap();
+fn a_known_body_has_its_exact_length() {
+    let (mut response, mut stream) = exchange(&Method::GET);
     stream
-        .send_data(Chunk::raw(Bytes::from_static(b"data")))
+        .send_response(Response::new(()), Bytes::from_static(b"pong"), false)
         .unwrap();
-    stream.finish_body().unwrap();
-    let (bytes, finished) = written(&exchange);
     assert_eq!(
-        String::from_utf8(bytes).unwrap(),
-        "HTTP/1.1 200 OK\r\nconnection: close\r\n\r\ndata"
+        stream.send_response(Response::new(()), Bytes::new(), false),
+        Err(StreamGone)
     );
-    assert_eq!(finished, Some(true));
-    assert!(exchange.closes());
-    let (exchange, mut stream) = pair(Version::HTTP_10, false);
-    stream.send_headers(Response::new(()), false).unwrap();
-    // Without `connection: close`, the framing still closes it.
-    assert!(exchange.closes());
-}
+    let Poll::Ready(Ok(got)) = head(&mut response) else {
+        panic!("the head is out");
+    };
+    assert!(got.headers().is_empty());
+    let mut body = got.into_body();
+    assert_eq!(body.size_hint().exact(), Some(4));
+    assert_eq!(frames(&mut body), (b"pong".to_vec(), Some(true)));
 
-#[test]
-fn a_whole_response_in_its_head_and_a_closing_server() {
-    let (exchange, mut stream) = pair(Version::HTTP_11, false);
-    exchange.close_after();
-    let mut head = Response::new(());
-    *head.status_mut() = StatusCode::HTTP_VERSION_NOT_SUPPORTED;
-    stream.send_headers(head, true).unwrap();
-    let mut cx = Context::from_waker(Waker::noop());
+    // A whole head, as for a trailers-only answer: an empty known body.
+    let (mut response, mut stream) = exchange(&Method::POST);
+    stream.send_headers(Response::new(()), true).unwrap();
+    let mut cx = noop();
     assert!(matches!(
         stream.poll_capacity(&mut cx, 1),
         Poll::Ready(Err(StreamGone))
     ));
-    assert_eq!(stream.send_trailers(HeaderMap::new()), Err(StreamGone));
-    let (bytes, finished) = written(&exchange);
-    assert_eq!(
-        String::from_utf8(bytes).unwrap(),
-        "HTTP/1.1 505 HTTP Version Not Supported\r\ncontent-length: 0\r\nconnection: close\r\n\r\n"
-    );
-    assert_eq!(finished, Some(true));
-    assert!(exchange.closes());
+    let Poll::Ready(Ok(got)) = head(&mut response) else {
+        panic!("the head is out");
+    };
+    let body = got.into_body();
+    assert_eq!(body.size_hint().exact(), Some(0));
+    assert!(body.is_end_stream());
+}
+
+/// The answer to a `HEAD` says its length in the head, as hyper writes
+/// none for a body it doesn't send; 1xx, 204 and 304 say none.
+#[test]
+fn a_head_only_answer_says_its_length() {
+    let length = |response: &mut ResponseFuture| {
+        let Poll::Ready(Ok(got)) = head(response) else {
+            panic!("the head is out");
+        };
+        let length = got.headers().get("content-length").cloned();
+        let mut body = got.into_body();
+        assert_eq!(frames(&mut body), (Vec::new(), Some(true)));
+        length
+    };
+    let (mut response, mut stream) = exchange(&Method::HEAD);
+    stream
+        .send_response(Response::new(()), Bytes::from_static(b"pong"), false)
+        .unwrap();
+    assert_eq!(length(&mut response), Some(HeaderValue::from(4)));
+
+    let (mut response, mut stream) = exchange(&Method::GET);
+    let mut sized = Response::new(());
+    sized
+        .headers_mut()
+        .insert("content-length", HeaderValue::from(1234));
+    stream.send_response(sized, Bytes::new(), true).unwrap();
+    assert_eq!(length(&mut response), Some(HeaderValue::from(1234)));
+
+    let (mut response, mut stream) = exchange(&Method::HEAD);
+    let mut no_content = Response::new(());
+    *no_content.status_mut() = StatusCode::NO_CONTENT;
+    stream
+        .send_response(no_content, Bytes::from_static(b"x"), false)
+        .unwrap();
+    assert_eq!(length(&mut response), None);
+
+    // A call answering `HEAD`: what it sends after the head stays back,
+    // and hyper dropping the body doesn't reset it.
+    let (mut response, mut stream) = exchange(&Method::HEAD);
+    stream.send_headers(Response::new(()), false).unwrap();
+    let Poll::Ready(Ok(got)) = head(&mut response) else {
+        panic!("the head is out");
+    };
+    drop(got);
+    stream
+        .send_data(Chunk::raw(Bytes::from_static(b"hello")))
+        .unwrap();
+    assert!(stream.poll_reset(&mut noop()).is_pending());
+    stream.finish_body().unwrap();
 }
 
 #[test]
 fn sends_wait_while_too_much_is_queued() {
-    let (exchange, mut stream) = pair(Version::HTTP_11, false);
+    let (mut response, mut stream) = exchange(&Method::POST);
     stream.send_headers(Response::new(()), false).unwrap();
+    let Poll::Ready(Ok(got)) = head(&mut response) else {
+        panic!("the head is out");
+    };
+    let mut body = got.into_body();
     let (count, call) = waker();
     let mut cx = Context::from_waker(&call);
     let big = Bytes::from(vec![b'x'; MAX_QUEUED_RESPONSE]);
@@ -204,30 +214,120 @@ fn sends_wait_while_too_much_is_queued() {
     ));
     stream.send_data(Chunk::raw(big)).unwrap();
     assert!(stream.poll_capacity(&mut cx, 1).is_pending());
-    let (bytes, finished) = written(&exchange);
-    assert!(bytes.len() > MAX_QUEUED_RESPONSE);
-    assert_eq!(finished, Some(false));
+    let (data, ended) = frames(&mut body);
+    assert_eq!((data.len(), ended), (MAX_QUEUED_RESPONSE, None));
     assert_eq!(wakes(&count), 1);
     assert!(matches!(
         stream.poll_capacity(&mut cx, 1),
         Poll::Ready(Ok(()))
     ));
-    // With nothing queued, the connection task waits for the call.
+    // hyper waits for the call, and hears when it sends.
     let (conn_count, conn) = waker();
-    let mut conn_cx = Context::from_waker(&conn);
     assert!(
-        exchange
-            .poll_response(&mut conn_cx, &mut Vec::new())
+        Pin::new(&mut body)
+            .poll_frame(&mut Context::from_waker(&conn))
             .is_pending()
     );
     stream.finish_body().unwrap();
     assert_eq!(wakes(&conn_count), 1);
 }
 
+/// HTTP/1.1 has no stream resets: a reset fails hyper's response, before
+/// or after its head, so the connection closes.
 #[test]
-fn nothing_empty_is_queued() {
-    let mut state = State::default();
-    state.push_out(Bytes::new());
-    assert!(state.out.is_empty());
-    assert_eq!(state.queued, 0);
+fn a_reset_fails_the_response() {
+    let (mut response, mut stream) = exchange(&Method::POST);
+    let (count, conn) = waker();
+    assert!(
+        Pin::new(&mut response)
+            .poll(&mut Context::from_waker(&conn))
+            .is_pending()
+    );
+    stream.reset(8);
+    assert_eq!(wakes(&count), 1);
+    assert!(matches!(head(&mut response), Poll::Ready(Err(Aborted))));
+    assert_eq!(Aborted.to_string(), "the call reset its stream");
+
+    let (mut response, mut stream) = exchange(&Method::POST);
+    stream.send_headers(Response::new(()), false).unwrap();
+    let Poll::Ready(Ok(got)) = head(&mut response) else {
+        panic!("the head is out");
+    };
+    let mut body = got.into_body();
+    stream.reset(8);
+    assert_eq!(frames(&mut body), (Vec::new(), Some(false)));
+    assert_eq!(stream.finish_body(), Err(StreamGone));
+}
+
+/// A call that ends without finishing its response fails it, as a reset
+/// does.
+#[test]
+fn a_dropped_call_fails_the_response() {
+    let (mut response, mut stream) = exchange(&Method::POST);
+    stream.send_headers(Response::new(()), false).unwrap();
+    drop(stream);
+    let Poll::Ready(Ok(got)) = head(&mut response) else {
+        panic!("the head is out");
+    };
+    assert_eq!(frames(&mut got.into_body()), (Vec::new(), Some(false)));
+}
+
+/// hyper dropping the response before it is all out is the client gone:
+/// the call sees a reset, and can send nothing more.
+#[test]
+fn a_lost_response_resets_the_call() {
+    // Before the head.
+    let (response, mut stream) = exchange(&Method::POST);
+    let (count, call) = waker();
+    let mut cx = Context::from_waker(&call);
+    assert!(stream.poll_reset(&mut cx).is_pending());
+    drop(response);
+    assert_eq!(wakes(&count), 1);
+    assert!(stream.poll_reset(&mut cx).is_ready());
+    assert_eq!(stream.poll_data(&mut cx), Poll::Ready(None));
+    assert_eq!(
+        stream.send_headers(Response::new(()), false),
+        Err(StreamGone)
+    );
+    assert_eq!(
+        stream.send_response(Response::new(()), Bytes::new(), false),
+        Err(StreamGone)
+    );
+
+    // With the head sent but not taken.
+    let (response, mut stream) = exchange(&Method::POST);
+    stream.send_headers(Response::new(()), false).unwrap();
+    drop(response);
+    assert!(stream.poll_reset(&mut noop()).is_ready());
+
+    // Mid-body.
+    let (mut response, mut stream) = exchange(&Method::POST);
+    stream.send_headers(Response::new(()), false).unwrap();
+    let Poll::Ready(Ok(got)) = head(&mut response) else {
+        panic!("the head is out");
+    };
+    drop(got);
+    drop(response);
+    assert!(stream.poll_reset(&mut noop()).is_ready());
+    assert!(matches!(
+        stream.poll_capacity(&mut noop(), 1),
+        Poll::Ready(Err(StreamGone))
+    ));
+    assert_eq!(
+        stream.send_data(Chunk::raw(Bytes::from_static(b"x"))),
+        Err(StreamGone)
+    );
+    assert_eq!(stream.finish_body(), Err(StreamGone));
+    // Gone wins over the window: the call isn't left waiting.
+    stream.release_capacity(1);
+}
+
+/// With nothing to read past, the connection task waits to be told.
+#[test]
+fn a_leftover_waits_for_a_body() {
+    let leftover = Leftover::default();
+    let (count, conn) = waker();
+    leftover.poll_read_past(&mut Context::from_waker(&conn), 10);
+    assert_eq!(wakes(&count), 0);
+    assert!(leftover.0.borrow().connection.is_some());
 }

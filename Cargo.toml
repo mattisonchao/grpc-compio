@@ -61,6 +61,9 @@ hickory-proto = { version = "0.26.4", default-features = false, features = ["std
 httparse = "1"
 hdrhistogram = { version = "7", default-features = false }
 http = "1"
+http-body = "1"
+# HTTP/1.1 on the server only, for the `http1` feature: no client, no HTTP/2.
+hyper = { version = "1.13", default-features = false, features = ["server", "http1"] }
 libc = "0.2"
 opentelemetry = { version = "0.33", default-features = false }
 opentelemetry_sdk = { version = "0.33", default-features = false }

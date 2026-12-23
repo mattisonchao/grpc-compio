@@ -31,6 +31,8 @@ struct Script {
     reads: VecDeque<io::Result<Vec<u8>>>,
     writes: Writes,
     written: Vec<u8>,
+    /// After `reads`, wait (a client that stays) rather than end.
+    stays: bool,
 }
 
 impl Script {
@@ -39,6 +41,7 @@ impl Script {
             reads: reads.into_iter().collect(),
             writes,
             written: Vec::new(),
+            stays: false,
         }
     }
 }
@@ -55,6 +58,7 @@ impl AsyncRead for Script {
                 Poll::Ready(Ok(()))
             }
             Some(Err(error)) => Poll::Ready(Err(error)),
+            None if self.stays => Poll::Pending,
             None => Poll::Ready(Ok(())),
         }
     }
@@ -117,6 +121,10 @@ async fn run(mut script: Script, config: Config) -> Vec<u8> {
 const REQUEST: &[u8] =
     b"POST /pkg.Svc/Call HTTP/1.1\r\nHost: h\r\nContent-Type: application/grpc\r\n\r\n";
 
+/// A request after which the connection closes.
+const CLOSING: &[u8] =
+    b"POST /pkg.Svc/Call HTTP/1.1\r\nHost: h\r\nContent-Type: application/grpc\r\nConnection: close\r\n\r\n";
+
 fn reset() -> io::Error {
     io::ErrorKind::ConnectionReset.into()
 }
@@ -133,7 +141,7 @@ fn a_read_failure_before_a_request_closes() {
 fn a_write_failure_closes() {
     rt::test(|| async {
         for writes in [Writes::Fail, Writes::Zero] {
-            let script = Script::new([Ok(REQUEST.to_vec())], writes);
+            let script = Script::new([Ok(CLOSING.to_vec())], writes);
             assert!(run(script, Config::default()).await.is_empty());
         }
     });
@@ -172,14 +180,22 @@ fn too_much_unread_body_closes() {
 #[test]
 fn short_writes_still_send_everything() {
     rt::test(|| async {
-        let written = run(
-            Script::new([Ok(REQUEST.to_vec())], Writes::Trickle),
-            Config::default(),
-        )
-        .await;
+        let mut script = Script::new([Ok(CLOSING.to_vec())], Writes::Trickle);
+        script.stays = true;
+        let written = run(script, Config::default()).await;
         assert_eq!(
             written,
-            b"HTTP/1.1 505 HTTP Version Not Supported\r\ncontent-length: 0\r\n\r\n"
+            &b"HTTP/1.1 505 HTTP Version Not Supported\r\nconnection: close\r\ncontent-length: 0\r\n\r\n"[..]
         );
+    });
+}
+
+/// A client that closes its side right after its request has gone: the
+/// connection closes without an answer, as it would cancel a call.
+#[test]
+fn a_client_that_closes_after_its_request_gets_no_answer() {
+    rt::test(|| async {
+        let script = Script::new([Ok(REQUEST.to_vec())], Writes::Work);
+        assert!(run(script, Config::default()).await.is_empty());
     });
 }

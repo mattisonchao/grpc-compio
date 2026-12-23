@@ -1,52 +1,59 @@
-//! One request and its response on an HTTP/1.1 connection: what the
-//! connection task and the call's stream ([`H1ServerStream`]) pass each
-//! other.
+//! One request and its response on an HTTP/1.1 connection, between hyper
+//! and the call's stream ([`H1ServerStream`]).
 //!
-//! The connection task owns the socket. It puts the request body in, and
-//! takes the encoded response out to write; the stream does the opposite.
+//! hyper owns the connection. It hands over the request body
+//! ([`Incoming`]), which the call reads as it goes, and waits on a
+//! [`ResponseFuture`] for the head, then pulls the body from an [`H1Body`].
 //! Both sides are on one slot and never hold a borrow across an `.await`.
 
 use std::cell::RefCell;
 use std::collections::VecDeque;
+use std::pin::Pin;
 use std::rc::Rc;
 use std::task::{Context, Poll, Waker};
 
-use bytes::{Bytes, BytesMut};
-use http::{HeaderMap, Response, Version};
+use bytes::{Buf, Bytes};
+use http::header::{CONNECTION, CONTENT_LENGTH, TRANSFER_ENCODING};
+use http::{HeaderMap, HeaderValue, Method, Response};
+use http_body::{Body, Frame, SizeHint};
+use hyper::body::Incoming;
 
-use super::codec::{self, Framing};
 use crate::codec::Chunk;
+use crate::server::adapter::has_no_body;
 use crate::server::stream::{ServerStream, StreamGone};
 
-/// How much encoded response may wait to be written before the call's
-/// sends wait.
+/// How much response may wait for hyper before the call's sends wait.
 const MAX_QUEUED_RESPONSE: usize = 64 * 1024;
+
+/// Why hyper gets no response, or not the rest of one: the call reset its
+/// stream. HTTP/1.1 has no stream resets, so the connection closes.
+#[derive(Debug, thiserror::Error)]
+#[error("the call reset its stream")]
+pub(crate) struct Aborted;
 
 #[derive(Default)]
 struct State {
-    // The request body, connection to call.
-    body: VecDeque<Bytes>,
-    /// Request bytes the call holds and hasn't given back.
-    held: usize,
-    body_ended: bool,
-    /// The connection broke or the client closed it.
+    /// The connection broke, the client went away, or hyper dropped the
+    /// response before its end.
     gone: bool,
-    /// The call's task, waiting for body, room or a reset.
+    /// The call's task, waiting for request body, room or a reset.
     call: Option<Waker>,
 
-    // The response, call to connection.
+    /// The response head, until hyper takes it.
+    head: Option<Response<()>>,
+    head_sent: bool,
+    /// The body's length, when it is known as the head goes out.
+    length: Option<u64>,
+    /// Whether the response has a body on the wire: not for a `HEAD`
+    /// request, nor for a status without one.
+    has_body: bool,
     out: VecDeque<Bytes>,
     queued: usize,
-    head_sent: bool,
-    framing: Option<Framing>,
     /// The response is complete.
     finished: bool,
-    /// The connection closes after this response.
-    close: bool,
-    /// The call reset its stream: HTTP/1.1 has no stream resets, so the
-    /// connection closes now, the response unfinished.
+    /// The call reset its stream.
     aborted: bool,
-    /// The connection task, waiting for response bytes or given-back room.
+    /// hyper's task, waiting for the head or the body.
     connection: Option<Waker>,
 }
 
@@ -64,114 +71,199 @@ impl State {
     }
 
     fn push_out(&mut self, bytes: Bytes) {
-        if bytes.is_empty() {
+        if bytes.is_empty() || !self.has_body {
             return;
         }
         self.queued += bytes.len();
         self.out.push_back(bytes);
     }
+
+    /// hyper takes no more of the response: unless it had all it needed,
+    /// the call sees the client gone.
+    fn lost(&mut self) {
+        let complete = self.head_sent && (!self.has_body || self.finished && self.out.is_empty());
+        if !complete {
+            self.gone = true;
+            self.wake_call();
+        }
+    }
+
+    /// Queues `head` for hyper. Framing is hyper's to say, from the body
+    /// it gets, so the head's own framing headers go.
+    fn start_response(&mut self, mut head: Response<()>, head_only: bool) {
+        let headers = head.headers_mut();
+        headers.remove(CONTENT_LENGTH);
+        headers.remove(TRANSFER_ENCODING);
+        headers.remove(CONNECTION);
+        self.has_body = !head_only && !has_no_body(head.status());
+        self.head = Some(head);
+        self.head_sent = true;
+        self.wake_connection();
+    }
 }
 
-/// The connection task's end of an exchange.
-pub(crate) struct Exchange(Rc<RefCell<State>>);
+/// hyper's end of an exchange: the response head, once the call sends it.
+pub(crate) struct ResponseFuture(Rc<RefCell<State>>);
+
+/// The response body hyper writes.
+pub(crate) struct H1Body(Rc<RefCell<State>>);
 
 /// The call's end of an exchange: the [`ServerStream`] of a call over
 /// HTTP/1.1.
 pub(crate) struct H1ServerStream {
     state: Rc<RefCell<State>>,
-    /// HTTP/1.0 clients get a body that ends when the connection does.
-    version: Version,
+    /// The request body, until it ends.
+    body: Option<Incoming>,
+    /// Where a body the call leaves unread goes.
+    leftover: Leftover,
+    /// The request was `HEAD`: the response is its head alone.
+    head_only: bool,
 }
 
-/// A new exchange for a request of `version`; `close` when the connection
-/// closes after it.
-pub(crate) fn pair(version: Version, close: bool) -> (Exchange, H1ServerStream) {
-    let state = Rc::new(RefCell::new(State {
-        close,
-        ..State::default()
-    }));
-    (Exchange(state.clone()), H1ServerStream { state, version })
+/// A new exchange for a request with `method` and `body`; what the call
+/// leaves of the body goes to `leftover`.
+pub(crate) fn pair(
+    method: &Method,
+    body: Incoming,
+    leftover: &Leftover,
+) -> (ResponseFuture, H1ServerStream) {
+    let state = Rc::new(RefCell::new(State::default()));
+    let stream = H1ServerStream {
+        state: state.clone(),
+        body: Some(body),
+        leftover: leftover.clone(),
+        head_only: method == Method::HEAD,
+    };
+    (ResponseFuture(state), stream)
 }
 
-impl Exchange {
-    /// A piece of the request body arrived.
-    pub(crate) fn push_body(&self, data: Bytes) {
-        let mut state = self.0.borrow_mut();
-        state.held += data.len();
-        state.body.push_back(data);
-        state.wake_call();
+/// A request body its call left unread: the connection task reads past it,
+/// so that the next request can be read, up to a window; past that, it
+/// gives up and hyper closes the connection.
+#[derive(Clone, Default)]
+pub(crate) struct Leftover(Rc<RefCell<Unread>>);
+
+#[derive(Default)]
+struct Unread {
+    body: Option<Incoming>,
+    /// How much of it was read past.
+    discarded: usize,
+    /// The connection task, waiting for a body to read past.
+    connection: Option<Waker>,
+}
+
+impl Leftover {
+    /// Takes `body` to read past.
+    fn put(&self, body: Incoming) {
+        let mut unread = self.0.borrow_mut();
+        unread.body = Some(body);
+        unread.discarded = 0;
+        if let Some(waker) = unread.connection.take() {
+            waker.wake();
+        }
     }
 
-    /// The request body is complete.
-    pub(crate) fn end_body(&self) {
-        let mut state = self.0.borrow_mut();
-        state.body_ended = true;
-        state.wake_call();
+    /// Reads past what has come of the body, at most `window` bytes of it.
+    pub(crate) fn poll_read_past(&self, cx: &mut Context<'_>, window: usize) {
+        let mut unread = self.0.borrow_mut();
+        loop {
+            let Some(body) = &mut unread.body else {
+                unread.connection = Some(cx.waker().clone());
+                return;
+            };
+            match Pin::new(body).poll_frame(cx) {
+                Poll::Pending => return,
+                Poll::Ready(Some(Ok(frame))) => {
+                    let len = frame.data_ref().map_or(0, Bytes::len);
+                    unread.discarded += len;
+                    if unread.discarded > window {
+                        tracing::debug!("too much request body nobody reads: connection closing");
+                        unread.body = None;
+                    }
+                }
+                Poll::Ready(_) => unread.body = None,
+            }
+        }
     }
+}
 
-    /// Whether the call reset its stream, so the connection must close
-    /// without finishing the response.
-    pub(crate) fn aborted(&self) -> bool {
-        self.0.borrow().aborted
-    }
+impl Future for ResponseFuture {
+    type Output = Result<Response<H1Body>, Aborted>;
 
-    /// The connection is gone: the call sees a reset.
-    pub(crate) fn gone(&self) {
+    fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
         let mut state = self.0.borrow_mut();
-        state.gone = true;
-        state.wake_call();
+        if let Some(head) = state.head.take() {
+            return Poll::Ready(Ok(head.map(|()| H1Body(self.0.clone()))));
+        }
+        if state.aborted || state.gone {
+            return Poll::Ready(Err(Aborted));
+        }
+        state.connection = Some(cx.waker().clone());
+        Poll::Pending
     }
+}
 
-    /// Ready when the call holds less than `window` bytes of request body,
-    /// so more may be read.
-    pub(crate) fn poll_room(&self, cx: &mut Context<'_>, window: usize) -> Poll<()> {
+impl Drop for ResponseFuture {
+    fn drop(&mut self) {
         let mut state = self.0.borrow_mut();
-        if state.held < window {
-            return Poll::Ready(());
+        // Dropped before hyper took the head: the connection is gone.
+        if !state.head_sent || state.head.is_some() {
+            state.head_sent = false;
+            state.lost();
+        }
+    }
+}
+
+impl Body for H1Body {
+    type Data = Bytes;
+    type Error = Aborted;
+
+    fn poll_frame(
+        self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+    ) -> Poll<Option<Result<Frame<Bytes>, Aborted>>> {
+        let mut state = self.0.borrow_mut();
+        if state.aborted {
+            return Poll::Ready(Some(Err(Aborted)));
+        }
+        if let Some(data) = state.out.pop_front() {
+            state.queued -= data.len();
+            state.wake_call();
+            return Poll::Ready(Some(Ok(Frame::data(data))));
+        }
+        if state.finished {
+            return Poll::Ready(None);
         }
         state.connection = Some(cx.waker().clone());
         Poll::Pending
     }
 
-    /// Takes the response bytes queued so far into `into`. Ready with
-    /// whether the response is complete once there is something to do;
-    /// otherwise wakes the task when there is.
-    pub(crate) fn poll_response(&self, cx: &mut Context<'_>, into: &mut Vec<Bytes>) -> Poll<bool> {
-        let mut state = self.0.borrow_mut();
-        if state.out.is_empty() && !state.finished {
-            state.connection = Some(cx.waker().clone());
-            return Poll::Pending;
-        }
-        into.extend(state.out.drain(..));
-        state.queued = 0;
-        state.wake_call();
-        Poll::Ready(state.finished)
-    }
-
-    /// The connection is closing (the server is draining): the response
-    /// says `connection: close` if its head isn't out yet.
-    pub(crate) fn close_after(&self) {
-        self.0.borrow_mut().close = true;
-    }
-
-    /// Whether the connection must close after the response: the request
-    /// or the server said so, or the body runs until the connection ends.
-    pub(crate) fn closes(&self) -> bool {
+    fn is_end_stream(&self) -> bool {
         let state = self.0.borrow();
-        state.close || state.framing == Some(Framing::UntilClose)
+        state.finished && state.out.is_empty()
+    }
+
+    fn size_hint(&self) -> SizeHint {
+        match self.0.borrow().length {
+            Some(length) => SizeHint::with_exact(length),
+            None => SizeHint::default(),
+        }
+    }
+}
+
+impl Drop for H1Body {
+    fn drop(&mut self) {
+        self.0.borrow_mut().lost();
     }
 }
 
 impl H1ServerStream {
-    /// Ends the response: the last chunk, with `trailers` if any.
-    fn finish(&mut self, trailers: Option<&HeaderMap>) -> Result<(), StreamGone> {
+    /// Ends the response. Trailers aren't sent: grpc-web's travel in the
+    /// body, and nothing else answers over HTTP/1.1 with trailers.
+    fn finish(&mut self) -> Result<(), StreamGone> {
         let mut state = self.state.borrow_mut();
         if state.gone || state.finished || !state.head_sent {
             return Err(StreamGone);
-        }
-        if state.framing == Some(Framing::Chunked) {
-            let empty = HeaderMap::new();
-            state.push_out(codec::last_chunk(trailers.unwrap_or(&empty)));
         }
         state.finished = true;
         state.wake_connection();
@@ -181,25 +273,43 @@ impl H1ServerStream {
 
 impl ServerStream for H1ServerStream {
     fn poll_data(&mut self, cx: &mut Context<'_>) -> Poll<Option<Result<Bytes, StreamGone>>> {
-        let mut state = self.state.borrow_mut();
-        if let Some(data) = state.body.pop_front() {
-            return Poll::Ready(Some(Ok(data)));
+        loop {
+            let Some(body) = &mut self.body else {
+                return Poll::Ready(None);
+            };
+            let frame = match Pin::new(body).poll_frame(cx) {
+                Poll::Ready(frame) => frame,
+                Poll::Pending => {
+                    let mut state = self.state.borrow_mut();
+                    if state.gone {
+                        return Poll::Ready(Some(Err(StreamGone)));
+                    }
+                    state.call = Some(cx.waker().clone());
+                    return Poll::Pending;
+                }
+            };
+            match frame {
+                Some(Ok(frame)) => match frame.into_data() {
+                    Ok(data) if !data.is_empty() => return Poll::Ready(Some(Ok(data))),
+                    // Empty data, and request trailers, are dropped.
+                    Ok(_) | Err(_) => {}
+                },
+                Some(Err(error)) => {
+                    tracing::debug!(%error, "HTTP/1.1 request body failed");
+                    self.body = None;
+                    return Poll::Ready(Some(Err(StreamGone)));
+                }
+                None => {
+                    self.body = None;
+                    return Poll::Ready(None);
+                }
+            }
         }
-        if state.body_ended {
-            return Poll::Ready(None);
-        }
-        if state.gone {
-            return Poll::Ready(Some(Err(StreamGone)));
-        }
-        state.call = Some(cx.waker().clone());
-        Poll::Pending
     }
 
-    fn release_capacity(&mut self, n: usize) {
-        let mut state = self.state.borrow_mut();
-        state.held = state.held.saturating_sub(n);
-        state.wake_connection();
-    }
+    /// hyper reads the body as the call asks for it: there is no window to
+    /// give back.
+    fn release_capacity(&mut self, _n: usize) {}
 
     fn poll_reset(&mut self, cx: &mut Context<'_>) -> Poll<()> {
         let mut state = self.state.borrow_mut();
@@ -215,18 +325,42 @@ impl ServerStream for H1ServerStream {
         if state.gone || state.head_sent {
             return Err(StreamGone);
         }
-        let framing = match (end, self.version) {
-            (true, _) => Framing::Empty,
-            (false, Version::HTTP_10) => Framing::UntilClose,
-            (false, _) => Framing::Chunked,
+        if end {
+            state.length = Some(0);
+            state.finished = true;
+        }
+        state.start_response(head, self.head_only);
+        Ok(())
+    }
+
+    /// The body is known, so hyper frames it by its length.
+    fn send_response(
+        &mut self,
+        head: Response<()>,
+        body: Bytes,
+        head_only: bool,
+    ) -> Result<(), StreamGone> {
+        let mut state = self.state.borrow_mut();
+        if state.gone || state.head_sent {
+            return Err(StreamGone);
+        }
+        let head_only = head_only || self.head_only;
+        // hyper says the length of a body it writes; for a `HEAD` it writes
+        // none, so the head says it: the body's, or the one the adapter gave
+        // with an empty body.
+        let length = match (body.is_empty(), head.headers().get(CONTENT_LENGTH)) {
+            (true, Some(declared)) => declared.clone(),
+            _ => HeaderValue::from(body.len()),
         };
-        let mut out = BytesMut::new();
-        codec::encode_head(&head, framing, state.close, &mut out);
-        state.push_out(out.freeze());
-        state.head_sent = true;
-        state.framing = Some(framing);
-        state.finished = end;
-        state.wake_connection();
+        let says_length = head_only && !has_no_body(head.status());
+        state.length = Some(body.len() as u64);
+        state.finished = true;
+        state.start_response(head, head_only);
+        if says_length {
+            let head = state.head.as_mut().expect("the head was just queued");
+            head.headers_mut().insert(CONTENT_LENGTH, length);
+        }
+        state.push_out(body);
         Ok(())
     }
 
@@ -243,34 +377,22 @@ impl ServerStream for H1ServerStream {
     }
 
     fn send_data(&mut self, mut chunk: Chunk) -> Result<(), StreamGone> {
-        use bytes::Buf;
-
         let mut state = self.state.borrow_mut();
         if state.gone || state.finished || !state.head_sent {
             return Err(StreamGone);
         }
         let len = chunk.remaining();
-        if len == 0 {
-            return Ok(());
-        }
-        let data = chunk.copy_to_bytes(len);
-        if state.framing == Some(Framing::Chunked) {
-            state.push_out(codec::chunk_size_line(len));
-            state.push_out(data);
-            state.push_out(Bytes::from_static(codec::CRLF));
-        } else {
-            state.push_out(data);
-        }
+        state.push_out(chunk.copy_to_bytes(len));
         state.wake_connection();
         Ok(())
     }
 
-    fn send_trailers(&mut self, trailers: HeaderMap) -> Result<(), StreamGone> {
-        self.finish(Some(&trailers))
+    fn send_trailers(&mut self, _trailers: HeaderMap) -> Result<(), StreamGone> {
+        self.finish()
     }
 
     fn finish_body(&mut self) -> Result<(), StreamGone> {
-        self.finish(None)
+        self.finish()
     }
 
     fn reset(&mut self, _code: u32) {
@@ -278,6 +400,22 @@ impl ServerStream for H1ServerStream {
         state.aborted = true;
         state.gone = true;
         state.wake_connection();
+    }
+}
+
+impl Drop for H1ServerStream {
+    /// A call that ends without finishing its response leaves it as a
+    /// reset does: hyper closes the connection rather than wait. What it
+    /// left of the request body is read past.
+    fn drop(&mut self) {
+        let mut state = self.state.borrow_mut();
+        if !state.finished {
+            state.aborted = true;
+            state.wake_connection();
+        }
+        if let Some(body) = self.body.take() {
+            self.leftover.put(body);
+        }
     }
 }
 
