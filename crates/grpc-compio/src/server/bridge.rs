@@ -34,6 +34,11 @@ pub(crate) const ATTACH_WAIT: Duration = Duration::from_secs(1);
 /// calls to the port that served it before keep working while they move to
 /// its new port.
 ///
+/// Servers that `PerSlot` runs are ready for it. If you run the far end on
+/// a runtime you build yourself, give it room for many wakes from other
+/// threads, `RuntimeBuilder::sync_queue_size(65_536)`, as for any
+/// [`Slot`](crate::routing::Slot) you run yourself.
+///
 /// ```
 /// use grpc_compio::server::Bridge;
 ///

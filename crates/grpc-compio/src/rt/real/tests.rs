@@ -59,3 +59,86 @@ fn yield_now_returns() {
         );
     });
 }
+
+// The h2 pattern behind the bridge and hop deadlock: a call on one slot
+// holds its connection's lock while it wakes tasks of the connection's slot,
+// and that slot's next poll waits for the same lock. A wake from another
+// thread must not wait for the woken runtime to make room: with compio's
+// default queue of remote wakes (64), the 65th wake spun forever while the
+// woken slot was blocked on the lock.
+#[test]
+fn many_remote_wakes_under_a_lock_the_woken_slot_waits_for_dont_deadlock() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex, mpsc};
+    use std::task::{Poll, Waker};
+
+    // Well over compio's default, well under the queue grpc-compio asks for.
+    const TASKS: usize = 1024;
+    const { assert!(TASKS < REMOTE_WAKES, "the queue has room for every wake") };
+    let lock = Arc::new(Mutex::new(()));
+    let locked = Arc::new(AtomicBool::new(false));
+    let (wakers_tx, wakers_rx) = mpsc::channel::<Vec<Waker>>();
+    let (done_tx, done_rx) = mpsc::channel();
+
+    // The woken slot: TASKS tasks park, their wakers go to the other
+    // thread, then a task waits for the lock while the other thread holds
+    // it, blocking this thread as h2's connection task does.
+    let woken = {
+        let (lock, locked) = (lock.clone(), locked.clone());
+        std::thread::spawn(move || {
+            block_on(async move {
+                let parked = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+                let tasks: Vec<_> = (0..TASKS)
+                    .map(|_| {
+                        let parked = parked.clone();
+                        spawn(async move {
+                            let mut first = true;
+                            std::future::poll_fn(|cx| {
+                                if std::mem::take(&mut first) {
+                                    parked.borrow_mut().push(cx.waker().clone());
+                                    Poll::Pending
+                                } else {
+                                    Poll::Ready(())
+                                }
+                            })
+                            .await;
+                        })
+                    })
+                    .collect();
+                while parked.borrow().len() < TASKS {
+                    yield_now().await;
+                }
+                wakers_tx
+                    .send(std::mem::take(&mut *parked.borrow_mut()))
+                    .expect("the waking thread is there");
+                while !locked.load(Ordering::Acquire) {
+                    std::hint::spin_loop();
+                }
+                drop(lock.lock().expect("not poisoned"));
+                for task in tasks {
+                    task.await.expect("the task ran");
+                }
+            });
+        })
+    };
+    // The waking slot: wakes every task while it holds the lock.
+    let waking = std::thread::spawn(move || {
+        let wakers = wakers_rx.recv().expect("the woken thread sends its wakers");
+        let guard = lock.lock().expect("not poisoned");
+        locked.store(true, Ordering::Release);
+        for waker in wakers {
+            waker.wake();
+        }
+        drop(guard);
+    });
+    std::thread::spawn(move || {
+        woken.join().expect("the woken slot ran");
+        waking.join().expect("the waking slot ran");
+        let _ = done_tx.send(());
+    });
+    // The two threads are left behind when they deadlock: the test fails
+    // instead of hanging.
+    done_rx
+        .recv_timeout(Duration::from_secs(10))
+        .expect("two slots deadlocked on a full queue of remote wakes");
+}

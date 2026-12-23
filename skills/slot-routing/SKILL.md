@@ -316,6 +316,7 @@ A client that does none of it still works, through the hop.
 - **One server per channel.** A `SlotAwareChannel` steers between the slots of the server its endpoint names. Which server holds a key is the application's choice.
 - **Steering needs TCP or UDP:** `CONNECT slot-K` on HTTP/2 over TCP, the connection ID on HTTP/3. Unix sockets, in-process listeners and custom connectors get the hop and the hint, not steering.
 - **At most 1,024 server slots** get steered connections from one channel, on either transport; calls for other slots take the ordinary connection. On HTTP/3, slots 65,536 and above can't be steered at all.
+- **Your own runtimes need room for remote wakes.** A call that runs on another slot (a hop, or across a bridge) wakes tasks of the slot holding its connection, from its own thread. The runtimes grpc-compio starts (`PerSlot`) leave room for 65,536 such wakes. If you build a slot's runtime yourself (`Slot::group` on your own threads, or a bridge's far end), set `RuntimeBuilder::sync_queue_size(65_536)`: with compio's default of 64, a full queue can deadlock two slots under load.
 - **Steering is a speed-up, never required.** A steered connection that fails (a refused `CONNECT`, a proxy that refuses the tunnel) sends its calls to the ordinary connection, and one to a slot out of range is served where it lands. Either way the calls hop.
 
 ## Several ports on one slot

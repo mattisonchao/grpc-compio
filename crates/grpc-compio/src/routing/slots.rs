@@ -62,6 +62,13 @@ impl fmt::Display for SlotId {
 /// make them with [`Slot::group`] and give each
 /// slot's server one.
 ///
+/// A runtime you build yourself for a slot needs room for many wakes from
+/// other threads: `RuntimeBuilder::sync_queue_size(65_536)` (grpc-compio's
+/// own runtimes use that). A call that runs on another slot wakes tasks of
+/// the slot that holds its connection while it holds the connection's
+/// lock, and with compio's default of 64 a full queue can deadlock the two
+/// slots under load.
+///
 /// Cheap to clone, and `Send + Sync`.
 #[cfg(feature = "server")]
 #[derive(Clone)]

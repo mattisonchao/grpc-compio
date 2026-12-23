@@ -72,14 +72,31 @@ pub(crate) fn check_pinned(cpu: usize) -> io::Result<()> {
     Ok(())
 }
 
-/// A compio runtime builder with grpc-compio's buffer pool.
+/// How many wakes from other threads a runtime can queue: compio's
+/// `RuntimeBuilder::sync_queue_size`, 64 by default.
+///
+/// When the queue is full, compio-executor 0.1.4 has the waking thread spin
+/// until the woken runtime makes room. A slot that wakes another slot's
+/// tasks while holding a lock that slot is waiting for then never gets the
+/// room: h2 wakes a connection's task while it holds the connection's lock,
+/// so two slots sharing a connection (a call handed off with `route_by` or
+/// across a `Server::bridge`) could deadlock, one spinning and one blocked.
+/// A task is in the queue at most once, so a runtime with fewer tasks than
+/// this never fills it. It costs 16 bytes a wake (1 MiB a runtime), set
+/// aside when the runtime starts.
+pub(crate) const REMOTE_WAKES: usize = 65_536;
+
+/// A compio runtime builder with grpc-compio's buffer pool and room for
+/// [`REMOTE_WAKES`] wakes from other threads.
 fn builder() -> compio::runtime::RuntimeBuilder {
     let mut proactor = compio::driver::ProactorBuilder::new();
     proactor
         .buffer_pool_size(std::num::NonZero::new(super::io::POOL_BUFFERS).expect("not zero"))
         .buffer_pool_buffer_len(super::io::POOL_BUFFER_LEN);
     let mut builder = compio::runtime::Runtime::builder();
-    builder.with_proactor(proactor);
+    builder
+        .with_proactor(proactor)
+        .sync_queue_size(REMOTE_WAKES);
     builder
 }
 
