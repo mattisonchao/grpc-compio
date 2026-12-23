@@ -49,7 +49,6 @@ pub(super) fn check_request(
     let stream = H2ServerStream::new(body, respond)
         .advertise(config.alt_svc.clone())
         .with_peer_header_limit(peer.header_limit.get())
-        .with_window(config.initial_stream_window_size)
         .shared_across_slots(routes.slot.hands_off());
     let Adapted::Call(stream) = adapt(config.adapter.as_ref(), &mut head, stream) else {
         return None;

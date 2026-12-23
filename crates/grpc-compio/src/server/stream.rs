@@ -90,11 +90,11 @@ pub(crate) trait ServerStream: 'static {
     )]
     fn reset(&mut self, code: u32);
 
-    /// How many request bytes a read ahead of the handler (a router's
-    /// `Route::ReadMessage`) may hold without giving their window back:
-    /// half the stream's receive window. `0`, the default, for a
-    /// transport with no window to keep, or that keeps it itself.
-    fn read_ahead_hold(&self) -> usize {
+    /// The stream's receive window: how many request bytes the client may
+    /// send ahead of what the call gave back, and so how far a relay reads
+    /// ahead of the owner slot. `0`, the default, for a transport with no
+    /// window to keep, or that keeps it itself.
+    fn receive_window(&self) -> usize {
         0
     }
 

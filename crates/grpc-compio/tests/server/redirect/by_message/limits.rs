@@ -410,3 +410,48 @@ fn a_message_waiting_to_be_placed_stays_on_the_memory_budget() {
         cluster.stop().await;
     });
 }
+
+#[test]
+fn first_messages_sent_in_turns_that_fit_the_hold_all_arrive() {
+    rt::test(|| async {
+        let n = 2;
+        let cluster = cluster(n, small_windows).await;
+        let key = HashPlacement::new(n).key_on(1);
+        // Four first messages of 28 KiB, each within the hold, sent in
+        // 1 KiB turns on one connection, as a client that splits them
+        // round-robin does: together past the connection window before any
+        // is whole.
+        let mut send = connect(cluster.addrs[0]).await;
+        let mut calls = Vec::new();
+        for _ in 0..4 {
+            let (response, body) = send
+                .send_request(request("/test.Shard/Where", &[]), false)
+                .unwrap();
+            calls.push((response, body, framed_msg(&sized(key, 28 * 1024))));
+        }
+        let mut at = 0;
+        while at < calls[0].2.len() {
+            for (_, body, message) in &mut calls {
+                let end = (at + 1024).min(message.len());
+                body.send_data(message.slice(at..end), end == message.len())
+                    .unwrap();
+            }
+            at += 1024;
+            // Each turn goes out before the next is queued.
+            rt::sleep(Duration::from_millis(2)).await;
+        }
+        let answers = calls
+            .into_iter()
+            .map(|(response, _, _)| read_answer(response));
+        let answers = rt::timeout(
+            Duration::from_secs(10),
+            futures_util::future::join_all(answers),
+        )
+        .await
+        .expect("no read holds the connection window");
+        for answer in answers {
+            assert_eq!(answer.grpc().get("grpc-status").unwrap(), "0");
+        }
+        cluster.stop().await;
+    });
+}

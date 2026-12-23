@@ -64,9 +64,9 @@ impl<S: ServerStream> ServerStream for Hinted<S> {
         self.inner.reset(code);
     }
 
-    // coverage: unreachable (the hold is read before a call is placed, and so hinted)
-    fn read_ahead_hold(&self) -> usize {
-        self.inner.read_ahead_hold()
+    // coverage: unreachable (only a relay asks, of the stream it keeps, which is never hinted)
+    fn receive_window(&self) -> usize {
+        self.inner.receive_window()
     }
 
     fn read_ahead(&self) -> Option<&ReadAhead> {
@@ -121,8 +121,9 @@ impl ServerStream for Box<dyn ServerStream + Send> {
         (**self).reset(code);
     }
 
-    fn read_ahead_hold(&self) -> usize {
-        (**self).read_ahead_hold()
+    // coverage: unreachable (only a relay asks, of a stream that can't leave its slot, which is never boxed)
+    fn receive_window(&self) -> usize {
+        (**self).receive_window()
     }
 
     fn read_ahead(&self) -> Option<&ReadAhead> {

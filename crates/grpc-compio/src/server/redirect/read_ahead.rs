@@ -10,14 +10,14 @@
 //! (`CallState::preload`): the handler reads the message as if nothing had
 //! happened, and a compressed one isn't decompressed again.
 //!
-//! Flow control: a first message that fits [`ServerStream::read_ahead_hold`]
-//! (half the stream's receive window) is held whole, and its window comes
-//! back only as the handler takes it, as for any call. Until its prefix is
-//! here, a read holds at most that much. A longer message holds nothing
-//! back: its bytes are given back as they arrive, so it arrives whole
-//! however large it is, and reads waiting on one connection never hold its
-//! connection window between them while none is whole. The engine gives
-//! back only what the read did not.
+//! Flow control: the read waits for the first message as a handler waiting
+//! for one does. The message's bytes are given back as they arrive, so it
+//! arrives whole however large it is, and reads waiting on one connection
+//! never hold its window between them while none is whole (whatever the
+//! client's order of sending). Bytes that arrived past the first message
+//! are held, and given back as the handler takes them, as for any call.
+//! What a read holds in memory, the first message, counts on the slot's
+//! budget until the call is placed.
 //!
 //! [`Route::ReadMessage`]: crate::routing::Route::ReadMessage
 
@@ -74,7 +74,7 @@ pub(crate) fn first_of(ahead: Option<&ReadAhead>) -> Option<FirstMessage<'_>> {
     ahead.map(ReadAhead::first)
 }
 
-/// How a call's first message is checked, and how much of it may be held.
+/// How a call's first message is checked.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct ReadCheck {
     /// The largest message, after decompression.
@@ -82,8 +82,6 @@ pub(crate) struct ReadCheck {
     /// The call's encoding (`grpc-encoding`), already checked against the
     /// service's.
     pub(crate) encoding: Option<CompressionEncoding>,
-    /// How many bytes may be held without giving their window back.
-    pub(crate) hold: usize,
 }
 
 /// Where a read is, after some bytes arrived.
@@ -138,15 +136,13 @@ impl FirstRead {
         self.len += data.len();
         self.read.push(data.clone());
         self.deframer.push(data);
-        // A message that fits the hold is held whole. One that can't keeps
-        // nothing back: what it holds would be window other reads on the
-        // connection need, and none of it is needed before the handler.
-        let hold = match self.deframer.next_len() {
-            Some(next) if next > self.check.hold => 0,
-            _ => self.check.hold,
-        };
-        let unreleased = self.len - self.released;
-        let release = unreleased.saturating_sub(hold);
+        // The read waits for the first message as a handler waiting for one
+        // does: that message's bytes go back as they arrive, since reads
+        // holding parts of theirs could hold their connection's whole window
+        // with none of them whole. What arrived past it is held, as a call
+        // holds what its handler hasn't taken.
+        let first = self.deframer.next_len().unwrap_or(self.len).min(self.len);
+        let release = first.saturating_sub(self.released);
         self.released += release;
         let step = match self.deframer.take_message() {
             Err(status) => Step::Fail(status),
@@ -340,9 +336,8 @@ impl<S: ServerStream> ServerStream for Primed<S> {
         self.inner.reset(code);
     }
 
-    // coverage: unreachable (the hold is read before the stream is primed, and a stream is read ahead once)
-    fn read_ahead_hold(&self) -> usize {
-        self.inner.read_ahead_hold()
+    fn receive_window(&self) -> usize {
+        self.inner.receive_window()
     }
 
     fn read_ahead(&self) -> Option<&ReadAhead> {

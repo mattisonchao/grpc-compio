@@ -23,8 +23,6 @@ pub(crate) struct H2ServerStream {
     peer_header_limit: Option<u32>,
     /// The waker h2 keeps for this stream.
     wakes: Wakes,
-    /// How many request bytes a read ahead of the handler may hold.
-    read_ahead_hold: usize,
 }
 
 /// Whether h2 may wake the tasks that poll a stream from another thread.
@@ -70,7 +68,6 @@ impl H2ServerStream {
             alt_svc: None,
             peer_header_limit: None,
             wakes: Wakes::Local,
-            read_ahead_hold: 0,
         }
     }
 
@@ -95,22 +92,11 @@ impl H2ServerStream {
         self.peer_header_limit = limit;
         self
     }
-
-    /// Notes the stream's initial receive window, `window` bytes: a read
-    /// ahead of the handler holds at most half of it.
-    pub(crate) fn with_window(mut self, window: u32) -> Self {
-        self.read_ahead_hold = window as usize / 2;
-        self
-    }
 }
 
 impl ServerStream for H2ServerStream {
     fn peer_header_limit(&self) -> Option<u32> {
         self.peer_header_limit
-    }
-
-    fn read_ahead_hold(&self) -> usize {
-        self.read_ahead_hold
     }
 
     // coverage: unreachable (reached only by compio-sim fault sites)

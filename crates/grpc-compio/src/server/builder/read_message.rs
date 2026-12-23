@@ -78,7 +78,6 @@ impl SlotRoutes {
         let check = ReadCheck {
             max_len: settings.max_len(),
             encoding,
-            hold: stream.read_ahead_hold(),
         };
         let stop = self.stop.watch();
         let (mut ahead, buffered) = read_first(stream, check, deadline, &stop, budget)

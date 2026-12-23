@@ -322,12 +322,11 @@ impl Drop for RelayedStream {
 /// the response didn't end).
 pub(crate) async fn run<S: ServerStream>(end: RelayEnd, mut stream: S, mut held: Option<Buffered>) {
     let handle = end.0;
-    // As much as the stream's window (twice its read-ahead hold) is read
-    // ahead of the owner.
+    // As much as the stream's own window is read ahead of the owner.
     handle
         .lock()
         .relay
-        .set_inbound_limit(stream.read_ahead_hold().saturating_mul(2));
+        .set_inbound_limit(stream.receive_window());
     poll_fn(|cx| {
         let mut shared = handle.lock();
         shared.relayer = Some(cx.waker().clone());
