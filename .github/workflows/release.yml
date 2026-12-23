@@ -3,7 +3,8 @@ name: Release
 # Publishes the crates to crates.io when a version tag such as v0.1.0 is
 # pushed. Crates go out in dependency order; cargo waits for each one to
 # reach the index before publishing the next. Tests are not rerun here: a
-# tag is pushed only on a commit that passed CI and the release checks.
+# tag is pushed only on a commit that passed CI and the release checks
+# (`just release-tag`, RELEASING.md).
 
 on:
   push:
@@ -32,15 +33,26 @@ jobs:
         with:
           tool: just@1.40.0
 
+      # Every CI pipeline's push run on this commit passed: Lint (ci.yml),
+      # Unit, Integration, and macOS, which is not required on pull requests
+      # but is for a release (RELEASING.md). The newest completed run of
+      # each counts, so a rerun that passed is enough.
       - name: Check CI passed on this commit
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          conclusion=$(gh run list --repo "${GITHUB_REPOSITORY}" --workflow ci.yml \
-            --commit "${GITHUB_SHA}" --event push --json conclusion,status \
-            --jq '[.[] | select(.status == "completed")][0].conclusion')
-          if [ "${conclusion}" != "success" ]; then
-            echo "CI on ${GITHUB_SHA} is '${conclusion:-not finished}'; push the commit to main or its release/ branch and wait for CI first" >&2
+          failed=0
+          for workflow in ci.yml unit.yml integration.yml macos.yml; do
+            conclusion=$(gh run list --repo "${GITHUB_REPOSITORY}" --workflow "${workflow}" \
+              --commit "${GITHUB_SHA}" --event push --json conclusion,status \
+              --jq '[.[] | select(.status == "completed")][0].conclusion')
+            echo "${workflow}: ${conclusion:-not finished}"
+            if [ "${conclusion}" != "success" ]; then
+              failed=1
+            fi
+          done
+          if [ "${failed}" -ne 0 ]; then
+            echo "CI on ${GITHUB_SHA} has not passed; merge the release pull request (or push the commit to main or its release/ branch), wait for every pipeline, then rerun this workflow" >&2
             exit 1
           fi
 
