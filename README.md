@@ -114,12 +114,12 @@ Linux only:
 
 ```toml
 [dependencies]
-grpc-compio = "0.8"
+grpc-compio = "0.11"
 compio = { version = "0.19", features = ["macros"] }
 prost = "0.14"
 
 [build-dependencies]
-grpc-compio-build = "0.8"
+grpc-compio-build = "0.11"
 ```
 
 Optional features of `grpc-compio`: `tls` (rustls), `tls-webpki-roots` (bundled Mozilla roots; implies `tls`), `tls-aws-lc` (the aws-lc-rs provider for post-quantum key exchange and FIPS; implies `tls`), `gzip`, `deflate` and `zstd` (compression), `http3` (HTTP/3 over QUIC; implies `tls`), and `http1` (HTTP/1.1 for requests an `HttpAdapter` translates, such as grpc-web). Each is off by default, so builds compile only what you use. `client` and `server` are on by default; to build one side only, set `default-features = false` and list `client` or `server` with `prost`, `io-uring` and `polling`. See [cargo features](skills/reference/cargo-features.md).
