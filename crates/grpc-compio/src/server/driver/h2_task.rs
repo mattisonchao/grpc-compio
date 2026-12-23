@@ -177,8 +177,13 @@ where
     let mut close_when_idle = false;
     let mut timer = pin!(timer_at(None));
     let mut armed = None;
+    // h2 keeps the waker it is polled with, and a call handed to another
+    // slot wakes it from there: on a server that hands calls off, give it
+    // one for other threads.
+    let hands_off = routes.slot.hands_off();
+    let mut remote = None;
 
-    poll_fn(|cx| {
+    let mut step = |cx: &mut std::task::Context<'_>| {
         loop {
             let mut progressed = false;
             let now = rt::now();
@@ -443,6 +448,14 @@ where
                 return Poll::Pending;
             }
         }
+    };
+    poll_fn(|cx| {
+        if !hands_off {
+            return step(cx);
+        }
+        rt::RemoteWaker::store(&mut remote, cx.waker());
+        let waker = remote.as_ref().expect("stored just above").waker();
+        step(&mut std::task::Context::from_waker(waker))
     })
     .await;
     // A connection closed before the client's SETTINGS exchanged nothing worth

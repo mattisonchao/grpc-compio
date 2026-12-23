@@ -203,6 +203,12 @@ fn hint(owner: SlotId, steered: Option<SlotId>) -> Option<SlotId> {
 }
 
 impl SlotRouting {
+    /// Whether this server may hand its calls to other slots: it routes
+    /// calls (`route_by`) or joined a bridge.
+    pub(crate) fn hands_off(&self) -> bool {
+        self.route.is_some() || self.bridge.is_some()
+    }
+
     /// Serves as `slot`'s server on `lane`.
     pub(crate) fn set_slot(&mut self, slot: &Slot, lane: Lane) {
         self.slot = Some(slot.clone());

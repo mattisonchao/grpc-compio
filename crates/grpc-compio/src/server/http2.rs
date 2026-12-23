@@ -21,6 +21,42 @@ pub(crate) struct H2ServerStream {
     alt_svc: Option<HeaderValue>,
     /// The `SETTINGS_MAX_HEADER_LIST_SIZE` the client announced.
     peer_header_limit: Option<u32>,
+    /// The waker h2 keeps for this stream.
+    wakes: Wakes,
+}
+
+/// Whether h2 may wake the tasks that poll a stream from another thread.
+///
+/// On a server that hands calls to other slots (`route_by`, a bridge), a
+/// connection's streams are used from several slots, and h2 wakes the
+/// tasks of one from another: a handed call wakes its connection's task,
+/// the connection wakes the handed call, and a stream reset on one slot
+/// hands its connection window to streams waiting on the other. Those
+/// wakes go through a waker for other threads (`rt::RemoteWaker`), which
+/// never waits for the woken slot.
+enum Wakes {
+    /// Only the connection's slot uses the stream: h2 gets the task's waker.
+    Local,
+    /// Other slots may: h2 gets a waker for other threads, kept here.
+    Shared(Option<crate::rt::RemoteWaker>),
+}
+
+impl Wakes {
+    /// Polls `poll` with the waker h2 should keep for `cx`'s task.
+    fn poll<T>(
+        &mut self,
+        cx: &mut Context<'_>,
+        poll: impl FnOnce(&mut Context<'_>) -> Poll<T>,
+    ) -> Poll<T> {
+        match self {
+            Wakes::Local => poll(cx),
+            Wakes::Shared(remote) => {
+                crate::rt::RemoteWaker::store(remote, cx.waker());
+                let waker = remote.as_ref().expect("stored just above").waker();
+                poll(&mut Context::from_waker(waker))
+            }
+        }
+    }
 }
 
 impl H2ServerStream {
@@ -31,7 +67,17 @@ impl H2ServerStream {
             sending: None,
             alt_svc: None,
             peer_header_limit: None,
+            wakes: Wakes::Local,
         }
+    }
+
+    /// Has h2 wake the stream's tasks through wakers for other threads,
+    /// when `shared`: on a server that hands calls to other slots.
+    pub(crate) fn shared_across_slots(mut self, shared: bool) -> Self {
+        if shared {
+            self.wakes = Wakes::Shared(None);
+        }
+        self
     }
 
     /// Has the response headers advertise `alt_svc` (another protocol the
@@ -64,8 +110,9 @@ impl ServerStream for H2ServerStream {
     }
 
     fn poll_data(&mut self, cx: &mut Context<'_>) -> Poll<Option<Result<Bytes, StreamGone>>> {
-        self.body
-            .poll_data(cx)
+        let body = &mut self.body;
+        self.wakes
+            .poll(cx, |cx| body.poll_data(cx))
             .map(|data| data.map(|data| data.map_err(|_| StreamGone)))
     }
 
@@ -76,8 +123,8 @@ impl ServerStream for H2ServerStream {
 
     fn poll_reset(&mut self, cx: &mut Context<'_>) -> Poll<()> {
         let reset = match (&mut self.sending, &mut self.respond) {
-            (Some(sending), _) => sending.poll_reset(cx),
-            (None, Some(respond)) => respond.poll_reset(cx),
+            (Some(sending), _) => self.wakes.poll(cx, |cx| sending.poll_reset(cx)),
+            (None, Some(respond)) => self.wakes.poll(cx, |cx| respond.poll_reset(cx)),
             (None, None) => return Poll::Ready(()), // coverage: unreachable (invariant: a Trailers-Only answer goes out as the call ends (call.rs finish), and nothing polls the stream's reset after it; a refused head only fails the call (send_head) (#184))
         };
         reset.map(drop)
@@ -104,7 +151,7 @@ impl ServerStream for H2ServerStream {
             if sending.capacity() > 0 {
                 return Poll::Ready(Ok(()));
             }
-            match ready!(sending.poll_capacity(cx)) {
+            match ready!(self.wakes.poll(cx, |cx| sending.poll_capacity(cx))) {
                 Some(Ok(_)) => continue, // coverage: unreachable (invariant: h2's poll_capacity is Ready(Some(Ok)) only with capacity above zero (h2 send.rs poll_capacity), which the capacity() check just before ruled out, in the same task (#184))
                 Some(Err(_)) | None => return Poll::Ready(Err(StreamGone)), // coverage: unreachable (invariant: h2 loses a stream only in the connection task, and each call step sees that in poll_reset before it sends (call.rs step) (#184))
             }
@@ -128,3 +175,9 @@ impl ServerStream for H2ServerStream {
             .map_err(|_| StreamGone)
     }
 }
+
+// The tests talk to the server over the in-process transport, which needs
+// the client too.
+#[cfg(all(test, feature = "client"))]
+#[path = "http2_tests.rs"]
+mod tests;
