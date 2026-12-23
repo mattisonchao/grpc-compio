@@ -8,6 +8,7 @@
 #![cfg(compio_sim)]
 
 mod bridge;
+mod by_message;
 mod certs;
 mod chaos;
 mod cluster;
