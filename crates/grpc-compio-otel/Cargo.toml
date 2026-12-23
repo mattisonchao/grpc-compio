@@ -12,13 +12,27 @@ keywords = ["grpc", "opentelemetry", "metrics", "compio"]
 categories.workspace = true
 
 [package.metadata.docs.rs]
-all-features = true
+# Every feature but `prometheus-histograms`, which needs the patched
+# OpenTelemetry SDK (scripts/dev/features.sh).
+features = []
 rustdoc-args = ["--cfg", "docsrs"]
+
+[features]
+# `HistogramCollector`: nanometer's histograms as Prometheus families, for an
+# app that exports with opentelemetry-prometheus. Off by default. It turns on
+# nanometer's `sdk` feature, which builds only against an OpenTelemetry SDK
+# with `MetricProducer` (opentelemetry-rust#3802): the app patches the SDK and
+# turns on its `experimental_metrics_producer` feature, or this doesn't
+# compile. The crate docs show the `[patch.crates-io]` lines.
+prometheus-histograms = ["nanometer/sdk", "dep:opentelemetry_sdk", "dep:prometheus"]
 
 [dependencies]
 grpc-compio = { workspace = true, features = ["client", "server"] }
 opentelemetry = { workspace = true, features = ["metrics", "trace"] }
 nanometer.workspace = true
+# The SDK's data types, which the collector reads nanometer's producer through.
+opentelemetry_sdk = { workspace = true, optional = true, features = ["metrics"] }
+prometheus = { workspace = true, optional = true }
 quanta.workspace = true
 tracing.workspace = true
 tracing-opentelemetry.workspace = true

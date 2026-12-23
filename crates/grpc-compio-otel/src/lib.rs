@@ -40,6 +40,8 @@
 
 mod attributes;
 mod client;
+#[cfg(feature = "prometheus-histograms")]
+mod collector;
 mod metrics;
 mod observer;
 mod per_slot;
@@ -47,6 +49,9 @@ mod propagator;
 mod series;
 mod server;
 
+#[cfg(feature = "prometheus-histograms")]
+#[cfg_attr(docsrs, doc(cfg(feature = "prometheus-histograms")))]
+pub use self::collector::HistogramCollector;
 pub use self::metrics::{OtelMetrics, OtelMetricsBuilder};
 pub use self::observer::{OtelObserver, OtelSpan};
 pub use self::propagator::OtelPropagator;

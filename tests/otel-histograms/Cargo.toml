@@ -24,12 +24,14 @@ publish = false
 bytes = "1"
 futures-util = { version = "0.3", default-features = false, features = ["std", "alloc"] }
 grpc-compio = { path = "../../crates/grpc-compio", features = ["default", "gzip"] }
-grpc-compio-otel = { path = "../../crates/grpc-compio-otel" }
+grpc-compio-otel = { path = "../../crates/grpc-compio-otel", features = ["prometheus-histograms"] }
 h2 = "0.4.21"
 http = "1"
 nanometer = { version = "0.2", features = ["sdk"] }
 opentelemetry = { version = "=0.33.1", default-features = false, features = ["metrics"] }
+opentelemetry-prometheus = "0.33.1"
 opentelemetry_sdk = { version = "=0.33.1", default-features = false, features = ["metrics", "experimental_metrics_custom_reader", "experimental_metrics_producer"] }
+prometheus = { version = "0.14", default-features = false }
 prost = "0.14"
 serde_json = "1"
 
