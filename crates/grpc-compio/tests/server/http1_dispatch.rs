@@ -4,7 +4,6 @@
 
 use crate::common;
 
-use std::sync::Arc;
 use std::time::Duration;
 
 use common::script::*;
@@ -58,6 +57,8 @@ fn a_sniffed_http1_connection_is_answered_505() {
 
 #[cfg(feature = "tls")]
 mod tls {
+    use std::sync::Arc;
+
     use super::*;
     use crate::certs;
 
