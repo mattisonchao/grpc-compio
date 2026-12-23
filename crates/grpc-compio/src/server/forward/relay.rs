@@ -16,9 +16,10 @@ use std::time::Instant;
 use bytes::Bytes;
 use http::{HeaderMap, HeaderValue, Response, StatusCode};
 
-use crate::client::{Forwarded, StreamReset};
+use crate::client::{CallStream, StreamReset};
 use crate::codec::Chunk;
 use crate::routing::OWNER_SLOT;
+use crate::server::call::put_status;
 use crate::server::shutdown::Watch;
 use crate::server::stream::ServerStream;
 use crate::server::trailers_only;
@@ -53,7 +54,7 @@ enum Phase {
 /// target's, `up`.
 pub(super) struct Relay<S> {
     down: S,
-    up: Forwarded,
+    up: Box<dyn CallStream>,
     content_type: HeaderValue,
     /// Request pieces read from `down`, not yet sent `up`, each with the
     /// bytes to give back to `down` once it went.
@@ -70,7 +71,7 @@ pub(super) struct Relay<S> {
 impl<S: ServerStream> Relay<S> {
     /// A relay for the call on `down` forwarded on `up`. What was read of
     /// the request ahead of the call (for a router) goes first.
-    pub(super) fn new(mut down: S, up: Forwarded, content_type: HeaderValue) -> Self {
+    pub(super) fn new(mut down: S, up: Box<dyn CallStream>, content_type: HeaderValue) -> Self {
         let mut request = VecDeque::new();
         let mut request_read = false;
         if let Some(ahead) = down.take_read_ahead() {
@@ -100,7 +101,7 @@ impl<S: ServerStream> Relay<S> {
         let mut timer: Option<Pin<Box<dyn Future<Output = ()>>>> = None;
         poll_fn(|cx| {
             if stop.poll_fired(cx).is_ready() {
-                self.up.stream.reset(StreamReset::Cancel);
+                self.up.reset(StreamReset::Cancel);
                 let status = Status::unavailable("the forwarding server is shutting down");
                 self.answer(&status);
                 return Poll::Ready(());
@@ -108,7 +109,7 @@ impl<S: ServerStream> Relay<S> {
             if let Some(at) = deadline {
                 let timer = timer.get_or_insert_with(|| Box::pin(rt::sleep_until(at)));
                 if timer.as_mut().poll(cx).is_ready() {
-                    self.up.stream.reset(StreamReset::Cancel);
+                    self.up.reset(StreamReset::Cancel);
                     self.answer(&Status::new(Code::DeadlineExceeded, "Deadline Exceeded"));
                     return Poll::Ready(());
                 }
@@ -122,11 +123,11 @@ impl<S: ServerStream> Relay<S> {
     fn step(&mut self, cx: &mut Context<'_>) -> Poll<()> {
         if self.down.poll_reset(cx).is_ready() {
             // The client went: so does the call at the target.
-            self.up.stream.reset(StreamReset::Cancel);
+            self.up.reset(StreamReset::Cancel);
             return Poll::Ready(());
         }
         if self.send_request(cx).is_err() {
-            self.up.stream.reset(StreamReset::Cancel);
+            self.up.reset(StreamReset::Cancel);
             return Poll::Ready(());
         }
         self.send_response(cx)
@@ -135,7 +136,7 @@ impl<S: ServerStream> Relay<S> {
     /// Moves request pieces up while both sides allow. `Err` when the
     /// client's stream broke.
     fn send_request(&mut self, cx: &mut Context<'_>) -> Result<(), ()> {
-        let up = &mut self.up.stream;
+        let up = &mut self.up;
         while !self.request_done {
             let Some((piece, _)) = self.request.front() else {
                 if self.request_read {
@@ -176,7 +177,7 @@ impl<S: ServerStream> Relay<S> {
     fn send_response(&mut self, cx: &mut Context<'_>) -> Poll<()> {
         loop {
             match self.response {
-                Phase::Head => match self.up.stream.poll_head(cx, false) {
+                Phase::Head => match self.up.poll_head(cx, false) {
                     Poll::Ready(Ok(head)) => {
                         let mut response = Response::new(());
                         *response.status_mut() = head.status;
@@ -196,7 +197,7 @@ impl<S: ServerStream> Relay<S> {
                 Phase::Body => {
                     let piece = match self.piece.take() {
                         Some(piece) => piece,
-                        None => match self.up.stream.poll_data(cx, false) {
+                        None => match self.up.poll_data(cx, false) {
                             Poll::Ready(Some(Ok(piece))) if piece.is_empty() => continue,
                             Poll::Ready(Some(Ok(piece))) => piece,
                             Poll::Ready(None) => {
@@ -215,13 +216,13 @@ impl<S: ServerStream> Relay<S> {
                     match self.down.poll_capacity(cx, len) {
                         Poll::Ready(Ok(())) => {
                             if self.down.send_data(Chunk::raw(piece)).is_err() {
-                                self.up.stream.reset(StreamReset::Cancel);
+                                self.up.reset(StreamReset::Cancel);
                                 return Poll::Ready(());
                             }
-                            self.up.stream.release_capacity(len);
+                            self.up.release_capacity(len);
                         }
                         Poll::Ready(Err(_)) => {
-                            self.up.stream.reset(StreamReset::Cancel);
+                            self.up.reset(StreamReset::Cancel);
                             return Poll::Ready(());
                         }
                         Poll::Pending => {
@@ -231,7 +232,7 @@ impl<S: ServerStream> Relay<S> {
                     }
                 }
                 Phase::Trailers => {
-                    return match self.up.stream.poll_trailers(cx) {
+                    return match self.up.poll_trailers(cx) {
                         Poll::Ready(Some(trailers)) => {
                             let _ = self.down.send_trailers(without_hint(trailers));
                             Poll::Ready(())
@@ -263,10 +264,7 @@ impl<S: ServerStream> Relay<S> {
             return;
         }
         let mut trailers = HeaderMap::new();
-        if status.add_header(&mut trailers).is_err() {
-            trailers = HeaderMap::new();
-            let _ = Status::internal("the status could not be encoded").add_header(&mut trailers);
-        }
+        put_status(status, &mut trailers);
         let _ = self.down.send_trailers(trailers);
     }
 }
@@ -288,3 +286,6 @@ fn broke_off(status: &Status) -> Status {
         status.message()
     ))
 }
+
+#[cfg(test)]
+mod tests;

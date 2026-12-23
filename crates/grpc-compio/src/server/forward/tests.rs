@@ -60,3 +60,16 @@ fn the_forwarded_head_keeps_the_metadata_and_marks_the_call() {
         assert!(!sent.contains_key(gone), "{gone} is not forwarded");
     }
 }
+
+#[test]
+fn a_head_without_a_path_is_forwarded_to_the_root() {
+    let (head, ()) = Request::builder()
+        // Authority form: no path at all.
+        .uri("client-facing:50051")
+        .body(())
+        .unwrap()
+        .into_parts();
+    let target: Authority = "10.0.0.2:7000".parse().unwrap();
+    let forwarded = forwarded_head(&head, &target, Scheme::HTTP);
+    assert_eq!(forwarded.uri().to_string(), "http://10.0.0.2:7000/");
+}

@@ -6,11 +6,16 @@
 use super::*;
 use crate::client::Channel;
 
-/// A forwarded call's stream, open on one of the channel's connections. It
-/// keeps the channel active, and counts on the connection its picker chose,
-/// until dropped.
+/// A forwarded call's stream, open on one of the channel's connections,
+/// and what to keep while it is used.
 pub(crate) struct Forwarded {
     pub(crate) stream: Box<dyn CallStream>,
+    pub(crate) hold: ForwardHold,
+}
+
+/// Keeps the channel active, and the call counted on the connection its
+/// picker chose, until dropped.
+pub(crate) struct ForwardHold {
     _active: ActiveCall,
     _tracker: CallTracker,
 }
@@ -55,10 +60,13 @@ impl ChannelShared {
             Ok((stream, chosen.tracker))
         };
         let (stream, tracker) = bounded(deadline, None, open).await?;
-        Ok(Forwarded {
-            stream,
+        let hold = ForwardHold {
             _active: active,
             _tracker: tracker,
-        })
+        };
+        Ok(Forwarded { stream, hold })
     }
 }
+
+#[cfg(test)]
+mod tests;

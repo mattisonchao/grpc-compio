@@ -145,3 +145,61 @@ fn the_router_sees_the_authority_and_service() {
         ]
     );
 }
+
+/// Takes a whole response in one piece, and fails anything sent in parts.
+struct Whole(Arc<std::sync::atomic::AtomicUsize>);
+
+impl ServerStream for Whole {
+    fn poll_data(&mut self, _cx: &mut Context<'_>) -> Poll<Option<Result<Bytes, StreamGone>>> {
+        Poll::Ready(None)
+    }
+
+    fn release_capacity(&mut self, _n: usize) {}
+
+    fn poll_reset(&mut self, _cx: &mut Context<'_>) -> Poll<()> {
+        Poll::Pending
+    }
+
+    fn send_headers(&mut self, _head: Response<()>, _end: bool) -> Result<(), StreamGone> {
+        Err(StreamGone)
+    }
+
+    fn poll_capacity(
+        &mut self,
+        _cx: &mut Context<'_>,
+        _len: usize,
+    ) -> Poll<Result<(), StreamGone>> {
+        Poll::Ready(Err(StreamGone))
+    }
+
+    fn send_data(&mut self, _chunk: Chunk) -> Result<(), StreamGone> {
+        Err(StreamGone)
+    }
+
+    fn send_trailers(&mut self, _trailers: HeaderMap) -> Result<(), StreamGone> {
+        Err(StreamGone)
+    }
+
+    fn reset(&mut self, _code: u32) {}
+
+    fn send_response(
+        &mut self,
+        _head: Response<()>,
+        _body: Bytes,
+        _head_only: bool,
+    ) -> Result<(), StreamGone> {
+        self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Ok(())
+    }
+}
+
+/// A boxed stream (a call between slots) sends a whole response as its
+/// stream does, not in parts.
+#[test]
+fn a_boxed_stream_sends_a_whole_response_whole() {
+    let sent = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let mut boxed: Box<dyn ServerStream + Send> = Box::new(Whole(sent.clone()));
+    let response = Response::new(());
+    ServerStream::send_response(&mut boxed, response, Bytes::from_static(b"x"), false).unwrap();
+    assert_eq!(sent.load(std::sync::atomic::Ordering::SeqCst), 1);
+}

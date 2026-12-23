@@ -203,11 +203,7 @@ pub(in crate::client) fn head_of(
     if let Some(authority) = authority.or_else(|| endpoint.authority_value()) {
         uri.authority = Some(authority.clone());
     } // coverage: unreachable (every endpoint has an authority)
-    uri.scheme = Some(match endpoint.scheme_value() {
-        Some(scheme) => scheme.clone(),
-        None if endpoint.is_tls() => Scheme::HTTPS,
-        None => Scheme::HTTP,
-    });
+    uri.scheme = Some(endpoint.call_scheme());
     uri.path_and_query = Some(
         PathAndQuery::from_maybe_shared(Bytes::copy_from_slice(path.as_bytes()))
             .map_err(|e| Status::internal(format!("invalid method path {path:?}: {e}")))?, // coverage: unreachable (`check_method_path` already refused an invalid method path)

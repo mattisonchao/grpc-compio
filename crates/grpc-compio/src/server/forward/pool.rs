@@ -6,7 +6,6 @@ use std::collections::HashMap;
 
 use http::uri::{Authority, Scheme};
 
-use crate::Status;
 use crate::client::{Channel, Endpoint, STEERED_IDLE, SteerTo};
 use crate::routing::{RemoteTarget, SlotId};
 
@@ -39,39 +38,29 @@ struct Steered {
     to: SteerTo,
 }
 
-/// The channels a call to one target may go on.
+/// The channel a call to one target goes on, and the scheme its calls
+/// name.
 pub(crate) struct Channels {
-    /// The scheme of the target's endpoint.
     pub(crate) scheme: Scheme,
-    /// The channel steered to the target slot, when one is ready.
-    pub(crate) steered: Option<Channel>,
-    /// The target's ordinary channel.
-    pub(crate) base: Channel,
+    pub(crate) channel: Channel,
 }
 
 impl Pool {
-    /// The channels for a call to `target`, made with `endpoint` (or plain
-    /// `http://` to its address) the first time. `Unavailable` when the
-    /// target's address makes no endpoint.
-    pub(crate) fn channels(
-        &self,
-        target: &RemoteTarget,
-        endpoint: Option<&EndpointFn>,
-    ) -> Result<Channels, Status> {
+    /// The channel for a call to `target`: the one steered to the slot it
+    /// names, when that is ready, else its ordinary one. The target's
+    /// channels are made with `endpoint` (or plain `http://` to its address)
+    /// the first time.
+    pub(crate) fn channel(&self, target: &RemoteTarget, endpoint: Option<&EndpointFn>) -> Channels {
         let mut targets = self.targets.borrow_mut();
         let addr = target.addr();
-        if !targets.contains_key(addr) {
-            targets.insert(addr.clone(), Target::new(addr, endpoint)?);
-        }
         let known = targets
-            .get_mut(addr)
-            .expect("the target was just inserted if it was missing");
+            .entry(addr.clone())
+            .or_insert_with(|| Target::new(addr, endpoint));
         let steered = target.slot().and_then(|slot| known.steered(slot));
-        Ok(Channels {
+        Channels {
             scheme: known.scheme.clone(),
-            steered,
-            base: known.base.clone(),
-        })
+            channel: steered.unwrap_or_else(|| known.base.clone()),
+        }
     }
 }
 
@@ -87,24 +76,20 @@ impl Drop for Pool {
 }
 
 impl Target {
-    fn new(addr: &Authority, endpoint: Option<&EndpointFn>) -> Result<Self, Status> {
+    fn new(addr: &Authority, endpoint: Option<&EndpointFn>) -> Self {
         let endpoint = match endpoint {
             Some(make) => make(addr),
-            None => Endpoint::from_shared(format!("http://{addr}")).map_err(|error| {
-                Status::unavailable(format!("can't forward the call to {addr}: {error}"))
-            })?,
+            // An HTTP URI with an authority, and so a host, is a valid
+            // endpoint.
+            None => Endpoint::from_shared(format!("http://{addr}"))
+                .expect("an http:// URI with an authority makes an endpoint"),
         };
-        let scheme = match endpoint.uri().scheme() {
-            Some(scheme) => scheme.clone(),
-            None if endpoint.is_tls() => Scheme::HTTPS,
-            None => Scheme::HTTP,
-        };
-        Ok(Target {
+        Target {
             base: endpoint.connect_lazy(),
+            scheme: endpoint.call_scheme(),
             endpoint,
-            scheme,
             steered: HashMap::new(),
-        })
+        }
     }
 
     /// The channel steered to `slot`, when it is ready and reaches that
@@ -134,3 +119,6 @@ impl Target {
         None
     }
 }
+
+#[cfg(test)]
+mod tests;

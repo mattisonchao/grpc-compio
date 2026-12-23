@@ -18,7 +18,7 @@ use std::task::Poll;
 use std::time::{Duration, Instant};
 
 use bytes::Bytes;
-use http::uri::{Authority, PathAndQuery, Scheme};
+use http::uri::{Authority, PathAndQuery};
 use http::{HeaderMap, HeaderValue, Method, Request, Uri, header};
 
 use super::attempts::Policy as AttemptPolicy;
@@ -436,8 +436,6 @@ mod request;
 mod tally;
 
 use self::driver::*;
-#[cfg(feature = "server")]
-pub(crate) use self::forward::Forwarded;
 use self::pick::*;
 pub(crate) use self::redirect::NoWaitForReady;
 use self::redirect::*;

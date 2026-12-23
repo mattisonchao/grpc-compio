@@ -284,7 +284,7 @@ fn step<S: ServerStream>(
 }
 
 /// Puts `status` into `headers`, or `Internal` if it can't be written.
-fn put_status(status: &Status, headers: &mut HeaderMap) {
+pub(crate) fn put_status(status: &Status, headers: &mut HeaderMap) {
     if status.add_header(headers).is_err() {
         let _ = Status::new(Code::Internal, "the status could not be encoded").add_header(headers); // coverage: unreachable (a fixed ASCII status always encodes)
     }

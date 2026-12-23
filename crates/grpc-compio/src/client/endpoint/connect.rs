@@ -192,6 +192,16 @@ impl Endpoint {
         self.scheme.as_ref()
     }
 
+    /// The `:scheme` of the calls on this endpoint: the one it was given,
+    /// else `https` with TLS and `http` without.
+    pub(crate) fn call_scheme(&self) -> Scheme {
+        match self.scheme_value() {
+            Some(scheme) => scheme.clone(),
+            None if self.is_tls() => Scheme::HTTPS,
+            None => Scheme::HTTP,
+        }
+    }
+
     pub(crate) fn user_agent_value(&self) -> Option<HeaderValue> {
         self.user_agent.clone()
     }

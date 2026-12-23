@@ -22,6 +22,7 @@ use crate::server::redirect::refuse;
 use crate::server::shutdown::Watch;
 use crate::server::stream::ServerStream;
 
+use self::pool::Channels;
 pub(crate) use self::pool::{EndpointFn, Pool};
 
 /// The request header that marks a forwarded call.
@@ -83,22 +84,9 @@ pub(crate) async fn forward<S: ServerStream>(
     target: RemoteTarget,
     stop: Watch,
 ) {
-    let channels = match pool.channels(&target, endpoint) {
-        Ok(channels) => channels,
-        Err(status) => return refuse(&mut stream, content_type, &status),
-    };
-    let request = || forwarded_head(&head, target.addr(), channels.scheme.clone());
-    let opening = async {
-        if let Some(steered) = &channels.steered {
-            match steered.open_forwarded(request(), deadline).await {
-                Err(status) if status.code() == crate::Code::Unavailable => {
-                    tracing::debug!(%status, "steered connection to the target unavailable");
-                }
-                opened => return opened,
-            }
-        }
-        channels.base.open_forwarded(request(), deadline).await
-    };
+    let Channels { scheme, channel } = pool.channel(&target, endpoint);
+    let request = forwarded_head(&head, target.addr(), scheme);
+    let opening = channel.open_forwarded(request, deadline);
     let opened = relay::until_gone(&mut stream, &stop, opening).await;
     let upstream = match opened {
         Some(Ok(upstream)) => upstream,
@@ -106,9 +94,10 @@ pub(crate) async fn forward<S: ServerStream>(
         // The client went, or the server stopped, first.
         None => return,
     };
-    relay::Relay::new(stream, upstream, content_type.clone())
+    relay::Relay::new(stream, upstream.stream, content_type.clone())
         .run(deadline, stop)
         .await;
+    drop(upstream.hold);
 }
 
 /// The hop-by-hop headers, and those the forwarding server sets anew.
