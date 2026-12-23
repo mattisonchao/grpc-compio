@@ -17,7 +17,11 @@
 //! client's order of sending). Bytes that arrived past the first message
 //! are held, and given back as the handler takes them, as for any call.
 //! What a read holds in memory, the first message, counts on the slot's
-//! budget until the call is placed.
+//! budget until the call is placed: here, or handed to its owner, whose
+//! budget counts it once the call starts there. On its way between slots
+//! (queued at the owner, or given back by a stale one) it counts on
+//! neither. The authorization policy decides before the read: a policy
+//! reloaded while the call waits applies to later calls.
 //!
 //! [`Route::ReadMessage`]: crate::routing::Route::ReadMessage
 

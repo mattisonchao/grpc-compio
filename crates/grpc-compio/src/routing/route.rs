@@ -76,7 +76,8 @@ pub enum Route {
     /// The server reads only once the call filter, the server's check of
     /// who sends the call
     /// ([`Server::authenticate`](crate::server::Server::authenticate)) and
-    /// the authorization policy let the call through. The read waits within
+    /// the authorization policy let the call through (a policy reloaded
+    /// while the call waits applies to later calls). The read waits within
     /// the call's deadline (`DeadlineExceeded`), or, for a call without one,
     /// the server's handshake timeout (`Server::handshake_timeout`,
     /// `Cancelled`), and ends with a client reset or the server's shutdown. While it waits, the call counts as running on the slot
