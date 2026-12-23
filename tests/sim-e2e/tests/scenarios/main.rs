@@ -15,6 +15,7 @@ mod cluster;
 mod endpoints;
 mod example_kv;
 mod fault;
+mod forward;
 mod history;
 mod http1;
 mod http_server;
