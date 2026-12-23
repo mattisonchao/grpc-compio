@@ -355,6 +355,16 @@ fn points(metrics: &ResourceMetrics, name: &str) -> Vec<Point> {
                         });
                     }
                 }
+                AggregatedMetrics::U64(MetricData::Gauge(gauge)) => {
+                    for p in gauge.data_points() {
+                        out.push(Point {
+                            attributes: attrs(&mut p.attributes()),
+                            value: p.value(),
+                            count: 0,
+                            sum: 0.0,
+                        });
+                    }
+                }
                 AggregatedMetrics::I64(MetricData::Gauge(gauge)) => {
                     for p in gauge.data_points() {
                         out.push(Point {
