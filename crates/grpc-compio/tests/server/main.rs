@@ -56,6 +56,7 @@ mod slots;
 mod slots_bridge;
 mod slots_edges;
 mod slots_mailbox;
+mod slots_observer;
 mod slots_on_shutdown;
 mod slots_serving;
 mod slots_start_order;

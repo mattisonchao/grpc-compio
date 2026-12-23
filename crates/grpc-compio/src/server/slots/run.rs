@@ -32,6 +32,8 @@ pub(super) type ServerMaker<M> = Box<dyn FnOnce(SlotContext<M>) -> Making<AnySer
 /// What one slot is to run.
 pub(super) struct SlotPlan<M> {
     pub(super) name: Arc<str>,
+    /// The name of the set.
+    pub(super) set: Arc<str>,
     pub(super) slot: RoutingSlot,
     pub(super) mailbox: Starter<M>,
     pub(super) servers: Vec<ServerMaker<M>>,
@@ -104,7 +106,7 @@ async fn noticing(set: &Arc<Set>, slot: usize, work: impl Future<Output = ()>) {
 /// A slot's work: mailbox, servers, and the stop in the reverse order.
 async fn whole<M: 'static>(set: &Arc<Set>, plan: SlotPlan<M>) {
     let slot = plan.slot.id().index();
-    let making = set.warning(slot, (plan.mailbox)(plan.slot, plan.name));
+    let making = set.warning(slot, (plan.mailbox)(plan.slot, plan.name, plan.set));
     let (context, mut mailbox) = match set.unless_stopped(making).await {
         Some(Ok(made)) => made,
         Some(Err(error)) => return set.fail(slot, into_error(error)),

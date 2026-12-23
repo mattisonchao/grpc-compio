@@ -78,7 +78,7 @@ pub use self::service_call::Call;
 pub use self::slots::{
     Bridged, Cpus, FarSlots, IntoMailbox, IntoServer, MailError, MailErrorKind, Mailbox,
     MailboxRef, Slot, SlotBridge, SlotContext, SlotHandle, SlotStats, Slots, SlotsHandle,
-    SlotsStats,
+    SlotsObserver, SlotsStats,
 };
 use crate::Status;
 use crate::codec::{CompressionEncoding, ToSend};

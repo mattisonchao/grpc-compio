@@ -408,7 +408,11 @@ fn stats_count_open_calls_and_connections() {
         let _ = call.await;
         handle.await.unwrap();
         let debug = format!("{stats:?}");
-        assert!(debug.starts_with("[SlotStats { slot: SlotId(0)"), "{debug}");
+        assert!(
+            debug.starts_with("SlotsStats { name: ")
+                && debug.contains("slots: [SlotStats { slot: SlotId(0)"),
+            "{debug}"
+        );
         for slot in stats.slots() {
             assert_eq!((slot.connections, slot.calls_in_flight), (0, 0), "{slot:?}");
             assert_eq!((slot.routed_in, slot.routed_out), (0, 0), "{slot:?}");

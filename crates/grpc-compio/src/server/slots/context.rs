@@ -27,15 +27,24 @@ pub(super) struct Boxes {
 pub struct SlotContext<M = ()> {
     slot: RoutingSlot,
     name: Arc<str>,
+    /// The name of the set the slot is in.
+    set: Arc<str>,
     local: Rc<M>,
     boxes: Boxes,
 }
 
 impl<M> SlotContext<M> {
-    pub(super) fn new(slot: RoutingSlot, name: Arc<str>, local: Rc<M>, boxes: Boxes) -> Self {
+    pub(super) fn new(
+        slot: RoutingSlot,
+        name: Arc<str>,
+        set: Arc<str>,
+        local: Rc<M>,
+        boxes: Boxes,
+    ) -> Self {
         SlotContext {
             slot,
             name,
+            set,
             local,
             boxes,
         }
@@ -57,6 +66,13 @@ impl<M> SlotContext<M> {
         self.slot.cpu()
     }
 
+    /// The name of the set this slot is in: `data` for the slots of
+    /// `Slots::new("data", 4)`, and a [`Slot`](super::Slot)'s own name. What
+    /// [`SlotsStats::name`](super::SlotsStats::name) gives for the set.
+    pub fn slots_name(&self) -> &str {
+        &self.set
+    }
+
     /// This slot as routing knows it.
     pub(super) fn routing(&self) -> &RoutingSlot {
         &self.slot
@@ -67,6 +83,7 @@ impl<M> SlotContext<M> {
         SlotContext::new(
             self.slot.clone(),
             self.name.clone(),
+            self.set.clone(),
             Rc::new(()),
             Boxes::default(),
         )
@@ -105,6 +122,7 @@ impl<M> Clone for SlotContext<M> {
         SlotContext {
             slot: self.slot.clone(),
             name: self.name.clone(),
+            set: self.set.clone(),
             local: self.local.clone(),
             boxes: self.boxes.clone(),
         }
@@ -115,6 +133,7 @@ impl<M> fmt::Debug for SlotContext<M> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("SlotContext")
             .field("name", &self.name)
+            .field("slots", &self.set)
             .field("id", &self.id())
             .field("count", &self.count())
             .field("cpu", &self.cpu())

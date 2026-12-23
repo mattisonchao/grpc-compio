@@ -23,6 +23,7 @@ mod handle;
 mod into;
 mod mailbox;
 mod names;
+mod observe;
 mod post;
 mod run;
 mod server;
@@ -42,6 +43,7 @@ pub use self::handle::{SlotHandle, SlotsHandle};
 pub use self::into::{IntoMailbox, IntoServer};
 use self::mailbox::{Mail, MailMaker};
 pub use self::mailbox::{MailError, MailErrorKind, Mailbox, MailboxRef};
+pub use self::observe::SlotsObserver;
 use self::run::{ServerMaker, SlotPlan};
 pub(super) use self::server::{Prepared, Serving, Signal, SlotServer};
 use self::set::Set;
@@ -49,6 +51,9 @@ pub use self::stats::{SlotStats, SlotsStats};
 
 /// Joins a set to a bridge.
 type Joins = Box<dyn FnOnce() -> Result<bridge::End, Error>>;
+
+/// The observers of a set, told in order when it starts.
+type Observers = Vec<Box<dyn SlotsObserver>>;
 
 /// A server closure, run once on each slot.
 type SharedMaker<M> = Arc<dyn Fn(SlotContext<M>) -> into::Making<server::AnyServer> + Send + Sync>;
@@ -89,6 +94,7 @@ pub struct Slots<M = ()> {
     servers: Vec<SharedMaker<M>>,
     /// How to join its bridge, if it was given one.
     joins: Option<Joins>,
+    observers: Observers,
 }
 
 impl Slots {
@@ -107,6 +113,7 @@ impl Slots {
             mailbox: mailbox::none(),
             servers: Vec::new(),
             joins: None,
+            observers: Vec::new(),
         }
     }
 
@@ -138,6 +145,7 @@ impl Slots {
             mailbox: mailbox::some(make),
             servers: servers.collect(),
             joins: None,
+            observers: self.observers,
         }
     }
 }
@@ -163,6 +171,13 @@ impl<M: 'static> Slots<M> {
     /// Which CPUs the slots run on; [`Cpus::Any`] by default.
     pub fn cpus(self, cpus: Cpus) -> Self {
         Slots { cpus, ..self }
+    }
+
+    /// Adds an observer, told when the slots start: see [`SlotsObserver`].
+    /// Several may be added, told in order.
+    pub fn observer(mut self, observer: impl SlotsObserver) -> Self {
+        self.observers.push(Box::new(observer));
+        self
     }
 
     /// Adds a server to every slot: `f` runs once on each and returns that
@@ -203,7 +218,14 @@ impl<M: 'static> Slots<M> {
         let (end, planned) = plan(&self.name, self.count, &self.cpus, self.joins);
         let mail = (self.mailbox)(&names, end);
         let slots = names.into_iter().zip(threads).collect();
-        start(&self.name, planned, slots, mail, servers.collect())
+        start(
+            &self.name,
+            planned,
+            slots,
+            mail,
+            servers.collect(),
+            self.observers,
+        )
     }
 }
 
@@ -216,6 +238,7 @@ pub struct Slot<M = ()> {
     mailbox: MailMaker<M>,
     servers: Vec<ServerMaker<M>>,
     joins: Option<Joins>,
+    observers: Observers,
 }
 
 impl Slot {
@@ -231,6 +254,7 @@ impl Slot {
             mailbox: mailbox::none(),
             servers: Vec::new(),
             joins: None,
+            observers: Vec::new(),
         }
     }
 
@@ -255,6 +279,7 @@ impl Slot {
             mailbox: mailbox::some(make),
             servers: servers.collect(),
             joins: None,
+            observers: self.observers,
         }
     }
 }
@@ -285,6 +310,13 @@ impl<M: 'static> Slot<M> {
         }
     }
 
+    /// Adds an observer, told when the slot starts; see
+    /// [`Slots::observer`].
+    pub fn observer(mut self, observer: impl SlotsObserver) -> Self {
+        self.observers.push(Box::new(observer));
+        self
+    }
+
     /// Adds a server; see [`Slots::add_server`].
     pub fn add_server<F, T, K>(mut self, f: F) -> Self
     where
@@ -302,7 +334,14 @@ impl<M: 'static> Slot<M> {
         let (end, planned) = plan(&self.name, 1, &cpus, self.joins);
         let mail = (self.mailbox)(std::slice::from_ref(&self.name), end);
         let slots = vec![(self.name.clone(), self.name.clone())];
-        start(&self.name, planned, slots, mail, vec![self.servers])
+        start(
+            &self.name,
+            planned,
+            slots,
+            mail,
+            vec![self.servers],
+            self.observers,
+        )
     }
 }
 
@@ -315,6 +354,7 @@ fn start<M: 'static, N>(
     slots: Vec<(String, String)>,
     mail: Mail<M>,
     servers: Vec<Vec<ServerMaker<M>>>,
+    observers: Observers,
 ) -> SlotsHandle<M, N> {
     let (names, threads): (Vec<String>, Vec<String>) = slots.into_iter().unzip();
     let per_slot = servers.first().map_or(0, Vec::len);
@@ -331,11 +371,15 @@ fn start<M: 'static, N>(
         Ok(planned) => planned,
         Err(error) => {
             // `mail.starters` drop: the mailboxes close.
-            return SlotsHandle::failed(error, mail.boxes);
+            return SlotsHandle::failed(name, error, mail.boxes);
         }
     };
+    for observer in &observers {
+        observer.on_start(stats.clone());
+    }
     let set = Arc::new(Set::new(names, per_slot, &mail.boxes));
     let handle = SlotsHandle::new(set.clone(), stats, mail.boxes.clone());
+    let set_name: Arc<str> = Arc::from(name);
     let parts = slots
         .into_iter()
         .zip(threads)
@@ -346,6 +390,7 @@ fn start<M: 'static, N>(
         let end = run::End::new(set.clone(), slot.id());
         let plan = SlotPlan {
             name: Arc::from(set.name(index)),
+            set: set_name.clone(),
             slot,
             mailbox,
             servers,
@@ -375,7 +420,7 @@ fn plan(
     cpus: &Cpus,
     joins: Option<Joins>,
 ) -> (Option<bridge::End>, Result<Plan, Error>) {
-    let planned = names::check(name).and_then(|()| plan_slots(count, cpus));
+    let planned = names::check(name).and_then(|()| plan_slots(name, count, cpus));
     match (planned, joins) {
         (Ok(plan), Some(join)) => match join() {
             Ok(end) => (Some(end), Ok(plan)),
@@ -385,13 +430,13 @@ fn plan(
     }
 }
 
-fn plan_slots(count: usize, cpus: &Cpus) -> Result<Plan, Error> {
+fn plan_slots(name: &str, count: usize, cpus: &Cpus) -> Result<Plan, Error> {
     if count == 0 {
         return Err(Error::Config("Slots needs at least one slot".to_owned()));
     }
     rt::check_slots(count)?;
     let cpus = cpus::plan(cpus, count)?;
     let slots = RoutingSlot::set(&cpus);
-    let stats = SlotsStats::new(&slots);
+    let stats = SlotsStats::new(name, &slots);
     Ok((slots, stats))
 }

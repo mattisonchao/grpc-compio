@@ -2964,6 +2964,7 @@ pub fn grpc_compio::server::Slot::new(impl core::convert::Into<alloc::string::St
 impl<M: 'static> grpc_compio::server::Slot<M>
 pub fn grpc_compio::server::Slot<M>::add_server<F, T, K>(self, F) -> Self where F: core::ops::function::FnOnce(grpc_compio::server::SlotContext<M>) -> T + core::marker::Send + 'static, T: grpc_compio::server::IntoServer<K>
 pub fn grpc_compio::server::Slot<M>::cpu(self, usize) -> Self
+pub fn grpc_compio::server::Slot<M>::observer(self, impl grpc_compio::server::SlotsObserver) -> Self
 pub fn grpc_compio::server::Slot<M>::serve(self) -> grpc_compio::server::SlotHandle<M>
 impl<M: grpc_compio::server::Bridged> grpc_compio::server::Slot<M>
 pub fn grpc_compio::server::Slot<M>::bridge<A, B, K>(self, &grpc_compio::server::SlotBridge<A, B>) -> Self where A: grpc_compio::server::Bridged<Peer = B>, B: grpc_compio::server::Bridged<Peer = A>, M: grpc_compio::server::slots::bridge::OneOf<A, B, K>
@@ -2986,6 +2987,7 @@ impl<M> grpc_compio::server::SlotContext<M>
 pub fn grpc_compio::server::SlotContext<M>::count(&self) -> u32
 pub fn grpc_compio::server::SlotContext<M>::cpu(&self) -> core::option::Option<usize>
 pub fn grpc_compio::server::SlotContext<M>::id(&self) -> grpc_compio::routing::SlotId
+pub fn grpc_compio::server::SlotContext<M>::slots_name(&self) -> &str
 impl<M> core::clone::Clone for grpc_compio::server::SlotContext<M>
 pub fn grpc_compio::server::SlotContext<M>::clone(&self) -> Self
 impl<M> core::fmt::Debug for grpc_compio::server::SlotContext<M>
@@ -3013,6 +3015,7 @@ pub fn grpc_compio::server::Slots::new(impl core::convert::Into<alloc::string::S
 impl<M: 'static> grpc_compio::server::Slots<M>
 pub fn grpc_compio::server::Slots<M>::add_server<F, T, K>(self, F) -> Self where F: core::ops::function::Fn(grpc_compio::server::SlotContext<M>) -> T + core::marker::Send + core::marker::Sync + 'static, T: grpc_compio::server::IntoServer<K>
 pub fn grpc_compio::server::Slots<M>::cpus(self, grpc_compio::server::Cpus) -> Self
+pub fn grpc_compio::server::Slots<M>::observer(self, impl grpc_compio::server::SlotsObserver) -> Self
 pub fn grpc_compio::server::Slots<M>::serve(self) -> grpc_compio::server::SlotsHandle<M>
 impl<M: grpc_compio::server::Bridged> grpc_compio::server::Slots<M>
 pub fn grpc_compio::server::Slots<M>::bridge<A, B, K>(self, &grpc_compio::server::SlotBridge<A, B>) -> Self where A: grpc_compio::server::Bridged<Peer = B>, B: grpc_compio::server::Bridged<Peer = A>, M: grpc_compio::server::slots::bridge::OneOf<A, B, K>
@@ -3036,6 +3039,7 @@ impl<M, N> core::ops::drop::Drop for grpc_compio::server::SlotsHandle<M, N>
 pub fn grpc_compio::server::SlotsHandle<M, N>::drop(&mut self)
 pub struct grpc_compio::server::SlotsStats
 impl grpc_compio::server::SlotsStats
+pub fn grpc_compio::server::SlotsStats::name(&self) -> &str
 pub fn grpc_compio::server::SlotsStats::slots(&self) -> impl core::iter::traits::iterator::Iterator<Item = grpc_compio::server::SlotStats> + '_
 impl core::clone::Clone for grpc_compio::server::SlotsStats
 pub fn grpc_compio::server::SlotsStats::clone(&self) -> Self
@@ -3086,6 +3090,8 @@ impl<S: grpc_compio::server::Service, L: grpc_compio::service::Layer> grpc_compi
 pub fn grpc_compio::service::Layered<S, L>::call<'a>(&'a self, grpc_compio::server::Call) -> impl core::future::future::Future<Output = grpc_compio::Status> + 'a
 pub fn grpc_compio::service::Layered<S, L>::call_type(&self, &str) -> core::option::Option<grpc_compio::service::CallType>
 pub fn grpc_compio::service::Layered<S, L>::is_idempotent(&self, &str) -> bool
+pub trait grpc_compio::server::SlotsObserver: 'static
+pub fn grpc_compio::server::SlotsObserver::on_start(&self, grpc_compio::server::SlotsStats)
 pub type grpc_compio::server::SlotHandle<M> = grpc_compio::server::SlotsHandle<M, grpc_compio::server::slots::handle::One>
 pub mod grpc_compio::service
 #[non_exhaustive] pub enum grpc_compio::service::CallType
@@ -3632,6 +3638,7 @@ pub fn grpc_compio::server::Slot::new(impl core::convert::Into<alloc::string::St
 impl<M: 'static> grpc_compio::server::Slot<M>
 pub fn grpc_compio::server::Slot<M>::add_server<F, T, K>(self, F) -> Self where F: core::ops::function::FnOnce(grpc_compio::server::SlotContext<M>) -> T + core::marker::Send + 'static, T: grpc_compio::server::IntoServer<K>
 pub fn grpc_compio::server::Slot<M>::cpu(self, usize) -> Self
+pub fn grpc_compio::server::Slot<M>::observer(self, impl grpc_compio::server::SlotsObserver) -> Self
 pub fn grpc_compio::server::Slot<M>::serve(self) -> grpc_compio::server::SlotHandle<M>
 impl<M: grpc_compio::server::Bridged> grpc_compio::server::Slot<M>
 pub fn grpc_compio::server::Slot<M>::bridge<A, B, K>(self, &grpc_compio::server::SlotBridge<A, B>) -> Self where A: grpc_compio::server::Bridged<Peer = B>, B: grpc_compio::server::Bridged<Peer = A>, M: grpc_compio::server::slots::bridge::OneOf<A, B, K>
@@ -3654,6 +3661,7 @@ impl<M> grpc_compio::server::SlotContext<M>
 pub fn grpc_compio::server::SlotContext<M>::count(&self) -> u32
 pub fn grpc_compio::server::SlotContext<M>::cpu(&self) -> core::option::Option<usize>
 pub fn grpc_compio::server::SlotContext<M>::id(&self) -> grpc_compio::routing::SlotId
+pub fn grpc_compio::server::SlotContext<M>::slots_name(&self) -> &str
 impl<M> core::clone::Clone for grpc_compio::server::SlotContext<M>
 pub fn grpc_compio::server::SlotContext<M>::clone(&self) -> Self
 impl<M> core::fmt::Debug for grpc_compio::server::SlotContext<M>
@@ -3681,6 +3689,7 @@ pub fn grpc_compio::server::Slots::new(impl core::convert::Into<alloc::string::S
 impl<M: 'static> grpc_compio::server::Slots<M>
 pub fn grpc_compio::server::Slots<M>::add_server<F, T, K>(self, F) -> Self where F: core::ops::function::Fn(grpc_compio::server::SlotContext<M>) -> T + core::marker::Send + core::marker::Sync + 'static, T: grpc_compio::server::IntoServer<K>
 pub fn grpc_compio::server::Slots<M>::cpus(self, grpc_compio::server::Cpus) -> Self
+pub fn grpc_compio::server::Slots<M>::observer(self, impl grpc_compio::server::SlotsObserver) -> Self
 pub fn grpc_compio::server::Slots<M>::serve(self) -> grpc_compio::server::SlotsHandle<M>
 impl<M: grpc_compio::server::Bridged> grpc_compio::server::Slots<M>
 pub fn grpc_compio::server::Slots<M>::bridge<A, B, K>(self, &grpc_compio::server::SlotBridge<A, B>) -> Self where A: grpc_compio::server::Bridged<Peer = B>, B: grpc_compio::server::Bridged<Peer = A>, M: grpc_compio::server::slots::bridge::OneOf<A, B, K>
@@ -3704,6 +3713,7 @@ impl<M, N> core::ops::drop::Drop for grpc_compio::server::SlotsHandle<M, N>
 pub fn grpc_compio::server::SlotsHandle<M, N>::drop(&mut self)
 pub struct grpc_compio::transport::server::SlotsStats
 impl grpc_compio::server::SlotsStats
+pub fn grpc_compio::server::SlotsStats::name(&self) -> &str
 pub fn grpc_compio::server::SlotsStats::slots(&self) -> impl core::iter::traits::iterator::Iterator<Item = grpc_compio::server::SlotStats> + '_
 impl core::clone::Clone for grpc_compio::server::SlotsStats
 pub fn grpc_compio::server::SlotsStats::clone(&self) -> Self
@@ -3754,6 +3764,8 @@ impl<S: grpc_compio::server::Service, L: grpc_compio::service::Layer> grpc_compi
 pub fn grpc_compio::service::Layered<S, L>::call<'a>(&'a self, grpc_compio::server::Call) -> impl core::future::future::Future<Output = grpc_compio::Status> + 'a
 pub fn grpc_compio::service::Layered<S, L>::call_type(&self, &str) -> core::option::Option<grpc_compio::service::CallType>
 pub fn grpc_compio::service::Layered<S, L>::is_idempotent(&self, &str) -> bool
+pub trait grpc_compio::transport::server::SlotsObserver: 'static
+pub fn grpc_compio::transport::server::SlotsObserver::on_start(&self, grpc_compio::server::SlotsStats)
 pub type grpc_compio::transport::server::SlotHandle<M> = grpc_compio::server::SlotsHandle<M, grpc_compio::server::slots::handle::One>
 #[non_exhaustive] pub enum grpc_compio::transport::CongestionControl
 pub grpc_compio::transport::CongestionControl::Bbr

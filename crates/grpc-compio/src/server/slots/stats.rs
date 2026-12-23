@@ -5,25 +5,34 @@ use std::sync::Arc;
 
 use crate::routing::{Slot, SlotId};
 
-/// A live view of the slots, from
-/// [`SlotsHandle::stats`](super::SlotsHandle::stats): each slot's
-/// open connections and calls, and the calls handed between slots
+/// A live view of a set of slots, from
+/// [`SlotsHandle::stats`](super::SlotsHandle::stats), and what a
+/// [`SlotsObserver`](super::SlotsObserver) is told: the set's name, each
+/// slot's open connections and calls, and the calls handed between slots
 /// ([`Server::route_by`](crate::server::Server::route_by)). Read it from
-/// any thread, for example in a metrics callback
-/// (grpc-compio-otel's `OtelMetrics::per_slot`).
+/// any thread, for example in a metrics callback (grpc-compio-otel's
+/// `OtelSlots`).
 ///
 /// Cheap to clone; it stays readable after the slots end, with the
 /// counts the slots left.
 #[derive(Clone)]
 pub struct SlotsStats {
+    name: Arc<str>,
     slots: Arc<[Slot]>,
 }
 
 impl SlotsStats {
-    pub(super) fn new(slots: &[Slot]) -> Self {
+    pub(super) fn new(name: &str, slots: &[Slot]) -> Self {
         SlotsStats {
+            name: Arc::from(name),
             slots: Arc::from(slots),
         }
+    }
+
+    /// The set's name: `data` for `Slots::new("data", 4)`, and a
+    /// [`Slot`](super::Slot)'s own name. Several sets may share one.
+    pub fn name(&self) -> &str {
+        &self.name
     }
 
     /// Each slot's counts now, in slot order.
@@ -44,7 +53,11 @@ impl SlotsStats {
 
 impl fmt::Debug for SlotsStats {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_list().entries(self.slots()).finish()
+        let slots: Vec<SlotStats> = self.slots().collect();
+        f.debug_struct("SlotsStats")
+            .field("name", &self.name)
+            .field("slots", &slots)
+            .finish()
     }
 }
 

@@ -258,6 +258,8 @@ use grpc_compio::server::Slots as _;
 #[cfg(feature = "server")]
 use grpc_compio::server::SlotsHandle as _;
 #[cfg(feature = "server")]
+use grpc_compio::server::SlotsObserver as _;
+#[cfg(feature = "server")]
 use grpc_compio::server::SlotsStats as _;
 use grpc_compio::transport::AsyncRead as _;
 use grpc_compio::transport::AsyncWrite as _;

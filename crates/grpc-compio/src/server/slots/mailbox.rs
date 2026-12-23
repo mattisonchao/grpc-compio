@@ -353,8 +353,9 @@ pub(super) struct Mail<M> {
 }
 
 /// Starts one slot's mailbox, on that slot. Dropped instead, it closes it.
-pub(super) type Starter<M> =
-    Box<dyn FnOnce(RoutingSlot, Arc<str>) -> Making<(SlotContext<M>, Option<Running>)> + Send>;
+pub(super) type Starter<M> = Box<
+    dyn FnOnce(RoutingSlot, Arc<str>, Arc<str>) -> Making<(SlotContext<M>, Option<Running>)> + Send,
+>;
 
 /// Slots without mailboxes.
 pub(super) fn none() -> MailMaker<()> {
@@ -363,8 +364,8 @@ pub(super) fn none() -> MailMaker<()> {
         starters: names
             .iter()
             .map(|_| {
-                Box::new(|slot, name| {
-                    let context = SlotContext::new(slot, name, Rc::new(()), Boxes::default());
+                Box::new(|slot, name, set| {
+                    let context = SlotContext::new(slot, name, set, Rc::new(()), Boxes::default());
                     Box::pin(std::future::ready(Ok((context, None)))) as Making<_>
                 }) as Starter<()>
             })
@@ -409,15 +410,16 @@ fn starter<M: Mailbox>(
     post: Arc<Post<M::Message>>,
     boxes: Boxes,
 ) -> Starter<M> {
-    Box::new(move |slot, name| {
+    Box::new(move |slot, name, set| {
         Box::pin(async move {
             let making = make(SlotContext::new(
                 slot.clone(),
                 name.clone(),
+                set.clone(),
                 Rc::new(()),
                 Boxes::default(),
             ));
-            let context = SlotContext::new(slot, name, Rc::new(making.await?), boxes);
+            let context = SlotContext::new(slot, name, set, Rc::new(making.await?), boxes);
             let told = context.clone();
             let running = Running {
                 on_shutdown: Some(Box::pin(async move {

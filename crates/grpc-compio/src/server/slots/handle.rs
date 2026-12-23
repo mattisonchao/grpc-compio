@@ -71,11 +71,11 @@ impl<M, N> SlotsHandle<M, N> {
         }
     }
 
-    /// Slots that couldn't start.
-    pub(super) fn failed(error: Error, boxes: Boxes) -> Self {
+    /// The slots `name` that couldn't start.
+    pub(super) fn failed(name: &str, error: Error, boxes: Boxes) -> Self {
         let set = Arc::new(Set::new(Vec::new(), 0, &Boxes::default()));
         set.not_started(0, error);
-        SlotsHandle::new(set, SlotsStats::new(&[]), boxes)
+        SlotsHandle::new(set, SlotsStats::new(name, &[]), boxes)
     }
 
     /// Completes once every server serves on every slot; at once if they
