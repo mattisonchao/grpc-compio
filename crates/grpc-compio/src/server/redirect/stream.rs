@@ -73,6 +73,11 @@ impl<S: ServerStream> ServerStream for Hinted<S> {
         self.inner.read_ahead()
     }
 
+    // coverage: unreachable (a hinted call runs here: nothing changes what it carries)
+    fn read_ahead_mut(&mut self) -> Option<&mut ReadAhead> {
+        self.inner.read_ahead_mut()
+    }
+
     fn take_read_ahead(&mut self) -> Option<ReadAhead> {
         self.inner.take_read_ahead()
     }
