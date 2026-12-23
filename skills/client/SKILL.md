@@ -91,7 +91,7 @@ request.set_authority("tenant-a.example.com".parse()?); // this call only
 ## Balancing and resolvers
 
 ```rust
-use grpc_compio::client::{Channel, Endpoint};
+use grpc_compio::client::{Change, Channel, Endpoint};
 use grpc_compio::client::lb::Policy;
 use grpc_compio::client::resolver::{DnsResolver, StaticResolver};
 
@@ -107,7 +107,13 @@ let b = Channel::balance_with(
     Policy::PickFirst,
 );
 let c = Channel::balance_with(template, StaticResolver::new(addrs), Policy::RoundRobin);
+// Endpoints you add and remove, round_robin, as tonic's balance_channel:
+let (d, endpoints) = Channel::balance_channel::<&str>(16);
+endpoints.try_send(Change::Insert("a", Endpoint::from_static("http://10.0.0.3:50051")))?;
+endpoints.try_send(Change::Remove("a"))?;
 ```
+
+`balance_channel` dials each endpoint with its own settings; nothing applies to the whole channel (no default deadline, call credentials or observers), so use `balance_with` for those. Calls wait for the first insert.
 
 | Policy | Connects to | Calls go to |
 |---|---|---|

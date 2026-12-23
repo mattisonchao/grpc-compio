@@ -280,9 +280,13 @@ impl ChannelOwner {
         e: ResolvedEndpoint,
         out: &mut Vec<Action>,
     ) -> EndpointState {
-        let target = match e.attributes.get::<ListIndex>() {
-            Some(ListIndex(i)) => Target::Endpoint(*i),
-            None => Target::Addresses(e.addresses.into()),
+        let target = match (
+            e.attributes.get::<ListIndex>(),
+            e.attributes.get::<GivenEndpoint>(),
+        ) {
+            (Some(ListIndex(i)), _) => Target::Endpoint(*i),
+            (None, Some(given)) => Target::Given(given.clone()),
+            (None, None) => Target::Addresses(e.addresses.into()),
         };
         let security = dial_security(&e.attributes);
         let security_key = security.as_ref().map(|s| s.key.clone());

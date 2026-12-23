@@ -21,7 +21,7 @@ pub use self::backend::Backend;
 pub use self::pick_info::PickInfo;
 pub(crate) use self::policies::SubchannelState;
 pub use self::policy::{ConfiguredPolicy, Policy};
-pub(crate) use self::target::Target;
+pub(crate) use self::target::{GivenEndpoint, Target};
 
 /// Chooses the connection of each call among the ready ones, for
 /// [`Policy::custom`].

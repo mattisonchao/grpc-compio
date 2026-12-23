@@ -44,7 +44,7 @@ impl ChannelShared {
         // A call made before the resolver's first result waits for it, so
         // that the resolver's config selector (xDS routes) configures it
         // (gRFC A31).
-        if matches!(*self.source, Source::Resolver(_)) && !self.board.current().0.is_resolved() {
+        if !matches!(*self.source, Source::List(_)) && !self.board.current().0.is_resolved() {
             self.start();
             // Waking the channel starts its resolver.
             self.commands.push(Command::ExitIdle);

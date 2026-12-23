@@ -122,7 +122,7 @@ Behavior follows gRPC C++. The code and message of the `google.rpc.Status` writt
 
 - **`Server::timeout` caps each call's deadline.** A call past it ends `DEADLINE_EXCEEDED`, as a client deadline would. tonic ends the handler with `CANCELLED` ("Timeout expired"). Check clients that match on the code.
 - **`Endpoint::origin`** sets `:authority`, as in tonic (only the origin's authority is used).
-- **`Channel::balance_list`** works as in tonic. For endpoints that change, push the full address list to a `client::resolver::ManualResolver` instead of sending `Change::Insert`/`Remove`; names (`dns:`, `unix:`, ...) resolve through `Channel::from_target`.
+- **`Channel::balance_list`** and **`Channel::balance_channel`** work as in tonic: `Change` is `grpc_compio::client::Change`, and the sender applies changes at once (`send` or `try_send`), so `capacity` is unused. Names (`dns:`, `unix:`, ...) resolve through `Channel::from_target`.
 - **Settings that belong to tower** (`buffer_size`, `executor`, a `ServiceBuilder` over a channel) have no equivalent: there's no worker task to buffer for. Use `channel.layer(..)` for the rest.
 
 Defaults follow gRPC C++ where tonic's differ (keep-alive, message limits, connect timeout). [client](../client/SKILL.md) and [server](../server/SKILL.md) list them.

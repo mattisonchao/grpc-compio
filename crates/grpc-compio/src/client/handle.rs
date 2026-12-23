@@ -9,7 +9,7 @@ use super::endpoint::Endpoint;
 use super::lb::Policy;
 use super::observe::ClientObservers;
 use super::resolver::{NameResolver, Resolution, ResolverRegistry};
-use super::{Balanced, GrpcService, registry};
+use super::{BalanceSender, Balanced, GrpcService, registry};
 use crate::ConnectivityState;
 use crate::service::{CallTarget, ClientLayers, ClientNext};
 use crate::{Request, Status};
@@ -97,6 +97,44 @@ impl Channel {
             shared: ChannelShared::from_list(endpoints, Policy::RoundRobin),
             layers: ClientLayers::default(),
         }
+    }
+
+    /// A balanced channel whose endpoints are inserted and removed through
+    /// the returned sender, as tonic's: [`Change::Insert`](super::Change::Insert) adds an endpoint
+    /// under a key (replacing the key's endpoint), [`Change::Remove`](super::Change::Remove) takes
+    /// it out, and calls spread across the ready ones with
+    /// [`Policy::RoundRobin`]. Calls made before the first change wait for
+    /// it, or fail at their deadline.
+    ///
+    /// Each endpoint is dialed with its own settings (URI, TLS, timeouts
+    /// of its connection). Settings that apply to the whole channel aren't
+    /// taken from any of them, as there is none when the channel is made:
+    /// no default deadline ([`Endpoint::timeout`]), call credentials,
+    /// observers, call limits or service config. Use
+    /// [`balance_with`](Self::balance_with) and a resolver for those.
+    ///
+    /// `capacity` is tonic's buffer size, kept for its signature: changes
+    /// apply at once, so sending never waits and `capacity` is not used.
+    ///
+    /// ```
+    /// # use grpc_compio::client::{Change, Channel, Endpoint};
+    /// let (channel, endpoints) = Channel::balance_channel::<&str>(16);
+    /// endpoints
+    ///     .try_send(Change::Insert("a", Endpoint::from_static("http://10.0.0.1:50051")))
+    ///     .expect("the channel is alive");
+    /// endpoints.try_send(Change::Remove("a")).expect("the channel is alive");
+    /// # drop(channel);
+    /// ```
+    pub fn balance_channel<K: PartialEq + 'static>(capacity: usize) -> (Self, BalanceSender<K>) {
+        let _ = capacity;
+        let (sender, resolver) = super::balance_channel::pair();
+        let channel = Channel {
+            credentials: None,
+            observers: ClientObservers::default(),
+            shared: ChannelShared::from_given(resolver),
+            layers: ClientLayers::default(),
+        };
+        (channel, sender)
     }
 
     /// A channel to the servers `resolver` finds, balanced by `policy`.

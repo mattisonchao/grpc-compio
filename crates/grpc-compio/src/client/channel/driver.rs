@@ -8,6 +8,9 @@ pub(super) enum Source {
     /// A resolver, whose addresses are dialed with the settings and
     /// authority of this template.
     Resolver(Box<Endpoint>),
+    /// `Channel::balance_channel`: the endpoints inserted, each dialed with
+    /// its own settings; none applies to the whole channel.
+    Given,
 }
 
 impl Source {
@@ -17,6 +20,7 @@ impl Source {
             (Source::Resolver(template), Target::Addresses(addresses)) => {
                 (Endpoint::clone(template), addresses.clone())
             }
+            (Source::Given, Target::Given(given)) => (given.endpoint().clone(), Rc::new([])),
             _ => unreachable!("targets match their source"), // coverage: unreachable (targets match their source)
         }
     }
@@ -30,6 +34,7 @@ impl Source {
                 .collect::<Vec<_>>()
                 .join(","),
             Source::Resolver(template) => template.uri().to_string(),
+            Source::Given => String::new(), // coverage: unreachable (channelz and metrics need defaults)
         }
     }
 
@@ -38,6 +43,7 @@ impl Source {
         match self {
             Source::List(endpoints) => endpoints.first(),
             Source::Resolver(template) => Some(template),
+            Source::Given => None,
         }
     }
 }
@@ -59,7 +65,7 @@ impl ChannelShared {
             Source::List(endpoints) => {
                 ChannelOwner::with_endpoints(self.policy.clone(), endpoints.len(), rt::random_u64())
             }
-            Source::Resolver(_) => {
+            Source::Resolver(_) | Source::Given => {
                 ChannelOwner::new(self.policy.clone(), self.registry.clone(), rt::random_u64())
             }
         };

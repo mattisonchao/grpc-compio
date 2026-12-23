@@ -223,6 +223,20 @@ impl ChannelShared {
         )
     }
 
+    /// A channel to the endpoints `resolver` gives, each with its own
+    /// settings ([`Source::Given`]), balanced by round_robin.
+    pub(crate) fn from_given(resolver: impl NameResolver) -> Rc<Self> {
+        let task: ResolverTask = Box::new(move |commands, resolve_now| {
+            Box::pin(resolve(resolver, commands, resolve_now))
+        });
+        Self::new(
+            Source::Given,
+            Policy::RoundRobin,
+            Some(task),
+            Rc::new(Registry::default()),
+        )
+    }
+
     /// Opens a call on a connection the picker chooses, as the call's
     /// [`CallConfig`](super::CallConfig) from the channel's selector says.
     /// When a call with request `metadata` must end, by its own timeout
@@ -371,6 +385,7 @@ impl fmt::Debug for ChannelShared {
                 &endpoints.iter().map(Endpoint::uri).collect::<Vec<_>>(),
             ),
             Source::Resolver(template) => d.field("template", template.uri()),
+            Source::Given => d.field("endpoints", &"balance_channel"),
         };
         d.field("policy", &self.policy)
             .field("connected", &self.is_connected())

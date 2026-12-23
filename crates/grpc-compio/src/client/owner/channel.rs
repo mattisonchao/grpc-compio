@@ -34,7 +34,7 @@ use crate::client::balance::policies::{
     LoadBalancer, LoadReport, Output, OwnEndpoints, PickArgs, PickResult, PolicyWaker, Rng,
     SubchannelState, Update, fixed_picker,
 };
-use crate::client::balance::{Policy, SubchannelId, Target};
+use crate::client::balance::{GivenEndpoint, Policy, SubchannelId, Target};
 use crate::client::config_selector::ConfigSelector;
 use crate::client::lb::{EndpointLabels, LOCALITY_LABEL, Locality, locality_label};
 use crate::client::resolver::{ResolvedEndpoint, ResolverUpdate};
@@ -82,6 +82,10 @@ pub(crate) enum Event {
 }
 
 /// What the driver must do.
+// Actions live only between an event and the driver draining them, so
+// their size doesn't matter; boxing `CreateSubchannel` would cost an
+// allocation per subchannel for nothing.
+#[allow(clippy::large_enum_variant)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Action {
     /// Start the resolver (once, on the first call).

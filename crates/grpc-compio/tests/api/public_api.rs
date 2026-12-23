@@ -184,12 +184,11 @@ use grpc_compio::service::CallType as _;
 use grpc_compio::service::ClientLayer as _;
 #[cfg(feature = "client")]
 use grpc_compio::service::ClientNext as _;
+#[allow(deprecated)]
+use grpc_compio::service::Intercept as _;
 use grpc_compio::service::InterceptedService as _;
 use grpc_compio::service::Interceptor as _;
 use grpc_compio::service::InterceptorLayer as _;
-#[allow(deprecated)]
-use grpc_compio::service::Intercept as _;
-use grpc_compio::service::interceptor as _;
 #[cfg(feature = "server")]
 use grpc_compio::service::Layer as _;
 #[cfg(feature = "server")]
@@ -197,6 +196,7 @@ use grpc_compio::service::Layered as _;
 #[cfg(feature = "server")]
 use grpc_compio::service::Next as _;
 use grpc_compio::service::OverloadEvent as _;
+use grpc_compio::service::interceptor as _;
 #[cfg(feature = "tls")]
 use grpc_compio::transport::Certificate as _;
 #[cfg(feature = "tls")]
@@ -223,10 +223,10 @@ use grpc_compio::transport::server::Router as _;
 #[cfg(feature = "client")]
 use grpc_compio::client::ConnectTarget as _;
 #[cfg(feature = "client")]
+use grpc_compio::client::Connector as _;
+#[cfg(feature = "client")]
 #[allow(deprecated)]
 use grpc_compio::client::DialTarget as _;
-#[cfg(feature = "client")]
-use grpc_compio::client::Connector as _;
 #[cfg(feature = "client")]
 use grpc_compio::client::TcpConnector as _;
 #[cfg(feature = "server")]
@@ -305,7 +305,13 @@ use grpc_compio::channelz::TraceEvent as _;
 #[cfg(feature = "client")]
 use grpc_compio::channelz::TrackedChannel as _;
 #[cfg(feature = "client")]
+use grpc_compio::client::BalanceSender as _;
+#[cfg(feature = "client")]
 use grpc_compio::client::Balanced as _;
+#[cfg(feature = "client")]
+use grpc_compio::client::Change as _;
+#[cfg(feature = "client")]
+use grpc_compio::client::SendError as _;
 #[cfg(feature = "client")]
 use grpc_compio::client::lb::Attributes as _;
 #[cfg(feature = "client")]
@@ -436,10 +442,10 @@ use grpc_compio::credentials::CallCredentials as _;
 use grpc_compio::credentials::ChannelCredentials as _;
 #[cfg(feature = "client")]
 use grpc_compio::credentials::CredentialsRequest as _;
+use grpc_compio::credentials::Protection as _;
 #[cfg(feature = "client")]
 #[allow(deprecated)]
 use grpc_compio::credentials::RequestInfo as _;
-use grpc_compio::credentials::Protection as _;
 #[allow(deprecated)]
 use grpc_compio::credentials::SecurityLevel as _;
 #[cfg(feature = "client")]

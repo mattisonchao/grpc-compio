@@ -32,6 +32,7 @@ fn show(action: &Action) -> String {
         Action::CreateSubchannel { id, target, .. } => match target {
             Target::Addresses(a) => format!("create {id} {}", a[0].ip()),
             Target::Endpoint(i) => format!("create {id} endpoint {i}"),
+            Target::Given(given) => format!("create {id} given {}", given.id()),
         },
         Action::ConnectSubchannel { id } => format!("connect {id}"),
         Action::StopConnecting { id } => format!("stop connecting {id}"),

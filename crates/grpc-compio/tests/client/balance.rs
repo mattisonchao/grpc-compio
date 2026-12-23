@@ -14,7 +14,7 @@ use common::{Refusing, Trigger};
 use grpc_compio::ConnectivityState;
 use grpc_compio::client::lb::{Backend, PickInfo, Picker, Policy};
 use grpc_compio::client::resolver::{ManualResolver, StaticResolver};
-use grpc_compio::client::{Channel, Endpoint, Grpc as Client};
+use grpc_compio::client::{Change, Channel, Endpoint, Grpc as Client, SendError};
 use grpc_compio::codec::ProstCodec;
 use grpc_compio::metadata::MetadataValue;
 use grpc_compio::rt;
@@ -24,6 +24,7 @@ use grpc_compio::transport::Error;
 use grpc_compio::{Code, Request, Response, Status};
 
 mod connectivity;
+mod given;
 mod manual;
 mod pickers;
 mod policies;

@@ -1230,6 +1230,13 @@ pub fn grpc_compio::client::service_config::ServiceConfig::from_str(&str) -> cor
 impl grpc_compio::client::ConfigSelector for grpc_compio::client::service_config::ServiceConfig
 pub fn grpc_compio::client::service_config::ServiceConfig::select(&self, &str, &grpc_compio::metadata::MetadataMap) -> core::result::Result<grpc_compio::client::CallConfig, grpc_compio::Status>
 pub const grpc_compio::client::service_config::MAX_ATTEMPTS_LIMIT: u32
+pub enum grpc_compio::client::Change<K, V>
+pub grpc_compio::client::Change::Insert(K, V)
+pub grpc_compio::client::Change::Remove(K)
+impl<K: core::clone::Clone, V: core::clone::Clone> core::clone::Clone for grpc_compio::client::Change<K, V>
+pub fn grpc_compio::client::Change<K, V>::clone(&self) -> Self
+impl<K: core::fmt::Debug, V: core::fmt::Debug> core::fmt::Debug for grpc_compio::client::Change<K, V>
+pub fn grpc_compio::client::Change<K, V>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 #[non_exhaustive] pub enum grpc_compio::client::ProxyError
 pub grpc_compio::client::ProxyError::Invalid
 pub grpc_compio::client::ProxyError::Invalid::address: alloc::string::String
@@ -1245,6 +1252,15 @@ pub fn grpc_compio::client::ProxyError::fmt(&self, &mut core::fmt::Formatter<'_>
 impl core::fmt::Display for grpc_compio::client::ProxyError
 pub fn grpc_compio::client::ProxyError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl core::marker::StructuralPartialEq for grpc_compio::client::ProxyError
+pub struct grpc_compio::client::BalanceSender<K>
+impl<K: core::cmp::PartialEq> grpc_compio::client::BalanceSender<K>
+pub fn grpc_compio::client::BalanceSender<K>::is_closed(&self) -> bool
+pub async fn grpc_compio::client::BalanceSender<K>::send(&self, grpc_compio::client::Change<K, grpc_compio::client::Endpoint>) -> core::result::Result<(), grpc_compio::client::SendError<grpc_compio::client::Change<K, grpc_compio::client::Endpoint>>>
+pub fn grpc_compio::client::BalanceSender<K>::try_send(&self, grpc_compio::client::Change<K, grpc_compio::client::Endpoint>) -> core::result::Result<(), grpc_compio::client::SendError<grpc_compio::client::Change<K, grpc_compio::client::Endpoint>>>
+impl<K> core::clone::Clone for grpc_compio::client::BalanceSender<K>
+pub fn grpc_compio::client::BalanceSender<K>::clone(&self) -> Self
+impl<K> core::fmt::Debug for grpc_compio::client::BalanceSender<K>
+pub fn grpc_compio::client::BalanceSender<K>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub struct grpc_compio::client::Balanced
 impl grpc_compio::client::Balanced
 pub fn grpc_compio::client::Balanced::build(self) -> grpc_compio::client::Channel
@@ -1272,6 +1288,7 @@ impl core::fmt::Debug for grpc_compio::client::CallConfig
 pub fn grpc_compio::client::CallConfig::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub struct grpc_compio::client::Channel
 impl grpc_compio::client::Channel
+pub fn grpc_compio::client::Channel::balance_channel<K: core::cmp::PartialEq + 'static>(usize) -> (Self, grpc_compio::client::BalanceSender<K>)
 pub fn grpc_compio::client::Channel::balance_list(impl core::iter::traits::collect::IntoIterator<Item = grpc_compio::client::Endpoint>) -> Self
 pub fn grpc_compio::client::Channel::balance_with(grpc_compio::client::Endpoint, impl grpc_compio::client::resolver::NameResolver, grpc_compio::client::lb::Policy) -> Self
 pub fn grpc_compio::client::Channel::balanced(grpc_compio::client::Endpoint, impl grpc_compio::client::resolver::NameResolver) -> grpc_compio::client::Balanced
@@ -1489,6 +1506,18 @@ impl core::fmt::Debug for grpc_compio::client::RetryStats
 pub fn grpc_compio::client::RetryStats::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl core::marker::Copy for grpc_compio::client::RetryStats
 impl core::marker::StructuralPartialEq for grpc_compio::client::RetryStats
+pub struct grpc_compio::client::SendError<T>(pub T)
+impl<T: core::clone::Clone> core::clone::Clone for grpc_compio::client::SendError<T>
+pub fn grpc_compio::client::SendError<T>::clone(&self) -> Self
+impl<T: core::cmp::Eq> core::cmp::Eq for grpc_compio::client::SendError<T>
+impl<T: core::cmp::PartialEq> core::cmp::PartialEq for grpc_compio::client::SendError<T>
+pub fn grpc_compio::client::SendError<T>::eq(&self, &Self) -> bool
+impl<T: core::cmp::PartialEq> core::marker::StructuralPartialEq for grpc_compio::client::SendError<T>
+impl<T: core::fmt::Debug> core::fmt::Debug for grpc_compio::client::SendError<T>
+pub fn grpc_compio::client::SendError<T>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<T> core::error::Error for grpc_compio::client::SendError<T> where Self: core::fmt::Debug + core::fmt::Display
+impl<T> core::fmt::Display for grpc_compio::client::SendError<T>
+pub fn grpc_compio::client::SendError<T>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub struct grpc_compio::client::SlotAwareChannel
 impl grpc_compio::client::SlotAwareChannel
 pub fn grpc_compio::client::SlotAwareChannel::hint_memory(self, usize) -> Self
@@ -4123,6 +4152,7 @@ impl grpc_compio::transport::CertificateProvider for grpc_compio::transport::Cer
 pub fn grpc_compio::transport::CertificateStore::material(&self) -> alloc::rcs::arc::Arc<grpc_compio::transport::KeyMaterial>
 pub struct grpc_compio::transport::Channel
 impl grpc_compio::client::Channel
+pub fn grpc_compio::client::Channel::balance_channel<K: core::cmp::PartialEq + 'static>(usize) -> (Self, grpc_compio::client::BalanceSender<K>)
 pub fn grpc_compio::client::Channel::balance_list(impl core::iter::traits::collect::IntoIterator<Item = grpc_compio::client::Endpoint>) -> Self
 pub fn grpc_compio::client::Channel::balance_with(grpc_compio::client::Endpoint, impl grpc_compio::client::resolver::NameResolver, grpc_compio::client::lb::Policy) -> Self
 pub fn grpc_compio::client::Channel::balanced(grpc_compio::client::Endpoint, impl grpc_compio::client::resolver::NameResolver) -> grpc_compio::client::Balanced
