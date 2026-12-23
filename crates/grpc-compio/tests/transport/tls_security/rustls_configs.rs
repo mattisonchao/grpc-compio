@@ -190,7 +190,8 @@ fn rustls_configs_replace_the_other_tls_settings() {
 /// server, or plaintext over a TLS server.
 #[test]
 fn the_connection_gate_picks_tls_per_connection() {
-    use grpc_compio::server::{Admission, IncomingConnection};
+    use grpc_compio::server::__internal::Admission;
+    use grpc_compio::server::IncomingConnection;
     use grpc_compio::transport::ServerTransportSecurity;
     let pki = Pki::new();
     rt::test(|| {

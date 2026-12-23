@@ -211,10 +211,11 @@ impl HttpServer {
     /// Has `gate` decide, for each accepted connection, whether to serve it
     /// and with which TLS, as
     /// [`Server::connection_gate`](crate::server::Server::connection_gate).
-    /// The [`CallFilter`](crate::server::CallFilter) it gives checks each
+    /// The [`CallFilter`](crate::server::__internal::CallFilter) it gives checks each
     /// request's head, before [`authenticate`](Self::authenticate); its
     /// refusals are answered as that check's are.
-    pub fn connection_gate(mut self, gate: impl crate::server::ConnectionGate) -> Self {
+    #[doc(hidden)] // Unstable: see `server::__internal`.
+    pub fn connection_gate(mut self, gate: impl crate::server::__internal::ConnectionGate) -> Self {
         self.config.gate = Some(Gate(Rc::new(gate)));
         self
     }

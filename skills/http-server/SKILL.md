@@ -145,7 +145,7 @@ A refusal is answered as follows:
 | `Unavailable` | `503` |
 | anything else | `500` |
 
-A `connection_gate`'s per-connection call filter (hidden API) checks each request head
+A `connection_gate`'s per-connection call filter (both hidden and unstable, for xDS) checks each request head
 before `authenticate`, and its refusals are answered the same way.
 
 ## Settings
@@ -161,7 +161,7 @@ They have `Server`'s names and defaults:
 | `max_header_size(bytes)` | 16 KiB | a bigger head, or one with more than 128 fields, gets `431` |
 | `shutdown_grace(d)` | none | past it, a service still answering is dropped and its connection closed |
 | `tcp_nodelay`, `tcp_keepalive`, `tcp_keepalive_interval`, `tcp_keepalive_retries` | as `Server` | |
-| `connection_gate(gate)` | none | refuses connections, picks their TLS, and filters their requests |
+| `connection_gate(gate)` | none | hidden, unstable (xDS): refuses connections, picks their TLS, and filters their requests |
 | `handler_panics(mode)` | `Answer` | `Propagate` resumes the panic on the serving slot after the `500` |
 
 Connections are HTTP/1.1, one request at a time, kept alive between

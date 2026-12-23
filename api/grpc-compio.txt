@@ -2239,19 +2239,6 @@ pub fn grpc_compio::server::Accepted::with_local_addr(self, core::net::socket_ad
 pub fn grpc_compio::server::Accepted::with_remote_addr(self, core::net::socket_addr::SocketAddr) -> Self
 impl core::fmt::Debug for grpc_compio::server::Accepted
 pub fn grpc_compio::server::Accepted::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-pub struct grpc_compio::server::Admission
-impl grpc_compio::server::Admission
-pub fn grpc_compio::server::Admission::drain_on(self, &grpc_compio::server::Drain) -> Self
-pub fn grpc_compio::server::Admission::plaintext(self) -> Self
-pub fn grpc_compio::server::Admission::refuse() -> Self
-pub fn grpc_compio::server::Admission::serve() -> Self
-pub fn grpc_compio::server::Admission::tls(self, &grpc_compio::transport::ServerTransportSecurity) -> Self
-impl core::clone::Clone for grpc_compio::server::Admission
-pub fn grpc_compio::server::Admission::clone(&self) -> Self
-impl core::default::Default for grpc_compio::server::Admission
-pub fn grpc_compio::server::Admission::default() -> Self
-impl core::fmt::Debug for grpc_compio::server::Admission
-pub fn grpc_compio::server::Admission::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub struct grpc_compio::server::Call
 pub grpc_compio::server::Call::requests: grpc_compio::server::Requests
 pub grpc_compio::server::Call::responses: grpc_compio::server::Responses
@@ -2272,17 +2259,6 @@ pub fn grpc_compio::server::Call::take_parts(&mut self) -> (http::header::map::H
 pub fn grpc_compio::server::Call::uri(&self) -> &http::uri::Uri
 impl core::fmt::Debug for grpc_compio::server::Call
 pub fn grpc_compio::server::Call::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-pub struct grpc_compio::server::Drain(_)
-impl grpc_compio::server::Drain
-pub fn grpc_compio::server::Drain::fire(&self, impl core::convert::Into<core::option::Option<core::time::Duration>>)
-pub fn grpc_compio::server::Drain::is_fired(&self) -> bool
-pub fn grpc_compio::server::Drain::new() -> Self
-impl core::clone::Clone for grpc_compio::server::Drain
-pub fn grpc_compio::server::Drain::clone(&self) -> Self
-impl core::default::Default for grpc_compio::server::Drain
-pub fn grpc_compio::server::Drain::default() -> Self
-impl core::fmt::Debug for grpc_compio::server::Drain
-pub fn grpc_compio::server::Drain::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub struct grpc_compio::server::ExternalAcceptor
 impl grpc_compio::server::ExternalAcceptor
 pub fn grpc_compio::server::ExternalAcceptor::hand_over(&self, impl core::convert::Into<grpc_compio::server::Accepted>) -> core::result::Result<(), grpc_compio::server::HandOverError>
@@ -2344,7 +2320,6 @@ impl grpc_compio::server::HttpServer
 pub fn grpc_compio::server::HttpServer::add_service(self, &str, impl grpc_compio::server::HttpService) -> Self
 pub fn grpc_compio::server::HttpServer::authenticate(self, impl grpc_compio::server::Authenticate) -> Self
 pub fn grpc_compio::server::HttpServer::builder() -> Self
-pub fn grpc_compio::server::HttpServer::connection_gate(self, impl grpc_compio::server::ConnectionGate) -> Self
 pub fn grpc_compio::server::HttpServer::handler_panics(self, grpc_compio::server::HandlerPanics) -> Self
 pub fn grpc_compio::server::HttpServer::handshake_timeout(self, impl core::convert::Into<core::option::Option<core::time::Duration>>) -> Self
 pub fn grpc_compio::server::HttpServer::listen(self, core::net::socket_addr::SocketAddr) -> Self
@@ -2553,7 +2528,6 @@ pub fn grpc_compio::server::Server::authorization_policy(self, grpc_compio::auth
 pub fn grpc_compio::server::Server::authorization_policy_watcher(self, grpc_compio::authz::PolicyFileWatcher) -> Self
 pub fn grpc_compio::server::Server::channelz(self, &grpc_compio::channelz::Channelz) -> Self
 pub fn grpc_compio::server::Server::concurrency_limit_per_connection(self, impl core::convert::Into<core::option::Option<usize>>) -> Self
-pub fn grpc_compio::server::Server::connection_gate(self, impl grpc_compio::server::ConnectionGate) -> Self
 pub fn grpc_compio::server::Server::default_compression_level(self, impl core::convert::Into<core::option::Option<grpc_compio::codec::CompressionLevel>>) -> Self
 pub fn grpc_compio::server::Server::handler_panics(self, grpc_compio::server::HandlerPanics) -> Self
 pub fn grpc_compio::server::Server::handshaker_with<H, F>(self, F) -> core::result::Result<Self, grpc_compio::transport::Error> where H: grpc_compio::transport::ServerHandshaker, F: core::ops::function::Fn() -> H + core::marker::Send + core::marker::Sync + 'static
@@ -2740,10 +2714,6 @@ pub fn grpc_compio::server::BodyTranslator::response_head(&mut self, &mut http::
 pub fn grpc_compio::server::BodyTranslator::response_trailers(&mut self, http::header::map::HeaderMap) -> bytes::bytes::Bytes
 pub trait grpc_compio::server::Bridged: grpc_compio::server::Mailbox
 pub type grpc_compio::server::Bridged::Peer: grpc_compio::server::Bridged<Peer = Self>
-pub trait grpc_compio::server::ConnectionGate: 'static
-pub fn grpc_compio::server::ConnectionGate::admit(&self, &grpc_compio::server::IncomingConnection) -> grpc_compio::server::Admission
-impl<F: core::ops::function::Fn(&grpc_compio::server::IncomingConnection) -> grpc_compio::server::Admission + 'static> grpc_compio::server::ConnectionGate for F
-pub fn F::admit(&self, &grpc_compio::server::IncomingConnection) -> grpc_compio::server::Admission
 pub trait grpc_compio::server::HttpAdapter: 'static
 pub fn grpc_compio::server::HttpAdapter::adapt(&self, &mut http::request::Parts) -> grpc_compio::server::Adapt
 pub trait grpc_compio::server::HttpRequestExt: grpc_compio::server::http_server::request_ext::sealed::Sealed

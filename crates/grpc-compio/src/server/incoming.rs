@@ -22,7 +22,7 @@ use crate::transport::custom::{AsyncRead, AsyncWrite};
 /// stream yields and an [`ExternalAcceptor`] hands over.
 ///
 /// The server runs TLS (when it has a TLS config, or the
-/// [`ConnectionGate`](crate::server::ConnectionGate) picks it) and HTTP/2
+/// [`ConnectionGate`](crate::server::__internal::ConnectionGate) picks it) and HTTP/2
 /// on it, as on a connection its own listener accepted. HTTP/3 needs UDP
 /// and is served only on UDP ([`Server::http3`](crate::server::Server::http3)).
 ///

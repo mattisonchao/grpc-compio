@@ -101,7 +101,7 @@ pub trait ClientHandshaker: 'static {
 /// Set one with [`Server::handshaker_with`](crate::server::Server::handshaker_with).
 /// The server calls [`handshake`](Self::handshake) on each accepted
 /// connection in place of TLS, on the slot that accepted it, after its
-/// [`ConnectionGate`](crate::server::ConnectionGate) and within its
+/// [`ConnectionGate`](crate::server::__internal::ConnectionGate) and within its
 /// [`handshake_timeout`](crate::server::Server::handshake_timeout), then
 /// serves HTTP/2 over the stream it gives back. A connection whose
 /// handshake fails or takes too long is closed.

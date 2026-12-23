@@ -206,10 +206,11 @@ impl Server {
     }
 
     /// Has `gate` decide, for each accepted connection, whether to serve it,
-    /// with which TLS, which [`CallFilter`](crate::server::CallFilter) checks its
-    /// calls, and which [`Drain`](crate::server::Drain) ends it: per-connection
+    /// with which TLS, which [`CallFilter`](crate::server::__internal::CallFilter) checks its
+    /// calls, and which [`Drain`](crate::server::__internal::Drain) ends it: per-connection
     /// configuration, as an xDS-enabled server (gRFC A36) picks a filter
     /// chain for each connection. HTTP/2 only.
+    #[doc(hidden)] // Unstable: see `server::__internal`.
     pub fn connection_gate(mut self, gate: impl super::super::gate::ConnectionGate) -> Self {
         self.config.gate = Some(Gate(Rc::new(gate)));
         self

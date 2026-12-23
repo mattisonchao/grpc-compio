@@ -288,7 +288,7 @@ impl ServerTlsConfig {
 }
 
 /// A server's TLS, built once and shared: what a
-/// [`ConnectionGate`](crate::server::ConnectionGate) gives the connections it
+/// [`ConnectionGate`](crate::server::__internal::ConnectionGate) gives the connections it
 /// admits when TLS differs by connection, as xDS's filter chains have it
 /// (gRFC A29, A36). Cheap to clone. With a
 /// [`certificate_provider`](ServerTlsConfig::certificate_provider), it

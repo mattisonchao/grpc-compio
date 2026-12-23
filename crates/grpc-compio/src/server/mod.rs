@@ -1,6 +1,6 @@
 //! The server side of gRPC: the [`Server`] builder and its [`Router`], the
-//! [`Listener`]s it serves on, connection and load limits ([`LoadShed`],
-//! [`ConnectionGate`]), serving on every slot ([`Slots`]), and the
+//! [`Listener`]s it serves on, load limits ([`LoadShed`]),
+//! serving on every slot ([`Slots`]), and the
 //! traits generated services implement.
 //!
 //! `grpc-compio-build` generates a `FooServer<T>` that implements
@@ -76,7 +76,7 @@ pub(crate) use self::call::{CallState, Outcome, drive, trailers_only};
 #[cfg(feature = "client")]
 pub use self::forward::RemoteCalls;
 pub(crate) use self::gate::CallFilter;
-pub use self::gate::{Admission, ConnectionGate, Drain, IncomingCall, IncomingConnection};
+pub use self::gate::{IncomingCall, IncomingConnection};
 pub use self::grpc::Grpc;
 #[cfg(feature = "http1")]
 pub use self::http_server::{HttpBody, HttpBodyError, HttpRequestExt, HttpServer, HttpService};

@@ -169,7 +169,9 @@ fn servers_and_routers_print_their_settings() {
         }
     }
     let mut server = Server::builder()
-        .connection_gate(|_: &super::super::IncomingConnection| super::super::Admission::serve())
+        .connection_gate(|_: &super::super::IncomingConnection| {
+            super::super::__internal::Admission::serve()
+        })
         .call_filter(|_: &super::super::IncomingCall<'_>| Ok(()));
     let slot = crate::routing::Slot::set(&[None, None]).remove(1);
     server.slot.set_slot(&slot, crate::routing::Lane::default());
