@@ -54,6 +54,9 @@ HttpServer::builder()
 - **A service answers its own errors.** `call` returns a response, never an
   error. A service that panics is answered `500`, under the rule `Server` has
   for handlers (`handler_panics`).
+- **What the connection knows of the client** is read with `HttpRequestExt`:
+  `request.remote_addr()`, `local_addr()`, `auth_info()` and, with `tls`,
+  `peer_certs()`, as a gRPC `Request` has them.
 - `HttpService` is not `Send`. Its future runs on the slot that accepted the
   connection, and it can keep `Rc` state. Async closures implement it.
 - A path without a leading `/`, the same path twice, or `authenticate` set
