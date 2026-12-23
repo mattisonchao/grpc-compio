@@ -1,0 +1,230 @@
+//! A message read for the router meets the limits its handler would: the
+//! stream window, the service's size limit and encodings, the framing.
+
+use grpc_compio::server::RequestSettings;
+
+use super::*;
+
+/// The largest message `Packed` takes.
+const PACKED_LIMIT: usize = 1024;
+
+/// A service with a size limit and gzip, which it tells the server.
+struct Packed {
+    slot: u32,
+}
+
+impl NamedService for Packed {
+    const NAME: &'static str = "test.Packed";
+}
+
+impl Service for Packed {
+    async fn call(&self, call: Call) -> Status {
+        let slot = self.slot;
+        let grpc = Grpc::new(Codec::default()).max_decoding_message_size(PACKED_LIMIT);
+        #[cfg(feature = "gzip")]
+        let grpc = grpc.accept_compressed(grpc_compio::codec::CompressionEncoding::Gzip);
+        let mut grpc = grpc;
+        grpc.unary(call, move |req: Request<Msg>| async move {
+            Ok(Response::new(Msg {
+                text: who(slot),
+                ..req.into_inner()
+            }))
+        })
+        .await
+    }
+
+    fn request_settings(&self) -> RequestSettings {
+        let settings = RequestSettings::new().max_decoding_message_size(PACKED_LIMIT);
+        #[cfg(feature = "gzip")]
+        let settings = settings.accept_compressed(grpc_compio::codec::CompressionEncoding::Gzip);
+        settings
+    }
+}
+
+/// `n` slots routing by message, serving `Packed` next to `Shard`.
+async fn with_packed(n: u32, configure: fn(Server) -> Server) -> Cluster {
+    let routing = Routing::Custom(Arc::new(|slot: &SlotContext, server: Server| {
+        server
+            .route_by(HashPlacement::new(slot.count()), by_message)
+            .add_service(Packed {
+                slot: slot.id().get(),
+            })
+            .add_service(shard(slot))
+    }));
+    Cluster::start(n, routing, configure).await
+}
+
+/// A message for `key` whose encoding is `len` bytes long (at least 16).
+fn sized(key: u64, len: usize) -> Msg {
+    let mut m = msg(key as i64);
+    let bare = m.encoded_len();
+    m.pad = vec![7; len - bare - 4];
+    // The pad's length prefix takes one to four bytes.
+    while m.encoded_len() < len {
+        m.pad.push(7);
+    }
+    while m.encoded_len() > len {
+        m.pad.pop();
+    }
+    assert_eq!(m.encoded_len(), len);
+    m
+}
+
+fn small_window(server: Server) -> Server {
+    server.initial_stream_window_size(64 * 1024)
+}
+
+#[test]
+fn a_message_larger_than_the_stream_window_arrives_whole() {
+    rt::test(|| async {
+        let n = 2;
+        let cluster = cluster(n, small_window).await;
+        let key = HashPlacement::new(n).key_on(1);
+        let c = cluster.client(0);
+        for len in [60 * 1024, 64 * 1024, 200 * 1024, 1024 * 1024] {
+            let big = sized(key, len);
+            // `Echo` sends each message back as it came.
+            let input = futures_util::stream::iter([big.clone()]);
+            let echoed: Vec<Msg> = c
+                .streaming(Request::new(input), "/test.Shard/Echo", Codec::default())
+                .await
+                .unwrap()
+                .into_inner()
+                .map(Result::unwrap)
+                .collect()
+                .await;
+            assert_eq!(echoed.len(), 1);
+            assert_from(&echoed[0].text, 1);
+            assert!(echoed[0].pad == big.pad, "{len} bytes arrived whole");
+        }
+        // A stream of large messages after the first keeps flowing.
+        let input = futures_util::stream::iter((0..8).map(move |i| {
+            let mut m = sized(key, 100 * 1024);
+            m.value = if i == 0 { key as i64 } else { 1 };
+            m
+        }));
+        let sum = c
+            .client_streaming(Request::new(input), "/test.Shard/Sum", Codec::default())
+            .await
+            .unwrap()
+            .into_inner();
+        assert_from(&sum.text, 1);
+        assert_eq!(sum.value, key as i64 + 7);
+        c.inner().close();
+        cluster.stop().await;
+    });
+}
+
+#[test]
+fn the_services_size_limit_applies_with_the_handlers_status() {
+    rt::test(|| async {
+        let n = 2;
+        let cluster = with_packed(n, plain).await;
+        let key = HashPlacement::new(n).key_on(1);
+        let c = cluster.client(0);
+        let call = |m: Msg| c.unary(Request::new(m), "/test.Packed/Where", Codec::default());
+        // At the limit: read, routed and handled.
+        let reply = call(sized(key, PACKED_LIMIT)).await.unwrap().into_inner();
+        assert_from(&reply.text, 1);
+        // Over it: the status the handler gives, and the handler never ran.
+        let over = call(sized(key, PACKED_LIMIT + 1)).await.unwrap_err();
+        assert_eq!(over.code(), Code::ResourceExhausted);
+        // The accepting slot answered it; the owner never saw it.
+        let ended = cluster.settled("/test.Packed/Where", 2).await;
+        assert_eq!(ended, [(1, Code::Ok), (0, Code::ResourceExhausted)]);
+        c.inner().close();
+        cluster.stop().await;
+
+        // The same call with its key in a header fails the same way, in its
+        // handler.
+        let cluster = with_packed(n, plain).await;
+        let c = cluster.client(0);
+        let in_handler = c
+            .unary(
+                keyed(sized(key, PACKED_LIMIT + 1), key),
+                "/test.Packed/Where",
+                Codec::default(),
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(in_handler.code(), over.code());
+        c.inner().close();
+        cluster.stop().await;
+    });
+}
+
+#[test]
+fn a_hand_written_service_reads_with_the_grpc_defaults() {
+    rt::test(|| async {
+        // `Shard` keeps `request_settings`' default, as `Grpc::new`: 4 MiB.
+        let n = 2;
+        let cluster = cluster(n, plain).await;
+        let key = HashPlacement::new(n).key_on(1);
+        let c = cluster.client(0);
+        let limit = 4 * 1024 * 1024;
+        let reply = c
+            .unary(
+                Request::new(sized(key, limit)),
+                "/test.Shard/Where",
+                Codec::default(),
+            )
+            .await
+            .unwrap();
+        assert_from(&reply.into_inner().text, 1);
+        let over = c
+            .unary(
+                Request::new(sized(key, limit + 1)),
+                "/test.Shard/Where",
+                Codec::default(),
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(over.code(), Code::ResourceExhausted);
+        c.inner().close();
+        cluster.stop().await;
+    });
+}
+
+#[cfg(feature = "gzip")]
+#[test]
+fn a_compressed_message_is_read_with_the_services_encodings() {
+    use grpc_compio::codec::CompressionEncoding;
+
+    rt::test(|| async {
+        let n = 2;
+        let cluster = with_packed(n, plain).await;
+        let key = HashPlacement::new(n).key_on(1);
+        let endpoint = Endpoint::from_shared(format!("http://{}", cluster.addrs[0])).unwrap();
+        let c = Client::new(endpoint.connect_lazy()).send_compressed(CompressionEncoding::Gzip);
+        // `Packed` takes gzip: read, decompressed for the router, routed.
+        let reply = c
+            .unary(
+                Request::new(sized(key, 512)),
+                "/test.Packed/Where",
+                Codec::default(),
+            )
+            .await
+            .unwrap()
+            .into_inner();
+        assert_from(&reply.text, 1);
+        assert_eq!(reply.value, key as i64);
+        // `Shard` doesn't: `Unimplemented`, before anything is read.
+        let refused = c
+            .unary(
+                Request::new(msg(key as i64)),
+                "/test.Shard/Where",
+                Codec::default(),
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(refused.code(), Code::Unimplemented);
+        assert!(
+            cluster
+                .ended("/test.Shard/Where")
+                .iter()
+                .all(|&(slot, _)| slot == 0)
+        );
+        c.inner().close();
+        cluster.stop().await;
+    });
+}

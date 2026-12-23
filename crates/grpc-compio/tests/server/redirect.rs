@@ -30,6 +30,7 @@ use grpc_compio::server::{
 use grpc_compio::service::{CallInfo, CallObserver, CallSpan};
 use grpc_compio::{Code, Request, Response, Status};
 
+mod by_message;
 mod hops;
 mod load;
 
@@ -58,7 +59,7 @@ pub(super) fn msg(value: i64) -> Msg {
 pub(super) type Codec = ProstCodec<Msg, Msg>;
 
 /// The test service, built on each slot; every answer names that slot.
-struct Shard {
+pub(super) struct Shard {
     slot: u32,
 }
 
@@ -215,7 +216,12 @@ enum Routing {
     Table(Arc<Table>),
     /// A shared table seen through views that can lag.
     Views(Arc<Stale>),
+    /// Whatever the test sets on each slot's server.
+    Custom(Custom),
 }
+
+/// Sets a slot's routing and services on its server.
+type Custom = Arc<dyn Fn(&SlotContext, Server) -> Router + Send + Sync>;
 
 /// `n` slots, each serving on its own address with its own placement.
 pub(super) struct Cluster {
@@ -382,6 +388,7 @@ fn router(
         Routing::Hash => server.route_by(HashPlacement::new(slot.count()), shard_router),
         Routing::Table(table) => server.route_by(TablePlacement::new(&table, me), shard_router),
         Routing::Views(stale) => server.route_by(View { stale, me }, shard_router),
+        Routing::Custom(custom) => return custom(slot, server),
     };
     server.add_service(Shard { slot: me.get() })
 }
