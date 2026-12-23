@@ -264,3 +264,88 @@ fn a_client_gone_after_pipelined_bytes_cancels_the_call() {
         server_.shutdown().await;
     });
 }
+
+/// A body the handler doesn't read, trickling in more slowly than the
+/// handshake timeout allows between pieces: the connection closes rather
+/// than read on.
+#[test]
+fn a_trickling_unread_body_times_out() {
+    rt::test(|| async {
+        let handler = script(|_call| async { Status::unimplemented("not here") });
+        let server_ = start(
+            handler,
+            server().handshake_timeout(Duration::from_millis(200)),
+        )
+        .await;
+        let mut tcp = rt::TcpStream::connect(server_.addr).await.unwrap();
+        send(&mut tcp, &head("content-length: 1000\r\n")).await;
+        let (mut read, mut write) = tokio::io::split(&mut tcp);
+        let trickling = async {
+            // A byte every 500 ms, until the server closes.
+            for _ in 0..20 {
+                if write.write_all(b"x").await.is_err() || write.flush().await.is_err() {
+                    break;
+                }
+                rt::sleep(Duration::from_millis(500)).await;
+            }
+        };
+        let reading = async {
+            let started = rt::now();
+            let mut answer = Vec::new();
+            let _ = rt::timeout(Duration::from_secs(5), read.read_to_end(&mut answer)).await;
+            (
+                started.elapsed(),
+                String::from_utf8_lossy(&answer).into_owned(),
+            )
+        };
+        let ((), (took, answer)) = futures_util::future::join(trickling, reading).await;
+        assert!(answer.contains("grpc-status: 12"), "{answer}");
+        assert!(took < Duration::from_secs(2), "{took:?}");
+        server_.shutdown().await;
+    });
+}
+
+/// The same body, trickling in fast enough to stay: a shutdown closes the
+/// connection at once.
+#[test]
+fn a_shutdown_ends_reading_past_an_unread_body() {
+    rt::test(|| async {
+        let handler = script(|_call| async { Status::unimplemented("not here") });
+        let server_ = start(handler, server()).await;
+        let mut tcp = rt::TcpStream::connect(server_.addr).await.unwrap();
+        send(&mut tcp, &head("content-length: 100000\r\n")).await;
+        let mut first = [0u8; 12];
+        tcp.read_exact(&mut first).await.unwrap();
+        let (mut read, mut write) = tokio::io::split(&mut tcp);
+        let stop = server_.stop.clone();
+        let fired = std::cell::Cell::new(None);
+        let trickling = async {
+            for round in 0..100 {
+                if round == 5 {
+                    fired.set(Some(rt::now()));
+                    stop.fire();
+                }
+                if write.write_all(b"x").await.is_err() || write.flush().await.is_err() {
+                    break;
+                }
+                rt::sleep(Duration::from_millis(20)).await;
+            }
+        };
+        let reading = async {
+            let mut rest = Vec::new();
+            let read = rt::timeout(Duration::from_secs(5), read.read_to_end(&mut rest)).await;
+            (read, rt::now())
+        };
+        let ((), (read, closed)) = futures_util::future::join(trickling, reading).await;
+        assert!(read.is_ok(), "the connection closes");
+        // Closed at once; the server then lingers a moment for the client's
+        // end, as it does for every connection.
+        let after = closed - fired.get().expect("the shutdown started");
+        assert!(after < Duration::from_millis(500), "{after:?}");
+        rt::timeout(Duration::from_secs(5), server_.serving)
+            .await
+            .expect("the shutdown returns")
+            .unwrap()
+            .unwrap();
+    });
+}

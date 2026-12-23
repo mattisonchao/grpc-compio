@@ -3,13 +3,17 @@
 //! connection task reads past.
 
 use std::cell::RefCell;
+use std::future::Future;
 use std::pin::Pin;
 use std::rc::Rc;
 use std::task::{Context, Poll, Waker};
+use std::time::Duration;
 
 use bytes::Bytes;
 use http_body::Body;
 use hyper::body::Incoming;
+
+use crate::rt;
 
 /// A connection's exchanges, shared by its task and each exchange.
 #[derive(Clone, Default)]
@@ -26,6 +30,8 @@ struct Inner {
     unread: Option<Incoming>,
     /// How much of it was read past.
     discarded: usize,
+    /// When reading past it gives up, if no more of it comes.
+    idle: Option<Pin<Box<dyn Future<Output = ()>>>>,
     /// The connection task, waiting for a body to read past or for the
     /// request in flight to end.
     connection: Option<Waker>,
@@ -65,14 +71,22 @@ impl Exchanges {
     /// Takes `body` to read past.
     pub(crate) fn read_past(&self, body: Incoming) {
         let mut inner = self.0.borrow_mut();
+        if inner.closing {
+            return;
+        }
         inner.unread = Some(body);
         inner.discarded = 0;
+        inner.idle = None;
         inner.wake_connection();
     }
 
-    /// The server is shutting down: no new call starts.
+    /// The server is shutting down: no new call starts, and a body being
+    /// read past is given up, so hyper closes the connection.
     pub(crate) fn close(&self) {
-        self.0.borrow_mut().closing = true;
+        let mut inner = self.0.borrow_mut();
+        inner.closing = true;
+        inner.unread = None;
+        inner.idle = None;
     }
 
     /// Whether the server is shutting down.
@@ -80,9 +94,10 @@ impl Exchanges {
         self.0.borrow().closing
     }
 
-    /// Reads past what has come of the unread body, at most `window` bytes
-    /// of it. Wakes the task when there is something to do.
-    pub(crate) fn poll_read_past(&self, cx: &mut Context<'_>, window: usize) {
+    /// Reads past what has come of the unread body: at most `window` bytes
+    /// of it, and while it keeps coming, a piece at least every `idle`.
+    /// Wakes the task when there is something to do.
+    pub(crate) fn poll_read_past(&self, cx: &mut Context<'_>, window: usize, idle: Duration) {
         let mut inner = self.0.borrow_mut();
         inner.connection = Some(cx.waker().clone());
         loop {
@@ -90,17 +105,30 @@ impl Exchanges {
                 return;
             };
             match Pin::new(body).poll_frame(cx) {
-                Poll::Pending => return,
+                Poll::Pending => {}
                 Poll::Ready(Some(Ok(frame))) => {
                     let len = frame.data_ref().map_or(0, Bytes::len);
                     inner.discarded += len;
+                    inner.idle = None;
                     if inner.discarded > window {
                         tracing::debug!("too much request body nobody reads: connection closing");
                         inner.unread = None;
                     }
+                    continue;
                 }
-                Poll::Ready(_) => inner.unread = None,
+                Poll::Ready(_) => {
+                    inner.unread = None;
+                    inner.idle = None;
+                    continue;
+                }
             }
+            let timer = inner.idle.get_or_insert_with(|| Box::pin(rt::sleep(idle)));
+            if timer.as_mut().poll(cx).is_ready() {
+                tracing::debug!("request body nobody reads stopped coming: connection closing");
+                inner.unread = None;
+                inner.idle = None;
+            }
+            return;
         }
     }
 }

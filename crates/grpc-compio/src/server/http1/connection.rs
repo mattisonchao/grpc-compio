@@ -80,6 +80,7 @@ pub(crate) async fn serve<I>(
         exchanges: exchanges.clone(),
     };
     let window = config.initial_stream_window_size as usize;
+    let idle = config.handshake_timeout;
     let (io, lookout) = watched(Prefixed::new(prefix, io));
     let mut connection = pin!(builder.serve_connection(HyperIo(io), calls));
     let mut closing = false;
@@ -106,7 +107,7 @@ pub(crate) async fn serve<I>(
             tracing::debug!("the client closed the connection during a call");
             return Poll::Ready(Ok(()));
         }
-        exchanges.poll_read_past(cx, window);
+        exchanges.poll_read_past(cx, window, idle);
         connection.as_mut().poll(cx)
     })
     .await;
