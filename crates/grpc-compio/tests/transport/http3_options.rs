@@ -117,19 +117,21 @@ fn the_call_filter_refuses_over_http3() {
     });
 }
 
-/// Answers `GET /ping` with `pong`.
+/// Answers `GET /ping` (and so `HEAD /ping`) with `pong`.
 struct Ping;
 
 impl HttpAdapter for Ping {
     fn adapt(&self, head: &mut http::request::Parts) -> Adapt {
-        if head.method == http::Method::GET && head.uri.path() == "/ping" {
+        let get = head.method == http::Method::GET || head.method == http::Method::HEAD;
+        if get && head.uri.path() == "/ping" {
             return Adapt::Respond(http::Response::new(Bytes::from_static(b"pong")));
         }
         Adapt::Pass
     }
 }
 
-/// The adapter answers over HTTP/3 too; gRPC calls still pass.
+/// The adapter answers over HTTP/3 too, a `HEAD` with the head alone;
+/// gRPC calls still pass.
 #[test]
 fn an_adapter_answers_over_http3() {
     rt::test(|| async {
@@ -151,21 +153,23 @@ fn an_adapter_answers_over_http3() {
             let _ = driver.wait_idle().await;
         })
         .detach();
-        let req = http::Request::builder()
-            .method("GET")
-            .uri(format!("https://localhost:{}/ping", addr.port()))
-            .body(())
-            .unwrap();
-        let mut stream = send.send_request(req).await.unwrap();
-        stream.finish().await.unwrap();
-        let response = stream.recv_response().await.unwrap();
-        assert_eq!(response.status(), 200);
-        let mut body = Vec::new();
-        while let Some(mut chunk) = stream.recv_data().await.unwrap() {
-            body.extend_from_slice(&chunk.copy_to_bytes(chunk.remaining()));
+        for (method, expected) in [("GET", &b"pong"[..]), ("HEAD", b"")] {
+            let req = http::Request::builder()
+                .method(method)
+                .uri(format!("https://localhost:{}/ping", addr.port()))
+                .body(())
+                .unwrap();
+            let mut stream = send.send_request(req).await.unwrap();
+            stream.finish().await.unwrap();
+            let response = stream.recv_response().await.unwrap();
+            assert_eq!(response.status(), 200);
+            assert_eq!(response.headers()["content-length"], "4");
+            let mut body = Vec::new();
+            while let Some(mut chunk) = stream.recv_data().await.unwrap() {
+                body.extend_from_slice(&chunk.copy_to_bytes(chunk.remaining()));
+            }
+            assert_eq!(body, expected, "{method}");
         }
-        assert_eq!(body, b"pong");
-        drop(stream);
         drop(send);
         assert_eq!(echo(addr, &pki).await.unwrap(), 7);
         stop.fire();
