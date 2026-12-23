@@ -128,3 +128,27 @@ fn an_http3_call_that_never_sends_ends_at_its_deadline() {
         cluster.stop().await;
     });
 }
+
+#[test]
+fn an_http3_call_given_up_while_waiting_for_its_message_ends_there() {
+    rt::test(|| async {
+        let cluster = Cluster::start_routed(2, 0, by_message).await;
+        let c = cluster.client(0);
+        // The client drops the call before sending anything: it resets it.
+        let req = Request::new(futures_util::stream::pending::<Msg>());
+        let call = c.client_streaming(req, "/test.Shard/Sum", Codec::default());
+        assert!(rt::timeout(Duration::from_millis(100), call).await.is_err());
+        // The connection serves on.
+        let reply = c
+            .unary(
+                Request::new(valued(1)),
+                "/test.Shard/Where",
+                Codec::default(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(reply.into_inner().value, 1);
+        c.inner().close();
+        cluster.stop().await;
+    });
+}

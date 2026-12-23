@@ -283,3 +283,35 @@ fn a_message_past_the_memory_budget_fails_as_in_the_handler() {
         cluster.stop().await;
     });
 }
+
+fn one_byte_budget(server: Server) -> Server {
+    server.load_shed(grpc_compio::server::LoadShed::new().max_buffered_bytes(1))
+}
+
+#[test]
+fn a_slot_past_its_memory_budget_reads_no_message() {
+    rt::test(|| async {
+        let n = 2;
+        let cluster = cluster(n, one_byte_budget).await;
+        let here = HashPlacement::new(n).key_on(0);
+        let c = cluster.client(0);
+        // A call keyed by header runs on slot 0, whose handler holds its
+        // message for 300 ms: the slot's whole budget.
+        let held = futures_util::stream::iter([msg(1)]);
+        let holding = c.client_streaming(keyed(held, here), "/test.Shard/Hold", Codec::default());
+        let shed = async {
+            rt::sleep(Duration::from_millis(100)).await;
+            c.unary(
+                Request::new(msg(here as i64)),
+                "/test.Shard/Where",
+                Codec::default(),
+            )
+            .await
+        };
+        let (holding, shed) = futures_util::join!(holding, shed);
+        assert_eq!(holding.unwrap().into_inner().value, 1);
+        assert_eq!(shed.unwrap_err().code(), Code::ResourceExhausted);
+        c.inner().close();
+        cluster.stop().await;
+    });
+}

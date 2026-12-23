@@ -50,6 +50,7 @@ impl SlotRoutes {
                 peer,
             }),
             Err(status) => {
+                // coverage: unreachable (tracing arg: evaluated only when a subscriber takes the level)
                 tracing::debug!(
                     peer = peer.map(tracing::field::display),
                     "call shed past the memory budget"

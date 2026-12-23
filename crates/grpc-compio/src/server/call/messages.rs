@@ -48,6 +48,7 @@ impl<S: ServerStream> CallState<S> {
             self.inbound.deframer.set_decompressed(ahead.message);
         }
         // Counted on the budget as bytes that just arrived are.
+        // coverage: unreachable (the first message is here whole, and a whole message always fits)
         if let Err(status) = self.inbound.account() {
             self.inbound.release();
             self.inbound.over_budget = Some(self.fail(status));

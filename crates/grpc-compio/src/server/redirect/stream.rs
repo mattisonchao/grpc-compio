@@ -64,10 +64,12 @@ impl<S: ServerStream> ServerStream for Hinted<S> {
         self.inner.reset(code);
     }
 
+    // coverage: unreachable (the hold is read before a call is placed, and so hinted)
     fn read_ahead_hold(&self) -> usize {
         self.inner.read_ahead_hold()
     }
 
+    // coverage: unreachable (a router reads what was read ahead off a call before it is placed, and so hinted)
     fn read_ahead(&self) -> Option<&ReadAhead> {
         self.inner.read_ahead()
     }

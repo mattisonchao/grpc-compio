@@ -169,3 +169,63 @@ fn an_http1_message_that_arrives_late_is_waited_for() {
         slots.await.unwrap();
     });
 }
+
+#[test]
+fn http1_calls_the_router_reads_nothing_for_end_as_any_would() {
+    rt::test(|| async {
+        let (addrs, slots) = start_routed().await;
+        // No service serves the path: Unimplemented, nothing read.
+        let mut h1 = H1::connect(addrs[0]).await;
+        let body = web_body(3, false);
+        h1.send(&web_request(
+            "/test.Nope/Echo",
+            "application/grpc-web",
+            &body,
+            "",
+        ))
+        .await;
+        let response = h1.response().await;
+        let web = parse_web(&response.body, false);
+        let status = web
+            .trailer("grpc-status")
+            .or(response.header("grpc-status"));
+        assert_eq!(status, Some("12"));
+        // An encoding the service doesn't take: refused before reading.
+        let mut packed = H1::connect(addrs[0]).await;
+        packed
+            .send(&web_request(
+                "/test.Echo/Echo",
+                "application/grpc-web",
+                &web_body(3, false),
+                "grpc-encoding: gzip\r\n",
+            ))
+            .await;
+        let response = packed.response().await;
+        let web = parse_web(&response.body, false);
+        let status = web
+            .trailer("grpc-status")
+            .or(response.header("grpc-status"));
+        assert_eq!(status, Some("12"));
+        // A client that leaves while the router waits for its message: the
+        // slot serves on.
+        let mut gone = H1::connect(addrs[0]).await;
+        gone.send(&web_head("/test.Echo/Echo", 64, "X-Grpc-Web: 1\r\n"))
+            .await;
+        gone.send(&[0, 0]).await;
+        rt::sleep(Duration::from_millis(50)).await;
+        drop(gone);
+        let mut again = H1::connect(addrs[0]).await;
+        again
+            .send(&web_request(
+                "/test.Echo/Echo",
+                "application/grpc-web",
+                &web_body(3, false),
+                "",
+            ))
+            .await;
+        let response = again.response().await;
+        assert_eq!(parse_web(&response.body, false).messages, [3]);
+        slots.shutdown();
+        slots.await.unwrap();
+    });
+}

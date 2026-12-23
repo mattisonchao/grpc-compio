@@ -92,6 +92,12 @@ fn ads_and_lrs_servers_serve_an_xds_channel() {
         let loads_seen = Rc::new(RefCell::new(Vec::<ClusterLoad>::new()));
         let ads = AdsServer::new(store.clone());
         assert!(format!("{ads:?}").starts_with("AdsServer"));
+        // Routers that read a message check it with the generated server's settings.
+        let default = format!("{:?}", grpc_compio::server::RequestSettings::default());
+        assert_eq!(
+            format!("{:?}", grpc_compio::server::Service::request_settings(&ads)),
+            default
+        );
         let lrs = {
             let seen = loads_seen.clone();
             LrsServer::new(
@@ -101,6 +107,10 @@ fn ads_and_lrs_servers_serve_an_xds_channel() {
             )
         };
         assert!(format!("{lrs:?}").starts_with("LrsServer"));
+        assert_eq!(
+            format!("{:?}", grpc_compio::server::Service::request_settings(&lrs)),
+            default
+        );
         let (cp, cp_stop, cp_serving) =
             serve(Server::builder().add_service(ads).add_service(lrs)).await;
 

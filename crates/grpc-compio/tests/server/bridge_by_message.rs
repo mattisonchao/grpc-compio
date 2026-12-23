@@ -3,6 +3,7 @@
 //! the far end's router asks for it and reads it there.
 
 use std::net::SocketAddr;
+use std::time::Duration;
 
 use grpc_compio::client::{Endpoint, Grpc as Client};
 use grpc_compio::codec::ProstCodec;
@@ -192,6 +193,65 @@ fn a_far_end_router_that_asks_twice_fails_the_call_internal() {
         .await;
         let err = echo(port, 1).await.unwrap_err();
         assert_eq!(err.code(), Code::Internal);
+        stop_slots(data).await;
+        stop_slots(control).await;
+    });
+}
+
+#[test]
+fn the_far_end_answers_calls_it_reads_nothing_for() {
+    rt::test(|| async {
+        // Every call crosses unread; the far end's router asks for it.
+        let (port, data, control) = ends(false).await;
+        let endpoint = Endpoint::from_shared(format!("http://{port}")).unwrap();
+        let c = Client::new(endpoint.connect_lazy());
+        // No service serves the path there: Unimplemented, nothing read.
+        let msg = Msg {
+            value: 1,
+            ..Msg::default()
+        };
+        let none = c
+            .unary(
+                Request::new(msg.clone()),
+                "/test.Nope/Echo",
+                Codec::default(),
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(none.code(), Code::Unimplemented);
+        // An encoding the service there doesn't take: refused before reading.
+        #[cfg(feature = "gzip")]
+        {
+            let gzip = c
+                .clone()
+                .send_compressed(grpc_compio::codec::CompressionEncoding::Gzip);
+            let refused = gzip
+                .unary(Request::new(msg), "/test.Echo/Echo", Codec::default())
+                .await
+                .unwrap_err();
+            assert_eq!(refused.code(), Code::Unimplemented);
+        }
+        // A client that resets while the far end waits for its message.
+        let mut h2 = crate::common::connect(port).await;
+        let (_answer, mut body) = h2
+            .send_request(crate::common::request("/test.Echo/Echo", &[]), false)
+            .unwrap();
+        rt::sleep(Duration::from_millis(50)).await;
+        body.send_reset(h2::Reason::CANCEL);
+        // The far end serves on.
+        let reply = c
+            .unary(
+                Request::new(Msg {
+                    value: 2,
+                    ..Msg::default()
+                }),
+                "/test.Echo/Echo",
+                Codec::default(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(reply.into_inner().value, 2);
+        c.inner().close();
         stop_slots(data).await;
         stop_slots(control).await;
     });

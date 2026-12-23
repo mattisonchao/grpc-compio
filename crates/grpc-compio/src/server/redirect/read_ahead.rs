@@ -210,9 +210,10 @@ pub(crate) async fn read_first<S: ServerStream>(
         loop {
             let data = match stream.poll_data(cx) {
                 Poll::Pending => {
-                    // The data pending is the stream's: a reset shows here.
+                    // Watch for a reset too: a transport that reports one only
+                    // there still ends the wait.
                     if stream.poll_reset(cx).is_ready() {
-                        return Poll::Ready(Err(Unread::Gone));
+                        return Poll::Ready(Err(Unread::Gone)); // coverage: unreachable (race: HTTP/2, HTTP/3 and HTTP/1.1 fail the data poll first when the client resets)
                     }
                     return Poll::Pending;
                 }
@@ -222,7 +223,7 @@ pub(crate) async fn read_first<S: ServerStream>(
                     return Poll::Ready(match first.ended() {
                         Step::Done(ahead) => Ok(ahead),
                         Step::Fail(status) => Err(Unread::Fail(status)),
-                        Step::More => unreachable!("an ended read is done or failed"),
+                        Step::More => unreachable!("an ended read is done or failed"), // coverage: unreachable (an ended read is done or failed)
                     });
                 }
                 Poll::Ready(Some(Ok(data))) => data,
@@ -243,6 +244,7 @@ pub(crate) async fn read_first<S: ServerStream>(
                     let missing = next.saturating_sub(first.len());
                     if fits_limit && let Err(status) = budget.held.check(missing) {
                         let peer = budget.peer;
+                        // coverage: unreachable (tracing arg: evaluated only when a subscriber takes the level)
                         tracing::debug!(
                             peer = peer.map(tracing::field::display),
                             "call failed past the memory budget"
@@ -310,6 +312,7 @@ impl<S: ServerStream> ServerStream for Primed<S> {
         self.inner.send_trailers(trailers)
     }
 
+    // coverage: unreachable (`finish_body` is called only by the HTTP adapter, which a primed stream wraps, never the other way round)
     fn finish_body(&mut self) -> Result<(), StreamGone> {
         self.inner.finish_body()
     }
@@ -318,10 +321,12 @@ impl<S: ServerStream> ServerStream for Primed<S> {
         self.inner.peer_header_limit()
     }
 
+    // coverage: unreachable (reached only by compio-sim fault sites (`reset`))
     fn reset(&mut self, code: u32) {
         self.inner.reset(code);
     }
 
+    // coverage: unreachable (the hold is read before the stream is primed, and a stream is read ahead once)
     fn read_ahead_hold(&self) -> usize {
         self.inner.read_ahead_hold()
     }
@@ -343,16 +348,17 @@ impl Parcel {
 
     /// The call goes on with `ahead`, what was read of it for a router.
     pub(crate) fn prime(&mut self, ahead: ReadAhead) {
-        if let Some(moving) = self.0.take() {
-            let primed = Primed {
-                inner: moving.stream,
-                ahead: Some(ahead),
-            };
-            self.0 = Some(Moving {
-                stream: Box::new(primed),
-                ..moving
-            });
-        }
+        let Some(moving) = self.0.take() else {
+            return; // coverage: unreachable (the caller read the parcel)
+        };
+        let primed = Primed {
+            inner: moving.stream,
+            ahead: Some(ahead),
+        };
+        self.0 = Some(Moving {
+            stream: Box::new(primed),
+            ..moving
+        });
     }
 
     /// Answers the call with `status`: it won't run.

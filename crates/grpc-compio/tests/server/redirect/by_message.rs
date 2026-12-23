@@ -307,6 +307,9 @@ fn a_router_that_asks_twice_fails_the_call_internal() {
         let c = cluster.client(0);
         let err = where_by_message(&c, 1).await.unwrap_err();
         assert_eq!(err.code(), Code::Internal);
+        // Again: the server warned once, and answers the same.
+        let err = where_by_message(&c, 1).await.unwrap_err();
+        assert_eq!(err.code(), Code::Internal);
         assert!(
             cluster.ended("/test.Shard/Where").is_empty(),
             "the handler never ran"
@@ -399,6 +402,40 @@ fn a_slot_aware_channel_leaves_message_keys_to_the_server() {
         }
         drop(c);
         channel.shutdown();
+        cluster.stop().await;
+    });
+}
+
+#[test]
+fn a_call_for_no_service_is_answered_unimplemented_unread() {
+    rt::test(|| async {
+        let cluster = cluster(2, plain).await;
+        let c = cluster.client(0);
+        let err = c
+            .unary(Request::new(msg(1)), "/test.Nope/Where", Codec::default())
+            .await
+            .unwrap_err();
+        assert_eq!(err.code(), Code::Unimplemented);
+        c.inner().close();
+        cluster.stop().await;
+    });
+}
+
+#[test]
+fn a_message_read_within_the_calls_deadline_routes_it() {
+    rt::test(|| async {
+        let n = 2;
+        let cluster = cluster(n, plain).await;
+        let key = HashPlacement::new(n).key_on(1);
+        let c = cluster.client(0);
+        let mut req = Request::new(msg(key as i64));
+        req.set_timeout(Duration::from_secs(10));
+        let reply = c
+            .unary(req, "/test.Shard/Where", Codec::default())
+            .await
+            .unwrap();
+        assert_from(&reply.into_inner().text, 1);
+        c.inner().close();
         cluster.stop().await;
     });
 }
