@@ -32,7 +32,7 @@ path = "tests/scenarios/main.rs"
 futures-channel.workspace = true
 futures-util.workspace = true
 grpc-compio = { workspace = true, features = ["default", "tls", "http3"] }
-grpc-compio-xds = { workspace = true, features = ["control-plane"] }
+grpc-compio-xds = { workspace = true, features = ["test-util"] }
 prost.workspace = true
 rcgen.workspace = true
 thiserror.workspace = true

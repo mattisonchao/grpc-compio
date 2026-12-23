@@ -16,7 +16,7 @@ path = "src/main.rs"
 grpc-compio = { workspace = true, features = ["default", "tls"] }
 grpc-compio-channelz.workspace = true
 grpc-compio-rls.workspace = true
-grpc-compio-xds = { workspace = true, features = ["control-plane"] }
+grpc-compio-xds = { workspace = true, features = ["test-util"] }
 prost.workspace = true
 rcgen.workspace = true
 

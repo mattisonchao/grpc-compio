@@ -64,6 +64,7 @@ pub struct ClusterSubscription {
 
 impl ClusterSubscription {
     /// The cluster.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub fn cluster(&self) -> &str {
         &self.cluster
     }

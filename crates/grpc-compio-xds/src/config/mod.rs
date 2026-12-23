@@ -9,8 +9,8 @@
 
 pub(crate) mod dependencies;
 
+pub use self::dynamic::DynamicClusters;
 use self::dynamic::DynamicShared;
-pub use self::dynamic::{ClusterSubscription, DynamicClusters};
 pub use self::watcher::{ConfigError, ConfigWatcher};
 pub use dependencies::{ClusterChildren, ClusterConfig, XdsConfig};
 

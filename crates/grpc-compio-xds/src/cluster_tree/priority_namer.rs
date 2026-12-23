@@ -48,6 +48,7 @@ impl PriorityNamer {
     /// within its priority times its own weight normalized within its
     /// locality, in fixed point with 31 fractional bits (gRFC A113);
     /// otherwise it is the product of the two raw weights.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub fn build(
         &mut self,
         config: &XdsConfig,

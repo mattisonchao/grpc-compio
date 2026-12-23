@@ -23,6 +23,6 @@ impl TargetSubscriber for Subscriber {
 /// channel's registry beside [`registry`](super::registry)'s policies.
 ///
 /// [`XdsResolver::dynamic_clusters`]: crate::resolver::XdsResolver::dynamic_clusters
-pub fn rls_policy(dynamic: DynamicClusters, host: &str) -> RlsPolicy {
+pub(crate) fn rls_policy(dynamic: DynamicClusters, host: &str) -> RlsPolicy {
     RlsPolicy::new(host).subscriber(Subscriber(dynamic))
 }

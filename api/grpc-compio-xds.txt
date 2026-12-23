@@ -273,138 +273,6 @@ impl core::fmt::Display for grpc_compio_xds::client::XdsError
 pub fn grpc_compio_xds::client::XdsError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl core::marker::StructuralPartialEq for grpc_compio_xds::client::XdsError
 pub const grpc_compio_xds::client::DEFAULT_DOES_NOT_EXIST_TIMEOUT: core::time::Duration
-pub mod grpc_compio_xds::cluster_tree
-#[non_exhaustive] pub struct grpc_compio_xds::cluster_tree::ClusterTree
-pub grpc_compio_xds::cluster_tree::ClusterTree::endpoints: alloc::vec::Vec<grpc_compio_xds::cluster_tree::TreeEndpoint>
-pub grpc_compio_xds::cluster_tree::ClusterTree::priorities: alloc::vec::Vec<grpc_compio_xds::cluster_tree::PriorityChild>
-impl grpc_compio_xds::cluster_tree::ClusterTree
-pub fn grpc_compio_xds::cluster_tree::ClusterTree::to_json(&self) -> serde_json::value::Value
-impl core::clone::Clone for grpc_compio_xds::cluster_tree::ClusterTree
-pub fn grpc_compio_xds::cluster_tree::ClusterTree::clone(&self) -> Self
-impl core::cmp::PartialEq for grpc_compio_xds::cluster_tree::ClusterTree
-pub fn grpc_compio_xds::cluster_tree::ClusterTree::eq(&self, &Self) -> bool
-impl core::fmt::Debug for grpc_compio_xds::cluster_tree::ClusterTree
-pub fn grpc_compio_xds::cluster_tree::ClusterTree::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-impl core::marker::StructuralPartialEq for grpc_compio_xds::cluster_tree::ClusterTree
-#[non_exhaustive] pub struct grpc_compio_xds::cluster_tree::PriorityChild
-pub grpc_compio_xds::cluster_tree::PriorityChild::cluster: alloc::string::String
-pub grpc_compio_xds::cluster_tree::PriorityChild::drop_overloads: alloc::vec::Vec<grpc_compio_xds::resource::endpoint::DropOverload>
-pub grpc_compio_xds::cluster_tree::PriorityChild::eds_service_name: core::option::Option<alloc::string::String>
-pub grpc_compio_xds::cluster_tree::PriorityChild::ignore_reresolution_requests: bool
-pub grpc_compio_xds::cluster_tree::PriorityChild::lb_policy: grpc_compio_xds::resource::cluster::LbPolicy
-pub grpc_compio_xds::cluster_tree::PriorityChild::localities: alloc::vec::Vec<(grpc_compio_xds::resource::endpoint::LocalityId, u32)>
-pub grpc_compio_xds::cluster_tree::PriorityChild::lrs_report_endpoint_metrics: grpc_compio_xds::resource::cluster::MetricPropagation
-pub grpc_compio_xds::cluster_tree::PriorityChild::lrs_to_self: bool
-pub grpc_compio_xds::cluster_tree::PriorityChild::max_concurrent_requests: u32
-pub grpc_compio_xds::cluster_tree::PriorityChild::name: alloc::string::String
-pub grpc_compio_xds::cluster_tree::PriorityChild::outlier_detection: core::option::Option<grpc_compio_xds::resource::cluster::OutlierDetection>
-pub grpc_compio_xds::cluster_tree::PriorityChild::override_host_status: alloc::vec::Vec<grpc_compio_xds::resource::endpoint::HealthStatus>
-pub grpc_compio_xds::cluster_tree::PriorityChild::upstream_tls: core::option::Option<grpc_compio_xds::resource::cluster::UpstreamTls>
-impl core::clone::Clone for grpc_compio_xds::cluster_tree::PriorityChild
-pub fn grpc_compio_xds::cluster_tree::PriorityChild::clone(&self) -> Self
-impl core::cmp::PartialEq for grpc_compio_xds::cluster_tree::PriorityChild
-pub fn grpc_compio_xds::cluster_tree::PriorityChild::eq(&self, &Self) -> bool
-impl core::fmt::Debug for grpc_compio_xds::cluster_tree::PriorityChild
-pub fn grpc_compio_xds::cluster_tree::PriorityChild::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-impl core::marker::StructuralPartialEq for grpc_compio_xds::cluster_tree::PriorityChild
-pub struct grpc_compio_xds::cluster_tree::PriorityNamer
-impl grpc_compio_xds::cluster_tree::PriorityNamer
-pub fn grpc_compio_xds::cluster_tree::PriorityNamer::build(&mut self, &grpc_compio_xds::config::XdsConfig, &str, &alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::vec::Vec<core::net::socket_addr::SocketAddr>>) -> core::result::Result<grpc_compio_xds::cluster_tree::ClusterTree, alloc::string::String>
-impl core::default::Default for grpc_compio_xds::cluster_tree::PriorityNamer
-pub fn grpc_compio_xds::cluster_tree::PriorityNamer::default() -> Self
-impl core::fmt::Debug for grpc_compio_xds::cluster_tree::PriorityNamer
-pub fn grpc_compio_xds::cluster_tree::PriorityNamer::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-#[non_exhaustive] pub struct grpc_compio_xds::cluster_tree::TreeEndpoint
-pub grpc_compio_xds::cluster_tree::TreeEndpoint::addresses: alloc::vec::Vec<core::net::socket_addr::SocketAddr>
-pub grpc_compio_xds::cluster_tree::TreeEndpoint::health: grpc_compio_xds::resource::endpoint::HealthStatus
-pub grpc_compio_xds::cluster_tree::TreeEndpoint::hostname: alloc::string::String
-pub grpc_compio_xds::cluster_tree::TreeEndpoint::locality: (alloc::rcs::rc::Rc<str>, u32)
-pub grpc_compio_xds::cluster_tree::TreeEndpoint::path: alloc::vec::Vec<alloc::rcs::rc::Rc<str>>
-pub grpc_compio_xds::cluster_tree::TreeEndpoint::proxy: core::option::Option<core::net::socket_addr::SocketAddr>
-pub grpc_compio_xds::cluster_tree::TreeEndpoint::weight: u32
-impl core::clone::Clone for grpc_compio_xds::cluster_tree::TreeEndpoint
-pub fn grpc_compio_xds::cluster_tree::TreeEndpoint::clone(&self) -> Self
-impl core::cmp::Eq for grpc_compio_xds::cluster_tree::TreeEndpoint
-impl core::cmp::PartialEq for grpc_compio_xds::cluster_tree::TreeEndpoint
-pub fn grpc_compio_xds::cluster_tree::TreeEndpoint::eq(&self, &Self) -> bool
-impl core::fmt::Debug for grpc_compio_xds::cluster_tree::TreeEndpoint
-pub fn grpc_compio_xds::cluster_tree::TreeEndpoint::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-impl core::marker::StructuralPartialEq for grpc_compio_xds::cluster_tree::TreeEndpoint
-pub fn grpc_compio_xds::cluster_tree::lb_policy_json(&grpc_compio_xds::resource::cluster::LbPolicy) -> serde_json::value::Value
-pub fn grpc_compio_xds::cluster_tree::locality_name(&grpc_compio_xds::resource::endpoint::LocalityId) -> alloc::string::String
-pub mod grpc_compio_xds::config
-#[non_exhaustive] pub enum grpc_compio_xds::config::ClusterChildren
-pub grpc_compio_xds::config::ClusterChildren::Aggregate(alloc::vec::Vec<alloc::string::String>)
-pub grpc_compio_xds::config::ClusterChildren::Dns
-pub grpc_compio_xds::config::ClusterChildren::Dns::host: alloc::string::String
-pub grpc_compio_xds::config::ClusterChildren::Dns::port: u16
-pub grpc_compio_xds::config::ClusterChildren::Endpoints(core::result::Result<alloc::rcs::rc::Rc<grpc_compio_xds::resource::endpoint::ClusterLoadAssignment>, alloc::string::String>)
-impl core::clone::Clone for grpc_compio_xds::config::ClusterChildren
-pub fn grpc_compio_xds::config::ClusterChildren::clone(&self) -> Self
-impl core::cmp::PartialEq for grpc_compio_xds::config::ClusterChildren
-pub fn grpc_compio_xds::config::ClusterChildren::eq(&self, &Self) -> bool
-impl core::fmt::Debug for grpc_compio_xds::config::ClusterChildren
-pub fn grpc_compio_xds::config::ClusterChildren::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-impl core::marker::StructuralPartialEq for grpc_compio_xds::config::ClusterChildren
-#[non_exhaustive] pub struct grpc_compio_xds::config::ClusterConfig
-pub grpc_compio_xds::config::ClusterConfig::children: grpc_compio_xds::config::ClusterChildren
-pub grpc_compio_xds::config::ClusterConfig::cluster: alloc::rcs::rc::Rc<grpc_compio_xds::resource::cluster::Cluster>
-impl core::clone::Clone for grpc_compio_xds::config::ClusterConfig
-pub fn grpc_compio_xds::config::ClusterConfig::clone(&self) -> Self
-impl core::cmp::PartialEq for grpc_compio_xds::config::ClusterConfig
-pub fn grpc_compio_xds::config::ClusterConfig::eq(&self, &Self) -> bool
-impl core::fmt::Debug for grpc_compio_xds::config::ClusterConfig
-pub fn grpc_compio_xds::config::ClusterConfig::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-impl core::marker::StructuralPartialEq for grpc_compio_xds::config::ClusterConfig
-pub struct grpc_compio_xds::config::ClusterSubscription
-impl grpc_compio_xds::config::ClusterSubscription
-pub fn grpc_compio_xds::config::ClusterSubscription::cluster(&self) -> &str
-impl core::fmt::Debug for grpc_compio_xds::config::ClusterSubscription
-pub fn grpc_compio_xds::config::ClusterSubscription::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-impl core::ops::drop::Drop for grpc_compio_xds::config::ClusterSubscription
-pub fn grpc_compio_xds::config::ClusterSubscription::drop(&mut self)
-pub struct grpc_compio_xds::config::ConfigError(_)
-impl core::clone::Clone for grpc_compio_xds::config::ConfigError
-pub fn grpc_compio_xds::config::ConfigError::clone(&self) -> Self
-impl core::cmp::Eq for grpc_compio_xds::config::ConfigError
-impl core::cmp::PartialEq for grpc_compio_xds::config::ConfigError
-pub fn grpc_compio_xds::config::ConfigError::eq(&self, &Self) -> bool
-impl core::error::Error for grpc_compio_xds::config::ConfigError
-impl core::fmt::Debug for grpc_compio_xds::config::ConfigError
-pub fn grpc_compio_xds::config::ConfigError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-impl core::fmt::Display for grpc_compio_xds::config::ConfigError
-pub fn grpc_compio_xds::config::ConfigError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-impl core::marker::StructuralPartialEq for grpc_compio_xds::config::ConfigError
-pub struct grpc_compio_xds::config::ConfigWatcher
-impl grpc_compio_xds::config::ConfigWatcher
-pub fn grpc_compio_xds::config::ConfigWatcher::dynamic_clusters(&self) -> grpc_compio_xds::config::DynamicClusters
-pub fn grpc_compio_xds::config::ConfigWatcher::new(&grpc_compio_xds::client::XdsClient, &str, &str) -> Self
-pub async fn grpc_compio_xds::config::ConfigWatcher::next(&mut self) -> core::result::Result<alloc::rcs::rc::Rc<grpc_compio_xds::config::XdsConfig>, grpc_compio_xds::config::ConfigError>
-pub fn grpc_compio_xds::config::ConfigWatcher::poll_next(&mut self, &mut core::task::wake::Context<'_>) -> core::task::poll::Poll<core::result::Result<alloc::rcs::rc::Rc<grpc_compio_xds::config::XdsConfig>, grpc_compio_xds::config::ConfigError>>
-impl core::fmt::Debug for grpc_compio_xds::config::ConfigWatcher
-pub fn grpc_compio_xds::config::ConfigWatcher::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-pub struct grpc_compio_xds::config::DynamicClusters
-impl grpc_compio_xds::config::DynamicClusters
-pub fn grpc_compio_xds::config::DynamicClusters::subscribe(&self, &str) -> grpc_compio_xds::config::ClusterSubscription
-impl core::clone::Clone for grpc_compio_xds::config::DynamicClusters
-pub fn grpc_compio_xds::config::DynamicClusters::clone(&self) -> Self
-impl core::fmt::Debug for grpc_compio_xds::config::DynamicClusters
-pub fn grpc_compio_xds::config::DynamicClusters::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-#[non_exhaustive] pub struct grpc_compio_xds::config::XdsConfig
-pub grpc_compio_xds::config::XdsConfig::clusters: alloc::collections::btree::map::BTreeMap<alloc::string::String, core::result::Result<grpc_compio_xds::config::ClusterConfig, alloc::string::String>>
-pub grpc_compio_xds::config::XdsConfig::dynamic_clusters: alloc::collections::btree::set::BTreeSet<alloc::string::String>
-pub grpc_compio_xds::config::XdsConfig::listener: alloc::rcs::rc::Rc<grpc_compio_xds::resource::listener::Listener>
-pub grpc_compio_xds::config::XdsConfig::route_config: alloc::rcs::rc::Rc<grpc_compio_xds::resource::route::RouteConfiguration>
-pub grpc_compio_xds::config::XdsConfig::virtual_host: usize
-impl grpc_compio_xds::config::XdsConfig
-pub fn grpc_compio_xds::config::XdsConfig::virtual_host(&self) -> &grpc_compio_xds::resource::route::VirtualHost
-impl core::clone::Clone for grpc_compio_xds::config::XdsConfig
-pub fn grpc_compio_xds::config::XdsConfig::clone(&self) -> Self
-impl core::cmp::PartialEq for grpc_compio_xds::config::XdsConfig
-pub fn grpc_compio_xds::config::XdsConfig::eq(&self, &Self) -> bool
-impl core::fmt::Debug for grpc_compio_xds::config::XdsConfig
-pub fn grpc_compio_xds::config::XdsConfig::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-impl core::marker::StructuralPartialEq for grpc_compio_xds::config::XdsConfig
 pub mod grpc_compio_xds::control_plane
 pub struct grpc_compio_xds::control_plane::AdsResponses
 impl futures_core::stream::Stream for grpc_compio_xds::control_plane::AdsResponses
@@ -637,7 +505,6 @@ impl core::fmt::Debug for grpc_compio_xds::lb::MetricStats
 pub fn grpc_compio_xds::lb::MetricStats::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl core::marker::StructuralPartialEq for grpc_compio_xds::lb::MetricStats
 pub fn grpc_compio_xds::lb::registry(alloc::rcs::rc::Rc<grpc_compio_xds::lb::LoadStore>) -> grpc_compio::client::balance::policies::registry::Registry
-pub fn grpc_compio_xds::lb::rls_policy(grpc_compio_xds::config::DynamicClusters, &str) -> grpc_compio_rls::policy::RlsPolicy
 pub fn grpc_compio_xds::lb::status_json(grpc_compio_xds::resource::endpoint::HealthStatus) -> &'static str
 pub mod grpc_compio_xds::lrs
 pub struct grpc_compio_xds::lrs::LrsClient
@@ -659,14 +526,12 @@ impl core::fmt::Display for grpc_compio_xds::resolver::TargetError
 pub fn grpc_compio_xds::resolver::TargetError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl core::marker::StructuralPartialEq for grpc_compio_xds::resolver::TargetError
 pub struct grpc_compio_xds::resolver::XdsConfigSelector
-pub grpc_compio_xds::resolver::XdsConfigSelector::routes: grpc_compio_xds::routing::RouteTable
 impl core::fmt::Debug for grpc_compio_xds::resolver::XdsConfigSelector
 pub fn grpc_compio_xds::resolver::XdsConfigSelector::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl grpc_compio::client::config_selector::ConfigSelector for grpc_compio_xds::resolver::XdsConfigSelector
 pub fn grpc_compio_xds::resolver::XdsConfigSelector::select(&self, &str, &grpc_compio::metadata::map::MetadataMap) -> core::result::Result<grpc_compio::client::config_selector::CallConfig, grpc_compio::status::Status>
 pub struct grpc_compio_xds::resolver::XdsResolver
 impl grpc_compio_xds::resolver::XdsResolver
-pub fn grpc_compio_xds::resolver::XdsResolver::dynamic_clusters(&self) -> grpc_compio_xds::config::DynamicClusters
 pub fn grpc_compio_xds::resolver::XdsResolver::new(&grpc_compio_xds::client::XdsClient, &str) -> core::result::Result<Self, grpc_compio_xds::resolver::TargetError>
 pub fn grpc_compio_xds::resolver::XdsResolver::registry(&self, alloc::rcs::rc::Rc<grpc_compio_xds::lb::LoadStore>) -> grpc_compio::client::balance::policies::registry::Registry
 pub fn grpc_compio_xds::resolver::XdsResolver::with_authority(&grpc_compio_xds::client::XdsClient, &str, &str) -> core::result::Result<Self, grpc_compio_xds::resolver::TargetError>
@@ -1454,50 +1319,6 @@ pub const grpc_compio_xds::resource::route::RouteConfiguration::TYPE: grpc_compi
 impl grpc_compio_xds::resource::XdsResource for grpc_compio_xds::server::listener::ServerListener
 pub const grpc_compio_xds::server::listener::ServerListener::TYPE: grpc_compio_xds::resource::ResourceType
 pub type grpc_compio_xds::resource::Metadata = alloc::collections::btree::map::BTreeMap<alloc::string::String, grpc_compio_xds::resource::metadata::MetadataValue>
-pub mod grpc_compio_xds::routing
-pub struct grpc_compio_xds::routing::ClusterRef(_)
-impl grpc_compio_xds::routing::ClusterRef
-pub fn grpc_compio_xds::routing::ClusterRef::child(&self) -> &str
-impl core::clone::Clone for grpc_compio_xds::routing::ClusterRef
-pub fn grpc_compio_xds::routing::ClusterRef::clone(&self) -> Self
-impl core::cmp::PartialEq for grpc_compio_xds::routing::ClusterRef
-pub fn grpc_compio_xds::routing::ClusterRef::eq(&self, &Self) -> bool
-impl core::fmt::Debug for grpc_compio_xds::routing::ClusterRef
-pub fn grpc_compio_xds::routing::ClusterRef::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-#[non_exhaustive] pub struct grpc_compio_xds::routing::RouteResult
-pub grpc_compio_xds::routing::RouteResult::auto_host_rewrite: bool
-pub grpc_compio_xds::routing::RouteResult::child: alloc::rcs::rc::Rc<str>
-pub grpc_compio_xds::routing::RouteResult::cluster_ref: core::option::Option<grpc_compio_xds::routing::ClusterRef>
-pub grpc_compio_xds::routing::RouteResult::filters: alloc::vec::Vec<(alloc::rcs::rc::Rc<str>, grpc_compio_xds::resource::filter::HttpFilterConfig)>
-pub grpc_compio_xds::routing::RouteResult::hash: u64
-pub grpc_compio_xds::routing::RouteResult::retry_policy: core::option::Option<grpc_compio_xds::resource::route::RetryPolicy>
-pub grpc_compio_xds::routing::RouteResult::timeout: core::option::Option<core::time::Duration>
-impl core::clone::Clone for grpc_compio_xds::routing::RouteResult
-pub fn grpc_compio_xds::routing::RouteResult::clone(&self) -> Self
-impl core::cmp::PartialEq for grpc_compio_xds::routing::RouteResult
-pub fn grpc_compio_xds::routing::RouteResult::eq(&self, &Self) -> bool
-impl core::fmt::Debug for grpc_compio_xds::routing::RouteResult
-pub fn grpc_compio_xds::routing::RouteResult::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-impl core::marker::StructuralPartialEq for grpc_compio_xds::routing::RouteResult
-pub struct grpc_compio_xds::routing::RouteTable
-impl grpc_compio_xds::routing::RouteTable
-pub fn grpc_compio_xds::routing::RouteTable::children(&self) -> alloc::vec::Vec<alloc::rcs::rc::Rc<str>>
-pub fn grpc_compio_xds::routing::RouteTable::config(&self) -> &alloc::rcs::rc::Rc<grpc_compio_xds::config::XdsConfig>
-pub fn grpc_compio_xds::routing::RouteTable::new(alloc::rcs::rc::Rc<grpc_compio_xds::config::XdsConfig>) -> Self
-pub fn grpc_compio_xds::routing::RouteTable::route(&self, &str, &dyn grpc_compio_xds::routing::CallHeaders, u64, &mut dyn core::ops::function::FnMut() -> u64) -> core::result::Result<grpc_compio_xds::routing::RouteResult, grpc_compio::status::Status>
-pub fn grpc_compio_xds::routing::RouteTable::service_config_json(&self) -> serde_json::value::Value
-impl core::clone::Clone for grpc_compio_xds::routing::RouteTable
-pub fn grpc_compio_xds::routing::RouteTable::clone(&self) -> Self
-impl core::fmt::Debug for grpc_compio_xds::routing::RouteTable
-pub fn grpc_compio_xds::routing::RouteTable::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-pub const grpc_compio_xds::routing::CLUSTER_PREFIX: &str
-pub const grpc_compio_xds::routing::PLUGIN_PREFIX: &str
-pub trait grpc_compio_xds::routing::CallHeaders
-pub fn grpc_compio_xds::routing::CallHeaders::header(&self, &str) -> core::option::Option<alloc::string::String>
-impl grpc_compio_xds::routing::CallHeaders for grpc_compio::metadata::map::MetadataMap
-pub fn grpc_compio::metadata::map::MetadataMap::header(&self, &str) -> core::option::Option<alloc::string::String>
-impl<F: core::ops::function::Fn(&str) -> core::option::Option<alloc::string::String>> grpc_compio_xds::routing::CallHeaders for F
-pub fn F::header(&self, &str) -> core::option::Option<alloc::string::String>
 pub mod grpc_compio_xds::server
 pub mod grpc_compio_xds::server::chain
 pub enum grpc_compio_xds::server::chain::SourceType
@@ -1685,45 +1506,3 @@ pub fn grpc_compio_xds::server::XdsServer::xds_credentials(self, bool) -> Self
 impl core::fmt::Debug for grpc_compio_xds::server::XdsServer
 pub fn grpc_compio_xds::server::XdsServer::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub const grpc_compio_xds::server::DEFAULT_DRAIN_GRACE: core::time::Duration
-pub mod grpc_compio_xds::session
-pub struct grpc_compio_xds::session::PickedHost(_)
-impl grpc_compio_xds::session::PickedHost
-pub fn grpc_compio_xds::session::PickedHost::get(&self) -> core::option::Option<alloc::vec::Vec<core::net::socket_addr::SocketAddr>>
-pub fn grpc_compio_xds::session::PickedHost::set(&self, &[core::net::socket_addr::SocketAddr])
-impl core::clone::Clone for grpc_compio_xds::session::PickedHost
-pub fn grpc_compio_xds::session::PickedHost::clone(&self) -> Self
-impl core::default::Default for grpc_compio_xds::session::PickedHost
-pub fn grpc_compio_xds::session::PickedHost::default() -> Self
-impl core::fmt::Debug for grpc_compio_xds::session::PickedHost
-pub fn grpc_compio_xds::session::PickedHost::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-#[non_exhaustive] pub struct grpc_compio_xds::session::Session
-pub grpc_compio_xds::session::Session::addresses: alloc::vec::Vec<core::net::socket_addr::SocketAddr>
-pub grpc_compio_xds::session::Session::cluster: alloc::string::String
-impl core::clone::Clone for grpc_compio_xds::session::Session
-pub fn grpc_compio_xds::session::Session::clone(&self) -> Self
-impl core::cmp::Eq for grpc_compio_xds::session::Session
-impl core::cmp::PartialEq for grpc_compio_xds::session::Session
-pub fn grpc_compio_xds::session::Session::eq(&self, &Self) -> bool
-impl core::fmt::Debug for grpc_compio_xds::session::Session
-pub fn grpc_compio_xds::session::Session::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-impl core::marker::StructuralPartialEq for grpc_compio_xds::session::Session
-pub struct grpc_compio_xds::session::SessionCall
-impl grpc_compio_xds::session::SessionCall
-pub fn grpc_compio_xds::session::SessionCall::override_host(&self) -> core::option::Option<grpc_compio::client::balance::policies::attributes::OverrideHost>
-pub fn grpc_compio_xds::session::SessionCall::set_cookie(&self, &[core::net::socket_addr::SocketAddr]) -> core::option::Option<alloc::string::String>
-pub fn grpc_compio_xds::session::SessionCall::start<'a>(&grpc_compio_xds::resource::filter::SessionCookie, &str, impl core::iter::traits::collect::IntoIterator<Item = &'a str>) -> Self
-impl core::clone::Clone for grpc_compio_xds::session::SessionCall
-pub fn grpc_compio_xds::session::SessionCall::clone(&self) -> Self
-impl core::fmt::Debug for grpc_compio_xds::session::SessionCall
-pub fn grpc_compio_xds::session::SessionCall::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-pub struct grpc_compio_xds::session::SessionFilter
-impl grpc_compio_xds::session::SessionFilter
-pub fn grpc_compio_xds::session::SessionFilter::new(grpc_compio_xds::resource::filter::SessionCookie, &str) -> Self
-impl core::clone::Clone for grpc_compio_xds::session::SessionFilter
-pub fn grpc_compio_xds::session::SessionFilter::clone(&self) -> Self
-impl core::fmt::Debug for grpc_compio_xds::session::SessionFilter
-pub fn grpc_compio_xds::session::SessionFilter::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-impl grpc_compio::client::config_selector::RouteFilter for grpc_compio_xds::session::SessionFilter
-pub fn grpc_compio_xds::session::SessionFilter::new_call(&self, &str) -> alloc::boxed::Box<dyn grpc_compio::client::config_selector::RouteFilterCall>
-pub fn grpc_compio_xds::session::from_request<'a>(impl core::iter::traits::collect::IntoIterator<Item = &'a str>, &str) -> core::option::Option<grpc_compio_xds::session::Session>
-pub fn grpc_compio_xds::session::set_cookie(&grpc_compio_xds::resource::filter::SessionCookie, &[core::net::socket_addr::SocketAddr], &str) -> alloc::string::String

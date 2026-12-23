@@ -15,9 +15,12 @@ all-features = true
 rustdoc-args = ["--cfg", "docsrs"]
 
 [features]
-# A small xDS management server (ADS over a store of resources, and JSON
-# scenarios), for tests and interop.
-control-plane = []
+# Test helpers: a small xDS management server (ADS over a store of
+# resources, and JSON scenarios), for tests and interop. Not covered by
+# semver.
+test-util = []
+# The 0.12 name of `test-util`.
+control-plane = ["test-util"]
 # The GCP authentication filter (gRFC A83): identity tokens from the GCE
 # metadata server, through grpc-compio-google.
 gcp-authn = ["dep:grpc-compio-google"]

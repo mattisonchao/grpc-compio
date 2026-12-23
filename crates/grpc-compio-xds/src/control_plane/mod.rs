@@ -6,7 +6,7 @@
 //! them here.
 //!
 //! Not a production control plane: no delta xDS, no per-node views, no
-//! persistence. Enabled by the `control-plane` feature.
+//! persistence. Enabled by the `test-util` feature.
 
 mod ads;
 mod lrs;

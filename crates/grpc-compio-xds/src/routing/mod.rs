@@ -17,7 +17,7 @@
 mod xxhash;
 
 use self::headers::visible_header;
-pub use self::table::{CLUSTER_PREFIX, ClusterRef, PLUGIN_PREFIX, RouteResult, RouteTable};
+pub use self::table::{CLUSTER_PREFIX, ClusterRef, PLUGIN_PREFIX, RouteTable};
 pub(crate) use self::table::{ChildToken, Released};
 
 /// A call's request headers, as routing sees them.

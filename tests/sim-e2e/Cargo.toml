@@ -17,7 +17,7 @@ grpc-compio = { workspace = true, features = ["default", "tls", "http3", "http1"
 bytes.workspace = true
 futures-util.workspace = true
 http.workspace = true
-grpc-compio-xds = { workspace = true, features = ["control-plane"] }
+grpc-compio-xds = { workspace = true, features = ["test-util"] }
 grpc-compio-otel.workspace = true
 opentelemetry_sdk = { workspace = true, features = ["metrics", "experimental_metrics_custom_reader"] }
 prost.workspace = true

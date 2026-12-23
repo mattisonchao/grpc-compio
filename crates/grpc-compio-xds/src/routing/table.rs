@@ -91,6 +91,7 @@ pub struct ClusterRef(Rc<ChildToken>);
 
 impl ClusterRef {
     /// The cluster manager child it holds.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub fn child(&self) -> &str {
         &self.0.child
     }
@@ -135,6 +136,7 @@ impl RouteTable {
     }
 
     /// The configuration.
+    #[cfg_attr(not(any(test, feature = "gcp-authn")), allow(dead_code))]
     pub fn config(&self) -> &Rc<XdsConfig> {
         &self.config
     }
@@ -167,6 +169,7 @@ impl RouteTable {
     /// a `cds_experimental` child per cluster the routes name. Cluster
     /// specifier plugin children are added by the plugin's own policy (RLS)
     /// and are left out here.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub fn service_config_json(&self) -> serde_json::Value {
         let mut children = serde_json::Map::new();
         for child in self.children() {

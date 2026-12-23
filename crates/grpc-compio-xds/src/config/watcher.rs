@@ -67,6 +67,7 @@ impl ConfigWatcher {
 
     /// The next configuration (or error) since the last call. Updates that
     /// came in between are skipped: only the latest counts.
+    #[cfg_attr(not(test), allow(dead_code))] // Only tests wait on it directly.
     pub async fn next(&mut self) -> Result<Rc<XdsConfig>, ConfigError> {
         poll_fn(|cx| self.poll_next(cx)).await
     }

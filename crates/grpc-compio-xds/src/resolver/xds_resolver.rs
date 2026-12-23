@@ -69,7 +69,7 @@ impl XdsResolver {
     /// The handle the RLS policy subscribes its targets with (gRFC A74).
     /// Subscribed clusters' trees and endpoints appear in the next updates,
     /// under the RLS plugin's cluster manager child.
-    pub fn dynamic_clusters(&self) -> crate::config::DynamicClusters {
+    pub(crate) fn dynamic_clusters(&self) -> crate::config::DynamicClusters {
         self.watcher.dynamic_clusters()
     }
 

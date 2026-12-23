@@ -27,7 +27,7 @@ use crate::session::SessionFilter;
 /// channel: the routes of the current configuration.
 pub struct XdsConfigSelector {
     /// The routes.
-    pub routes: RouteTable,
+    pub(crate) routes: RouteTable,
     channel_id: u64,
     /// The fault injectors, per fault filter instance: calls with an active
     /// fault count against the instance's `max_active_faults`.
