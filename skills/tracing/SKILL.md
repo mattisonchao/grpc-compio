@@ -81,9 +81,9 @@ sequenceDiagram
 ```rust
 use grpc_compio_otel::OtelObserver;
 
-let meter = opentelemetry::global::meter("grpc-compio");
-let server = Server::builder().observer(OtelObserver::new(&meter));
-let channel = channel.observer(OtelObserver::client(&meter, "dns:///[::1]:50051"));
+let provider = opentelemetry::global::meter_provider();
+let server = Server::builder().observer(OtelObserver::new(&*provider));
+let channel = channel.observer(OtelObserver::client(&*provider, "dns:///[::1]:50051"));
 let client = GreeterClient::new(channel);
 ```
 

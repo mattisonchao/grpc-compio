@@ -270,9 +270,9 @@ let channel = Endpoint::from_static("http://[::1]:50051").connect_lazy().observe
 ```rust
 use grpc_compio_otel::OtelObserver;
 
-let meter = opentelemetry::global::meter("grpc-compio");
-let server = Server::builder().observer(OtelObserver::new(&meter));                       // grpc.server.call.*
-let channel = channel.observer(OtelObserver::client(&meter, "dns:///greeter:50051")); // grpc.client.*
+let provider = opentelemetry::global::meter_provider();
+let server = Server::builder().observer(OtelObserver::new(&*provider));                       // grpc.server.call.*
+let channel = channel.observer(OtelObserver::client(&*provider, "dns:///greeter:50051")); // grpc.client.*
 ```
 
 ## See also

@@ -32,12 +32,16 @@ Observers add up: each `observer(..)` on a server, a channel or an endpoint sees
 
 ## OpenTelemetry metrics
 
+> **The histograms need an OpenTelemetry SDK with `MetricProducer`.** grpc-compio-otel records the call metrics through [nanometer](https://docs.rs/nanometer): per slot, no lock and no allocation per call. Its counters export through any SDK; its histograms (durations, sizes, retry counts) only when the app registers `nanometer::Producer` with its reader, which needs the patched SDK (opentelemetry-rust#3802; [the crate docs](https://docs.rs/grpc-compio-otel) show the `[patch.crates-io]` lines). With the official SDK alone you get the counters only, so no call times, no sizes, and **no status of calls**: A66 puts `grpc.status` on the histograms only. grpc-compio-otel needs Rust 1.99 and `opentelemetry` 0.33.1 exactly.
+
 ```rust
 use grpc_compio_otel::OtelObserver;
 
-let meter = opentelemetry::global::meter("grpc-compio"); // shared by all slots
-let server = Server::builder().observer(OtelObserver::new(&meter));
-let channel = channel.observer(OtelObserver::client(&meter, "dns:///greeter:50051"));
+// One provider for every observer of the process: nanometer's metrics are
+// process-wide and export through the provider that made them first.
+let provider = opentelemetry::global::meter_provider();
+let server = Server::builder().observer(OtelObserver::new(&*provider));
+let channel = channel.observer(OtelObserver::client(&*provider, "dns:///greeter:50051"));
 let client = GreeterClient::new(channel);
 ```
 
@@ -58,10 +62,12 @@ let client = GreeterClient::new(channel);
 - **`grpc.target`** is the target you pass to `OtelObserver::client`. A target without a scheme gets `dns:///`.
 - **Sizes** are bytes on the wire (compressed, without the 5-byte prefix).
 - **Attempts.** Each retry or hedge is an attempt, and so is a transparent retry.
+- **Durations** have nanometer's fixed latency buckets (five per decade from 100 ns to 63 s), not A66's; sizes and retry counts keep A66's and A96's. They are what grpc-compio measures with its own clock.
+- **Bounded series.** Each observer (one per slot) keeps at most 1024 values of each label and 1024 series of each metric; past that a call is counted in a series labelled `otel.metric.overflow=true`.
 - **Retry metrics (gRFC A96).** Off by default, as A96 marks them experimental. Turn them on by name:
 
   ```rust
-  let otel = OtelObserver::client(&meter, "dns:///greeter:50051").enable_metrics([
+  let otel = OtelObserver::client(&*provider, "dns:///greeter:50051").enable_metrics([
       "grpc.client.call.retries",             // {retry}, recorded only when above 0
       "grpc.client.call.transparent_retries", // {transparent_retry}, only when above 0
       "grpc.client.call.hedges",              // {hedge}, only when above 0
@@ -87,12 +93,12 @@ let metrics = Arc::new(
     OtelMetrics::builder()
         .enable_metrics(["grpc.lb.pick_first.disconnections", "grpc.lb.wrr.rr_fallback"])
         .optional_labels(["grpc.lb.locality"])
-        .build(&meter),
+        .build(&*provider),
 );
 let endpoint = Endpoint::from_static("http://greeter:50051").metrics_recorder(metrics.clone());
 let xds = XdsClient::builder(bootstrap).metrics_recorder(metrics, "xds:///greeter").build();
 let channel = channel.observer(
-    OtelObserver::client(&meter, "xds:///greeter").optional_labels(["grpc.lb.locality"]),
+    OtelObserver::client(&*provider, "xds:///greeter").optional_labels(["grpc.lb.locality"]),
 );
 ```
 
@@ -119,16 +125,18 @@ let channel = channel.observer(
 
 ### Exporting to Prometheus
 
-grpc-compio-otel only records into the meter you give it; the app picks the OpenTelemetry SDK and the exporter. For Prometheus, use the official [`opentelemetry-prometheus`](https://docs.rs/opentelemetry-prometheus) exporter as the provider's reader, and serve its registry from a small `/metrics` HTTP service of your own:
+grpc-compio-otel only records, into the meter of scope `grpc-compio` of the provider you give it; the app picks the OpenTelemetry SDK and the exporter. For Prometheus, use the official [`opentelemetry-prometheus`](https://docs.rs/opentelemetry-prometheus) exporter as the provider's reader, and serve its registry from a small `/metrics` HTTP service of your own:
 
 ```rust
-use opentelemetry::metrics::MeterProvider;
 use opentelemetry_sdk::metrics::SdkMeterProvider;
 
 let registry = prometheus::Registry::new();
 let exporter = opentelemetry_prometheus::exporter().with_registry(registry.clone()).build()?;
 let provider = SdkMeterProvider::builder().with_reader(exporter).build();
-let meter = provider.meter("grpc-compio");
+// Build the observers and `OtelMetrics` from `&provider`. nanometer's histograms:
+// the exporter reads no producer, so register the collector (the
+// `prometheus-histograms` feature, which needs the patched SDK too).
+registry.register(Box::new(grpc_compio_otel::HistogramCollector::new()))?;
 // The /metrics service answers with the registry's text and the content type
 // `text/plain; version=0.0.4`:
 //   prometheus::TextEncoder::new().encode_to_string(&registry.gather())
@@ -137,22 +145,23 @@ let meter = provider.meter("grpc-compio");
 - Serve `/metrics` on loopback or a private address, never on `0.0.0.0` by default.
 - Names follow OpenTelemetry's Prometheus rules: dots become underscores, the unit is appended (`grpc.server.call.duration` in seconds becomes `grpc_server_call_duration_seconds`), and counters end in `_total`.
 - Methods the server doesn't register are labelled `other` (gRFC A66), so a client can't create series at will.
+- `HistogramCollector` gives every nanometer histogram in the process, with the names, labels and buckets the exporter gives the SDK's: don't register a second collector for them.
 
 ### Per-slot metrics
 
 A server on `Slots` can report what each of its slots is doing, to show load imbalance and the traffic `route_by` moves between slots:
 
 ```rust
-let of_slots = meter.clone();
+let of_slots = provider.clone();
 let slots = Slots::new("api", 4)
     .add_server(move |slot| {
         Server::builder()
             .listen(addr)
-            .observer(OtelObserver::new(&of_slots).slot(&slot)) // opt in: grpc.slot on the call metrics
+            .observer(OtelObserver::new(&*of_slots).slot(&slot)) // opt in: grpc.slot on the call metrics
             .add_service(GreeterServer::new(MyGreeter::default()))
     })
     .serve();
-let metrics = OtelMetrics::builder().build(&meter);
+let metrics = OtelMetrics::builder().build(&*provider);
 metrics.per_slot(slots.stats());
 ```
 

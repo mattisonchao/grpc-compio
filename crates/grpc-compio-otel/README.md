@@ -6,29 +6,43 @@ servers and clients, with the instrument names, units and attributes of gRFC
 (`grpc.server.call.duration`, `grpc.client.attempt.started`, ...), so
 dashboards built for other gRPC implementations work unchanged.
 
+**The histograms need an OpenTelemetry SDK with `MetricProducer`.** The call
+metrics are recorded through [nanometer](https://docs.rs/nanometer), per slot,
+with no lock and no allocation per call. Its counters export through any SDK;
+its histograms (durations, sizes) only when the app registers
+`nanometer::Producer`, which needs the patched SDK
+([opentelemetry-rust#3802](https://github.com/open-telemetry/opentelemetry-rust/pull/3802);
+the crate docs show the `[patch.crates-io]` lines). With the official SDK alone
+there are no call times, sizes or call statuses. The crate needs Rust 1.99 and
+`opentelemetry` 0.33.1 exactly. Give every observer of a process the same
+provider.
+
 ```rust,ignore
 use grpc_compio_otel::OtelObserver;
 
-let meter = opentelemetry::global::meter("my-service");
+let provider = opentelemetry::global::meter_provider();
 
 // Server: an observer on each slot's builder.
 Server::builder()
     .listen(addr)
-    .observer(OtelObserver::new(&meter))
+    .observer(OtelObserver::new(&*provider))
     .add_service(GreeterServer::new(MyGreeter::default()))
     .serve()
     .await?;
 
 // Client: an observer on each slot's channel; the target becomes the
 // grpc.target attribute.
-let channel = channel.observer(OtelObserver::client(&meter, "dns:///greeter:50051"));
+let channel = channel.observer(OtelObserver::client(&*provider, "dns:///greeter:50051"));
 let client = GreeterClient::new(channel);
 ```
 
-The crate only records into the meter it is given: the app picks the
-OpenTelemetry SDK and the exporter. For Prometheus, use the official
+The crate only records, in the scope `grpc-compio` of the provider it is
+given: the app picks the OpenTelemetry SDK and the exporter. For Prometheus,
+use the official
 [`opentelemetry-prometheus`](https://docs.rs/opentelemetry-prometheus)
-exporter behind a small `/metrics` HTTP service.
+exporter behind a small `/metrics` HTTP service, and register
+`HistogramCollector` (the `prometheus-histograms` feature) in its registry for
+the histograms.
 
 Tracing ([A72](https://github.com/grpc/proposal/blob/master/A72-open-telemetry-tracing.md)):
 grpc-compio's `tracing` spans become OpenTelemetry spans through

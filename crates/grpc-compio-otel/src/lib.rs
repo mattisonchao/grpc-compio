@@ -3,6 +3,48 @@
 //! [gRFC A66], as grpc-go's
 //! `stats/opentelemetry` and gRPC C++ record them.
 //!
+//! # Histograms need an SDK with `MetricProducer`
+//!
+//! The call metrics are recorded through [nanometer]: each slot counts in
+//! its own memory, with no lock and no allocation per call, and nanometer
+//! adds the slots up when the metrics are collected. Its counters export
+//! through any OpenTelemetry SDK. **Its histograms (call and attempt
+//! durations, message sizes, A96's retry counts) are exported only when
+//! the app registers `nanometer::Producer` with its reader, which needs an
+//! SDK with `MetricProducer`:** none is released yet
+//! ([opentelemetry-rust#3802]), so the app patches the SDK. With the
+//! official SDK alone, an app gets the counters only, and so loses the
+//! call times, the sizes, **and the status of calls**: A66 puts
+//! `grpc.status` on the histograms only (`grpc.server.call.started` and
+//! `grpc.client.attempt.started` have no status).
+//!
+//! ```toml
+//! [dependencies]
+//! nanometer = { version = "0.2", features = ["sdk"] }
+//! opentelemetry_sdk = { version = "=0.33.1", features = ["experimental_metrics_producer"] }
+//!
+//! # Patch both crates: patching only the SDK pulls in a second copy of the API.
+//! [patch.crates-io]
+//! opentelemetry = { git = "https://github.com/merlimat/opentelemetry-rust", branch = "metric-producer-0.33.1" }
+//! opentelemetry_sdk = { git = "https://github.com/merlimat/opentelemetry-rust", branch = "metric-producer-0.33.1" }
+//! ```
+//!
+//! ```ignore
+//! let reader = PeriodicReader::builder(exporter) // OTLP, for example
+//!     .with_producer(nanometer::Producer::new())
+//!     .build();
+//! let provider = SdkMeterProvider::builder().with_reader(reader).build();
+//! ```
+//!
+//! `opentelemetry-prometheus` reads no producer: an app that serves
+//! Prometheus registers [`HistogramCollector`] (the `prometheus-histograms`
+//! feature, which also needs the patched SDK) in the exporter's registry.
+//!
+//! The crate needs Rust 1.99 and `opentelemetry` 0.33.1 exactly, as
+//! nanometer does.
+//!
+//! # What it records
+//!
 //! - [`OtelObserver`] is a
 //!   [`CallObserver`](grpc_compio::service::CallObserver) for both sides:
 //!   [`OtelObserver::new`] on a server, set with
@@ -18,18 +60,42 @@
 //!   turns them into OpenTelemetry spans, and this propagator links them
 //!   across processes.
 //! - Outside calls, [`OtelMetrics`] records what load-balancing policies
-//!   and the xDS client report ([gRFC A78]), when they are given it.
+//!   and the xDS client report ([gRFC A78]), when they are given it. These
+//!   cold metrics, and the per-slot gauges, use a plain meter of the same
+//!   provider, so they work with any SDK.
 //!
-//! The metrics are built from an [`opentelemetry::metrics::Meter`]: the observers
+//! Everything is recorded in the instrumentation scope `grpc-compio`,
+//! without a version (nanometer's scopes have none), from the app's
+//! [`MeterProvider`](opentelemetry::metrics::MeterProvider): the observers
 //! once per slot, [`OtelMetrics`] once for every slot.
-//! The call path takes no locks of its own: it records into the meter's
-//! instruments, which are the SDK's.
 //!
-//! The crate only records: the app picks the OpenTelemetry SDK and how the
-//! metrics are exported. For Prometheus, use the official
+//! - **One provider per process.** nanometer's metrics are process-wide: a
+//!   metric exports through the provider of the first observer that made
+//!   it. Give every observer the same provider.
+//! - **Durations** use nanometer's latency buckets: five per decade from
+//!   100 ns to 63 s (Renard's R5: 100, 160, 250, 400, 630 ns, 1 µs, ...),
+//!   fixed, and not A66's. Sizes and retry counts keep A66's and A96's
+//!   buckets. The durations are the ones grpc-compio measures with its own
+//!   clock; nanometer's timer is not used.
+//! - **Bounded series.** nanometer has no cardinality cap, so each
+//!   observer keeps at most 1024 values of each label and 1024 series of
+//!   each metric. `grpc.method` past 1024 names is `other` (A66);
+//!   `grpc.status` has 17 values and `grpc.target` one per observer;
+//!   `grpc.lb.locality` and `grpc.lb.backend_service` come from the load
+//!   balancer's picks (as many as the xDS config names), and
+//!   `grpc.client.call.custom` from the app. A call past a bound is
+//!   recorded in one overflow series per metric, whose only attribute is
+//!   `otel.metric.overflow=true`, as the SDK does past its cardinality
+//!   limit.
+//!
+//! For Prometheus, use the official
 //! [`opentelemetry-prometheus`](https://docs.rs/opentelemetry-prometheus)
-//! exporter behind a small `/metrics` HTTP service of the app's own.
+//! exporter behind a small `/metrics` HTTP service of the app's own, and
+//! [`HistogramCollector`] for the histograms.
 //!
+//! [nanometer]: https://docs.rs/nanometer
+//! [opentelemetry-rust#3802]: https://github.com/open-telemetry/opentelemetry-rust/pull/3802
+//! [`HistogramCollector`]: https://docs.rs/grpc-compio-otel/latest/grpc_compio_otel/struct.HistogramCollector.html
 //! [gRFC A66]: https://github.com/grpc/proposal/blob/master/A66-otel-stats.md
 //! [gRFC A96]: https://github.com/grpc/proposal/blob/master/A96-retry-otel-stats.md
 //! [gRFC A78]: https://github.com/grpc/proposal/blob/master/A78-grpc-metrics-wrr-pf-xds.md
