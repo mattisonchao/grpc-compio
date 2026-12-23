@@ -51,3 +51,7 @@ prost.workspace = true
 [lints]
 workspace = true
 
+# Calls per second with no observer, the SDK's instruments, and OtelObserver.
+[[bench]]
+name = "observer"
+harness = false
