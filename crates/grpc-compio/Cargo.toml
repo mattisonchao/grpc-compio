@@ -57,8 +57,9 @@ zstd = ["dep:zstd"]
 # gRPC over HTTP/3 (QUIC on compio-quic and h3, gRFC G2), with the
 # TLS of the `tls` feature.
 http3 = ["tls", "compio/h3", "compio/ring", "compio-dst/h3", "compio-dst/ring", "dep:quinn-proto"]
-# HTTP/1.1 on the server (Server::accept_http1, served by hyper), for requests an
-# HttpAdapter translates, such as grpc-web from browsers. Off by default.
+# HTTP/1.1 on the server, served by hyper: HttpServer (plain HTTP services
+# beside gRPC), and Server::accept_http1 for requests an HttpAdapter
+# translates, such as grpc-web from browsers. Off by default.
 http1 = ["server", "dep:hyper", "dep:http-body"]
 
 [dependencies]

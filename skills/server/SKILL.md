@@ -412,3 +412,4 @@ Server::builder().handler_panics(HandlerPanics::Propagate);
 
 - [architecture](../architecture/SKILL.md): flow control, deadlines and cancellation inside a call.
 - [client](../client/SKILL.md): the other end of these settings.
+- [http-server](../http-server/SKILL.md): plain HTTP/1.1 services (`/metrics`, status pages) beside a gRPC server on a slot.
