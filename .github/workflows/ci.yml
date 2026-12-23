@@ -158,6 +158,9 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: just check-default
       - run: just sim-check-default
+      # Clippy 1.95 fires some lints newer stable ones skip, such as the
+      # collapsible_if of http1 without http3 (c5c82fdf).
+      - run: just features-lint-http1
       - run: rustc --version && rustc --version | grep -q "^rustc 1\.95\."
 
   polling:
