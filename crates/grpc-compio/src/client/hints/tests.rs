@@ -10,7 +10,7 @@ fn slot(c: u32) -> SlotId {
 
 #[test]
 fn remembers_and_overwrites() {
-    let mut cache = HintCache::new(4);
+    let mut cache: HintCache = HintCache::new(4);
     assert_eq!(cache.get(key(1)), None);
     cache.insert(key(1), slot(3));
     assert_eq!(cache.get(key(1)), Some(slot(3)));
@@ -24,7 +24,7 @@ fn remembers_and_overwrites() {
 
 #[test]
 fn drops_the_least_recently_used() {
-    let mut cache = HintCache::new(3);
+    let mut cache: HintCache = HintCache::new(3);
     for k in 0..3 {
         cache.insert(key(k), slot(k as u32));
     }
@@ -45,7 +45,7 @@ fn drops_the_least_recently_used() {
 
 #[test]
 fn peeking_does_not_count_as_use() {
-    let mut cache = HintCache::new(2);
+    let mut cache: HintCache = HintCache::new(2);
     cache.insert(key(0), slot(0));
     cache.insert(key(1), slot(1));
     assert_eq!(cache.peek(key(0)), Some(slot(0)));
@@ -55,7 +55,7 @@ fn peeking_does_not_count_as_use() {
 
 #[test]
 fn stays_within_its_bound() {
-    let mut cache = HintCache::new(100);
+    let mut cache: HintCache = HintCache::new(100);
     for k in 0..10_000u64 {
         cache.insert(key(k % 250), slot((k % 7) as u32));
         if k % 3 == 0 {
@@ -75,16 +75,16 @@ fn stays_within_its_bound() {
 /// The capacity is the bound it was made with, or last set to.
 #[test]
 fn capacity_is_the_bound_set() {
-    let mut cache = HintCache::new(4);
+    let mut cache: HintCache = HintCache::new(4);
     assert_eq!(cache.capacity(), 4);
     cache.set_capacity(2);
     assert_eq!(cache.capacity(), 2);
-    assert_eq!(HintCache::default().capacity(), DEFAULT_CAPACITY);
+    assert_eq!(HintCache::<SlotId>::default().capacity(), DEFAULT_CAPACITY);
 }
 
 #[test]
 fn zero_capacity_keeps_nothing() {
-    let mut cache = HintCache::new(0);
+    let mut cache: HintCache = HintCache::new(0);
     cache.insert(key(1), slot(1));
     assert_eq!(cache.len(), 0);
     assert_eq!(cache.get(key(1)), None);

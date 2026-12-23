@@ -31,31 +31,32 @@ pub(crate) fn parse_owner_slot(value: &[u8]) -> Option<SlotId> {
     text.parse::<u32>().ok().map(SlotId::new)
 }
 
-/// `RouteKey → slot`, holding at most `capacity` keys: the least recently
-/// used goes first. A newer hint for a key replaces the older one.
+/// `RouteKey → slot` (or what else a channel remembers per key), holding
+/// at most `capacity` keys: the least recently used goes first. A newer
+/// hint for a key replaces the older one.
 #[derive(Debug)]
-pub(crate) struct HintCache {
+pub(crate) struct HintCache<V = SlotId> {
     capacity: usize,
     /// Each key's slot and the tick it was last used at.
-    entries: HashMap<RouteKey, Entry>,
+    entries: HashMap<RouteKey, Entry<V>>,
     /// The keys by the tick they were last used at, oldest first.
     by_use: BTreeMap<u64, RouteKey>,
     tick: u64,
 }
 
 #[derive(Debug, Clone, Copy)]
-struct Entry {
-    slot: SlotId,
+struct Entry<V> {
+    slot: V,
     used: u64,
 }
 
-impl Default for HintCache {
+impl<V: Copy> Default for HintCache<V> {
     fn default() -> Self {
         HintCache::new(DEFAULT_CAPACITY)
     }
 }
 
-impl HintCache {
+impl<V: Copy> HintCache<V> {
     /// An empty cache of at most `capacity` keys; 0 keeps none.
     pub(crate) fn new(capacity: usize) -> Self {
         HintCache {
@@ -83,7 +84,7 @@ impl HintCache {
     }
 
     /// The slot that owns `key`, as last heard, and marks the key used.
-    pub(crate) fn get(&mut self, key: RouteKey) -> Option<SlotId> {
+    pub(crate) fn get(&mut self, key: RouteKey) -> Option<V> {
         let tick = self.next_tick();
         let entry = self.entries.get_mut(&key)?;
         self.by_use.remove(&entry.used);
@@ -93,13 +94,13 @@ impl HintCache {
     }
 
     /// The slot that owns `key`, as last heard, without marking it used.
-    pub(crate) fn peek(&self, key: RouteKey) -> Option<SlotId> {
+    pub(crate) fn peek(&self, key: RouteKey) -> Option<V> {
         self.entries.get(&key).map(|entry| entry.slot)
     }
 
     /// Records that `slot` owns `key`, replacing an older hint, and marks
     /// the key used.
-    pub(crate) fn insert(&mut self, key: RouteKey, slot: SlotId) {
+    pub(crate) fn insert(&mut self, key: RouteKey, slot: V) {
         if self.capacity == 0 {
             return;
         }
