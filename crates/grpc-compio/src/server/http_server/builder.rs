@@ -9,6 +9,7 @@ use super::auth::Authenticate;
 use super::routes::HttpRoutes;
 use crate::server::builder::{Config, DEFAULT_HANDSHAKE_TIMEOUT, Gate};
 use crate::server::{HandlerPanics, Listener};
+#[cfg(feature = "tls")]
 use crate::transport::Error;
 
 /// A plain HTTP/1.1 server: [`HttpService`]s at paths, beside gRPC.
@@ -67,7 +68,7 @@ impl HttpServer {
     /// every path that starts with it. The longest match wins.
     ///
     /// A path without a leading `/`, or one that has a service already,
-    /// fails [`serve`](Self::serve) (or the slot) with [`Error::Config`]
+    /// fails [`serve`](Self::serve) (or the slot) with [`Error::Config`](crate::transport::Error::Config)
     /// before any port opens.
     pub fn add_service(mut self, path: &str, service: impl HttpService) -> Self {
         if let Err(error) = self.routes.add(path, Rc::new(service)) {
@@ -83,7 +84,7 @@ impl HttpServer {
     /// answered 401 for `Unauthenticated`, with a `WWW-Authenticate`
     /// challenge (the status's `www-authenticate` metadata entry, else
     /// `Bearer`); 403 for `PermissionDenied`; 503 for `Unavailable`; 500 for
-    /// the rest. Off by default; set twice, it is [`Error::Config`].
+    /// the rest. Off by default; set twice, it is [`Error::Config`](crate::transport::Error::Config).
     // PLACEHOLDER(item B): public, taking B's trait, once it lands.
     #[cfg_attr(not(test), allow(dead_code, reason = "public once item B lands"))]
     pub(crate) fn authenticate(mut self, check: impl Authenticate) -> Self {
@@ -117,7 +118,7 @@ impl HttpServer {
     ///
     /// # Errors
     ///
-    /// [`Error::Tls`] if the identity or the CA doesn't parse.
+    /// [`Error::Tls`](crate::transport::Error::Tls) if the identity or the CA doesn't parse.
     #[cfg(feature = "tls")]
     pub fn tls_config(
         mut self,

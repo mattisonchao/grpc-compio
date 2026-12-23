@@ -16,9 +16,10 @@ use super::HttpBody;
 /// picks. It decides on methods too (`405` for one it doesn't take). Async
 /// closures implement it.
 ///
-/// The request's extensions hold what the connection knows of its client,
-/// under the types a gRPC call has them, and what the server's
-/// `authenticate` check added.
+/// What the connection knows of the client (its address, its TLS
+/// certificates) is read with [`HttpRequestExt`](super::HttpRequestExt);
+/// what the server's `authenticate` check added is in the request's
+/// extensions.
 ///
 /// The future is dropped, unanswered, when the client goes away, and when a
 /// shutdown's grace ([`HttpServer::shutdown_grace`](super::HttpServer::shutdown_grace))

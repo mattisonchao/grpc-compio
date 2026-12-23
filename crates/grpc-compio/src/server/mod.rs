@@ -73,7 +73,7 @@ pub use self::gate::{
 };
 pub use self::grpc::Grpc;
 #[cfg(feature = "http1")]
-pub use self::http_server::{HttpBody, HttpBodyError, HttpServer, HttpService};
+pub use self::http_server::{HttpBody, HttpBodyError, HttpRequestExt, HttpServer, HttpService};
 pub use self::incoming::{Accepted, ExternalAcceptor, HandOverError};
 pub use self::listener::{Listener, ListenerOptions};
 pub use self::load::LoadShed;

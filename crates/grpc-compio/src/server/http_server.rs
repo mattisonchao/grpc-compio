@@ -11,6 +11,7 @@ mod auth;
 mod body;
 mod builder;
 mod exchange;
+mod request_ext;
 mod routes;
 mod serve;
 mod service;
@@ -18,6 +19,7 @@ mod service;
 pub use self::body::{HttpBody, HttpBodyError};
 pub use self::builder::HttpServer;
 pub(in crate::server) use self::exchange::serve_connection;
+pub use self::request_ext::HttpRequestExt;
 pub(in crate::server) use self::routes::HttpRoutes;
 pub use self::service::HttpService;
 

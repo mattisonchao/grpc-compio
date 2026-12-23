@@ -493,6 +493,8 @@ use grpc_compio::server::HttpBody as _;
 #[cfg(feature = "http1")]
 use grpc_compio::server::HttpBodyError as _;
 #[cfg(feature = "http1")]
+use grpc_compio::server::HttpRequestExt as _;
+#[cfg(feature = "http1")]
 use grpc_compio::server::HttpServer as _;
 #[cfg(feature = "http1")]
 use grpc_compio::server::HttpService as _;

@@ -10,7 +10,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use grpc_compio::rt;
-use grpc_compio::server::{HandlerPanics, HttpBody, HttpServer, Listener, ListenerOptions};
+use grpc_compio::server::{
+    HandlerPanics, HttpBody, HttpRequestExt, HttpServer, Listener, ListenerOptions,
+};
 use grpc_compio::transport::Error;
 use http::{Method, Request, Response, StatusCode};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
@@ -543,6 +545,56 @@ mod tls {
             .await
     }
 
+    /// With a client CA, the certificates the client presented reach the
+    /// service, and the connection counts as TLS.
+    #[test]
+    fn a_service_reads_the_clients_certificates() {
+        rt::test(|| async {
+            use grpc_compio::transport::Certificate;
+            use rustls::pki_types::pem::PemObject;
+            use rustls::pki_types::{CertificateDer, PrivateKeyDer};
+
+            let pki = certs::Pki::new();
+            let certs = async |request: Request<HttpBody>| {
+                let chain = request.peer_certs().map_or(0, |chain| chain.len());
+                let level = request.auth_info().map(|auth| auth.security_level());
+                answer(StatusCode::OK, format!("{chain} {level:?}"))
+            };
+            let tls = pki
+                .server()
+                .client_ca_root(Certificate::from_pem(&pki.cert));
+            let server = start(
+                HttpServer::builder()
+                    .tls_config(tls)
+                    .unwrap()
+                    .add_service("/certs", certs),
+            )
+            .await;
+            let cert = CertificateDer::from_pem_slice(pki.cert.as_bytes()).unwrap();
+            let key = PrivateKeyDer::from_pem_slice(pki.key.as_bytes()).unwrap();
+            let mut roots = rustls::RootCertStore::empty();
+            roots.add(cert.clone()).unwrap();
+            #[allow(deprecated)]
+            let provider = Arc::new(rustls::crypto::ring::default_provider());
+            let config = rustls::ClientConfig::builder_with_provider(provider)
+                .with_safe_default_protocol_versions()
+                .unwrap()
+                .with_root_certificates(roots)
+                .with_client_auth_cert(vec![cert], key)
+                .unwrap();
+            let tcp = rt::TcpStream::connect(server.addr).await.unwrap();
+            let name = rustls::pki_types::ServerName::try_from("localhost").unwrap();
+            let mut tls = tokio_rustls::TlsConnector::from(Arc::new(config))
+                .connect(name, tcp)
+                .await
+                .unwrap();
+            send(&mut tls, get("/certs").as_bytes()).await;
+            let answer = read_answer(&mut tls, false).await.unwrap();
+            assert_eq!(answer.text(), "1 Some(PrivacyAndIntegrity)");
+            server.shutdown().await;
+        });
+    }
+
     /// ALPN offers `http/1.1` alone: a client that asks only for `h2` is
     /// refused; one that asks for both, or for nothing, gets HTTP/1.1.
     #[test]
@@ -569,4 +621,34 @@ mod tls {
             server.shutdown().await;
         });
     }
+}
+
+/// Answers with what it knows of the client: its address, the server's,
+/// and how the connection is secured.
+async fn peer(request: Request<HttpBody>) -> Response<HttpBody> {
+    let text = format!(
+        "{:?} {:?} {:?}",
+        request.remote_addr(),
+        request.local_addr(),
+        request.auth_info().map(|auth| auth.security_level()),
+    );
+    answer(StatusCode::OK, text)
+}
+
+#[test]
+fn a_service_reads_what_the_connection_knows() {
+    rt::test(|| async {
+        let server = start(HttpServer::builder().add_service("/peer", peer)).await;
+        let mut tcp = rt::TcpStream::connect(server.addr).await.unwrap();
+        let client = tcp.local_addr();
+        send(&mut tcp, get("/peer").as_bytes()).await;
+        let answer = read_answer(&mut tcp, false).await.unwrap();
+        let expected = format!("Some({client}) Some({}) Some(NoSecurity)", server.addr);
+        assert_eq!(answer.text(), expected);
+        // A request no server handled knows nothing.
+        let bare = Request::new(());
+        assert!(bare.remote_addr().is_none() && bare.local_addr().is_none());
+        assert!(bare.auth_info().is_none());
+        server.shutdown().await;
+    });
 }
