@@ -2,8 +2,8 @@
 //! feature: what the client and the server share. The server's side is in
 //! `crate::server::http3`, the client's in `crate::client::http3`.
 
-// Used by the server; a client-only build leaves it unused.
-#[cfg_attr(not(feature = "server"), allow(dead_code))]
+// A server-only build leaves the client's GatedConnection unused.
+#[cfg_attr(not(feature = "client"), allow(dead_code))]
 pub(crate) mod accept_gate;
 
 /// The ALPN protocol of HTTP/3.
