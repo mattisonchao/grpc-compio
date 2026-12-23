@@ -157,6 +157,9 @@ jobs:
       - uses: dtolnay/rust-toolchain@1.95
         with:
           components: clippy
+      # The action installs e.g. 1.95.0; RUSTUP_TOOLCHAIN names the 1.95
+      # channel, which rustup installs on its own without clippy.
+      - run: rustup component add clippy
       - uses: taiki-e/install-action@v2
         with:
           tool: just@1.40.0
@@ -200,6 +203,9 @@ jobs:
       - uses: dtolnay/rust-toolchain@1.99
         with:
           components: clippy
+      # The action installs e.g. 1.95.0; RUSTUP_TOOLCHAIN names the 1.95
+      # channel, which rustup installs on its own without clippy.
+      - run: rustup component add clippy
       - uses: taiki-e/install-action@v2
         with:
           tool: just@1.40.0
