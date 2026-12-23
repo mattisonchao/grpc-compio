@@ -203,6 +203,12 @@ impl<M: 'static> Slots<M> {
     /// No server accepts before every slot is ready. The slots are one set:
     /// when one fails (a closure or a server returns an error, or anything
     /// on it panics), all stop, and the handle returns that error.
+    ///
+    /// They stop at once then, not in turn. The calls in flight get their
+    /// server's [`shutdown_grace`](super::Server::shutdown_grace), or 10
+    /// seconds if it has none, and each mailbox 5 seconds to stop. A slot
+    /// whose thread is blocked isn't waited for past 5 seconds: the handle
+    /// returns, and the thread is left behind.
     pub fn serve(self) -> SlotsHandle<M> {
         let names: Vec<String> = (0..self.count)
             .map(|index| names::slot(&self.name, index))

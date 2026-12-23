@@ -136,7 +136,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 - **The name** (`api`) names the threads (`api-0`, `api-1`, ...), and the slots in log lines and errors. Linux shows 15 bytes of a thread's name: a long name is cut short, never the number.
 - **Nothing accepts until every slot is ready.** The last slot to get there binds every address for all of them, so port 0 picks one port per server, shared by the slots (`local_addrs()` lists them in `add_server` order). Every slot must listen on the same address; if not, or if a port is in use, the handle returns the error.
 - **A slow slot is waited for.** The log names it every 10 seconds, with no limit: opening a large shard may take minutes.
-- **A slot that fails stops them all.** A closure or a server that returns an error, or a panic, stops every slot, and the handle returns that error.
+- **A slot that fails stops them all.** A closure or a server that returns an error, or a panic, stops every slot, and the handle returns that error. Calls in flight get their server's `shutdown_grace`, or 10 s without one, and each mailbox 5 s; a slot whose thread is blocked is left behind after 5 s.
 - **The closure** may return the server, a `Result`, or a future of one: `|slot| async move { Ok(Server::builder().listener(Listener::bind_unix(path).await?).add_service(..)) }`. With `Server::listener`, each slot serves a listener of its own (a Unix socket, an incoming stream, an external acceptor).
 - **Several servers:** call `add_server` once per port, say one for clients and one for the servers' own traffic ([slot-routing](../slot-routing/SKILL.md#several-ports-on-one-slot)).
 - `Server::http3(true)` (with a `tls_config`) also serves HTTP/3 on UDP on the server's port, on every slot.
