@@ -63,6 +63,7 @@ mod remote_addr;
 mod resolver;
 mod resolver_config_dropped;
 mod retry;
+mod routed;
 mod scheme;
 mod settings;
 mod slot_aware;
