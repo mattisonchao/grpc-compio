@@ -7,11 +7,14 @@ pub(super) struct Retry {
     pub(super) path: Box<str>,
     pub(super) wait_for_ready: bool,
     /// The call's extensions, which each attempt's pick sees too.
-    pub(super) extensions: http::Extensions,
+    pub(super) extensions: Rc<http::Extensions>,
     pub(super) filters: Option<Filters>,
     /// The call's deadline, which each attempt's `grpc-timeout` counts
     /// down to.
     pub(super) deadline: Option<Instant>,
+    /// What the call's attempts share to follow redirects, when its
+    /// channel follows them.
+    pub(super) redirects: Option<Rc<RedirectedCall>>,
 }
 
 impl Reopen for Retry {
@@ -29,6 +32,7 @@ impl Reopen for Retry {
         let wait_for_ready = self.wait_for_ready;
         let extensions = self.extensions.clone();
         let deadline = self.deadline;
+        let redirects = self.redirects.clone();
         Box::pin(async move {
             let metadata = MetadataMap::from_headers(head.headers().clone());
             let info = PickInfo::new(&path, &metadata, &extensions);
@@ -44,8 +48,13 @@ impl Reopen for Retry {
             send_time_left(head.headers_mut(), deadline)?;
             inject_trace(channel.propagator.as_ref(), head.headers_mut());
             let labels = std::mem::take(&mut chosen.labels);
+            let (uri, headers) = match &redirects {
+                Some(_) => (head.uri().clone(), head.headers().clone()),
+                None => Default::default(),
+            };
             let stream = chosen.transport.open(head).await?;
-            Ok(Labeled::wrap(stream, labels, chosen.socket.clone()))
+            let stream = Labeled::wrap(stream, labels, chosen.socket.clone());
+            Ok(follow_redirects(stream, redirects.as_ref(), &uri, &headers))
         })
     }
 }

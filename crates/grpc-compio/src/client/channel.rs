@@ -39,6 +39,7 @@ use super::owner::channel::{
     Action, Board, ChannelOwner, Event, Pick, Snapshot, View, Watch, shut_down,
 };
 use super::owner::queue::Queue;
+use super::redirect::RedirectedCall;
 use super::replay::{BufferPool, DEFAULT_PER_CALL_LIMIT, DEFAULT_PER_CHANNEL_LIMIT, ReplayBuffer};
 use super::resolver::{NameResolver, ResolverUpdate};
 use super::service_config::{RetryThrottler, RetryThrottling, ServiceConfig};
@@ -138,6 +139,9 @@ pub(crate) struct ChannelShared {
     closes: Cell<u64>,
     /// `shutdown` ran: every call ends CANCELLED, for good.
     shut: Cell<bool>,
+    /// Where its calls follow redirects, when they do (a slot-aware
+    /// channel's connections).
+    follow: RefCell<Option<std::rc::Weak<dyn super::redirect::Follow>>>,
 }
 
 impl ChannelShared {
@@ -194,6 +198,7 @@ impl ChannelShared {
             channelz: RefCell::new(None),
             closes: Cell::new(0),
             shut: Cell::new(false),
+            follow: RefCell::new(None),
         })
     }
 
@@ -426,6 +431,7 @@ mod driver;
 mod forward;
 mod open;
 mod pick;
+mod redirect;
 mod request;
 mod tally;
 
@@ -433,6 +439,8 @@ use self::driver::*;
 #[cfg(feature = "server")]
 pub(crate) use self::forward::Forwarded;
 use self::pick::*;
+pub(crate) use self::redirect::NoWaitForReady;
+use self::redirect::*;
 pub(super) use self::request::*;
 use self::tally::*;
 

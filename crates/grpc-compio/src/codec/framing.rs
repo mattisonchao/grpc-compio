@@ -134,6 +134,13 @@ impl Chunk {
         Chunk(prefix.chain(framed))
     }
 
+    /// A copy of what is left of the chunk, sharing its body: what a
+    /// redirected call sends again.
+    #[cfg(feature = "client")]
+    pub(crate) fn duplicate(&self) -> Self {
+        Chunk(self.0.first_ref().clone().chain(self.0.last_ref().clone()))
+    }
+
     /// Nothing: ends a stream without sending more.
     pub(crate) fn end() -> Self {
         Chunk::raw(Bytes::new())

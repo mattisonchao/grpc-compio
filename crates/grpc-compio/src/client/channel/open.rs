@@ -89,7 +89,9 @@ impl ChannelShared {
             .source
             .defaults()
             .is_some_and(|e| e.steering().is_some());
-        let wait_for_ready = !steered && (asked_to_wait || config.wait_for_ready == Some(true));
+        // Nor does a call a slot-aware channel would send elsewhere.
+        let fail_fast = steered || extensions.get::<NoWaitForReady>().is_some();
+        let wait_for_ready = !fail_fast && (asked_to_wait || config.wait_for_ready == Some(true));
         let max_response = config
             .max_response_message_bytes
             .map_or(max_response_size, |max| max.min(max_response_size));
@@ -193,6 +195,7 @@ impl ChannelShared {
             extensions.remove::<PerCallCredentials>();
         }
 
+        let follow = self.follows_redirects(&mut metadata);
         let target = PickTarget {
             path,
             extensions: &extensions,
@@ -221,6 +224,9 @@ impl ChannelShared {
                 return Err(back(status, parts));
             }
         };
+        let extensions = Rc::new(extensions);
+        let redirects = self.redirected_call(follow, path, &extensions, deadline);
+        let stream = follow_redirects(stream, redirects.as_ref(), &uri, &headers);
         let socket = tally.socket.clone();
         let reopen = Rc::new(Retry {
             channel: self.clone(),
@@ -229,6 +235,7 @@ impl ChannelShared {
             extensions,
             filters: filters.clone(),
             deadline,
+            redirects,
         });
         let on_headers = filters.clone().map(|filters| -> HeadersHook {
             Box::new(move |headers: &mut MetadataMap| filters.response_headers(headers))

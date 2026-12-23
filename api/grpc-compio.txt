@@ -1522,8 +1522,11 @@ pub struct grpc_compio::client::SlotAwareChannel
 impl grpc_compio::client::SlotAwareChannel
 pub fn grpc_compio::client::SlotAwareChannel::hint_memory(self, usize) -> Self
 pub fn grpc_compio::client::SlotAwareChannel::layer(self, impl grpc_compio::service::ClientLayer) -> Self
+pub fn grpc_compio::client::SlotAwareChannel::max_redirects(self, u32) -> Self
 pub fn grpc_compio::client::SlotAwareChannel::new(grpc_compio::client::Endpoint) -> Self
+pub fn grpc_compio::client::SlotAwareChannel::range_memory(self, usize) -> Self
 pub fn grpc_compio::client::SlotAwareChannel::route_by(self, impl grpc_compio::routing::Router) -> Self
+pub fn grpc_compio::client::SlotAwareChannel::seeds(self, impl core::iter::traits::collect::IntoIterator<Item = http::uri::authority::Authority>) -> Self
 pub fn grpc_compio::client::SlotAwareChannel::shutdown(&self)
 pub fn grpc_compio::client::SlotAwareChannel::to_slot(&self, grpc_compio::routing::SlotId) -> Self
 impl core::clone::Clone for grpc_compio::client::SlotAwareChannel

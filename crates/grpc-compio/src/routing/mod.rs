@@ -31,7 +31,7 @@ mod counters;
 mod lane;
 mod placement;
 mod range;
-mod remote;
+pub(crate) mod remote;
 mod route;
 #[cfg(feature = "server")]
 mod slot;

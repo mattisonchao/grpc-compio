@@ -1,63 +1,65 @@
+//! What calls hear: the `compio-owner-slot` hints, and where a call's key
+//! lives.
+
+use std::cell::Cell;
+
 use super::*;
+use crate::client::hints::{OWNER_SLOT, parse_owner_slot};
+use crate::client::tap::Tap;
+use crate::metadata::MetadataMap;
+
+/// What one keyed call heard.
+pub(super) struct Heard {
+    pub(super) key: RouteKey,
+    /// The server it was sent to.
+    pub(super) server: ServerId,
+    /// The owner slot its response named.
+    pub(super) hint: Option<SlotId>,
+    /// The slot whose steered connection it went on.
+    pub(super) steered: Option<SlotId>,
+}
 
 impl Shared {
-    /// Moves the hints calls heard into the cache.
+    /// Moves the hints calls heard into the cache. A hint is the slot on
+    /// the server that answered: the one the key's range is placed on now
+    /// if a redirect moved the call, else the one it was sent to.
     pub(super) fn learn(&self) {
         let mut hints = self.hints.borrow_mut();
-        let steered = self.steered.borrow();
+        let ranges = self.ranges.borrow();
+        let servers = self.servers.borrow();
         self.heard.drain_with(|heard| {
             if let Some(slot) = heard.hint {
-                hints.insert(heard.key, slot);
+                let server = ranges.peek(heard.key).map_or(heard.server, |p| p.server);
+                hints.insert(heard.key, Owner { server, slot });
             }
-            if let Some(entry) = heard.steered.and_then(|slot| steered.get(&slot)) {
+            if let Some(entry) = heard
+                .steered
+                .and_then(|slot| servers.steered(heard.server, slot))
+            {
                 entry.to.heard(heard.hint);
             }
         });
     }
 
-    /// The slot the cache says owns `key`, counting the read as a use.
-    pub(super) fn hinted(&self, key: RouteKey) -> Option<SlotId> {
+    /// Where a call for `key` goes: the server its range was placed on (a
+    /// seed if none), and the slot there, from a hint that server gave or
+    /// else from the redirect, counting the reads as uses. Without a key, a
+    /// seed and no slot.
+    pub(super) fn place(&self, key: Option<RouteKey>) -> (ServerId, Option<SlotId>) {
         self.learn();
-        self.hints.borrow_mut().get(key)
-    }
-
-    /// The steered connection for a call whose key `slot` owns, as far as
-    /// the channel knows (`None`: no key, or no hint yet), when one is
-    /// ready; `None` sends the call on the ordinary connection.
-    ///
-    /// Without a ready one, the slot's steered channel is asked to connect,
-    /// in the background: a steered channel goes idle 30 s after its last
-    /// call, and is backed off after a failed dial, as any channel. A slot
-    /// the server said it doesn't have is used no more; its idle channel
-    /// dials again when a call for it comes, at most once per idle timeout,
-    /// in case the server has grown.
-    pub(super) fn connection(&self, slot: Option<SlotId>) -> Option<(SlotId, Channel)> {
-        let slot = slot?;
-        if !self.steerable {
-            return None;
-        }
-        let mut steered = self.steered.borrow_mut();
-        if !steered.contains_key(&slot) && steered.len() >= MAX_STEERED_SLOTS {
-            return None;
-        }
-        let steered = steered.entry(slot).or_insert_with(|| {
-            let idle = self.steered_idle.get();
-            let to = SteerTo::new(slot, idle);
-            let endpoint = self.endpoint.clone().idle_timeout(idle).steer(to.clone());
-            Steered {
-                channel: endpoint.connect_lazy(),
-                to,
-            }
-        });
-        if steered.channel.is_connected() {
-            return steered
-                .to
-                .reaches()
-                .then(|| (slot, steered.channel.clone()));
-        }
-        // Connects an idle channel; one dialing or backing off goes on.
-        steered.channel.state(true);
-        None
+        let preferred = self.preferred.get();
+        let Some(key) = key else {
+            return (preferred, None);
+        };
+        let placed = self.ranges.borrow_mut().get(key);
+        let server = placed.map_or(preferred, |p| p.server);
+        let hinted = self
+            .hints
+            .borrow_mut()
+            .get(key)
+            .filter(|owner| owner.server == server)
+            .map(|owner| owner.slot);
+        (server, hinted.or(placed.and_then(|p| p.slot)))
     }
 }
 
@@ -65,6 +67,7 @@ impl Shared {
 /// its Trailers-Only response. Never in trailers that follow headers.
 pub(super) struct HintTap {
     pub(super) key: RouteKey,
+    pub(super) server: ServerId,
     /// The slot whose steered connection the call went on.
     pub(super) steered: Option<SlotId>,
     pub(super) heard: Rc<Queue<Heard>>,
@@ -79,6 +82,7 @@ impl HintTap {
         if hint.is_some() || self.steered.is_some() {
             self.heard.push(Heard {
                 key: self.key,
+                server: self.server,
                 hint,
                 steered: self.steered,
             });

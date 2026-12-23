@@ -39,6 +39,7 @@ mod slot_aware;
 pub use self::observe::TelemetryLabel;
 mod owner;
 mod proxy;
+mod redirect;
 mod registry;
 mod replay;
 pub mod resolver;

@@ -11,20 +11,21 @@ fn a_slot_past_the_steered_limit_goes_on_the_ordinary_connection() {
         let slots = u32::try_from(MAX_STEERED_SLOTS).unwrap();
         for slot in 0..slots {
             assert!(
-                shared.connection(Some(SlotId::new(slot))).is_none(),
+                shared.connection(HOME, Some(SlotId::new(slot))).is_none(),
                 "not connected yet"
             );
         }
-        assert_eq!(shared.steered.borrow().len(), MAX_STEERED_SLOTS);
+        let steered = || shared.servers.borrow().steered_slots();
+        assert_eq!(steered(), MAX_STEERED_SLOTS);
         // One slot more: no steered channel for it; its calls go on the
         // ordinary connection.
         let past = SlotId::new(slots);
-        assert!(shared.connection(Some(past)).is_none());
-        assert!(!shared.steered.borrow().contains_key(&past));
-        assert_eq!(shared.steered.borrow().len(), MAX_STEERED_SLOTS);
+        assert!(shared.connection(HOME, Some(past)).is_none());
+        assert!(shared.servers.borrow().steered(HOME, past).is_none());
+        assert_eq!(steered(), MAX_STEERED_SLOTS);
         // A slot that has one keeps it.
-        assert!(shared.connection(Some(SlotId::new(0))).is_none());
-        assert_eq!(shared.steered.borrow().len(), MAX_STEERED_SLOTS);
+        assert!(shared.connection(HOME, Some(SlotId::new(0))).is_none());
+        assert_eq!(steered(), MAX_STEERED_SLOTS);
         channel.shutdown();
     });
 }

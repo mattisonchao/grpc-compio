@@ -160,6 +160,22 @@ impl Endpoint {
         self.steer.as_ref()
     }
 
+    /// These settings for the server at `addr` (`host:port`), with the same
+    /// scheme: where a slot-aware channel sends calls a redirect named
+    /// `addr` for. `None` unless the endpoint dials TCP itself.
+    pub(crate) fn at(&self, addr: &Authority) -> Option<Endpoint> {
+        if !matches!(self.target, Target::Tcp) {
+            return None;
+        }
+        let mut parts = self.uri.clone().into_parts();
+        parts.authority = Some(addr.clone());
+        let uri = Uri::from_parts(parts).ok()?;
+        Some(Endpoint {
+            uri,
+            ..self.clone()
+        })
+    }
+
     pub(crate) fn max_connections_value(&self) -> usize {
         self.max_connections
     }
