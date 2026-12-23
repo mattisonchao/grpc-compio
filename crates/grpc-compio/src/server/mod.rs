@@ -7,8 +7,8 @@
 //! [`Service`] and [`NamedService`] by calling [`Grpc`]. Handlers run on the
 //! slot that accepted the connection and need no `Send`.
 //!
-//! tonic's paths name the same types: `transport::Server` and
-//! `transport::server::Router`.
+//! tonic has the server builder at `transport::Server`; here it is
+//! [`Server`], in this module.
 
 #[doc(hidden)]
 pub mod __internal;

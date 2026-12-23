@@ -16,7 +16,7 @@ use grpc_compio::client::__internal::FieldErrors;
 use grpc_compio::client::__internal::{BuildContext, EndpointId, EndpointPicker, LbConfig, LoadBalancer, Output, PickArgs, PickResult, Picked, PolicyBuilder, Registry, Update};
 use grpc_compio::client::resolver::StaticResolver;
 use grpc_compio::client::{Channel, Endpoint, Grpc as Client};
-use grpc_compio::transport::Server;
+use grpc_compio::server::Server;
 use grpc_compio::{Request, Status, rt};
 use grpc_compio_otel::OtelObserver;
 use serde_json::{Map, Value};

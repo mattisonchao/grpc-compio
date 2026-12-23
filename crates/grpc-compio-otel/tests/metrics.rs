@@ -13,7 +13,7 @@ use grpc_compio::metrics::{
     MetricsRecorder, MetricsScope, SUBCHANNEL_OPEN_CONNECTIONS, WRR_ENDPOINT_WEIGHTS,
     WRR_RR_FALLBACK, XDS_CLIENT_CONNECTED, XDS_CLIENT_RESOURCES,
 };
-use grpc_compio::transport::Server;
+use grpc_compio::server::Server;
 use grpc_compio::{Request, rt};
 use grpc_compio_otel::OtelMetrics;
 

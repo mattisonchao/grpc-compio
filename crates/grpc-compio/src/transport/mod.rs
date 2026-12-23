@@ -1,11 +1,10 @@
 //! What carries calls, shared by clients and servers: the error type, TLS
 //! settings, transport security handshakes other than TLS
 //! ([`ClientHandshaker`] and [`ServerHandshaker`]), and the I/O both sides
-//! use.
-//!
-//! It also names a few types at tonic's paths, so porting a tonic service
-//! mostly means changing imports: `Server` and the `server` module (the same
-//! as [`crate::server`]), and `Channel` and `Endpoint` (from `crate::client`).
+//! use. The TLS types keep tonic's names and paths
+//! (`transport::{ServerTlsConfig, ClientTlsConfig, Certificate, Identity}`);
+//! the server builder is [`crate::server::Server`], and the channel and
+//! its builder are `crate::client::{Channel, Endpoint}`.
 
 pub(crate) mod bdp;
 pub(crate) mod custom;
@@ -60,21 +59,8 @@ pub use tls::{ServerTlsConfig, ServerTransportSecurity};
 #[cfg(unix)]
 pub use ucred::UCred;
 
-/// The server, at tonic's path `transport::server`: the same module as
-/// [`crate::server`].
-#[cfg(feature = "server")]
-pub use crate::server;
-/// The server builder, at tonic's path: the same type as
-/// [`crate::server::Server`].
-#[cfg(feature = "server")]
-pub use crate::server::Server;
-
 pub(crate) use self::data_frames::small_data_frame_budget;
 pub(crate) use self::frame_size::legal_frame_size;
-/// The client channel and its builder, at tonic's paths: the same types as
-/// `crate::client::Channel` and `crate::client::Endpoint`.
-#[cfg(feature = "client")]
-pub use crate::client::{Channel, Endpoint};
 
 /// Secures each connection a client dials, before HTTP/2 runs on it: the
 /// extension point for transport security other than TLS, such as ALTS
