@@ -18,6 +18,8 @@ The notable changes of each release, from 0.8.0 on; older releases are on [GitHu
 
   Seeds that touch these paths can replay differently than on 0.4.8.
 
+- deps: compio-sim (and compio-sim-buggify) 0.4.12, simulated builds only, a drop-in for 0.4.11. Simulated sockets and files now answer `fcntl` (`F_GETFL`/`F_SETFL`), `posix_fadvise` and `flock` as Linux does, and a TCP read of zero bytes returns 0 at once instead of waiting.
+
 ## [0.11.1] - 2026-12-22
 
 ### Highlights
