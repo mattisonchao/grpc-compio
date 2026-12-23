@@ -2,6 +2,7 @@
 //! that fail, run past their deadline or are cancelled. Runs on compio and
 //! on compio-sim.
 
+#[path = "../../../crates/grpc-compio-otel/tests/common/mod.rs"]
 mod common;
 
 use std::net::SocketAddr;
@@ -25,7 +26,7 @@ fn client(addr: SocketAddr) -> Client<Channel> {
 }
 
 async fn serve(metrics: &Metrics, server: Server) -> Running {
-    start(server.observer(OtelObserver::new(&metrics.meter()))).await
+    start(server.observer(OtelObserver::new(metrics.provider()))).await
 }
 
 fn method(name: &str) -> (&'static str, &str) {
@@ -52,7 +53,7 @@ async fn until(metrics: &Metrics, name: &str, attributes: &[(&str, &str)], at_le
 #[test]
 fn unary_ok_and_error() {
     rt::test(|| async {
-        let metrics = Metrics::new();
+        let metrics = Metrics::shared();
         let server = serve(&metrics, Server::builder()).await;
         let c = client(server.addr);
         for i in 0..3 {
@@ -90,7 +91,7 @@ fn unary_ok_and_error() {
 #[test]
 fn every_call_kind() {
     rt::test(|| async {
-        let metrics = Metrics::new();
+        let metrics = Metrics::shared();
         let server = serve(&metrics, Server::builder()).await;
         let c = client(server.addr);
         let input = futures_util::stream::iter((1..=10).map(num));
@@ -130,7 +131,7 @@ fn every_call_kind() {
 #[test]
 fn unimplemented_method() {
     rt::test(|| async {
-        let metrics = Metrics::new();
+        let metrics = Metrics::shared();
         let server = serve(&metrics, Server::builder()).await;
         let c = client(server.addr);
         let err = c
@@ -155,7 +156,7 @@ fn unimplemented_method() {
 #[test]
 fn deadline_exceeded() {
     rt::test(|| async {
-        let metrics = Metrics::new();
+        let metrics = Metrics::shared();
         let server = serve(
             &metrics,
             Server::builder().timeout(Duration::from_millis(50)),
@@ -179,7 +180,7 @@ fn deadline_exceeded() {
 #[test]
 fn cancelled_by_the_client() {
     rt::test(|| async {
-        let metrics = Metrics::new();
+        let metrics = Metrics::shared();
         let server = serve(&metrics, Server::builder()).await;
         let c = client(server.addr);
         let resp = c
@@ -202,8 +203,8 @@ fn cancelled_by_the_client() {
 #[test]
 fn record_all_methods_names_unregistered_ones() {
     rt::test(|| async {
-        let metrics = Metrics::new();
-        let observer = OtelObserver::new(&metrics.meter()).record_all_methods(true);
+        let metrics = Metrics::shared();
+        let observer = OtelObserver::new(metrics.provider()).record_all_methods(true);
         let server = start(Server::builder().observer(observer)).await;
         let c = client(server.addr);
         let err = c
@@ -222,7 +223,7 @@ fn record_all_methods_names_unregistered_ones() {
 #[test]
 fn units_and_attributes() {
     rt::test(|| async {
-        let metrics = Metrics::new();
+        let metrics = Metrics::shared();
         let server = serve(&metrics, Server::builder()).await;
         let c = client(server.addr);
         c.unary(Request::new(num(1)), "/test.Svc/Echo", Codec::default())
@@ -256,7 +257,7 @@ fn sizes_are_compressed_bytes() {
     use grpc_compio::codec::CompressionEncoding;
 
     rt::test(|| async {
-        let metrics = Metrics::new();
+        let metrics = Metrics::shared();
         let server = serve(&metrics, Server::builder()).await;
         let endpoint = Endpoint::from_shared(format!("http://{}", server.addr)).unwrap();
         let c = Client::new(endpoint.connect_lazy())
@@ -281,7 +282,7 @@ fn sizes_are_compressed_bytes() {
 #[test]
 fn overload_protection_is_counted() {
     rt::test(|| async {
-        let metrics = Metrics::new();
+        let metrics = Metrics::shared();
         let server = Server::builder()
             .timeout(Duration::from_secs(30))
             .max_connections(1)
@@ -348,7 +349,7 @@ fn overload_protection_is_counted() {
 #[test]
 fn queued_calls_the_client_cancels_are_counted() {
     rt::test(|| async {
-        let metrics = Metrics::new();
+        let metrics = Metrics::shared();
         let server = Server::builder()
             .timeout(Duration::from_secs(30))
             .concurrency_limit_per_connection(1);
@@ -396,7 +397,7 @@ fn queued_calls_the_client_cancels_are_counted() {
 #[test]
 fn calls_past_the_memory_budget_are_counted() {
     rt::test(|| async {
-        let metrics = Metrics::new();
+        let metrics = Metrics::shared();
         // A budget of nothing sheds every call.
         let shed = LoadShed::new().max_buffered_bytes(0);
         let server = serve(&metrics, Server::builder().load_shed(shed)).await;
@@ -447,8 +448,8 @@ fn every_status_code_by_name_and_client_events_ignored() {
     }
 
     rt::test(|| async {
-        let metrics = Metrics::new();
-        let observer = OtelObserver::new(&metrics.meter());
+        let metrics = Metrics::shared();
+        let observer = OtelObserver::new(metrics.provider());
         assert_eq!(observer.target(), None);
         let debug = format!("{observer:?}");
         assert!(debug.starts_with("OtelObserver"), "{debug}");
@@ -484,7 +485,7 @@ fn every_status_code_by_name_and_client_events_ignored() {
 
         // A client observer has no overload counters: an event changes
         // nothing.
-        let client_observer = OtelObserver::client(&metrics.meter(), "dns:///x");
+        let client_observer = OtelObserver::client(metrics.provider(), "dns:///x");
         client_observer.on_overload(OverloadEvent::CallShed { peer: None });
         assert!(
             metrics

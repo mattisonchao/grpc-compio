@@ -141,7 +141,10 @@ jobs:
 
   # The MSRV, as Cargo.toml's rust-version. RUSTUP_TOOLCHAIN overrides
   # rust-toolchain.toml (channel = stable), which would otherwise build this
-  # job with the newest stable and hide an MSRV break.
+  # job with the newest stable and hide an MSRV break. The crates that need
+  # 1.99 (grpc-compio-otel, for nanometer, and the unpublished crates using
+  # it: the justfile's `msrv_1_99`) are left out here and checked on 1.99 by
+  # msrv-1-99, so neither version is forced on the other crates.
   msrv:
     name: msrv (1.95)
     needs: changes
@@ -158,12 +161,52 @@ jobs:
         with:
           tool: just@1.40.0
       - uses: Swatinem/rust-cache@v2
-      - run: just check-default
-      - run: just sim-check-default
+      - run: just msrv-check
       # Clippy 1.95 fires some lints newer stable ones skip, such as the
       # collapsible_if of http1 without http3 (c5c82fdf).
       - run: just features-lint-http1
       - run: rustc --version && rustc --version | grep -q "^rustc 1\.95\."
+
+  msrv-1-99:
+    name: msrv (1.99, grpc-compio-otel)
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-latest
+    env:
+      RUSTUP_TOOLCHAIN: "1.99"
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@1.99
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: just@1.40.0
+      - uses: Swatinem/rust-cache@v2
+      - run: just msrv-check-1-99
+      - run: rustc --version && rustc --version | grep -q "^rustc 1\.99\."
+
+  # grpc-compio-otel's histograms and its `prometheus-histograms` feature
+  # need an OpenTelemetry SDK with MetricProducer (opentelemetry-rust#3802,
+  # unreleased): tests/otel-histograms is a workspace of its own that patches
+  # the SDK, so the main workspace never builds against the patch.
+  otel-histograms:
+    name: otel histograms (patched SDK)
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-latest
+    env:
+      RUSTUP_TOOLCHAIN: "1.99"
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@1.99
+        with:
+          components: clippy
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: just@1.40.0
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: tests/otel-histograms
+      - run: just otel-histograms
 
   polling:
     name: compio polling driver
@@ -345,7 +388,7 @@ jobs:
   ci-result:
     name: ci-result
     if: always()
-    needs: [changes, docs, docs-rs, check, deny, features, examples, file-size, msrv, polling, semver, sim, coverage]
+    needs: [changes, docs, docs-rs, check, deny, features, examples, file-size, msrv, msrv-1-99, otel-histograms, polling, semver, sim, coverage]
     runs-on: ubuntu-latest
     steps:
       - env:

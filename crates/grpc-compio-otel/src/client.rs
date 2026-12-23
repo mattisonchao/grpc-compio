@@ -2,17 +2,19 @@
 //! recording A66's `grpc.client.*` instruments, and A96's retry instruments
 //! when asked.
 
-use std::cell::{Cell, RefCell};
+use std::cell::Cell;
+use std::fmt;
 use std::rc::Rc;
 use std::time::Instant;
 
 use grpc_compio::client::RetryStats;
 use grpc_compio::service::CallInfo;
-use grpc_compio::{Status, rt};
-use opentelemetry::metrics::{Counter, Histogram, Meter};
+use grpc_compio::{Code, Status, rt};
+use nanometer::{CounterDef, HistogramDef, LatencyDef, LocalCounter, LocalHistogram, LocalLatency};
 use opentelemetry::{KeyValue, StringValue};
 
-use crate::attributes::{self, Methods};
+use crate::attributes::{self, RETRY_BUCKETS, SIZE_BUCKETS, TRANSPARENT_RETRY_BUCKETS};
+use crate::series::{self, Cache, Interner};
 
 /// `grpc.client.call.retries` (gRFC A96).
 const RETRIES: &str = "grpc.client.call.retries";
@@ -39,10 +41,6 @@ pub(crate) struct Enabled {
 }
 
 impl Enabled {
-    fn any_label(self) -> bool {
-        self.labels.contains(&true)
-    }
-
     fn any_retry(self) -> bool {
         self.retries || self.transparent_retries || self.hedges || self.retry_delay
     }
@@ -73,103 +71,159 @@ impl Enabled {
     }
 }
 
-#[derive(Debug)]
+const ATTEMPT_STARTED: CounterDef = CounterDef::new("grpc.client.attempt.started")
+    .unit("{attempt}")
+    .description(
+        "The total number of RPC attempts started, including those that have not completed.",
+    );
+const ATTEMPT_DURATION: LatencyDef = LatencyDef::new("grpc.client.attempt.duration").description(
+    "End-to-end time taken to complete an RPC attempt, including picking a connection.",
+);
+const ATTEMPT_SENT: HistogramDef = HistogramDef::new(
+    "grpc.client.attempt.sent_total_compressed_message_size",
+)
+.unit("By")
+.description(
+    "Compressed request message bytes sent per RPC attempt, without gRPC or transport framing.",
+)
+.buckets(SIZE_BUCKETS);
+const ATTEMPT_RCVD: HistogramDef =
+    HistogramDef::new("grpc.client.attempt.rcvd_total_compressed_message_size")
+        .unit("By")
+        .description(
+            "Compressed response message bytes received per RPC attempt, without gRPC or transport framing.",
+        )
+        .buckets(SIZE_BUCKETS);
+const CALL_DURATION: LatencyDef = LatencyDef::new("grpc.client.call.duration").description(
+    "End-to-end time the gRPC library takes to complete an RPC, from the application's perspective.",
+);
+const CALL_RETRIES: HistogramDef = HistogramDef::new(RETRIES)
+    .unit("{retry}")
+    .description(
+        "Number of retries during the client call. If there were no retries, 0 is not reported.",
+    )
+    .buckets(RETRY_BUCKETS);
+const CALL_TRANSPARENT_RETRIES: HistogramDef = HistogramDef::new(TRANSPARENT_RETRIES)
+    .unit("{transparent_retry}")
+    .description(
+        "Number of transparent retries during the client call. If there were no transparent retries, 0 is not reported.",
+    )
+    .buckets(TRANSPARENT_RETRY_BUCKETS);
+const CALL_HEDGES: HistogramDef = HistogramDef::new(HEDGES)
+    .unit("{hedge}")
+    .description(
+        "Number of hedges during the client call. If there were no hedges, 0 is not reported.",
+    )
+    .buckets(RETRY_BUCKETS);
+const CALL_RETRY_DELAY: LatencyDef = LatencyDef::new(RETRY_DELAY)
+    .description("Total time of delay while there is no active attempt during the client call.");
+
+/// A label id that the series doesn't carry (its label isn't enabled).
+const ABSENT: u32 = u32::MAX;
+
+/// The optional label values of the attempt running now, as its pick set
+/// them.
+#[derive(Clone, Copy, Debug, Default)]
+enum Label {
+    /// Not set: recorded empty.
+    #[default]
+    Unset,
+    Id(u32),
+    /// Past its interner's bound: the attempt goes to the overflow series.
+    Full,
+}
+
+/// What an attempt records as it ends, for one series.
+struct AttemptEnded {
+    duration: LocalLatency,
+    sent: LocalHistogram,
+    rcvd: LocalHistogram,
+}
+
+/// Method, custom label.
+type CallKey = (u32, u32);
+/// Method, status, the attempt labels, custom label.
+type AttemptKey = (u32, Code, [u32; 2], u32);
+
+/// One client observer's handles: one slot's.
 pub(crate) struct Instruments {
+    meter: nanometer::Meter,
     target: StringValue,
-    attempt_started: Counter<u64>,
-    attempt_duration: Histogram<f64>,
-    attempt_sent: Histogram<u64>,
-    attempt_rcvd: Histogram<u64>,
-    call_duration: Histogram<f64>,
-    call_retries: Histogram<u64>,
-    call_transparent_retries: Histogram<u64>,
-    call_hedges: Histogram<u64>,
-    call_retry_delay: Histogram<f64>,
-    methods: Methods,
+    methods: Interner,
+    /// The values of [`attributes::ATTEMPT_LABELS`], one interner each.
+    labels: [Interner; 2],
+    custom: Interner,
+    attempt_started: Cache<CallKey, LocalCounter>,
+    attempt_ended: Cache<AttemptKey, AttemptEnded>,
+    call_duration: Cache<(u32, Code, u32), LocalLatency>,
+    retries: Cache<CallKey, LocalHistogram>,
+    transparent_retries: Cache<CallKey, LocalHistogram>,
+    hedges: Cache<CallKey, LocalHistogram>,
+    retry_delay: Cache<CallKey, LocalLatency>,
+}
+
+impl fmt::Debug for Instruments {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Instruments")
+            .field("target", &self.target)
+            .finish_non_exhaustive()
+    }
 }
 
 impl Instruments {
-    /// The client instruments of `meter`, with `grpc.target` set to
-    /// `target` (made canonical).
-    pub(crate) fn new(meter: &Meter, target: String) -> Self {
-        let duration = |name, description| {
-            meter
-                .f64_histogram(name)
-                .with_description(description)
-                .with_unit("s")
-                .with_boundaries(attributes::latency_buckets())
-                .build()
-        };
-        let counts = |name, description, unit, boundaries| {
-            meter
-                .u64_histogram(name)
-                .with_description(description)
-                .with_unit(unit)
-                .with_boundaries(boundaries)
-                .build()
-        };
-        let sizes = |name, description| {
-            meter
-                .u64_histogram(name)
-                .with_description(description)
-                .with_unit("By")
-                .with_boundaries(attributes::size_buckets())
-                .build()
-        };
+    /// The client handles of `meter`, with `grpc.target` set to `target`
+    /// (made canonical).
+    pub(crate) fn new(meter: nanometer::Meter, target: String) -> Self {
         Instruments {
+            meter,
             target: StringValue::from(attributes::canonical_target(target)),
-            attempt_started: meter
-                .u64_counter("grpc.client.attempt.started")
-                .with_description(
-                    "The total number of RPC attempts started, including those that have not completed.",
-                )
-                .with_unit("{attempt}")
-                .build(),
-            attempt_duration: duration(
-                "grpc.client.attempt.duration",
-                "End-to-end time taken to complete an RPC attempt, including picking a connection.",
-            ),
-            attempt_sent: sizes(
-                "grpc.client.attempt.sent_total_compressed_message_size",
-                "Compressed request message bytes sent per RPC attempt, without gRPC or transport framing.",
-            ),
-            attempt_rcvd: sizes(
-                "grpc.client.attempt.rcvd_total_compressed_message_size",
-                "Compressed response message bytes received per RPC attempt, without gRPC or transport framing.",
-            ),
-            call_duration: duration(
-                "grpc.client.call.duration",
-                "End-to-end time the gRPC library takes to complete an RPC, from the application's perspective.",
-            ),
-            call_retries: counts(
-                RETRIES,
-                "Number of retries during the client call. If there were no retries, 0 is not reported.",
-                "{retry}",
-                attributes::retry_buckets(),
-            ),
-            call_transparent_retries: counts(
-                TRANSPARENT_RETRIES,
-                "Number of transparent retries during the client call. If there were no transparent retries, 0 is not reported.",
-                "{transparent_retry}",
-                attributes::transparent_retry_buckets(),
-            ),
-            call_hedges: counts(
-                HEDGES,
-                "Number of hedges during the client call. If there were no hedges, 0 is not reported.",
-                "{hedge}",
-                attributes::retry_buckets(),
-            ),
-            call_retry_delay: duration(
-                RETRY_DELAY,
-                "Total time of delay while there is no active attempt during the client call.",
-            ),
-            methods: Methods::default(),
+            methods: Interner::default(),
+            labels: Default::default(),
+            custom: Interner::default(),
+            attempt_started: Cache::default(),
+            attempt_ended: Cache::default(),
+            call_duration: Cache::default(),
+            retries: Cache::default(),
+            transparent_retries: Cache::default(),
+            hedges: Cache::default(),
+            retry_delay: Cache::default(),
         }
     }
 
     /// The `grpc.target` recorded.
     pub(crate) fn target(&self) -> &str {
         self.target.as_str()
+    }
+
+    /// The attributes of a series: method and target, the status and the
+    /// attempt labels when given, and the custom label unless [`ABSENT`].
+    /// `None` (a series past a bound) is the overflow series.
+    fn attributes(&self, series: Option<(u32, Option<Code>, [u32; 2], u32)>) -> Vec<KeyValue> {
+        let Some((method, status, labels, custom)) = series else {
+            return series::overflow().into();
+        };
+        let mut attributes = vec![
+            self.methods.method(method),
+            KeyValue::new(attributes::TARGET, self.target.clone()),
+        ];
+        attributes.extend(status.map(attributes::status));
+        for (i, id) in labels.into_iter().enumerate() {
+            if id != ABSENT {
+                attributes.push(KeyValue::new(
+                    attributes::ATTEMPT_LABELS[i],
+                    self.labels[i].value(id),
+                ));
+            }
+        }
+        if custom != ABSENT {
+            attributes.push(KeyValue::new(attributes::CUSTOM, self.custom.value(custom)));
+        }
+        attributes
+    }
+
+    /// The attributes of a per-call series without a status.
+    fn per_call(&self, key: Option<&CallKey>) -> Vec<KeyValue> {
+        self.attributes(key.map(|&(m, c)| (m, None, [ABSENT; 2], c)))
     }
 }
 
@@ -179,24 +233,23 @@ struct Attempt {
     start: Instant,
     sent: u64,
     rcvd: u64,
+    labels: [Label; 2],
 }
 
 /// One client call, from its start until its status is delivered.
 #[derive(Debug)]
 pub(crate) struct ClientSpan {
     instruments: Rc<Instruments>,
-    method: KeyValue,
+    method: u32,
+    /// The custom label's id, [`ABSENT`] when not enabled, `None` past its
+    /// interner's bound.
+    custom: Option<u32>,
     /// When the call started: the first attempt's start too.
     start: Instant,
     attempt: Cell<Attempt>,
     enabled: Enabled,
     /// What the call's attempts came to, once it ends.
     retry_stats: Cell<RetryStats>,
-    /// The enabled optional labels the pick of the attempt running now
-    /// set, per entry of [`attributes::ATTEMPT_LABELS`].
-    labels: RefCell<[Option<StringValue>; attributes::ATTEMPT_LABELS.len()]>,
-    /// `grpc.client.call.custom`, when enabled (gRFC A108).
-    custom: Option<KeyValue>,
 }
 
 impl ClientSpan {
@@ -209,51 +262,48 @@ impl ClientSpan {
         // Generated clients name their method (a call type); generic calls
         // are `other`, as A66 asks.
         let method = if all_methods || call.call_type().is_some() {
-            instruments.methods.get(call.path())
+            instruments.methods.method_id(call.path())
         } else {
-            attributes::other_method()
+            series::OTHER_METHOD
+        };
+        let custom = if enabled.custom {
+            instruments
+                .custom
+                .id(call.telemetry_label().unwrap_or_default())
+        } else {
+            Some(ABSENT)
         };
         let start = rt::now();
         let span = ClientSpan {
             instruments: instruments.clone(),
             method,
+            custom,
             start,
             attempt: Cell::new(Attempt {
                 start,
                 sent: 0,
                 rcvd: 0,
+                labels: Default::default(),
             }),
             enabled,
             retry_stats: Cell::default(),
-            labels: RefCell::default(),
-            custom: enabled.custom.then(|| {
-                let label = call.telemetry_label().unwrap_or_default();
-                KeyValue::new(attributes::CUSTOM, label.to_owned())
-            }),
         };
         span.count_attempt();
         span
     }
 
-    fn target(&self) -> KeyValue {
-        KeyValue::new(attributes::TARGET, self.instruments.target.clone())
-    }
-
-    /// `grpc.client.call.custom` when enabled, and how many attributes it
-    /// adds: a filler and 0 otherwise.
-    fn custom(&self) -> (KeyValue, usize) {
-        match &self.custom {
-            Some(custom) => (custom.clone(), 1),
-            None => (KeyValue::new("", ""), 0),
-        }
+    /// The key of the per-call series, `None` when it overflows.
+    fn call_key(&self) -> Option<CallKey> {
+        self.custom.map(|custom| (self.method, custom))
     }
 
     fn count_attempt(&self) {
-        let (custom, n) = self.custom();
-        let attributes = [self.method.clone(), self.target(), custom];
-        self.instruments
-            .attempt_started
-            .add(1, &attributes[..2 + n]);
+        let i = &self.instruments;
+        i.attempt_started.with(
+            self.call_key(),
+            |key| i.meter.counter(ATTEMPT_STARTED, &i.per_call(key)),
+            |started| started.add(1),
+        );
     }
 
     pub(crate) fn sent(&self, size: usize) {
@@ -273,19 +323,23 @@ impl ClientSpan {
         if let Some(i) = attributes::attempt_label(key)
             && self.enabled.labels[i]
         {
-            self.labels.borrow_mut()[i] = Some(StringValue::from(value.to_owned()));
+            let mut attempt = self.attempt.get();
+            attempt.labels[i] = self.instruments.labels[i]
+                .id(value)
+                .map_or(Label::Full, Label::Id);
+            self.attempt.set(attempt);
         }
     }
 
     /// An attempt ended with `status` and another one starts.
     pub(crate) fn attempt_end(&self, status: &Status) {
         let now = self.end_attempt(status);
-        *self.labels.borrow_mut() = Default::default();
         self.count_attempt();
         self.attempt.set(Attempt {
             start: now,
             sent: 0,
             rcvd: 0,
+            labels: Default::default(),
         });
     }
 
@@ -293,38 +347,51 @@ impl ClientSpan {
         self.retry_stats.set(stats);
     }
 
+    /// The attempt labels' ids for its series: [`ABSENT`] where not
+    /// enabled, empty where the pick set none; `None` past a bound.
+    fn attempt_labels(&self, attempt: &Attempt) -> Option<[u32; 2]> {
+        let mut ids = [ABSENT; 2];
+        for (i, id) in ids.iter_mut().enumerate() {
+            if !self.enabled.labels[i] {
+                continue;
+            }
+            *id = match attempt.labels[i] {
+                Label::Id(id) => id,
+                Label::Unset => self.instruments.labels[i].id("")?,
+                Label::Full => return None,
+            };
+        }
+        Some(ids)
+    }
+
     /// Records the attempt running now as ended with `status`; returns when.
     fn end_attempt(&self, status: &Status) -> Instant {
         let now = rt::now();
         let attempt = self.attempt.get();
-        // The required attributes, then the optional labels asked for (empty
-        // when the pick set none), packed at the front.
-        let mut all: [KeyValue; 4 + attributes::ATTEMPT_LABELS.len()] =
-            std::array::from_fn(|_| KeyValue::new("", ""));
-        all[0] = self.method.clone();
-        all[1] = self.target();
-        all[2] = attributes::status(status.code());
-        let mut len = 3;
-        if self.enabled.any_label() {
-            let values = self.labels.borrow();
-            for (i, name) in attributes::ATTEMPT_LABELS.iter().enumerate() {
-                if self.enabled.labels[i] {
-                    let value = values[i].clone().unwrap_or_else(|| StringValue::from(""));
-                    all[len] = KeyValue::new(*name, value);
-                    len += 1;
+        let code = status.code();
+        let key = self
+            .custom
+            .zip(self.attempt_labels(&attempt))
+            .map(|(custom, labels)| (self.method, code, labels, custom));
+        let i = &self.instruments;
+        i.attempt_ended.with(
+            key,
+            |key| {
+                let attributes = i.attributes(key.map(|&(m, c, l, u)| (m, Some(c), l, u)));
+                AttemptEnded {
+                    duration: i.meter.latency(ATTEMPT_DURATION, &attributes),
+                    sent: i.meter.histogram(ATTEMPT_SENT, &attributes),
+                    rcvd: i.meter.histogram(ATTEMPT_RCVD, &attributes),
                 }
-            }
-        }
-        if let Some(custom) = &self.custom {
-            all[len] = custom.clone();
-            len += 1;
-        }
-        let attributes = &all[..len];
-        let instruments = &self.instruments;
-        let elapsed = now.saturating_duration_since(attempt.start).as_secs_f64();
-        instruments.attempt_duration.record(elapsed, attributes);
-        instruments.attempt_sent.record(attempt.sent, attributes);
-        instruments.attempt_rcvd.record(attempt.rcvd, attributes);
+            },
+            |ended| {
+                ended
+                    .duration
+                    .record(now.saturating_duration_since(attempt.start));
+                ended.sent.record(attempt.sent);
+                ended.rcvd.record(attempt.rcvd);
+            },
+        );
         now
     }
 
@@ -333,17 +400,16 @@ impl ClientSpan {
     /// one attempt has the attempt's duration.
     pub(crate) fn end(self, status: &Status) {
         let now = self.end_attempt(status);
-        let elapsed = now.saturating_duration_since(self.start);
-        let (custom, n) = self.custom();
-        let attributes = [
-            self.method.clone(),
-            self.target(),
-            attributes::status(status.code()),
-            custom,
-        ];
-        self.instruments
-            .call_duration
-            .record(elapsed.as_secs_f64(), &attributes[..3 + n]);
+        let code = status.code();
+        let i = &self.instruments;
+        i.call_duration.with(
+            self.custom.map(|custom| (self.method, code, custom)),
+            |key| {
+                let series = key.map(|&(m, c, u)| (m, Some(c), [ABSENT; 2], u));
+                i.meter.latency(CALL_DURATION, &i.attributes(series))
+            },
+            |duration| duration.record(now.saturating_duration_since(self.start)),
+        );
         if self.enabled.any_retry() {
             self.record_retries();
         }
@@ -353,28 +419,33 @@ impl ClientSpan {
     /// only when it isn't zero, the delay always.
     fn record_retries(&self) {
         let stats = self.retry_stats.get();
-        let (custom, n) = self.custom();
-        let attributes = [self.method.clone(), self.target(), custom];
-        let attributes = &attributes[..2 + n];
-        let instruments = &self.instruments;
+        let i = &self.instruments;
         let enabled = self.enabled;
         let counts = [
-            (enabled.retries, stats.retries, &instruments.call_retries),
+            (enabled.retries, stats.retries, &i.retries, CALL_RETRIES),
             (
                 enabled.transparent_retries,
                 stats.transparent_retries,
-                &instruments.call_transparent_retries,
+                &i.transparent_retries,
+                CALL_TRANSPARENT_RETRIES,
             ),
-            (enabled.hedges, stats.hedges, &instruments.call_hedges),
+            (enabled.hedges, stats.hedges, &i.hedges, CALL_HEDGES),
         ];
-        for (on, count, histogram) in counts {
+        for (on, count, cache, def) in counts {
             if on && count > 0 {
-                histogram.record(u64::from(count), attributes);
+                cache.with(
+                    self.call_key(),
+                    |key| i.meter.histogram(def, &i.per_call(key)),
+                    |histogram| histogram.record(u64::from(count)),
+                );
             }
         }
         if enabled.retry_delay {
-            let delay = stats.retry_delay.as_secs_f64();
-            instruments.call_retry_delay.record(delay, attributes);
+            i.retry_delay.with(
+                self.call_key(),
+                |key| i.meter.latency(CALL_RETRY_DELAY, &i.per_call(key)),
+                |delay| delay.record(stats.retry_delay),
+            );
         }
     }
 }

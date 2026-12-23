@@ -13,17 +13,6 @@ fn targets_get_a_scheme() {
 }
 
 #[test]
-fn method_names_are_capped() {
-    let methods = Methods::default();
-    assert_eq!(methods.get("/a.B/C").value.as_str(), "a.B/C");
-    for i in 0..MAX_METHODS {
-        methods.get(&format!("/s/m{i}"));
-    }
-    assert_eq!(methods.get("/s/new").value.as_str(), "other");
-    assert_eq!(methods.get("/a.B/C").value.as_str(), "a.B/C");
-}
-
-#[test]
 fn status_names() {
     assert_eq!(
         status(Code::DeadlineExceeded).value.as_str(),

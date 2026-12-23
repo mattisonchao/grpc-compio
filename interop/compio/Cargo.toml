@@ -4,7 +4,8 @@ description = "grpc-compio's gRPC interop client and server (not published)"
 publish = false
 version.workspace = true
 edition.workspace = true
-rust-version.workspace = true
+# grpc-compio-otel needs 1.99, for nanometer.
+rust-version = "1.99"
 license.workspace = true
 repository.workspace = true
 

@@ -3,17 +3,17 @@
 #[allow(clippy::wildcard_imports)]
 use super::*;
 
-/// Makes the clients of a run, all recording into one meter under one
+/// Makes the clients of a run, all recording into one provider under one
 /// target.
 pub(super) struct Wrap {
-    pub(super) meter: Meter,
+    pub(super) provider: Arc<dyn MeterProvider + Send + Sync>,
     pub(super) target: String,
 }
 
 impl Wrap {
     pub(super) fn client(&self, channel: Channel) -> Client {
         TestServiceClient::new(
-            channel.observer(OtelObserver::client(&self.meter, self.target.clone())),
+            channel.observer(OtelObserver::client(&*self.provider, self.target.clone())),
         )
     }
 }

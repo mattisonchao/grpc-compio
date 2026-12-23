@@ -24,7 +24,7 @@ fn a_registered_gauge_records_its_last_value() {
     let metrics = Metrics::new();
     let recorder = OtelMetrics::builder()
         .enable_metrics([DEPTH.name])
-        .build(&metrics.meter());
+        .build(metrics.provider());
     recorder.record_gauge(&DEPTH, 5, &["dns:///a"], &[]);
     recorder.record_gauge(&DEPTH, 3, &["dns:///a"], &[]);
     assert_eq!(metrics.unit(DEPTH.name), "{call}");

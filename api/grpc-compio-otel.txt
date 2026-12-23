@@ -18,7 +18,7 @@ pub fn grpc_compio_otel::OtelMetrics::register_callback(&self, grpc_compio::metr
 pub fn grpc_compio_otel::OtelMetrics::unregister_callback(&self, grpc_compio::metrics::CallbackId)
 pub struct grpc_compio_otel::OtelMetricsBuilder
 impl grpc_compio_otel::OtelMetricsBuilder
-pub fn grpc_compio_otel::OtelMetricsBuilder::build(&self, &opentelemetry::metrics::meter::Meter) -> grpc_compio_otel::OtelMetrics
+pub fn grpc_compio_otel::OtelMetricsBuilder::build<P: opentelemetry::metrics::meter::MeterProvider + ?core::marker::Sized>(&self, &P) -> grpc_compio_otel::OtelMetrics
 pub fn grpc_compio_otel::OtelMetricsBuilder::disable_all_metrics(self) -> Self
 pub fn grpc_compio_otel::OtelMetricsBuilder::disable_metrics<I, S>(self, I) -> Self where I: core::iter::traits::collect::IntoIterator<Item = S>, S: core::convert::Into<alloc::string::String>
 pub fn grpc_compio_otel::OtelMetricsBuilder::enable_metrics<I, S>(self, I) -> Self where I: core::iter::traits::collect::IntoIterator<Item = S>, S: core::convert::Into<alloc::string::String>
@@ -31,9 +31,9 @@ impl core::fmt::Debug for grpc_compio_otel::OtelMetricsBuilder
 pub fn grpc_compio_otel::OtelMetricsBuilder::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub struct grpc_compio_otel::OtelObserver
 impl grpc_compio_otel::OtelObserver
-pub fn grpc_compio_otel::OtelObserver::client(&opentelemetry::metrics::meter::Meter, impl core::convert::Into<alloc::string::String>) -> Self
+pub fn grpc_compio_otel::OtelObserver::client<P: opentelemetry::metrics::meter::MeterProvider + ?core::marker::Sized>(&P, impl core::convert::Into<alloc::string::String>) -> Self
 pub fn grpc_compio_otel::OtelObserver::enable_metrics<'a>(self, impl core::iter::traits::collect::IntoIterator<Item = &'a str>) -> Self
-pub fn grpc_compio_otel::OtelObserver::new(&opentelemetry::metrics::meter::Meter) -> Self
+pub fn grpc_compio_otel::OtelObserver::new<P: opentelemetry::metrics::meter::MeterProvider + ?core::marker::Sized>(&P) -> Self
 pub fn grpc_compio_otel::OtelObserver::optional_labels<'a>(self, impl core::iter::traits::collect::IntoIterator<Item = &'a str>) -> Self
 pub fn grpc_compio_otel::OtelObserver::record_all_methods(self, bool) -> Self
 pub fn grpc_compio_otel::OtelObserver::slot<M>(self, &grpc_compio::server::slots::context::SlotContext<M>) -> Self

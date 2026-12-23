@@ -4,7 +4,8 @@ description = "Black-box end-to-end scenarios on compio-sim: gRPC clusters under
 publish = false
 version.workspace = true
 edition.workspace = true
-rust-version.workspace = true
+# grpc-compio-otel (the `otel` scenario) needs 1.99, for nanometer.
+rust-version = "1.99"
 license.workspace = true
 repository.workspace = true
 
@@ -17,6 +18,8 @@ bytes.workspace = true
 futures-util.workspace = true
 http.workspace = true
 grpc-compio-xds = { workspace = true, features = ["control-plane"] }
+grpc-compio-otel.workspace = true
+opentelemetry_sdk = { workspace = true, features = ["metrics", "experimental_metrics_custom_reader"] }
 prost.workspace = true
 rcgen.workspace = true
 tokio = { workspace = true, features = ["io-util"] }

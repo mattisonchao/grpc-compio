@@ -13,7 +13,8 @@ use grpc_compio::metrics::{
 };
 use opentelemetry::KeyValue;
 use opentelemetry::metrics::{
-    AsyncInstrument, Counter, Gauge, Histogram, Meter, ObservableGauge, UpDownCounter,
+    AsyncInstrument, Counter, Gauge, Histogram, Meter, MeterProvider, ObservableGauge,
+    UpDownCounter,
 };
 
 /// Records the metrics grpc-compio's load-balancing policies, subchannels
@@ -58,14 +59,14 @@ use opentelemetry::metrics::{
 /// use grpc_compio::client::Endpoint;
 /// use grpc_compio_otel::OtelMetrics;
 ///
-/// let meter = opentelemetry::global::meter("grpc-compio");
+/// let provider = opentelemetry::global::meter_provider();
 /// let metrics = OtelMetrics::builder()
 ///     .enable_metrics([
 ///         "grpc.lb.pick_first.connection_attempts_succeeded",
 ///         "grpc.lb.pick_first.connection_attempts_failed",
 ///         "grpc.lb.pick_first.disconnections",
 ///     ])
-///     .build(&meter);
+///     .build(&*provider);
 /// let channel = Endpoint::from_static("http://[::1]:50051")
 ///     .metrics_recorder(Arc::new(metrics))
 ///     .connect_lazy();
@@ -226,8 +227,10 @@ impl OtelMetricsBuilder {
             && descriptor.enabled_by_default
     }
 
-    /// Creates the instruments of the enabled metrics in `meter`.
-    pub fn build(&self, meter: &Meter) -> OtelMetrics {
+    /// Creates the instruments of the enabled metrics in `provider`'s
+    /// meter of scope `grpc-compio`, with this crate's version.
+    pub fn build<P: MeterProvider + ?Sized>(&self, provider: &P) -> OtelMetrics {
+        let meter = &crate::attributes::meter(provider);
         let mut instruments = HashMap::new();
         let callbacks = Callbacks::default();
         for descriptor in registry() {

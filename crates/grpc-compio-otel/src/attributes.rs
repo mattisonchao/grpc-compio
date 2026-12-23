@@ -1,11 +1,43 @@
-//! The attributes and histogram buckets gRFCs A66 and A96 name.
+//! The scope, attributes and histogram buckets gRFCs A66 and A96 name.
 
-use std::cell::RefCell;
-use std::collections::HashMap;
-use std::sync::Arc;
+use std::sync::Once;
 
-use grpc_compio::Code;
-use opentelemetry::{KeyValue, StringValue};
+use grpc_compio::{Code, rt};
+use opentelemetry::KeyValue;
+use opentelemetry::metrics::{Meter, MeterProvider};
+
+/// The instrumentation scope of every metric this crate records: the
+/// nanometer handles' and the plain meter's alike. It has no version, as
+/// nanometer's scopes have none, so both kinds land in one scope.
+pub(crate) const SCOPE: &str = "grpc-compio";
+
+/// The plain meter of `provider` that the cold metrics (load balancing,
+/// xDS, per-slot gauges) are recorded in: scope [`SCOPE`].
+pub(crate) fn meter<P: MeterProvider + ?Sized>(provider: &P) -> Meter {
+    provider.meter(SCOPE)
+}
+
+/// The nanometer meter of `provider` that the call metrics are recorded
+/// in: scope [`SCOPE`]. Calibrates the latency clock first.
+pub(crate) fn nano_meter<P: MeterProvider + ?Sized>(provider: &P) -> nanometer::Meter {
+    warm_clock();
+    nanometer::Meter::new(provider, SCOPE)
+}
+
+/// Calibrates the clock nanometer's latency handles read (quanta's, once
+/// per process), outside the simulator: the calibration busy-reads the
+/// monotonic clock for 10 to 200 ms, which under compio-sim would move
+/// virtual time by an amount the real machine decides. Done when an
+/// observer is built, so never during a call; afterwards making a latency
+/// handle reads no clock.
+fn warm_clock() {
+    static WARM: Once = Once::new();
+    WARM.call_once(|| {
+        rt::on_the_real_clock(|| {
+            let _calibrated = quanta::Clock::new();
+        });
+    });
+}
 
 /// The full method name, without the leading `/`.
 pub(crate) const METHOD: &str = "grpc.method";
@@ -25,54 +57,26 @@ pub(crate) const ATTEMPT_LABELS: [&str; 2] = ["grpc.lb.locality", "grpc.lb.backe
 /// the application's own label of the call (gRFC A108).
 pub(crate) const CUSTOM: &str = "grpc.client.call.custom";
 
+/// The `grpc.method` of calls to methods that aren't registered: generic
+/// calls on the client, unknown methods on the server (gRFC A66).
+pub(crate) const OTHER: &str = "other";
+
 /// The place of `name` in [`ATTEMPT_LABELS`].
 pub(crate) fn attempt_label(name: &str) -> Option<usize> {
     ATTEMPT_LABELS.iter().position(|l| *l == name)
 }
 
-/// How many distinct method names one recorder keeps. Calls to other
-/// methods are recorded as `other`, so that clients sending arbitrary paths
-/// can't grow the metrics without bound.
-const MAX_METHODS: usize = 1024;
-
-/// A66's buckets for latencies, in seconds.
-pub(crate) fn latency_buckets() -> Vec<f64> {
-    vec![
-        0.0, 0.00001, 0.00005, 0.0001, 0.0003, 0.0006, 0.0008, 0.001, 0.002, 0.003, 0.004, 0.005,
-        0.006, 0.008, 0.01, 0.013, 0.016, 0.02, 0.025, 0.03, 0.04, 0.05, 0.065, 0.08, 0.1, 0.13,
-        0.16, 0.2, 0.25, 0.3, 0.4, 0.5, 0.65, 0.8, 1.0, 2.0, 5.0, 10.0, 20.0, 50.0, 100.0,
-    ]
-}
+/// A66's buckets for sizes, in bytes.
+pub(crate) const SIZE_BUCKETS: &[u64] = &[
+    0, 1024, 2048, 4096, 16384, 65536, 262144, 1048576, 4194304, 16777216, 67108864, 268435456,
+    1073741824, 4294967296,
+];
 
 /// A96's buckets for the retries and hedges of a call.
-pub(crate) fn retry_buckets() -> Vec<f64> {
-    vec![1.0, 2.0, 3.0, 4.0, 5.0]
-}
+pub(crate) const RETRY_BUCKETS: &[u64] = &[1, 2, 3, 4, 5];
 
 /// A96's buckets for the transparent retries of a call.
-pub(crate) fn transparent_retry_buckets() -> Vec<f64> {
-    vec![1.0, 2.0, 3.0, 4.0, 5.0, 10.0]
-}
-
-/// A66's buckets for sizes, in bytes.
-pub(crate) fn size_buckets() -> Vec<f64> {
-    vec![
-        0.0,
-        1024.0,
-        2048.0,
-        4096.0,
-        16384.0,
-        65536.0,
-        262144.0,
-        1048576.0,
-        4194304.0,
-        16777216.0,
-        67108864.0,
-        268435456.0,
-        1073741824.0,
-        4294967296.0,
-    ]
-}
+pub(crate) const TRANSPARENT_RETRY_BUCKETS: &[u64] = &[1, 2, 3, 4, 5, 10];
 
 /// The `grpc.status` attribute of `code`.
 pub(crate) fn status(code: Code) -> KeyValue {
@@ -102,12 +106,6 @@ pub(crate) fn code_name(code: Code) -> &'static str {
     }
 }
 
-/// The `grpc.method` of calls to methods that aren't registered: generic
-/// calls on the client, unknown methods on the server (gRFC A66).
-pub(crate) fn other_method() -> KeyValue {
-    KeyValue::new(METHOD, "other")
-}
-
 /// `target` in the canonical form gRFC A66 asks for, `scheme://[authority]/path`:
 /// a target without a scheme gets the default `dns:///`.
 pub(crate) fn canonical_target(target: String) -> String {
@@ -115,29 +113,6 @@ pub(crate) fn canonical_target(target: String) -> String {
         target
     } else {
         format!("dns:///{target}")
-    }
-}
-
-/// The `grpc.method` values one slot has seen, so that each call clones a
-/// pointer instead of copying its method name.
-#[derive(Debug, Default)]
-pub(crate) struct Methods(RefCell<HashMap<Box<str>, StringValue>>);
-
-impl Methods {
-    /// The `grpc.method` attribute of `path` (`/package.Service/Method`).
-    pub(crate) fn get(&self, path: &str) -> KeyValue {
-        let name = path.strip_prefix('/').unwrap_or(path);
-        let mut methods = self.0.borrow_mut();
-        let value = match methods.get(name) {
-            Some(value) => value.clone(),
-            None if methods.len() < MAX_METHODS => {
-                let value = StringValue::from(Arc::<str>::from(name));
-                methods.insert(name.into(), value.clone());
-                value
-            }
-            None => StringValue::from("other"),
-        };
-        KeyValue::new(METHOD, value)
     }
 }
 

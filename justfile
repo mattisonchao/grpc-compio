@@ -47,7 +47,8 @@ fmt-check:
 build:
     cargo build --workspace --all-targets $(scripts/dev/features.sh)
 
-# Type-check everything with the default features (as the MSRV job does).
+# Type-check everything with the default features (the msrv job does it per
+# Rust version: `msrv-check` and `msrv-check-1-99`).
 check-default:
     cargo check --workspace --all-targets
 
@@ -55,6 +56,32 @@ check-default:
 sim-check-default:
     RUSTFLAGS="{{sim_flags}}" CARGO_TARGET_DIR=target/sim \
         cargo check --workspace --all-targets --features {{sim_features}}
+
+# The crates that need Rust 1.99: grpc-compio-otel (nanometer needs it) and
+# the unpublished crates that use it. The rest of the workspace builds on
+# 1.95, the workspace's rust-version; the msrv job checks each set on its own
+# version, so neither forces the other's.
+msrv_1_99 := "grpc-compio-otel grpc-compio-interop grpc-compio-sim-e2e"
+
+# `check-default` and `sim-check-default` without the crates of `msrv_1_99`:
+# what the msrv job runs on 1.95.
+msrv-check:
+    cargo check --workspace --all-targets $(printf -- '--exclude %s ' {{msrv_1_99}})
+    RUSTFLAGS="{{sim_flags}}" CARGO_TARGET_DIR=target/sim \
+        cargo check --workspace --all-targets --features {{sim_features}} $(printf -- '--exclude %s ' {{msrv_1_99}})
+
+# The same for the crates of `msrv_1_99` alone: what the msrv job runs on 1.99.
+msrv-check-1-99:
+    cargo check --all-targets $(printf -- '-p %s ' {{msrv_1_99}})
+    RUSTFLAGS="{{sim_flags}}" CARGO_TARGET_DIR=target/sim \
+        cargo check --all-targets --features {{sim_features}} $(printf -- '-p %s ' {{msrv_1_99}})
+
+# grpc-compio-otel's histogram tests and `HistogramCollector`, in their own
+# workspace with the patched OpenTelemetry SDK (tests/otel-histograms): lint,
+# then test. CI's otel-histograms job runs it on 1.99.
+otel-histograms *args:
+    cargo clippy --manifest-path tests/otel-histograms/Cargo.toml --all-targets -- -D warnings
+    cargo test --manifest-path tests/otel-histograms/Cargo.toml {{args}}
 
 # Lint with clippy, warnings as errors.
 lint:

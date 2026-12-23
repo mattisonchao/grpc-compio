@@ -1,112 +1,118 @@
 //! Server metrics: the server side of [`OtelObserver`](crate::OtelObserver),
 //! recording A66's `grpc.server.*` instruments and the server's overload
-//! counters.
+//! counters into this slot's nanometer handles.
 
-use std::cell::Cell;
+use std::cell::{Cell, OnceCell};
 use std::rc::Rc;
 use std::time::Duration;
 
-use grpc_compio::Status;
 use grpc_compio::service::{CallInfo, OverloadEvent};
+use grpc_compio::{Code, Status};
+use nanometer::{CounterDef, HistogramDef, LatencyDef, LocalCounter, LocalHistogram, LocalLatency};
 use opentelemetry::KeyValue;
-use opentelemetry::metrics::{Counter, Histogram, Meter};
 
-use crate::attributes::{self, Methods};
+use crate::attributes::{self, SIZE_BUCKETS};
+use crate::series::{self, Cache, Interner};
 
-#[derive(Debug)]
+const STARTED: CounterDef = CounterDef::new("grpc.server.call.started")
+    .unit("{call}")
+    .description("The total number of RPCs started, including those that have not completed.");
+const DURATION: LatencyDef = LatencyDef::new("grpc.server.call.duration")
+    .description("End-to-end time an RPC takes from the server transport's perspective.");
+const SENT: HistogramDef = HistogramDef::new("grpc.server.call.sent_total_compressed_message_size")
+    .unit("By")
+    .description("Compressed message bytes sent per RPC, without gRPC or transport framing.")
+    .buckets(SIZE_BUCKETS);
+const RCVD: HistogramDef = HistogramDef::new("grpc.server.call.rcvd_total_compressed_message_size")
+    .unit("By")
+    .description("Compressed message bytes received per RPC, without gRPC or transport framing.")
+    .buckets(SIZE_BUCKETS);
+const REFUSED: CounterDef = CounterDef::new("grpc_compio.server.connection.refused")
+    .unit("{connection}")
+    .description("Connections closed at accept: their slot served its most connections.");
+const QUEUED: CounterDef = CounterDef::new("grpc_compio.server.call.queued")
+    .unit("{call}")
+    .description("Calls that waited behind their connection's concurrency limit.");
+const SHED: CounterDef = CounterDef::new("grpc_compio.server.call.shed")
+    .unit("{call}")
+    .description("Calls shed with RESOURCE_EXHAUSTED by overload protection.");
+const OVER_BUDGET: CounterDef = CounterDef::new("grpc_compio.server.call.over_memory_budget")
+    .unit("{call}")
+    .description(
+        "Calls shed or failed with RESOURCE_EXHAUSTED past their slot's memory budget for request messages.",
+    );
+const QUEUED_CANCELLED: CounterDef = CounterDef::new("grpc_compio.server.call.queued_cancelled")
+    .unit("{call}")
+    .description(
+        "Calls the client cancelled while they waited behind their connection's concurrency limit.",
+    );
+
+/// What a call records as it ends, for one method and status.
+struct Ended {
+    duration: LocalLatency,
+    sent: LocalHistogram,
+    rcvd: LocalHistogram,
+}
+
+/// One server observer's handles: one slot's.
 pub(crate) struct Instruments {
-    started: Counter<u64>,
-    duration: Histogram<f64>,
-    sent: Histogram<u64>,
-    rcvd: Histogram<u64>,
-    refused: Counter<u64>,
-    queued: Counter<u64>,
-    shed: Counter<u64>,
-    over_budget: Counter<u64>,
-    queued_cancelled: Counter<u64>,
-    methods: Methods,
+    meter: nanometer::Meter,
+    /// `grpc.slot`, when the observer records it.
+    slot: Option<KeyValue>,
+    methods: Interner,
+    started: Cache<u32, LocalCounter>,
+    ended: Cache<(u32, Code), Ended>,
+    /// The overload counters, made on their first event.
+    overload: [OnceCell<LocalCounter>; 5],
+}
+
+impl std::fmt::Debug for Instruments {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Instruments")
+            .field("slot", &self.slot)
+            .finish_non_exhaustive()
+    }
 }
 
 impl Instruments {
-    /// The server instruments of `meter`.
-    pub(crate) fn new(meter: &Meter) -> Self {
-        let sizes = |name, description| {
-            meter
-                .u64_histogram(name)
-                .with_description(description)
-                .with_unit("By")
-                .with_boundaries(attributes::size_buckets())
-                .build()
-        };
-        let calls = |name, description| {
-            meter
-                .u64_counter(name)
-                .with_description(description)
-                .with_unit("{call}")
-                .build()
-        };
+    /// The server handles of `meter`, with `slot` as `grpc.slot` when given.
+    pub(crate) fn new(meter: nanometer::Meter, slot: Option<KeyValue>) -> Self {
         Instruments {
-            started: meter
-                .u64_counter("grpc.server.call.started")
-                .with_description(
-                    "The total number of RPCs started, including those that have not completed.",
-                )
-                .with_unit("{call}")
-                .build(),
-            duration: meter
-                .f64_histogram("grpc.server.call.duration")
-                .with_description(
-                    "End-to-end time an RPC takes from the server transport's perspective.",
-                )
-                .with_unit("s")
-                .with_boundaries(attributes::latency_buckets())
-                .build(),
-            sent: sizes(
-                "grpc.server.call.sent_total_compressed_message_size",
-                "Compressed message bytes sent per RPC, without gRPC or transport framing.",
-            ),
-            rcvd: sizes(
-                "grpc.server.call.rcvd_total_compressed_message_size",
-                "Compressed message bytes received per RPC, without gRPC or transport framing.",
-            ),
-            refused: meter
-                .u64_counter("grpc_compio.server.connection.refused")
-                .with_description(
-                    "Connections closed at accept: their slot served its most connections.",
-                )
-                .with_unit("{connection}")
-                .build(),
-            queued: calls(
-                "grpc_compio.server.call.queued",
-                "Calls that waited behind their connection's concurrency limit.",
-            ),
-            shed: calls(
-                "grpc_compio.server.call.shed",
-                "Calls shed with RESOURCE_EXHAUSTED by overload protection.",
-            ),
-            over_budget: calls(
-                "grpc_compio.server.call.over_memory_budget",
-                "Calls shed or failed with RESOURCE_EXHAUSTED past their slot's memory budget for request messages.",
-            ),
-            queued_cancelled: calls(
-                "grpc_compio.server.call.queued_cancelled",
-                "Calls the client cancelled while they waited behind their connection's concurrency limit.",
-            ),
-            methods: Methods::default(),
+            meter,
+            slot,
+            methods: Interner::default(),
+            started: Cache::default(),
+            ended: Cache::default(),
+            overload: Default::default(),
         }
+    }
+
+    /// The same meter's handles, recording `slot` as `grpc.slot`.
+    pub(crate) fn with_slot(&self, slot: KeyValue) -> Self {
+        Instruments::new(self.meter.clone(), Some(slot))
+    }
+
+    /// The attributes of a series: `extra` (or the overflow attribute),
+    /// then `grpc.slot` when recorded.
+    fn attributes(&self, extra: Option<Vec<KeyValue>>) -> Vec<KeyValue> {
+        let mut attributes = extra.unwrap_or_else(|| series::overflow().into());
+        attributes.extend(self.slot.clone());
+        attributes
     }
 
     /// Counts what the server's overload protection did.
     pub(crate) fn overload(&self, event: OverloadEvent) {
-        let counter = match event {
-            OverloadEvent::ConnectionRefused { .. } => &self.refused,
-            OverloadEvent::CallQueued { .. } => &self.queued,
-            OverloadEvent::CallShed { .. } => &self.shed,
-            OverloadEvent::CallOverMemoryBudget { .. } => &self.over_budget,
-            OverloadEvent::QueuedCallCancelled { .. } => &self.queued_cancelled,
+        let (i, def) = match event {
+            OverloadEvent::ConnectionRefused { .. } => (0, REFUSED),
+            OverloadEvent::CallQueued { .. } => (1, QUEUED),
+            OverloadEvent::CallShed { .. } => (2, SHED),
+            OverloadEvent::CallOverMemoryBudget { .. } => (3, OVER_BUDGET),
+            OverloadEvent::QueuedCallCancelled { .. } => (4, QUEUED_CANCELLED),
             _ => return, // coverage: unreachable (no other event; non_exhaustive)
         };
-        counter.add(1, &[]);
+        self.overload[i]
+            .get_or_init(|| self.meter.counter(def, &[]))
+            .add(1);
     }
 }
 
@@ -114,9 +120,7 @@ impl Instruments {
 #[derive(Debug)]
 pub(crate) struct ServerSpan {
     instruments: Rc<Instruments>,
-    method: KeyValue,
-    /// `grpc.slot`, when the observer records it.
-    slot: Option<KeyValue>,
+    method: u32,
     sent: Cell<u64>,
     received: Cell<u64>,
 }
@@ -126,21 +130,24 @@ impl ServerSpan {
         instruments: &Rc<Instruments>,
         call: &CallInfo<'_>,
         all_methods: bool,
-        slot: Option<KeyValue>,
     ) -> Self {
         let method = if all_methods || call.call_type().is_some() {
-            instruments.methods.get(call.path())
+            instruments.methods.method_id(call.path())
         } else {
-            attributes::other_method()
+            series::OTHER_METHOD
         };
-        match &slot {
-            Some(slot) => instruments.started.add(1, &[method.clone(), slot.clone()]),
-            None => instruments.started.add(1, std::slice::from_ref(&method)),
-        }
+        let i = instruments;
+        i.started.with(
+            Some(method),
+            |key| {
+                let method = key.map(|&m| vec![i.methods.method(m)]);
+                i.meter.counter(STARTED, &i.attributes(method))
+            },
+            |started| started.add(1),
+        );
         ServerSpan {
             instruments: instruments.clone(),
             method,
-            slot,
             sent: Cell::new(0),
             received: Cell::new(0),
         }
@@ -155,18 +162,24 @@ impl ServerSpan {
     }
 
     pub(crate) fn end(self, status: &Status, elapsed: Duration) {
-        let status = attributes::status(status.code());
-        let record = |attributes: &[KeyValue]| {
-            let instruments = &self.instruments;
-            instruments
-                .duration
-                .record(elapsed.as_secs_f64(), attributes);
-            instruments.sent.record(self.sent.get(), attributes);
-            instruments.rcvd.record(self.received.get(), attributes);
-        };
-        match &self.slot {
-            Some(slot) => record(&[self.method.clone(), status, slot.clone()]),
-            None => record(&[self.method.clone(), status]),
-        }
+        let i = &self.instruments;
+        i.ended.with(
+            Some((self.method, status.code())),
+            |key| {
+                let extra =
+                    key.map(|&(m, code)| vec![i.methods.method(m), attributes::status(code)]);
+                let attributes = i.attributes(extra);
+                Ended {
+                    duration: i.meter.latency(DURATION, &attributes),
+                    sent: i.meter.histogram(SENT, &attributes),
+                    rcvd: i.meter.histogram(RCVD, &attributes),
+                }
+            },
+            |ended| {
+                ended.duration.record(elapsed);
+                ended.sent.record(self.sent.get());
+                ended.rcvd.record(self.received.get());
+            },
+        );
     }
 }

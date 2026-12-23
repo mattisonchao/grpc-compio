@@ -322,7 +322,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 .http3_only(http3_only)
                 .max_concurrent_streams((max_streams > 0).then_some(max_streams));
             if let Some(metrics) = &metrics {
-                server = server.observer(OtelObserver::new(&metrics.meter()));
+                server = server.observer(OtelObserver::new(metrics.provider()));
             }
             if let Some(tls) = &tls {
                 server = server.tls_config(tls.clone())?;

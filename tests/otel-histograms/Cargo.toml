@@ -1,0 +1,44 @@
+# The tests of grpc-compio-otel's histograms and of `HistogramCollector`.
+# nanometer exports histograms through an OpenTelemetry SDK with
+# `MetricProducer`, which no SDK release has yet (opentelemetry-rust#3802),
+# so this workspace patches the SDK for itself: the main workspace stays on
+# the crates.io SDK, and the root Cargo.toml excludes this directory.
+# `just otel-histograms` runs it; so does CI's otel-histograms job.
+
+[workspace]
+resolver = "3"
+members = ["."]
+
+[package]
+name = "grpc-compio-otel-histograms"
+description = "grpc-compio-otel's histogram tests, against the patched OpenTelemetry SDK (not published)"
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.99"
+license = "Apache-2.0"
+publish = false
+
+[dependencies]
+
+[dev-dependencies]
+bytes = "1"
+futures-util = { version = "0.3", default-features = false, features = ["std", "alloc"] }
+grpc-compio = { path = "../../crates/grpc-compio", features = ["default", "gzip"] }
+grpc-compio-otel = { path = "../../crates/grpc-compio-otel" }
+h2 = "0.4.21"
+http = "1"
+nanometer = { version = "0.2", features = ["sdk"] }
+opentelemetry = { version = "=0.33.1", default-features = false, features = ["metrics"] }
+opentelemetry_sdk = { version = "=0.33.1", default-features = false, features = ["metrics", "experimental_metrics_custom_reader", "experimental_metrics_producer"] }
+prost = "0.14"
+serde_json = "1"
+
+# Both crates, from the branch upstream PR #3802 comes from: patching only the
+# SDK would pull in a second copy of the API crate.
+[patch.crates-io]
+opentelemetry = { git = "https://github.com/merlimat/opentelemetry-rust", branch = "metric-producer-0.33.1" }
+opentelemetry_sdk = { git = "https://github.com/merlimat/opentelemetry-rust", branch = "metric-producer-0.33.1" }
+
+[lints.rust]
+unsafe_code = "deny"
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(compio_sim)", "cfg(otel_histograms)"] }

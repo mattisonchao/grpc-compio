@@ -4,10 +4,11 @@
 #![allow(dead_code)]
 
 use std::cell::RefCell;
+use std::collections::HashMap;
 use std::future::poll_fn;
 use std::net::SocketAddr;
 use std::rc::Rc;
-use std::sync::{Arc, Weak};
+use std::sync::{Arc, OnceLock, Weak};
 use std::task::{Poll, Waker};
 use std::time::Duration;
 
@@ -18,7 +19,6 @@ use grpc_compio::server::{Listener, ListenerOptions, Server};
 use grpc_compio::service::CallType;
 use grpc_compio::transport::Error;
 use grpc_compio::{Response, Status, rt};
-use opentelemetry::metrics::{Meter, MeterProvider};
 use opentelemetry_sdk::error::OTelSdkResult;
 use opentelemetry_sdk::metrics::data::{AggregatedMetrics, MetricData, ResourceMetrics};
 use opentelemetry_sdk::metrics::reader::MetricReader;
@@ -185,7 +185,14 @@ pub async fn start(server: Server) -> Running {
 pub struct Metrics {
     provider: SdkMeterProvider,
     reader: Reader,
+    /// For the shared pipeline ([`Metrics::shared`]): the points recorded
+    /// before this test, and the lock that runs this binary's tests on it
+    /// one at a time.
+    shared: Option<Baseline>,
 }
+
+/// Cumulative points by metric name and attributes.
+type Baseline = HashMap<(String, Vec<(String, String)>), Point>;
 
 /// A manual reader the test keeps a handle to.
 #[derive(Debug, Clone)]
@@ -221,6 +228,8 @@ pub struct Point {
     pub value: u64,
     pub count: u64,
     pub sum: f64,
+    /// A gauge's value is read as it is, never as a difference.
+    gauge: bool,
 }
 
 impl Point {
@@ -232,23 +241,72 @@ impl Point {
 }
 
 impl Metrics {
+    /// A pipeline of its own, for `OtelMetrics`, whose instruments belong
+    /// to the provider they are built from.
     pub fn new() -> Self {
-        let reader = Reader(Arc::new(ManualReader::builder().build()));
-        let provider = SdkMeterProvider::builder()
-            .with_reader(reader.clone())
-            .build();
-        Metrics { provider, reader }
+        let (provider, reader) = pipeline();
+        Metrics {
+            provider,
+            reader,
+            shared: None,
+        }
     }
 
-    pub fn meter(&self) -> Meter {
-        self.provider.meter("grpc-compio-otel-test")
+    /// The pipeline every test of this binary shares, for the observers:
+    /// nanometer's metrics are process-wide, and export through the first
+    /// provider that made them. The tests on it run one at a time, and
+    /// read counters and histograms as what changed since they started.
+    pub fn shared() -> Self {
+        static SHARED: OnceLock<(SdkMeterProvider, Reader)> = OnceLock::new();
+        one_at_a_time::acquire();
+        let (provider, reader) = SHARED.get_or_init(pipeline).clone();
+        let mut metrics = Metrics {
+            provider,
+            reader,
+            shared: None,
+        };
+        let baseline = all_points(&metrics.collect())
+            .into_iter()
+            .map(|(name, p)| ((name, p.attributes.clone()), p))
+            .collect();
+        metrics.shared = Some(baseline);
+        metrics
     }
 
-    /// Every point of the instrument `name`, as of now.
-    pub fn points(&self, name: &str) -> Vec<Point> {
+    /// The provider the observers and recorders under test are built from.
+    pub fn provider(&self) -> &SdkMeterProvider {
+        &self.provider
+    }
+
+    /// Everything recorded so far.
+    pub fn collect(&self) -> ResourceMetrics {
         let mut collected = ResourceMetrics::default();
         self.reader.collect(&mut collected).unwrap();
-        points(&collected, name)
+        collected
+    }
+
+    /// Every point of the instrument `name`, as of now: on the shared
+    /// pipeline, what changed since the test started.
+    pub fn points(&self, name: &str) -> Vec<Point> {
+        let points = points(&self.collect(), name);
+        let Some(baseline) = &self.shared else {
+            return points;
+        };
+        points
+            .into_iter()
+            .filter_map(|mut p| {
+                if p.gauge {
+                    return Some(p);
+                }
+                let Some(before) = baseline.get(&(name.to_owned(), p.attributes.clone())) else {
+                    return Some(p);
+                };
+                p.value -= before.value;
+                p.count -= before.count;
+                p.sum -= before.sum;
+                (p.value != 0 || p.count != 0).then_some(p)
+            })
+            .collect()
     }
 
     /// The unit of the instrument `name`.
@@ -303,8 +361,42 @@ impl Metrics {
 
 impl Drop for Metrics {
     fn drop(&mut self) {
-        let _ = self.provider.shutdown();
+        if self.shared.is_none() {
+            let _ = self.provider.shutdown();
+        } else {
+            one_at_a_time::release();
+        }
     }
+}
+
+/// A provider and the manual reader it collects through; with the
+/// patched SDK (tests/otel-histograms), nanometer's histograms too.
+fn pipeline() -> (SdkMeterProvider, Reader) {
+    let builder = ManualReader::builder();
+    #[cfg(otel_histograms)]
+    let builder = builder.with_producer(nanometer::Producer::new());
+    let reader = Reader(Arc::new(builder.build()));
+    let provider = SdkMeterProvider::builder()
+        .with_reader(reader.clone())
+        .build();
+    (provider, reader)
+}
+
+/// Every point of every metric, with its metric's name.
+fn all_points(metrics: &ResourceMetrics) -> Vec<(String, Point)> {
+    let names: std::collections::BTreeSet<String> = metrics
+        .scope_metrics()
+        .flat_map(|scope| scope.metrics())
+        .map(|m| m.name().to_owned())
+        .collect();
+    names
+        .into_iter()
+        .flat_map(|name| {
+            points(metrics, &name)
+                .into_iter()
+                .map(move |p| (name.clone(), p))
+        })
+        .collect()
 }
 
 fn points(metrics: &ResourceMetrics, name: &str) -> Vec<Point> {
@@ -326,6 +418,7 @@ fn points(metrics: &ResourceMetrics, name: &str) -> Vec<Point> {
                             value: p.value(),
                             count: 0,
                             sum: 0.0,
+                            gauge: false,
                         });
                     }
                 }
@@ -336,6 +429,7 @@ fn points(metrics: &ResourceMetrics, name: &str) -> Vec<Point> {
                             value: 0,
                             count: p.count(),
                             sum: p.sum() as f64,
+                            gauge: false,
                         });
                     }
                 }
@@ -346,6 +440,7 @@ fn points(metrics: &ResourceMetrics, name: &str) -> Vec<Point> {
                             value: 0,
                             count: p.count(),
                             sum: p.sum(),
+                            gauge: false,
                         });
                     }
                 }
@@ -356,6 +451,7 @@ fn points(metrics: &ResourceMetrics, name: &str) -> Vec<Point> {
                             value: u64::try_from(p.value()).expect("a non-negative sum"),
                             count: 0,
                             sum: 0.0,
+                            gauge: false,
                         });
                     }
                 }
@@ -366,6 +462,7 @@ fn points(metrics: &ResourceMetrics, name: &str) -> Vec<Point> {
                             value: p.value(),
                             count: 0,
                             sum: 0.0,
+                            gauge: true,
                         });
                     }
                 }
@@ -376,6 +473,7 @@ fn points(metrics: &ResourceMetrics, name: &str) -> Vec<Point> {
                             value: u64::try_from(p.value()).expect("a gauge of counts"),
                             count: 0,
                             sum: 0.0,
+                            gauge: true,
                         });
                     }
                 }
@@ -432,4 +530,64 @@ pub async fn refuse_first() -> SocketAddr {
     })
     .detach();
     addr
+}
+
+/// The lock that runs the tests on the shared pipeline one at a time. A
+/// test holds it from `Metrics::shared` until its `Metrics` drops, or until
+/// its thread ends: a test that panics inside `rt::test` may never drop its
+/// future, and the next test must not wait for it forever.
+mod one_at_a_time {
+    use std::cell::Cell;
+    // Tests are threads of one process; this is test code, not the call path.
+    #[allow(clippy::disallowed_types)]
+    use std::sync::{Condvar, Mutex};
+
+    #[allow(clippy::disallowed_types)]
+    static BUSY: Mutex<bool> = Mutex::new(false);
+    static FREE: Condvar = Condvar::new();
+
+    /// Whether this thread holds the lock; releases it when the thread ends.
+    struct Held(Cell<bool>);
+
+    impl Drop for Held {
+        fn drop(&mut self) {
+            if self.0.get() {
+                unlock();
+            }
+        }
+    }
+
+    thread_local! {
+        static HELD: Held = const { Held(Cell::new(false)) };
+    }
+
+    pub fn acquire() {
+        assert!(
+            !HELD.with(|held| held.0.get()),
+            "Metrics::shared twice in one test: drop the first one before"
+        );
+        let mut busy = BUSY
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        while *busy {
+            busy = FREE
+                .wait(busy)
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+        }
+        *busy = true;
+        HELD.with(|held| held.0.set(true));
+    }
+
+    pub fn release() {
+        if HELD.with(|held| held.0.replace(false)) {
+            unlock();
+        }
+    }
+
+    fn unlock() {
+        *BUSY
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = false;
+        FREE.notify_one();
+    }
 }

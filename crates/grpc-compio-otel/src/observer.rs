@@ -6,9 +6,9 @@ use grpc_compio::Status;
 use grpc_compio::client::RetryStats;
 use grpc_compio::server::SlotContext;
 use grpc_compio::service::{CallInfo, CallObserver, CallSpan, OverloadEvent};
-use opentelemetry::KeyValue;
-use opentelemetry::metrics::Meter;
+use opentelemetry::metrics::MeterProvider;
 
+use crate::attributes;
 use crate::client::{self, ClientSpan, Enabled};
 use crate::per_slot::slot_attribute;
 use crate::server::{self, ServerSpan};
@@ -119,20 +119,24 @@ use crate::server::{self, ServerSpan};
 ///
 /// # Building one
 ///
-/// Build one per slot (it is `!Send`, as channels are), from a [`Meter`]
-/// shared by all slots:
+/// Build one per slot (it is `!Send`, as channels are), from the one
+/// [`MeterProvider`] of the process: nanometer's metrics are process-wide
+/// and export through the provider that made them first. The handles are
+/// the slot's own, made on a series' first call; the histograms are
+/// exported only through an SDK with `MetricProducer` (see the crate docs),
+/// and the durations have nanometer's latency buckets, not A66's:
 ///
 /// ```no_run
 /// use grpc_compio::client::{Endpoint, Grpc};
 /// use grpc_compio::server::Server;
 /// use grpc_compio_otel::OtelObserver;
 ///
-/// let meter = opentelemetry::global::meter("grpc-compio");
-/// let server = Server::builder().observer(OtelObserver::new(&meter));
+/// let provider = opentelemetry::global::meter_provider();
+/// let server = Server::builder().observer(OtelObserver::new(&*provider));
 ///
 /// let channel = Endpoint::from_static("http://[::1]:50051")
 ///     .connect_lazy()
-///     .observer(OtelObserver::client(&meter, "dns:///[::1]:50051"));
+///     .observer(OtelObserver::client(&*provider, "dns:///[::1]:50051"));
 /// let client = Grpc::new(channel);
 /// ```
 ///
@@ -143,8 +147,6 @@ use crate::server::{self, ServerSpan};
 pub struct OtelObserver {
     side: Side,
     all_methods: bool,
-    /// The `grpc.slot` attribute of a server's call metrics, when asked for.
-    slot: Option<KeyValue>,
     enabled: Enabled,
 }
 
@@ -165,23 +167,25 @@ impl fmt::Debug for OtelObserver {
 }
 
 impl OtelObserver {
-    /// A server observer, recording into instruments of `meter`.
-    pub fn new(meter: &Meter) -> Self {
+    /// A server observer, recording into instruments of `provider`'s
+    /// `grpc-compio` meter.
+    pub fn new<P: MeterProvider + ?Sized>(provider: &P) -> Self {
+        let meter = attributes::nano_meter(provider);
         OtelObserver {
-            side: Side::Server(Rc::new(server::Instruments::new(meter))),
+            side: Side::Server(Rc::new(server::Instruments::new(meter, None))),
             all_methods: false,
-            slot: None,
             enabled: Enabled::default(),
         }
     }
 
-    /// A client observer, recording into instruments of `meter` with
-    /// `grpc.target` set to `target` (made canonical).
-    pub fn client(meter: &Meter, target: impl Into<String>) -> Self {
+    /// A client observer, recording into instruments of `provider`'s
+    /// `grpc-compio` meter, with `grpc.target` set to `target` (made
+    /// canonical).
+    pub fn client<P: MeterProvider + ?Sized>(provider: &P, target: impl Into<String>) -> Self {
+        let meter = attributes::nano_meter(provider);
         OtelObserver {
             side: Side::Client(Rc::new(client::Instruments::new(meter, target.into()))),
             all_methods: false,
-            slot: None,
             enabled: Enabled::default(),
         }
     }
@@ -201,7 +205,10 @@ impl OtelObserver {
     /// one series per slot (sum them in the query for one per method).
     /// Off by default. A client observer ignores it.
     pub fn slot<M>(mut self, slot: &SlotContext<M>) -> Self {
-        self.slot = Some(slot_attribute(slot.id()));
+        if let Side::Server(instruments) = &self.side {
+            let instruments = instruments.with_slot(slot_attribute(slot.id()));
+            self.side = Side::Server(Rc::new(instruments));
+        }
         self
     }
 
@@ -214,8 +221,8 @@ impl OtelObserver {
     /// ```
     /// use grpc_compio_otel::OtelObserver;
     ///
-    /// let meter = opentelemetry::global::meter("grpc-compio");
-    /// let observer = OtelObserver::client(&meter, "dns:///[::1]:50051").enable_metrics([
+    /// let provider = opentelemetry::global::meter_provider();
+    /// let observer = OtelObserver::client(&*provider, "dns:///[::1]:50051").enable_metrics([
     ///     "grpc.client.call.retries",
     ///     "grpc.client.call.transparent_retries",
     ///     "grpc.client.call.hedges",
@@ -255,12 +262,9 @@ impl CallObserver for OtelObserver {
 
     fn on_start(&self, call: &CallInfo<'_>) -> OtelSpan {
         OtelSpan(match &self.side {
-            Side::Server(instruments) => SpanSide::Server(ServerSpan::start(
-                instruments,
-                call,
-                self.all_methods,
-                self.slot.clone(),
-            )),
+            Side::Server(instruments) => {
+                SpanSide::Server(ServerSpan::start(instruments, call, self.all_methods))
+            }
             Side::Client(instruments) => SpanSide::Client(ClientSpan::start(
                 instruments,
                 call,

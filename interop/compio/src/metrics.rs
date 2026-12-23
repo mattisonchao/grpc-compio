@@ -13,7 +13,6 @@ use std::collections::BTreeSet;
 use std::path::Path;
 
 use opentelemetry::KeyValue;
-use opentelemetry::metrics::{Meter, MeterProvider};
 use opentelemetry_sdk::metrics::data::{AggregatedMetrics, Metric, MetricData};
 use opentelemetry_sdk::metrics::{InMemoryMetricExporter, PeriodicReader, SdkMeterProvider};
 
@@ -39,9 +38,9 @@ impl Metrics {
         Metrics { provider, exporter }
     }
 
-    /// The meter grpc-compio-otel's instruments are made with.
-    pub fn meter(&self) -> Meter {
-        self.provider.meter("grpc-compio-interop")
+    /// The provider grpc-compio-otel's instruments are made with.
+    pub fn provider(&self) -> &SdkMeterProvider {
+        &self.provider
     }
 
     /// The data points recorded so far, one line each.

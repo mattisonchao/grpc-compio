@@ -44,6 +44,7 @@ mod metrics;
 mod observer;
 mod per_slot;
 mod propagator;
+mod series;
 mod server;
 
 pub use self::metrics::{OtelMetrics, OtelMetricsBuilder};

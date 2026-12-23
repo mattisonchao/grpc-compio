@@ -16,19 +16,19 @@ use grpc_compio_otel::{OtelMetrics, OtelObserver};
 #[test]
 fn per_slot_call_metrics_and_slot_metrics() {
     rt::test(|| async {
-        let metrics = Metrics::new();
-        let meter = metrics.meter();
+        let metrics = Metrics::shared();
+        let provider = metrics.provider().clone();
         let any: SocketAddr = "127.0.0.1:0".parse().unwrap();
         let slots = Slots::new("api", 2)
             .cpus(Cpus::Pack)
             .add_server(move |slot| {
-                let observer = OtelObserver::new(&meter).slot(&slot);
+                let observer = OtelObserver::new(&provider).slot(&slot);
                 let mut server = Server::builder().listen(any).observer(observer);
                 server.add_service(Svc)
             })
             .serve();
         slots.ready().await.unwrap();
-        let recorder = OtelMetrics::builder().build(&metrics.meter());
+        let recorder = OtelMetrics::builder().build(metrics.provider());
         recorder.per_slot(slots.stats());
         let client = Client::new(
             Endpoint::from_shared(format!("http://{}", slots.local_addrs()[0]))
@@ -44,8 +44,6 @@ fn per_slot_call_metrics_and_slot_metrics() {
 
         // The call metrics carry the slot that ran each call.
         let echo = [("grpc.method", "test.Svc/Echo")];
-        let (count, _) = metrics.settle("grpc.server.call.duration", &echo, 4).await;
-        assert_eq!(count, 4);
         let started = metrics.matching("grpc.server.call.started", &echo);
         assert_eq!(started.iter().map(|p| p.value).sum::<u64>(), 4);
         for p in started {
@@ -95,7 +93,7 @@ fn unpinned_slots_name_no_cpu() {
             .serve();
         slots.ready().await.unwrap();
         OtelMetrics::builder()
-            .build(&metrics.meter())
+            .build(metrics.provider())
             .per_slot(slots.stats());
         let info = metrics.points("grpc.slot.info");
         assert_eq!(info.len(), 1, "{info:?}");

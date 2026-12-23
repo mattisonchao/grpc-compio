@@ -1,3 +1,5 @@
+use opentelemetry::metrics::MeterProvider;
+
 use super::*;
 
 #[test]
@@ -24,7 +26,8 @@ fn names_follow_the_prometheus_exporters() {
 fn recorded_points_become_sorted_lines() {
     let metrics = Metrics::new();
     let counter = metrics
-        .meter()
+        .provider()
+        .meter("grpc-compio-interop")
         .u64_counter("grpc.server.call.started")
         .with_unit("{call}")
         .build();

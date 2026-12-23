@@ -4,7 +4,8 @@ description = "OpenTelemetry metrics and trace propagation for grpc-compio serve
 readme = "README.md"
 version.workspace = true
 edition.workspace = true
-rust-version.workspace = true
+# What nanometer needs; the rest of the workspace builds on 1.95.
+rust-version = "1.99"
 license.workspace = true
 repository.workspace = true
 keywords = ["grpc", "opentelemetry", "metrics", "compio"]
@@ -17,6 +18,8 @@ rustdoc-args = ["--cfg", "docsrs"]
 [dependencies]
 grpc-compio = { workspace = true, features = ["client", "server"] }
 opentelemetry = { workspace = true, features = ["metrics", "trace"] }
+nanometer.workspace = true
+quanta.workspace = true
 tracing.workspace = true
 tracing-opentelemetry.workspace = true
 
@@ -30,7 +33,7 @@ http.workspace = true
 opentelemetry_sdk = { workspace = true, features = ["metrics", "experimental_metrics_custom_reader", "trace", "testing"] }
 tracing-subscriber = { workspace = true, features = ["registry", "std"] }
 prost.workspace = true
-serde_json.workspace = true
 
 [lints]
 workspace = true
+

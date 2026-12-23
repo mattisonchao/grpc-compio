@@ -17,6 +17,7 @@ use std::future::Future;
 use std::net::{SocketAddr, ToSocketAddrs};
 use std::pin::pin;
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use futures_channel::mpsc;
@@ -43,7 +44,7 @@ use grpc_compio_interop::{Flags, payload};
 use grpc_compio_orca::OrcaLoadReport;
 use grpc_compio_orca::client::{LoadReportLayer, OobWatcher};
 use grpc_compio_otel::OtelObserver;
-use opentelemetry::metrics::Meter;
+use opentelemetry::metrics::MeterProvider;
 use prost::Message;
 
 /// The client every case calls through: a channel wrapped by grpc-compio-otel,
@@ -192,10 +193,10 @@ async fn run(flags: &Flags, metrics: Option<&Metrics>) -> CaseResult {
     let channel = endpoint.connect().await.map_err(|e| e.to_string())?;
     // The target as gRPC C++ labels it, so the metrics compare.
     let wrap = Wrap {
-        meter: metrics.map_or_else(
-            || opentelemetry::global::meter("grpc-compio-interop"),
-            Metrics::meter,
-        ),
+        provider: match metrics {
+            Some(metrics) => Arc::new(metrics.provider().clone()),
+            None => opentelemetry::global::meter_provider(),
+        },
         target: format!("dns:///{host}:{port}"),
     };
     let c = wrap.client(channel.clone());

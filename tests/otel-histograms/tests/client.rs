@@ -3,6 +3,7 @@
 //! A78's split of a call into attempts (a transparent retry); and A96's
 //! retry metrics. Runs on compio and on compio-sim.
 
+#[path = "../../../crates/grpc-compio-otel/tests/common/mod.rs"]
 mod common;
 
 use std::net::SocketAddr;
@@ -29,7 +30,7 @@ fn client(metrics: &Metrics, addr: SocketAddr) -> Client<Channel> {
     Client::new(
         endpoint
             .connect_lazy()
-            .observer(OtelObserver::client(&metrics.meter(), TARGET)),
+            .observer(OtelObserver::client(metrics.provider(), TARGET)),
     )
 }
 
@@ -62,7 +63,14 @@ async fn one_call(metrics: &Metrics, name: &str, code: &str) -> f64 {
     let attrs = refs(&attrs);
     let (calls, seconds) = metrics.settle(CALL, &attrs, 1).await;
     assert_eq!(calls, 1, "{name} {code}");
-    assert_eq!(metrics.histogram(ATTEMPT, &attrs), (1, seconds), "{name}");
+    // The same duration in two histograms; read as a difference from what
+    // earlier tests recorded, so equal up to rounding.
+    let (attempts, attempt_seconds) = metrics.histogram(ATTEMPT, &attrs);
+    assert_eq!(attempts, 1, "{name}");
+    assert!(
+        (attempt_seconds - seconds).abs() < 1e-9,
+        "{name}: {attempt_seconds} vs {seconds}"
+    );
     assert_eq!(
         metrics.counter(STARTED, &[("grpc.method", name), ("grpc.target", RECORDED)]),
         1,
@@ -84,7 +92,7 @@ fn sizes(metrics: &Metrics, name: &str, code: &str) -> (f64, f64) {
 #[test]
 fn every_call_kind_with_its_sizes() {
     rt::test(|| async {
-        let metrics = Metrics::new();
+        let metrics = Metrics::shared();
         let server = start(Server::builder()).await;
         let c = client(&metrics, server.addr);
         c.unary(named(num(1), "Echo"), "/test.Svc/Echo", Codec::default())
@@ -125,7 +133,7 @@ fn every_call_kind_with_its_sizes() {
 #[test]
 fn units_and_attributes() {
     rt::test(|| async {
-        let metrics = Metrics::new();
+        let metrics = Metrics::shared();
         let server = start(Server::builder()).await;
         let c = client(&metrics, server.addr);
         c.unary(named(num(1), "Echo"), "/test.Svc/Echo", Codec::default())
@@ -162,7 +170,7 @@ fn units_and_attributes() {
 #[test]
 fn generic_calls_are_other_unless_asked() {
     rt::test(|| async {
-        let metrics = Metrics::new();
+        let metrics = Metrics::shared();
         let server = start(Server::builder()).await;
         let c = client(&metrics, server.addr);
         c.unary(Request::new(num(1)), "/test.Svc/Echo", Codec::default())
@@ -171,11 +179,10 @@ fn generic_calls_are_other_unless_asked() {
         one_call(&metrics, "other", "OK").await;
 
         let endpoint = Endpoint::from_shared(format!("http://{}", server.addr)).unwrap();
-        let all = Client::new(
-            endpoint
-                .connect_lazy()
-                .observer(OtelObserver::client(&metrics.meter(), TARGET).record_all_methods(true)),
-        );
+        let all =
+            Client::new(endpoint.connect_lazy().observer(
+                OtelObserver::client(metrics.provider(), TARGET).record_all_methods(true),
+            ));
         all.unary(Request::new(num(1)), "/test.Svc/Echo", Codec::default())
             .await
             .unwrap();
@@ -188,22 +195,23 @@ fn generic_calls_are_other_unless_asked() {
 
 #[test]
 fn targets_are_canonical() {
-    let meter = Metrics::new().meter();
+    let metrics = Metrics::shared();
+    let provider = metrics.provider();
     assert_eq!(
-        OtelObserver::client(&meter, TARGET).target(),
+        OtelObserver::client(provider, TARGET).target(),
         Some(RECORDED)
     );
     assert_eq!(
-        OtelObserver::client(&meter, "xds:///svc").target(),
+        OtelObserver::client(provider, "xds:///svc").target(),
         Some("xds:///svc")
     );
-    assert_eq!(OtelObserver::new(&meter).target(), None);
+    assert_eq!(OtelObserver::new(provider).target(), None);
 }
 
 #[test]
 fn errors() {
     rt::test(|| async {
-        let metrics = Metrics::new();
+        let metrics = Metrics::shared();
         let server = start(Server::builder()).await;
         let c = client(&metrics, server.addr);
         let err = c
@@ -230,7 +238,7 @@ fn errors() {
 #[test]
 fn deadline_exceeded() {
     rt::test(|| async {
-        let metrics = Metrics::new();
+        let metrics = Metrics::shared();
         let server = start(Server::builder()).await;
         let c = client(&metrics, server.addr);
         // Connect first: the deadline is about the call, and a dial that
@@ -254,7 +262,7 @@ fn deadline_exceeded() {
 #[test]
 fn cancelled_by_dropping_the_call() {
     rt::test(|| async {
-        let metrics = Metrics::new();
+        let metrics = Metrics::shared();
         let server = start(Server::builder()).await;
         let c = client(&metrics, server.addr);
         let resp = c
@@ -278,7 +286,7 @@ fn cancelled_by_dropping_the_call() {
 #[test]
 fn unavailable_when_nothing_listens() {
     rt::test(|| async {
-        let metrics = Metrics::new();
+        let metrics = Metrics::shared();
         // Nothing listens there (a port bound and closed again could be
         // another test's server by the time it is dialed, #188).
         let addr = rt::nothing_listens();
@@ -300,7 +308,7 @@ fn unavailable_when_nothing_listens() {
 #[test]
 fn a_transparent_retry_is_a_second_attempt() {
     rt::test(|| async {
-        let metrics = Metrics::new();
+        let metrics = Metrics::shared();
         let addr = refuse_first().await;
         let c = client(&metrics, addr);
         let reply = c
@@ -340,7 +348,7 @@ fn sizes_are_compressed_bytes() {
     use grpc_compio::codec::CompressionEncoding;
 
     rt::test(|| async {
-        let metrics = Metrics::new();
+        let metrics = Metrics::shared();
         let server = start(Server::builder()).await;
         let c = client(&metrics, server.addr).send_compressed(CompressionEncoding::Gzip);
         let input = futures_util::stream::iter((0..2000).map(|_| num(1)));
@@ -374,9 +382,9 @@ fn retrying_client(metrics: &Metrics, addr: SocketAddr, policy: &str) -> Client<
         .unwrap()
         .service_config(config);
     Client::new(
-        endpoint
-            .connect_lazy()
-            .observer(OtelObserver::client(&metrics.meter(), TARGET).enable_metrics(RETRY_METRICS)),
+        endpoint.connect_lazy().observer(
+            OtelObserver::client(metrics.provider(), TARGET).enable_metrics(RETRY_METRICS),
+        ),
     )
 }
 
@@ -389,7 +397,7 @@ fn per_call(name: &str) -> [(&'static str, &str); 2] {
 #[test]
 fn retries_and_their_delay() {
     rt::test(|| async {
-        let metrics = Metrics::new();
+        let metrics = Metrics::shared();
         let server = start(Server::builder()).await;
         let c = retrying_client(
             &metrics,
@@ -436,7 +444,7 @@ fn retries_and_their_delay() {
 #[test]
 fn a_call_without_retries() {
     rt::test(|| async {
-        let metrics = Metrics::new();
+        let metrics = Metrics::shared();
         let server = start(Server::builder()).await;
         let c = retrying_client(
             &metrics,
@@ -477,11 +485,11 @@ fn a_call_without_retries() {
 #[test]
 fn transparent_retries_are_their_own() {
     rt::test(|| async {
-        let metrics = Metrics::new();
+        let metrics = Metrics::shared();
         let addr = refuse_first().await;
         let endpoint = Endpoint::from_shared(format!("http://{addr}")).unwrap();
         let c = Client::new(endpoint.connect_lazy().observer(
-            OtelObserver::client(&metrics.meter(), TARGET).enable_metrics(RETRY_METRICS),
+            OtelObserver::client(metrics.provider(), TARGET).enable_metrics(RETRY_METRICS),
         ));
         c.unary(named(num(300), "Echo"), "/test.Svc/Echo", Codec::default())
             .await
@@ -504,7 +512,7 @@ fn transparent_retries_are_their_own() {
 #[test]
 fn hedges_are_their_own() {
     rt::test(|| async {
-        let metrics = Metrics::new();
+        let metrics = Metrics::shared();
         let server = start(Server::builder()).await;
         let c = retrying_client(
             &metrics,
@@ -533,7 +541,7 @@ fn hedges_are_their_own() {
 #[test]
 fn retry_metrics_are_off_by_default() {
     rt::test(|| async {
-        let metrics = Metrics::new();
+        let metrics = Metrics::shared();
         let addr = refuse_first().await;
         let c = client(&metrics, addr);
         c.unary(named(num(1), "Echo"), "/test.Svc/Echo", Codec::default())
@@ -555,7 +563,7 @@ fn retry_metrics_are_off_by_default() {
 #[test]
 fn a_call_dropped_while_opening_still_ends() {
     rt::test(|| async {
-        let metrics = Metrics::new();
+        let metrics = Metrics::shared();
         // Nothing listens there (see `unavailable_when_nothing_listens`).
         let addr = rt::nothing_listens();
         let c = client(&metrics, addr);
@@ -584,14 +592,14 @@ fn a_call_dropped_while_opening_still_ends() {
 #[test]
 fn retries_without_the_delay_and_unknown_names() {
     rt::test(|| async {
-        let metrics = Metrics::new();
+        let metrics = Metrics::shared();
         let server = start(Server::builder()).await;
         let config = r#"{"methodConfig": [{"name": [{"service": "test.Svc", "method": "Fail"}],
             "retryPolicy": {"maxAttempts": 2, "initialBackoff": "0.01s", "maxBackoff": "1s",
             "backoffMultiplier": 2, "retryableStatusCodes": ["INVALID_ARGUMENT"]}}]}"#
             .parse::<grpc_compio::client::service_config::ServiceConfig>()
             .unwrap();
-        let observer = OtelObserver::client(&metrics.meter(), TARGET)
+        let observer = OtelObserver::client(metrics.provider(), TARGET)
             .enable_metrics([RETRIES, "grpc.client.call.unknown"])
             .optional_labels(["grpc.unknown.label"]);
         let c = Client::new(
@@ -631,7 +639,7 @@ fn the_custom_label_of_a_call() {
     use grpc_compio::client::TelemetryLabel;
 
     rt::test(|| async {
-        let metrics = Metrics::new();
+        let metrics = Metrics::shared();
         let server = start(Server::builder()).await;
         let config = r#"{"methodConfig": [{"name": [{"service": "test.Svc", "method": "Fail"}],
             "retryPolicy": {"maxAttempts": 2, "initialBackoff": "0.01s", "maxBackoff": "1s",
@@ -641,7 +649,7 @@ fn the_custom_label_of_a_call() {
         let endpoint = Endpoint::from_shared(format!("http://{}", server.addr))
             .unwrap()
             .service_config(config);
-        let observer = OtelObserver::client(&metrics.meter(), TARGET)
+        let observer = OtelObserver::client(metrics.provider(), TARGET)
             .enable_metrics(RETRY_METRICS)
             .optional_labels(["grpc.client.call.custom"]);
         let c = Client::new(endpoint.connect_lazy().observer(observer));
@@ -676,8 +684,9 @@ fn the_custom_label_of_a_call() {
         assert_eq!(metrics.counter(STARTED, &empty), 1);
         c.inner().close();
 
-        // Not asked for: not recorded.
-        let plain = Metrics::new();
+        // Not asked for: not recorded. A pipeline read from here on.
+        drop(metrics);
+        let plain = Metrics::shared();
         let c = client(&plain, server.addr);
         let mut request = named(num(1), "Echo");
         request.extensions_mut().insert(TelemetryLabel::new("x"));
