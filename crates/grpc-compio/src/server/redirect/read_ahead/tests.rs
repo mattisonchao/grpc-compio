@@ -72,23 +72,39 @@ fn bytes_past_the_first_message_travel_with_it() {
 }
 
 #[test]
-fn only_bytes_past_the_hold_give_their_window_back() {
+fn a_message_past_the_hold_gives_its_window_back_as_it_arrives() {
     let body = vec![7u8; 100];
     let wire = framed(0, &body);
     let mut read = FirstRead::new(check(1024, 40));
-    let (release, step) = read.arrived(wire.slice(..30));
+    // Before the prefix, at most the hold is kept.
+    let (release, step) = read.arrived(wire.slice(..3));
     assert_eq!(release, 0);
     assert!(matches!(step, Step::More));
-    let (release, _) = read.arrived(wire.slice(30..60));
-    assert_eq!(release, 20, "60 read, 40 held");
-    let (release, step) = read.arrived(wire.slice(60..));
-    assert_eq!(release, wire.len() - 60);
+    // The prefix says it can't fit: everything goes back, now and later.
+    let (release, _) = read.arrived(wire.slice(3..30));
+    assert_eq!(release, 30);
+    let (release, step) = read.arrived(wire.slice(30..));
+    assert_eq!(release, wire.len() - 30);
     let ahead = done(step);
-    assert_eq!(ahead.released, wire.len() - 40);
     assert_eq!(
-        ahead.len() - ahead.released,
-        40,
-        "the hold is what the handler gives back"
+        ahead.released,
+        wire.len(),
+        "nothing is left for the handler to give back"
+    );
+}
+
+#[test]
+fn a_message_within_the_hold_keeps_its_window() {
+    let wire = framed(0, &[7u8; 30]);
+    let mut read = FirstRead::new(check(1024, 40));
+    let (release, _) = read.arrived(wire.slice(..10));
+    assert_eq!(release, 0);
+    let (release, step) = read.arrived(wire.slice(10..));
+    assert_eq!(release, 0);
+    assert_eq!(
+        done(step).released,
+        0,
+        "the handler gives it back as it takes it"
     );
 }
 

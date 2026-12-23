@@ -10,14 +10,14 @@
 //! (`CallState::preload`): the handler reads the message as if nothing had
 //! happened, and a compressed one isn't decompressed again.
 //!
-//! Flow control: the read keeps at most [`ServerStream::read_ahead_hold`]
-//! bytes (half the stream's receive window) without giving their window
-//! back. A message that fits is held whole, and its window comes back only
-//! as the handler takes it, as for any call. The bytes of a longer message
-//! beyond that are given back as they arrive: the client then always has
-//! at least half a window to send in, which is when HTTP/2 announces more,
-//! so the message arrives whole however large it is. The engine gives back
-//! only what the read did not.
+//! Flow control: a first message that fits [`ServerStream::read_ahead_hold`]
+//! (half the stream's receive window) is held whole, and its window comes
+//! back only as the handler takes it, as for any call. Until its prefix is
+//! here, a read holds at most that much. A longer message holds nothing
+//! back: its bytes are given back as they arrive, so it arrives whole
+//! however large it is, and reads waiting on one connection never hold its
+//! connection window between them while none is whole. The engine gives
+//! back only what the read did not.
 //!
 //! [`Route::ReadMessage`]: crate::routing::Route::ReadMessage
 
@@ -132,8 +132,15 @@ impl FirstRead {
         self.len += data.len();
         self.read.push(data.clone());
         self.deframer.push(data);
+        // A message that fits the hold is held whole. One that can't keeps
+        // nothing back: what it holds would be window other reads on the
+        // connection need, and none of it is needed before the handler.
+        let hold = match self.deframer.next_len() {
+            Some(next) if next > self.check.hold => 0,
+            _ => self.check.hold,
+        };
         let unreleased = self.len - self.released;
-        let release = unreleased.saturating_sub(self.check.hold);
+        let release = unreleased.saturating_sub(hold);
         self.released += release;
         let step = match self.deframer.take_message() {
             Err(status) => Step::Fail(status),

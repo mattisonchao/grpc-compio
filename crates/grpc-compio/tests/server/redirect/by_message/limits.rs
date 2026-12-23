@@ -315,3 +315,47 @@ fn a_slot_past_its_memory_budget_reads_no_message() {
         cluster.stop().await;
     });
 }
+
+fn small_windows(server: Server) -> Server {
+    server
+        .initial_stream_window_size(64 * 1024)
+        .initial_connection_window_size(64 * 1024)
+}
+
+#[test]
+fn concurrent_first_messages_past_the_hold_share_the_connection_window() {
+    rt::test(|| async {
+        let n = 2;
+        let cluster = cluster(n, small_windows).await;
+        let key = HashPlacement::new(n).key_on(1);
+        // One connection, so every read shares its connection window. Each
+        // message is past the hold (half a stream window), and together
+        // they are past the connection window; small ones go between them.
+        let c = cluster.client(0);
+        let calls = (0..6).map(|i| {
+            let len = if i % 3 == 2 { 200 } else { 60 * 1024 };
+            let big = sized(key, len);
+            let c = &c;
+            async move {
+                let input = futures_util::stream::iter([big.clone()]);
+                let echoed: Vec<Msg> = c
+                    .streaming(Request::new(input), "/test.Shard/Echo", Codec::default())
+                    .await
+                    .unwrap()
+                    .into_inner()
+                    .map(Result::unwrap)
+                    .collect()
+                    .await;
+                assert!(echoed[0].pad == big.pad, "{len} bytes arrived whole");
+            }
+        });
+        rt::timeout(
+            Duration::from_secs(10),
+            futures_util::future::join_all(calls),
+        )
+        .await
+        .expect("no read holds the connection window");
+        c.inner().close();
+        cluster.stop().await;
+    });
+}

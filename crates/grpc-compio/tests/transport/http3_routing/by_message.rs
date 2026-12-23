@@ -152,3 +152,47 @@ fn an_http3_call_given_up_while_waiting_for_its_message_ends_there() {
         cluster.stop().await;
     });
 }
+
+fn small_windows(server: Server) -> Server {
+    server
+        .initial_stream_window_size(64 * 1024)
+        .initial_connection_window_size(64 * 1024)
+}
+
+#[test]
+fn concurrent_http3_first_messages_past_the_hold_all_arrive() {
+    rt::test(|| async {
+        let n = 2;
+        let cluster = Cluster::start_configured(n, 0, by_message, small_windows).await;
+        let key = HashPlacement::new(n).key_on(1) as i64;
+        let c = cluster.client(0);
+        // Past the hold and, together, past the connection window, with
+        // small ones between them.
+        let calls = (0..6).map(|i| {
+            let len = if i % 3 == 2 { 200 } else { 60 * 1024 };
+            let c = &c;
+            async move {
+                let input = futures_util::stream::iter([Msg {
+                    value: key,
+                    pad: vec![7; len],
+                    ..Msg::default()
+                }]);
+                let sum = c
+                    .client_streaming(Request::new(input), "/test.Shard/Sum", Codec::default())
+                    .await
+                    .unwrap()
+                    .into_inner();
+                assert_from(&sum.text, 1);
+                assert_eq!(sum.pad.len(), len, "{len} bytes arrived whole");
+            }
+        });
+        rt::timeout(
+            Duration::from_secs(10),
+            futures_util::future::join_all(calls),
+        )
+        .await
+        .expect("no read holds the connection window");
+        c.inner().close();
+        cluster.stop().await;
+    });
+}

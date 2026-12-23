@@ -157,6 +157,17 @@ impl Cluster {
 
     /// As [`start_with`](Self::start_with), routing by `router`.
     async fn start_routed(n: u32, early: usize, router: fn(&RouteRequest<'_>) -> Route) -> Cluster {
+        Cluster::start_configured(n, early, router, |server| server).await
+    }
+
+    /// As [`start_routed`](Self::start_routed), with `configure` applied
+    /// to each slot's server first.
+    async fn start_configured(
+        n: u32,
+        early: usize,
+        router: fn(&RouteRequest<'_>) -> Route,
+        configure: fn(Server) -> Server,
+    ) -> Cluster {
         let pki = certs::Pki::new();
         let started = Log::default();
         let (tx, rx) = std::sync::mpsc::channel();
@@ -166,7 +177,7 @@ impl Cluster {
                 let slot = routed.id().get();
                 let socket = socket_with(early)?;
                 tx.send((slot, socket.local_addr()?))?;
-                let server = Server::builder()
+                let server = configure(Server::builder())
                     .http3_socket(socket)
                     .tls_config(server_tls.clone())?
                     .observer(Starts {
