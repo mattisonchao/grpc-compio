@@ -12,7 +12,7 @@ and a slot runs it beside its gRPC servers. It needs the `http1` feature,
 the HTTP/1 stack grpc-web's `accept_http1` uses too.
 
 ```toml
-grpc-compio = { version = "0.12", features = ["http1"] }
+grpc-compio = { version = "0.13", features = ["http1"] }
 ```
 
 It is not a web framework. It has no path parameters, middleware,

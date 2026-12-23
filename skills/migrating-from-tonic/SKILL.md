@@ -30,12 +30,12 @@ cargo test -p skill-migrating-from-tonic           # the same, as tests
 
 ```toml
 [dependencies]
-grpc-compio = { version = "0.12", features = ["tls"] }   # was: tonic = { version = "0.14", features = ["tls-ring"] }
+grpc-compio = { version = "0.13", features = ["tls"] }   # was: tonic = { version = "0.14", features = ["tls-ring"] }
 prost = "0.14"                                          # was: prost, plus tonic-prost
 compio = { version = "0.19", features = ["macros"] } # was: tokio = { features = ["macros", "rt-multi-thread"] }
 
 [build-dependencies]
-grpc-compio-build = "0.12"                               # was: tonic-build / tonic-prost-build
+grpc-compio-build = "0.13"                               # was: tonic-build / tonic-prost-build
 ```
 
 | tonic feature | grpc-compio feature |
