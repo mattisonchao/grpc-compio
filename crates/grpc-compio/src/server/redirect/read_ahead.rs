@@ -348,6 +348,11 @@ impl<S: ServerStream> ServerStream for Primed<S> {
 }
 
 impl Parcel {
+    /// How many bytes were read of the call for a router, if any were.
+    pub(crate) fn read_len(&self) -> Option<usize> {
+        self.0.as_ref()?.stream.read_ahead().map(ReadAhead::len)
+    }
+
     /// The call on its way, unless it was answered.
     pub(crate) fn moving_mut(&mut self) -> Option<&mut Moving> {
         self.0.as_mut()

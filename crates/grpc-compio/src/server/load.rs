@@ -210,6 +210,19 @@ impl SlotLoad {
         }))
     }
 
+    /// Counts `bytes` already read on the budget, if the slot has one, for
+    /// as long as the returned value lives. Unlike [`buffer`](Self::buffer)
+    /// it sheds nothing: the bytes are here.
+    pub(crate) fn hold(self: &Rc<Self>, bytes: usize) -> Option<Buffered> {
+        self.limits.max_buffered_bytes?;
+        let mut held = Buffered {
+            load: self.clone(),
+            bytes: 0,
+        };
+        held.set(bytes);
+        Some(held)
+    }
+
     /// The status of a call shed for `why`.
     pub(crate) fn shed(&self, why: &str) -> Status {
         let mut status = Status::resource_exhausted(format!("server overloaded: {why}"));

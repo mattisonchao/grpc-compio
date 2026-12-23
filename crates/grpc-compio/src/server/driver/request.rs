@@ -239,15 +239,24 @@ async fn read_then_serve<G: 'static>(
         inner: stream,
         ahead: Some(ahead),
     };
-    // The call counts its own bytes from here on (`CallState::preload`).
+    let call = (head, stream, content_type, deadline);
+    // What was read stays on this slot's budget until the call is placed.
+    let placed = match routed {
+        Routed::Placed(placed) => placed,
+        Routed::Resolve(resolve) => routes.slot.resolve(resolve, deadline).await,
+        routed => {
+            drop(held);
+            return serve_routed(routed, call, socket.as_ref(), &routes, || open);
+        }
+    };
+    // The call counts its own bytes from here on (`CallState::preload`),
+    // here or on its owner slot.
     drop(held);
-    serve_routed(
-        routed,
-        (head, stream, content_type, deadline),
-        socket.as_ref(),
-        &routes,
-        || open,
-    );
+    let from = CallSource {
+        parent: None,
+        socket: socket.as_ref(),
+    };
+    place_call(placed, call, &routes, from, || open);
 }
 
 /// A call's head, stream, response content type and deadline.

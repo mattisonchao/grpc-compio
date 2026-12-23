@@ -43,7 +43,13 @@ pub(in crate::server) async fn serve_relayed<S: ServerStream>(
         inner: stream,
         ahead: Some(ahead),
     };
-    // The call counts its own bytes from here on (`CallState::preload`).
+    // What was read stays on this slot's budget until the call is placed.
+    let routed = match routed {
+        Routed::Resolve(resolve) => Routed::Placed(routes.slot.resolve(resolve, deadline).await),
+        routed => routed,
+    };
+    // The call counts its own bytes from here on (`CallState::preload`),
+    // here or on its owner slot.
     drop(held);
     let call = (head, stream, content_type, deadline);
     serve_placed(routed, call, routes, socket, transport).await;

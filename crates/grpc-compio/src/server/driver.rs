@@ -180,11 +180,14 @@ fn take_arrival<G: 'static>(arrival: Arrival, routes: &Rc<SlotRoutes>, running: 
         Arrival::Run(call, hint) => run_handed(call, hint, routes, running),
         Arrival::Gone => {}
         Arrival::Resolve(parcel, resolve) => {
+            // What was read of it for a router counts on this slot's budget
+            // while the placement answers.
+            let held = parcel.read_len().and_then(|read| routes.load.hold(read));
             let routes = routes.clone();
             rt::spawn(async move {
-                if let Arrival::Run(call, hint) =
-                    routes.slot.receive_resolved(parcel, resolve).await
-                {
+                let arrival = routes.slot.receive_resolved(parcel, resolve).await;
+                drop(held);
+                if let Arrival::Run(call, hint) = arrival {
                     run_handed(call, hint, &routes, running);
                 } // coverage: unreachable (race: an accept meets a slot that has taken the listener back)
             })

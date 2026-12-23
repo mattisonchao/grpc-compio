@@ -359,3 +359,54 @@ fn concurrent_first_messages_past_the_hold_share_the_connection_window() {
         cluster.stop().await;
     });
 }
+
+/// Places every key by hash, after a pause: calls wait in `resolve`.
+#[derive(Clone)]
+struct Slow(u32);
+
+impl Placement for Slow {
+    fn lookup(&self, _key: RouteKey) -> Lookup {
+        Lookup::Miss
+    }
+
+    fn resolve(
+        &self,
+        key: RouteKey,
+        _req: &RouteRequest<'_>,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Option<SlotId>>>> {
+        let owner = HashPlacement::new(self.0).owner(key.get());
+        Box::pin(async move {
+            rt::sleep(Duration::from_millis(400)).await;
+            Some(owner)
+        })
+    }
+}
+
+#[test]
+fn a_message_waiting_to_be_placed_stays_on_the_memory_budget() {
+    rt::test(|| async {
+        let routing = Routing::Custom(Arc::new(|slot: &SlotContext, server: Server| {
+            server
+                .load_shed(grpc_compio::server::LoadShed::new().max_buffered_bytes(100 * 1024))
+                .route_by(Slow(slot.count()), by_message)
+                .add_service(shard(slot))
+        }));
+        let n = 2;
+        let cluster = Cluster::start(n, routing, plain).await;
+        let key = HashPlacement::new(n).key_on(1);
+        let c = cluster.client(0);
+        let call = |m: Msg| c.unary(Request::new(m), "/test.Shard/Where", Codec::default());
+        // The first waits 400 ms for its placement, holding 60 KiB; the
+        // second, 100 ms later, doesn't fit beside it.
+        let first = call(sized(key, 60 * 1024));
+        let second = async {
+            rt::sleep(Duration::from_millis(100)).await;
+            call(sized(key, 60 * 1024)).await
+        };
+        let (first, second) = futures_util::join!(first, second);
+        assert_from(&first.unwrap().into_inner().text, 1);
+        assert_eq!(second.unwrap_err().code(), Code::ResourceExhausted);
+        c.inner().close();
+        cluster.stop().await;
+    });
+}

@@ -88,9 +88,17 @@ impl SlotRoutes {
             .await;
         match read {
             Ok(Some((ahead, held))) => {
-                drop(held);
                 parcel.prime(ahead);
-                self.slot.arrive_read(parcel)
+                // What was read stays on this slot's budget until the call
+                // is placed.
+                let arrival = match self.slot.arrive_read(parcel) {
+                    Arrival::Resolve(parcel, resolve) => {
+                        self.slot.receive_resolved(parcel, resolve).await
+                    }
+                    arrival => arrival,
+                };
+                drop(held);
+                arrival
             }
             Ok(None) => self.slot.run_unrouted(parcel),
             Err(NotRead::Refused(status)) => {
