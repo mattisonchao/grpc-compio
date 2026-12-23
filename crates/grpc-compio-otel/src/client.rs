@@ -197,8 +197,13 @@ impl Instruments {
 
     /// The attributes of a series: method and target, the status and the
     /// attempt labels when given, and the custom label unless [`ABSENT`].
-    /// `None` (a series past a bound) is the overflow series.
-    fn attributes(&self, series: Option<(u32, Option<Code>, [u32; 2], u32)>) -> Vec<KeyValue> {
+    /// `None` (a series past this observer's bound) is the overflow series,
+    /// and so is one past the process's bound for `metric` ([`series::admit`]).
+    fn attributes(
+        &self,
+        metric: &'static str,
+        series: Option<(u32, Option<Code>, [u32; 2], u32)>,
+    ) -> Vec<KeyValue> {
         let Some((method, status, labels, custom)) = series else {
             return series::overflow().into();
         };
@@ -218,12 +223,12 @@ impl Instruments {
         if custom != ABSENT {
             attributes.push(KeyValue::new(attributes::CUSTOM, self.custom.value(custom)));
         }
-        attributes
+        series::admit(metric, attributes).unwrap_or_else(|| series::overflow().into())
     }
 
     /// The attributes of a per-call series without a status.
-    fn per_call(&self, key: Option<&CallKey>) -> Vec<KeyValue> {
-        self.attributes(key.map(|&(m, c)| (m, None, [ABSENT; 2], c)))
+    fn per_call(&self, metric: &'static str, key: Option<&CallKey>) -> Vec<KeyValue> {
+        self.attributes(metric, key.map(|&(m, c)| (m, None, [ABSENT; 2], c)))
     }
 }
 
@@ -301,7 +306,12 @@ impl ClientSpan {
         let i = &self.instruments;
         i.attempt_started.with(
             self.call_key(),
-            |key| i.meter.counter(ATTEMPT_STARTED, &i.per_call(key)),
+            |key| {
+                i.meter.counter(
+                    ATTEMPT_STARTED,
+                    &i.per_call("grpc.client.attempt.started", key),
+                )
+            },
             |started| started.add(1),
         );
     }
@@ -377,7 +387,10 @@ impl ClientSpan {
         i.attempt_ended.with(
             key,
             |key| {
-                let attributes = i.attributes(key.map(|&(m, c, l, u)| (m, Some(c), l, u)));
+                let attributes = i.attributes(
+                    "grpc.client.attempt.duration",
+                    key.map(|&(m, c, l, u)| (m, Some(c), l, u)),
+                );
                 AttemptEnded {
                     duration: i.meter.latency(ATTEMPT_DURATION, &attributes),
                     sent: i.meter.histogram(ATTEMPT_SENT, &attributes),
@@ -406,7 +419,10 @@ impl ClientSpan {
             self.custom.map(|custom| (self.method, code, custom)),
             |key| {
                 let series = key.map(|&(m, c, u)| (m, Some(c), [ABSENT; 2], u));
-                i.meter.latency(CALL_DURATION, &i.attributes(series))
+                i.meter.latency(
+                    CALL_DURATION,
+                    &i.attributes("grpc.client.call.duration", series),
+                )
             },
             |duration| duration.record(now.saturating_duration_since(self.start)),
         );
@@ -422,20 +438,27 @@ impl ClientSpan {
         let i = &self.instruments;
         let enabled = self.enabled;
         let counts = [
-            (enabled.retries, stats.retries, &i.retries, CALL_RETRIES),
+            (
+                enabled.retries,
+                stats.retries,
+                &i.retries,
+                CALL_RETRIES,
+                RETRIES,
+            ),
             (
                 enabled.transparent_retries,
                 stats.transparent_retries,
                 &i.transparent_retries,
                 CALL_TRANSPARENT_RETRIES,
+                TRANSPARENT_RETRIES,
             ),
-            (enabled.hedges, stats.hedges, &i.hedges, CALL_HEDGES),
+            (enabled.hedges, stats.hedges, &i.hedges, CALL_HEDGES, HEDGES),
         ];
-        for (on, count, cache, def) in counts {
+        for (on, count, cache, def, name) in counts {
             if on && count > 0 {
                 cache.with(
                     self.call_key(),
-                    |key| i.meter.histogram(def, &i.per_call(key)),
+                    |key| i.meter.histogram(def, &i.per_call(name, key)),
                     |histogram| histogram.record(u64::from(count)),
                 );
             }
@@ -443,7 +466,10 @@ impl ClientSpan {
         if enabled.retry_delay {
             i.retry_delay.with(
                 self.call_key(),
-                |key| i.meter.latency(CALL_RETRY_DELAY, &i.per_call(key)),
+                |key| {
+                    i.meter
+                        .latency(CALL_RETRY_DELAY, &i.per_call(RETRY_DELAY, key))
+                },
                 |delay| delay.record(stats.retry_delay),
             );
         }

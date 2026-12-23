@@ -179,3 +179,30 @@ fn overload_events_are_counted_on_servers_only() {
         .on_overload(OverloadEvent::CallShed { peer: None });
     assert_eq!(metrics.counter("grpc_compio.server.call.shed", &[]), 2);
 }
+
+/// A server naming every method keeps 1024 names, then `other`: its 1025th
+/// series of a metric goes to the overflow series.
+#[test]
+fn a_server_past_its_bound_counts_in_the_overflow_series() {
+    rt::test(|| async {
+        let metrics = Metrics::shared();
+        let observer = OtelObserver::new(metrics.provider()).record_all_methods(true);
+        let server = start(Server::builder().observer(observer)).await;
+        let c = Client::new(
+            Endpoint::from_shared(format!("http://{}", server.addr))
+                .unwrap()
+                .connect_lazy(),
+        );
+        for n in 0..1030 {
+            let path = format!("/test.Many/M{n}");
+            let _ = c.unary(Request::new(num(1)), &path, Codec::default()).await;
+        }
+        let overflow = metrics.counter(
+            "grpc.server.call.started",
+            &[("otel.metric.overflow", "true")],
+        );
+        assert!(overflow >= 1, "{overflow}");
+        c.inner().close();
+        server.shutdown().await;
+    });
+}

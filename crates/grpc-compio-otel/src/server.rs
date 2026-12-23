@@ -94,12 +94,18 @@ impl Instruments {
         Instruments::new(self.meter.clone(), slot.to_vec())
     }
 
-    /// The attributes of a series: `extra` (or the overflow attribute),
-    /// then the slot labels when recorded.
-    fn attributes(&self, extra: Option<Vec<KeyValue>>) -> Vec<KeyValue> {
-        let mut attributes = extra.unwrap_or_else(|| series::overflow().into());
-        attributes.extend(self.slot.iter().cloned());
-        attributes
+    /// The attributes of a series of `metric`: `extra` then the slot labels
+    /// when recorded; the overflow attribute instead of `extra` for `None`
+    /// (a series past this observer's bound) and past the process's
+    /// ([`series::admit`]).
+    fn attributes(&self, metric: &'static str, extra: Option<Vec<KeyValue>>) -> Vec<KeyValue> {
+        let with_slot = |mut attributes: Vec<KeyValue>| {
+            attributes.extend(self.slot.iter().cloned());
+            attributes
+        };
+        extra
+            .and_then(|extra| series::admit(metric, with_slot(extra)))
+            .unwrap_or_else(|| with_slot(series::overflow().into()))
     }
 
     /// Counts what the server's overload protection did.
@@ -143,7 +149,8 @@ impl ServerSpan {
             Some(method),
             |key| {
                 let method = key.map(|&m| vec![i.methods.method(m)]);
-                i.meter.counter(STARTED, &i.attributes(method))
+                i.meter
+                    .counter(STARTED, &i.attributes("grpc.server.call.started", method))
             },
             |started| started.add(1),
         );
@@ -170,7 +177,7 @@ impl ServerSpan {
             |key| {
                 let extra =
                     key.map(|&(m, code)| vec![i.methods.method(m), attributes::status(code)]);
-                let attributes = i.attributes(extra);
+                let attributes = i.attributes("grpc.server.call.duration", extra);
                 Ended {
                     duration: i.meter.latency(DURATION, &attributes),
                     sent: i.meter.histogram(SENT, &attributes),

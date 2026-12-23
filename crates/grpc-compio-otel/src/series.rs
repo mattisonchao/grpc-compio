@@ -3,16 +3,18 @@
 //! exist already allocates nothing and takes no lock: making a handle does
 //! both, so it happens once per series and slot.
 //!
-//! Both are bounded, as nanometer has no cardinality cap of its own: an
-//! interner keeps [`MAX`] values and a cache [`MAX`] series. Past either,
-//! a call is recorded in the cache's one overflow series, whose only
-//! attribute is `otel.metric.overflow=true`, as the OpenTelemetry SDK does
-//! past its cardinality limit.
+//! Both are bounded, as nanometer has no cardinality cap of its own and
+//! keeps a series for good: an interner keeps [`MAX`] values and a cache
+//! [`MAX`] series, and the process makes at most [`PROCESS_MAX`] series of
+//! a metric across every observer ([`admit`]). Past any of them, a call is
+//! recorded in the cache's one overflow series, whose only attribute is
+//! `otel.metric.overflow=true`, as the OpenTelemetry SDK does past its
+//! cardinality limit.
 
 use std::cell::{OnceCell, RefCell};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::hash::Hash;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use opentelemetry::{KeyValue, StringValue};
 
@@ -20,6 +22,39 @@ use crate::attributes;
 
 /// How many values an interner keeps, and how many series a cache keeps.
 pub(crate) const MAX: usize = 1024;
+
+/// How many series of one metric the whole process makes, across its
+/// observers (nanometer keeps a series for good, so observers made one
+/// after another, each with its own bounds, could add up without end).
+/// Past it, new series go to the overflow series, as past the
+/// OpenTelemetry SDK's default cardinality limit, also 2000.
+pub(crate) const PROCESS_MAX: usize = 2000;
+
+/// The series of each metric the process made, by name, as sorted
+/// `key=value` lines.
+// Read and written only when an observer makes handles for a series it has
+// none for (a cold path), never per call: a lock is fine.
+#[allow(clippy::disallowed_types)]
+static MADE: Mutex<BTreeMap<&'static str, HashSet<String>>> = Mutex::new(BTreeMap::new());
+
+/// `attributes` for a series of `metric`, if the process may make one more
+/// of it (or made it already); `None` past [`PROCESS_MAX`].
+pub(crate) fn admit(metric: &'static str, attributes: Vec<KeyValue>) -> Option<Vec<KeyValue>> {
+    let mut lines: Vec<String> = attributes
+        .iter()
+        .map(|kv| format!("{}={}", kv.key, kv.value))
+        .collect();
+    lines.sort();
+    let key = lines.join("\n");
+    let mut made = MADE.lock().unwrap_or_else(PoisonError::into_inner);
+    let series = made.entry(metric).or_default();
+    if series.contains(&key) || series.len() < PROCESS_MAX {
+        series.insert(key);
+        Some(attributes)
+    } else {
+        None
+    }
+}
 
 /// The attribute of an overflow series.
 pub(crate) fn overflow() -> [KeyValue; 1] {

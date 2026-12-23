@@ -63,7 +63,7 @@ let client = GreeterClient::new(channel);
 - **Sizes** are bytes on the wire (compressed, without the 5-byte prefix).
 - **Attempts.** Each retry or hedge is an attempt, and so is a transparent retry.
 - **Durations** have nanometer's fixed latency buckets (five per decade from 100 ns to 63 s), not A66's; sizes and retry counts keep A66's and A96's. They are what grpc-compio measures with its own clock.
-- **Bounded series.** Each observer (one per slot) keeps at most 1024 values of each label and 1024 series of each metric; past that a call is counted in a series labelled `otel.metric.overflow=true`.
+- **Bounded series.** Each observer (one per slot) keeps at most 1024 values of each label and 1024 series of each metric, and the process makes at most 2000 series of each metric across all its observers (nanometer keeps a series for good); past that a call is counted in a series labelled `otel.metric.overflow=true`.
 - **Retry metrics (gRFC A96).** Off by default, as A96 marks them experimental. Turn them on by name:
 
   ```rust

@@ -77,9 +77,11 @@
 //!   fixed, and not A66's. Sizes and retry counts keep A66's and A96's
 //!   buckets. The durations are the ones grpc-compio measures with its own
 //!   clock; nanometer's timer is not used.
-//! - **Bounded series.** nanometer has no cardinality cap, so each
-//!   observer keeps at most 1024 values of each label and 1024 series of
-//!   each metric. `grpc.method` past 1024 names is `other` (A66);
+//! - **Bounded series.** nanometer has no cardinality cap and keeps a
+//!   series for good, so each observer keeps at most 1024 values of each
+//!   label and 1024 series of each metric, and the process makes at most
+//!   2000 series of each metric across all its observers (also those built
+//!   one after another, a channel per backend). `grpc.method` past 1024 names is `other` (A66);
 //!   `grpc.status` has 17 values and `grpc.target` one per observer;
 //!   `grpc.lb.locality` and `grpc.lb.backend_service` come from the load
 //!   balancer's picks (as many as the xDS config names), and

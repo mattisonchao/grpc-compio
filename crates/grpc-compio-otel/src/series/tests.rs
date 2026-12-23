@@ -53,3 +53,20 @@ fn method_names_are_capped_as_other() {
     assert_eq!(methods.method(past).value.as_str(), "other");
     assert_eq!(methods.method_id("/a.B/C"), id);
 }
+
+#[test]
+fn the_process_makes_a_bounded_number_of_series_of_a_metric() {
+    let series = |n: usize| vec![KeyValue::new("n", n as i64)];
+    for n in 0..PROCESS_MAX {
+        assert!(admit("test.bounded", series(n)).is_some());
+    }
+    assert!(
+        admit("test.bounded", series(PROCESS_MAX)).is_none(),
+        "one too many"
+    );
+    assert!(admit("test.bounded", series(7)).is_some(), "made already");
+    assert!(
+        admit("test.other", series(PROCESS_MAX)).is_some(),
+        "each metric its own"
+    );
+}
