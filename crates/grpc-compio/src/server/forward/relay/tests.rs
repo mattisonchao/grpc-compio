@@ -460,3 +460,16 @@ fn the_response_waits_for_room_and_trailers() {
         ["up close", "down headers end=false status=-", "up reset"]
     );
 }
+
+/// A deadline that passes ends the call `DEADLINE_EXCEEDED` and cancels it
+/// at the target.
+#[test]
+fn a_deadline_that_passes_ends_the_call() {
+    crate::rt::test(|| async {
+        let log = Log::default();
+        let relay = Relay::new(Down::new(&log), Box::new(Up::new(&log)), content_type());
+        let stop = Shutdown::default();
+        relay.run(Some(rt::now()), stop.watch()).await;
+        assert_eq!(logged(&log), ["up reset", "down headers end=true status=4"]);
+    });
+}
