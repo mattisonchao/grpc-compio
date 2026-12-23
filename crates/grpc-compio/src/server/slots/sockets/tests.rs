@@ -104,9 +104,19 @@ fn a_port_for_http3_is_free_for_udp() {
 #[cfg(feature = "http3")]
 #[test]
 fn a_port_asked_for_with_http3_is_kept() {
-    let probe = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    let addr = probe.local_addr().unwrap();
-    drop(probe);
-    let listener = first_socket_with_http3(addr).unwrap();
-    assert_eq!(listener.local_addr().unwrap(), addr);
+    // A port found free can be another test's before it is bound again:
+    // then it is in use, and another is tried.
+    for clashes in 0.. {
+        let probe = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = probe.local_addr().unwrap();
+        drop(probe);
+        match first_socket_with_http3(addr) {
+            Ok(listener) => {
+                assert_eq!(listener.local_addr().unwrap(), addr);
+                return;
+            }
+            Err(error) if error.kind() == io::ErrorKind::AddrInUse && clashes < 100 => {}
+            Err(error) => panic!("binding {addr}: {error}"),
+        }
+    }
 }
