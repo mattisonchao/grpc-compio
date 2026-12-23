@@ -2,6 +2,153 @@
 
 The notable changes of each release, from 0.8.0 on; older releases are on [GitHub Releases](https://github.com/mattisonchao/grpc-compio/releases). Each entry is drafted by `just release-notes <milestone>`; its Highlights and Upgrading sections are written by hand.
 
+## [0.13.0] - Unreleased
+
+### Highlights
+
+grpc-compio 0.13 extends slot routing from the slots of one server to the servers of a cluster: a server whose placement says another server owns a call's key redirects the client there, or forwards the call itself, and `SlotAwareChannel` finds each key's server from a few seeds. It also renames, hides or removes the public items that came from one implementation's shape or leaked from tests, after tonic's names where tonic has the item; Upgrading lists every one with its replacement.
+
+- **Route-based discovery.** A `Placement` can answer `Lookup::Remote(RemoteTarget)`: another server (`host:port`), optionally its slot and the `KeyRange` the answer covers. The server doesn't run the call and reads none of its body: it ends it `UNAVAILABLE` with `grpc-compio-redirect-to`, `-slot` and `-range` trailers, so resending it is always safe. The target checks the key again, so a stale range costs another redirect, never a call run by the wrong server.
+- **`SlotAwareChannel` over many servers.** `.seeds([..])` gives it servers to start from. It sends `grpc-compio-redirect: 1`, follows redirects (`max_redirects`, 3 by default), remembers each range's server in a bounded LRU (`range_memory`, 8 MiB), and reopens a stream redirected before its first response message without the app noticing. A server that can't be reached is forgotten, and the call goes to the next seed. Clients need no assignment feed of their own.
+- **Forwarding.** `Server::remote_calls(RemoteCalls::Forward | Auto | Redirect)` lets a server relay such a call to its owner for clients that don't follow redirects (`Auto`: redirect the clients that do). The relay streams all four call kinds through unread, carries the deadline and cancellation, and never forwards a call twice (`grpc-compio-forwarded`). `Server::forward_endpoint` sets the endpoint per target (TLS, timeouts). The target authenticates the call again, and sees the forwarding server's mTLS identity, not the client's.
+- **Bridges on every transport.** HTTP/3 and HTTP/1.1 calls routed to `Route::Bridge` now cross a `ServerBridge`, relayed by the slot that accepted them; they were refused `UNAVAILABLE`.
+- **A smaller, tonic-shaped API.** `Endpoint::origin`, `InterceptorLayer`, `Channel::balance_channel` and the keepalive names follow tonic; Go-shaped names (`SecurityLevel`, `AuthType`, `DialTarget`, `RequestInfo`) get plain ones. The old names stay as deprecated aliases. Each type has one path (`transport::` keeps only `Error`, the TLS configs and the handshakers), the load-balancing policy author's layer and the call filters move to hidden, unstable `__internal` modules, and the admin services have one entry point, `grpc_compio_channelz::admin`.
+
+### Upgrading
+
+**Renamed.** The old names still compile, as deprecated aliases, and will be removed in a later release:
+
+| 0.12 | 0.13 |
+|---|---|
+| `Endpoint::authority(authority)` | `Endpoint::origin(uri)`: the `:authority` comes from the origin's authority |
+| `SecurityLevel::{NoSecurity, IntegrityOnly, PrivacyAndIntegrity}` | `Protection::{None, Integrity, Privacy}` |
+| `AuthType` | `AuthKind` |
+| `AuthInfo::auth_type()`, `AuthInfo::security_level()` | `AuthInfo::kind()`, `AuthInfo::protection()` (also on `CredentialsRequest`) |
+| grpc-compio-alts `AltsContext::security_level()` | `AltsContext::protection()` |
+| `RequestInfo` (what call credentials see) | `CredentialsRequest` |
+| `client::DialTarget` | `client::ConnectTarget` |
+| `Server::http2_keepalive_min_time` | `Server::http2_keepalive_min_interval` |
+| `Server::http2_keepalive_permit_without_stream` | `Server::http2_keepalive_permit_while_idle` |
+| `service::Intercept`, `Intercept::new(f)` | `service::InterceptorLayer`, `InterceptorLayer::new(f)` or `service::interceptor(f)` |
+
+**Removed**, with the replacement:
+
+| 0.12 | 0.13 |
+|---|---|
+| `transport::Server`, `transport::server`, `transport::Channel`, `transport::Endpoint` | `server::Server` (and `server::Router`), `client::Channel`, `client::Endpoint`. `transport::` keeps `Error`, the TLS configs and the handshakers |
+| `Channel::balanced(template, resolver).policy(p).registry(r).build()`, `client::Balanced` | `Channel::balance_with(template, resolver, policy)`. `XdsResolver` brings the xDS and RLS policies itself (its new `load_store` says where clusters report load); any other resolver gets a registry with `client::__internal::WithRegistry::new(resolver, registry)` |
+| `server.layer(FromInterceptor(f))` before routing, `FromInterceptor` | `server.authenticate(InterceptorLayer::new(f))`: `InterceptorLayer` is an `Authenticate` |
+| `grpc_compio_xds::admin`, `add_admin_services(server, &channelz, csds)` | `grpc_compio_channelz::admin::AdminServices::new(&channelz).add_service(csds.into_server()).add_to(server)` |
+| grpc-compio-xds `lb::rls_policy`, `XdsResolver::dynamic_clusters`, `XdsConfigSelector::routes` | none: they only exposed the modules that became private |
+
+**Hidden or internal.** These move out of the documented API. What has a hidden path stays usable from it as unstable API, for crates that write load-balancing policies, resolvers or filters (as grpc-compio-xds, -rls and -grpclb do):
+
+| 0.12 | 0.13 |
+|---|---|
+| `client::ManualResolver` | the `test-util` feature. To change a channel's endpoints by hand, use `Channel::balance_channel(capacity)`, which returns the channel and a `BalanceSender` taking `Change::Insert(key, endpoint)` and `Change::Remove(key)`, as tonic's |
+| The policy and resolver author's layer: `NameResolver`, `ResolverUpdate`, `ResolvedEndpoint`, `ResolverBuilder`, `TargetUri`, `LoadBalancer`, `EndpointPicker`, `PolicyBuilder`, `LbConfig`, `Registry`, `Output`, `Update`, `ChildManager`, `GracefulSwitch`, `Attributes`, ... | `client::__internal` (hidden, unstable). `client::lb` keeps `Policy`, `ConfiguredPolicy`, `Picker`, `PickInfo`, `Backend`, `SubchannelState` and `LoadReport`; `client::resolver` keeps `Resolver`, `StaticResolver`, `DnsResolver`, `ResolverRegistry`, `Resolution`, `BoxResolver` and `DEFAULT_PORT` |
+| The per-call hooks `ConfigSelector`, `CallConfig`, `RouteFilter`, `RouteFilterCall`, `FilterStart`, `FilterRequest`, `RequestHash`; `Channel::set_config_selector` | `client::__internal` (hidden, unstable) |
+| `EndpointShardingConfig`, `LazyConfig`, `CHILD_RETENTION` | crate-private |
+| `server::CallFilter`; `Server::call_filter`, `Admission::call_filter` | `server::__internal` (hidden, unstable). Refuse calls with `Server::authenticate`, layers or interceptors. `IncomingCall` stays public |
+| `server::ConnectionGate`, `Admission`, `Drain`; `Server::connection_gate`, `HttpServer::connection_gate` | `server::__internal` (hidden, unstable). `IncomingConnection` stays public |
+| `codec::MessageDeframer` | internal. Code that frames by hand keeps `message_prefix`, `PREFIX_LEN`, `encode_message` and `decode_message` |
+| grpc-compio-xds `config`, `routing`, `cluster_tree`, `session` | crate-private |
+| grpc-compio-xds's `control-plane` feature | `test-util`; `control-plane` stays as an alias |
+
+**What behaves differently:**
+
+- `Lookup` has a new variant, `Remote(RemoteTarget)`, and is no longer `Copy` (a `RemoteTarget` holds an address). It was already `#[non_exhaustive]`.
+- An HTTP/3 or HTTP/1.1 call routed to `Route::Bridge` crosses the bridge; it was refused `UNAVAILABLE`.
+- `SlotAwareChannel` sends `grpc-compio-redirect: 1` on every call unless `max_redirects(0)`, and a stream it reopens after a redirect drops the first server's response headers.
+
+### New in 0.13
+
+- `routing::RemoteTarget` (`new(addr)`, `with_slot`, `with_range`, `from_status`, `from_metadata`), `routing::KeyRange` (half-open, `new`, `from_start`, `contains`), `Lookup::Remote`, and `RouteRequest::follows_redirects()`.
+- `SlotAwareChannel::seeds`, `max_redirects` and `range_memory`; its unary and server-streaming calls can be routed by the request message (`Route::ReadMessage`), as on the server.
+- `Server::remote_calls(RemoteCalls)` and `Server::forward_endpoint(f)`.
+- `Channel::balance_channel(capacity)`, `BalanceSender` and `Change`, as tonic's.
+- `service::interceptor(f)` and `InterceptorLayer::new(f)`; `InterceptorLayer` is also an `Authenticate`.
+- The benchmark has a forwarded workload (`--routing forward`), and `--routing bridge` runs on HTTP/3 too.
+
+### Fixes in detail
+
+- server: a connection the client reset while it waited in the listen backlog no longer ends `serve`. On Linux, accept hands such a connection over and asking for its peer address fails with `ENOTCONN`, which was taken as fatal ("failed to accept connections: Transport endpoint is not connected"): one client that connected and reset (a crash, a dial timeout, `SO_LINGER 0`) took the whole listener down, on real servers and simulated ones. `NotConnected` now counts, like `ECONNABORTED` and `ECONNRESET`, as a connection gone before it was taken.
+- otel: the process's series bound is 1999 series plus the overflow series, within the OpenTelemetry SDK's default cardinality limit of 2000. At 2001 the SDK filed the overflow series under its own overflow, whose total replaced ours: once the bound was reached, every call past it was lost, and the overflow series showed some other series' total.
+- server: (placeholder) the HTTP/1.1 shutdown deadline; lane D's fix lands here.
+- Service wrappers forward `is_idempotent` (#235): grpc-compio-orca's `BackendMetrics`, grpc-compio-xds's `AdsServer` and `LrsServer`, and the interop compression wrapper answered the default instead of the wrapped service's, so their idempotent methods were refused in HTTP/3 early data (0-RTT).
+- server: stream wrappers forward `send_response` and the read-ahead methods to the stream they wrap.
+
+<!-- BEGIN GENERATED by scripts/release/notes.sh 0.13.0; edits between the markers are overwritten -->
+
+### Documentation
+
+- docs: RELEASING.md, and the pull request flow in CONTRIBUTING (9076012c)
+- docs: route-based discovery, forwarding and bridges on every transport (b53df6c3)
+
+### Testing
+
+- tests: redirects for keys another server owns, on HTTP/2 and HTTP/3 (616a9a65)
+- tests: the 0.12 names 0.13 deprecated, and balance_channel's targets (ff871865)
+- tests: the otel scenario counts calls past the series bound (eee6694d)
+- tests: forward_endpoint, a client gone while the target connects, and more (04347d08)
+
+### Other
+
+- orca: BackendMetrics forwards is_idempotent to the wrapped service (b6dc3af9)
+- xds: AdsServer and LrsServer forward is_idempotent to the generated server (c265ed3a)
+- interop: the compression wrapper forwards is_idempotent (e1d9ed4b)
+- api: snapshot the is_idempotent forwarders in orca and xds (f69d326b)
+- version: main moves to 0.13.0 (eadc09d1)
+- routing: Lookup::Remote redirects a call to another server (755478b0)
+- routing: a call read for Route::ReadMessage and redirected is still safe to resend (3fb48951)
+- sim-e2e: redirected calls run once, on an owner, while keys move between servers (8655c2f6)
+- client: Endpoint::origin, tonic's name for the channel's authority (c423bf8c)
+- credentials: Protection and AuthKind, plain names for a connection's security (c81b3c76)
+- client: ConnectTarget, a plain name for where a Connector connects (26b3f53d)
+- credentials: CredentialsRequest, a plain name for what call credentials see (b753deae)
+- server: http2_keepalive_min_interval and http2_keepalive_permit_while_idle (c3916416)
+- service: InterceptorLayer and interceptor(), tonic's names (9a52b4e4)
+- client: Channel::balance_channel, tonic's channel of endpoint changes (f9a2af35)
+- just: test-unit and test-integration, the two halves of just test (7ad457f6)
+- ci: macOS in a workflow of its own, rerun when GitHub assigns no runner (98291c08)
+- ci: three pipelines, Lint, Unit (white box) and Integration (black box, simulation) (dfd87f6b)
+- ci: CI – Benchmark, each change against the last release with one client (213a69ba)
+- ci: branch-protection.sh, the rulesets that make main pull-request only (070675b0)
+- github: pull request template for the new checks, and CODEOWNERS (a1a60ed3)
+- server: stream wrappers forward send_response and the read-ahead methods (7ce74a23)
+- server: HTTP/3 and HTTP/1.1 calls cross a ServerBridge (27e52d10)
+- server: forward calls whose key another server owns (RemoteCalls) (f655fdbd)
+- sim-e2e: forwarded calls across machines (ca7d57ec)
+- benches: a forwarded workload (--routing forward) (59fa7c87)
+- routing: a redirect's trailers are always valid header values (98305428)
+- ci: rerun a macOS run GitHub reports as failure when its job got no runner (a50fc3d7)
+- client: commit balance::target's tests, which .gitignore hid (ad2b16f5)
+- server: a connection reset before it is accepted doesn't stop serving (fb81b887)
+- otel: the process's series bound leaves room for the overflow series (db239fa8)
+- server: test that an ended adapted stream refuses a whole response (7a03de8e)
+- client: HintCache holds any value per key (f2e6cf72)
+- client: SlotAwareChannel follows redirects across servers (9f06c685)
+- client: tests for SlotAwareChannel over many servers (d99c19a3)
+- client: SlotAwareChannel routes unary and server-streaming calls by message (f1c74e9b)
+- client: a stream that fails unanswered drops its server's ranges (819040b2)
+- sim-e2e: route-based discovery through SlotAwareChannel (d70c23f6)
+- client: redirect paths covered, and an outgrown request fails its reopen (6961e0d5)
+- codec: MessageDeframer becomes internal (7193949c)
+- client: the policy-author layer moves to a hidden client::__internal (0471d1a9)
+- server: CallFilter moves to a hidden server::__internal (a6bd970c)
+- client: ManualResolver moves behind a test-util feature (09ad35ce)
+- xds: config, routing, cluster_tree and session become crate-private (2b85ca6c)
+- server: forwarding without untested branches, and the relay's unit tests (e25841be)
+- server: a unit test for the forwarding relay's own deadline (e8a518af)
+- client: unit tests for ManualResolver and an endpoint no shard owns (7f97dde0)
+- transport: drop the copies of Server, server, Channel and Endpoint (1c70858f)
+- client: Channel::balanced folds into balance_with (0f4c921b)
+- server: FromInterceptor gives way to InterceptorLayer as an Authenticate (8f83f06e)
+- xds: drop the admin module; CSDS joins grpc_compio_channelz::admin (bfb8e747)
+- server: ConnectionGate moves to a hidden server::__internal (0cabbb4d)
+
+<!-- END GENERATED -->
+
 ## [0.12.0] - 2026-12-23
 
 ### Highlights
