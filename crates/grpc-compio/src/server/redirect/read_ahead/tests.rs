@@ -41,7 +41,7 @@ fn a_message_in_one_piece_is_read_and_kept_as_it_arrived() {
     assert_eq!(&ahead.message[..], b"key-7");
     assert_eq!(ahead.read, vec![wire]);
     assert_eq!(ahead.released, 0);
-    assert!(!ahead.compressed && !ahead.missing && !ahead.ended);
+    assert!(!ahead.encoding.is_some() && !ahead.missing && !ahead.ended);
     let first = ahead.first();
     assert_eq!(first.bytes, b"key-7");
     assert!(!first.missing);
@@ -174,7 +174,7 @@ fn a_compressed_message_is_decompressed_for_the_router() {
     });
     let ahead = done(read.arrived(framed(1, &packed)).1);
     assert_eq!(&ahead.message[..], b"shard-9");
-    assert!(ahead.compressed);
+    assert!(ahead.encoding.is_some());
 }
 
 #[cfg(feature = "gzip")]

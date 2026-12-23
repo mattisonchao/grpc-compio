@@ -44,8 +44,10 @@ impl<S: ServerStream> CallState<S> {
         }
         self.inbound.held += read - ahead.released;
         self.inbound.ended = ahead.ended;
-        if ahead.compressed {
-            self.inbound.deframer.set_decompressed(ahead.message);
+        if let Some(encoding) = ahead.encoding {
+            self.inbound
+                .deframer
+                .set_decompressed(encoding, ahead.message);
         }
         // Counted on the budget as bytes that just arrived are.
         // coverage: unreachable (the first message is here whole, and a whole message always fits)

@@ -248,10 +248,39 @@ mod compressed {
         deframer.set_encoding(Some(GZIP));
         deframer.push(Bytes::from(stream));
         // What a router read stands in for the first message, once.
-        deframer.set_decompressed(Bytes::from_static(b"as read"));
+        deframer.set_decompressed(GZIP, Bytes::from_static(b"as read"));
         assert_eq!(&deframer.take_message().unwrap().unwrap()[..], b"as read");
         assert_eq!(deframer.last_wire_len(), packed.len());
         assert_eq!(&deframer.take_message().unwrap().unwrap()[..], b"first");
+    }
+
+    #[cfg(feature = "server")]
+    #[test]
+    fn the_copy_is_for_the_first_message_only() {
+        // The first message arrives plain; the copy must not stand in for
+        // a later compressed one.
+        let packed = compress(GZIP, b"second").unwrap();
+        let mut stream = frame(0, b"first");
+        stream.extend(frame(1, &packed));
+        let mut deframer = MessageDeframer::new(64);
+        deframer.set_encoding(Some(GZIP));
+        deframer.push(Bytes::from(stream));
+        deframer.set_decompressed(GZIP, Bytes::from_static(b"stale"));
+        assert_eq!(&deframer.take_message().unwrap().unwrap()[..], b"first");
+        assert_eq!(&deframer.take_message().unwrap().unwrap()[..], b"second");
+    }
+
+    #[cfg(all(feature = "server", feature = "deflate"))]
+    #[test]
+    fn the_copy_is_for_its_encoding_only() {
+        // Decompressed as gzip for the router; the handler set deflate.
+        let deflate = CompressionEncoding::Deflate;
+        let packed = compress(deflate, b"real").unwrap();
+        let mut deframer = MessageDeframer::new(64);
+        deframer.set_encoding(Some(deflate));
+        deframer.push(Bytes::from(frame(1, &packed)));
+        deframer.set_decompressed(GZIP, Bytes::from_static(b"stale"));
+        assert_eq!(&deframer.take_message().unwrap().unwrap()[..], b"real");
     }
 
     #[cfg(feature = "server")]
@@ -261,7 +290,7 @@ mod compressed {
         let mut deframer = MessageDeframer::new(100);
         deframer.set_encoding(Some(GZIP));
         deframer.push(Bytes::from(frame(1, &packed)));
-        deframer.set_decompressed(Bytes::from(vec![0; 500]));
+        deframer.set_decompressed(GZIP, Bytes::from(vec![0; 500]));
         let err = deframer.take_message().unwrap_err();
         assert_eq!(err.code(), Code::ResourceExhausted);
     }

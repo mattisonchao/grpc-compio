@@ -40,8 +40,9 @@ pub(crate) struct ReadAhead {
     /// The first message, without its prefix, decompressed; empty when
     /// the request ended without one.
     pub(crate) message: Bytes,
-    /// The first message arrived compressed.
-    pub(crate) compressed: bool,
+    /// The encoding the first message was decompressed with, if it arrived
+    /// compressed.
+    pub(crate) encoding: Option<CompressionEncoding>,
     /// The request ended without a message.
     pub(crate) missing: bool,
     /// The request ended within what was read.
@@ -179,7 +180,7 @@ impl FirstRead {
             read: std::mem::take(&mut self.read),
             released: self.released,
             message,
-            compressed,
+            encoding: self.check.encoding.filter(|_| compressed),
             missing,
             ended,
             authorized: false,

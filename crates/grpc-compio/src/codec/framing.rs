@@ -183,10 +183,10 @@ pub struct MessageDeframer {
     /// The size on the wire (compressed, without its prefix) of the last
     /// message taken.
     last_wire_len: usize,
-    /// The next message, compressed on the wire, already decompressed: a
-    /// call whose first message was read for its router.
+    /// The first message, already decompressed with this encoding: a call
+    /// whose first message was read for its router.
     #[cfg(feature = "server")]
-    decompressed: Option<Bytes>,
+    decompressed: Option<(CompressionEncoding, Bytes)>,
 }
 
 impl MessageDeframer {
@@ -244,11 +244,12 @@ impl MessageDeframer {
         self.decompressed = None;
     }
 
-    /// Takes `message` as the next message, decompressed, when that one
-    /// arrives compressed: it was decompressed already, for a router.
+    /// Takes `message`, decompressed with `encoding` already (for a
+    /// router), as the next message: only if that is the first one taken, it
+    /// arrives compressed, and the call's encoding is `encoding` then.
     #[cfg(feature = "server")]
-    pub(crate) fn set_decompressed(&mut self, message: Bytes) {
-        self.decompressed = Some(message);
+    pub(crate) fn set_decompressed(&mut self, encoding: CompressionEncoding, message: Bytes) {
+        self.decompressed = Some((encoding, message));
     }
 
     /// Whether the last message taken arrived compressed (its flag was 1).
@@ -304,6 +305,9 @@ impl MessageDeframer {
                 ));
             }
         };
+        // The copy a router made stands in for the first message taken only.
+        #[cfg(feature = "server")]
+        let decompressed = self.decompressed.take();
         self.drop_front(PREFIX_LEN);
         let body = self.split_front(len);
         self.last_compressed = encoding.is_some();
@@ -312,7 +316,8 @@ impl MessageDeframer {
             None => Ok(Some(body)),
             Some(encoding) => {
                 #[cfg(feature = "server")]
-                if let Some(message) = self.decompressed.take()
+                if let Some((decompressed_with, message)) = decompressed
+                    && decompressed_with == encoding
                     && message.len() <= self.max_len
                 {
                     return Ok(Some(message));
