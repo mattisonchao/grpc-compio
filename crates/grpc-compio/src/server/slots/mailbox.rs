@@ -385,6 +385,7 @@ pub(super) fn some<M: Mailbox>(mut make: impl FnMut() -> Maker<M> + 'static) -> 
         }
         let boxes = Boxes {
             posts: Some(any),
+            closes: posts.iter().map(|post| post.clone() as _).collect(),
             end: end.clone(),
         };
         let starters = posts

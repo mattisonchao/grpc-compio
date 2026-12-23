@@ -7,12 +7,15 @@ use std::sync::Arc;
 
 use super::bridge::{AnyPosts, Bridged, End, FarSlots};
 use super::mailbox::{Mailbox, MailboxRef, mailbox_ref};
+use super::post::Close;
 use crate::routing::{Slot as RoutingSlot, SlotId};
 
 /// The mailboxes of a set, and its side of a bridge, if it has them.
 #[derive(Clone, Default)]
 pub(super) struct Boxes {
     pub(super) posts: Option<AnyPosts>,
+    /// The same, to close.
+    pub(super) closes: Arc<[Arc<dyn Close>]>,
     pub(super) end: Option<End>,
 }
 

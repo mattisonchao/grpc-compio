@@ -167,7 +167,8 @@ impl<M: 'static> Slots<M> {
 
     /// Adds a server to every slot: `f` runs once on each and returns that
     /// slot's. It may fail (`|slot| Ok(..)`), or be async and fail
-    /// (`|slot| async move { Ok(..) }`).
+    /// (`|slot| async move { Ok(..) }`). One that only ever fails names the
+    /// server it would return: `Err::<Router, _>("no shard map")`.
     ///
     /// Each server is one port, which its slots share: with port 0, one
     /// port the system picks. Every slot must listen on the same address.

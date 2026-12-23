@@ -3,12 +3,13 @@
 use super::*;
 
 /// A client that drops a stream mid-call ends it on the owner slot, CANCELLED
-/// there. The relay on the accepting slot ends with it: the connection
-/// carries on, and the server then shuts down promptly although the client
-/// keeps the connection open, so no call is left counted open.
+/// there. The relay on the accepting slot ends with it, while both slots
+/// serve: the connection takes one call at a time, and it takes the next. The
+/// accepting slot then shuts down promptly although the client keeps the
+/// connection open, so no call is left counted open.
 #[test]
 fn http3_client_cancel_mid_stream_reaches_the_owner_and_frees_the_relay() {
-    let cluster = Cluster::start(2, plain);
+    let cluster = Cluster::start(2, |server| server.max_concurrent_streams(1));
     let key = owned_by_1();
     let c = rt::block_on(async {
         let c = cluster.client(0);
@@ -29,11 +30,11 @@ fn http3_client_cancel_mid_stream_reaches_the_owner_and_frees_the_relay() {
             [(1, Code::Cancelled)]
         );
 
-        // The connection carries on.
-        let reply = c
-            .unary(keyed(msg(0), key), "/test.Shard/Where", Codec::default())
-            .await
-            .unwrap();
+        // The connection carries on, once the relay let go of the cancelled
+        // call's stream: it has room for one.
+        let next = c.unary(keyed(msg(0), key), "/test.Shard/Where", Codec::default());
+        let reply = rt::timeout(Duration::from_secs(5), next).await;
+        let reply = reply.expect("the relay is freed by the cancel").unwrap();
         assert_from(&reply.into_inner().text, 1);
         c
     });

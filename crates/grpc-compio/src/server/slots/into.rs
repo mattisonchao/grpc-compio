@@ -45,7 +45,8 @@ use self::sealed::{Async, Fallible, Plain};
 ///
 /// In an async closure `?` takes any error, and the last value is `Ok(..)`;
 /// end with `Ok(make().await?)` to pass on a `Result` with an error of its
-/// own.
+/// own. A closure that only returns an error names the server it would
+/// return: `Err::<Router, _>(..)`.
 ///
 /// Implemented for these alone. `Kind` tells them apart, and is always
 /// inferred.

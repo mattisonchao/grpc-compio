@@ -211,7 +211,11 @@ impl<M, N> Future for SlotsHandle<M, N> {
         });
         drop(state);
         if let Some(ended) = ended {
-            // A slot left behind keeps no other set off the bridge.
+            // A slot left behind takes no more mail, and keeps no other set
+            // off the bridge.
+            for mailbox in this.boxes.closes.iter() {
+                mailbox.close(true);
+            }
             this.set.leave_bridge();
             return Poll::Ready(ended);
         }

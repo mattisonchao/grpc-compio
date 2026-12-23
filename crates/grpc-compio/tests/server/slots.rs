@@ -8,8 +8,8 @@ use std::time::{Duration, Instant};
 
 use futures_util::join;
 use grpc_compio::server::{
-    Call, HandlerPanics, Listener, Mailbox, Router, Server, Service, Slot, SlotContext, Slots,
-    SlotsHandle,
+    Call, HandlerPanics, Listener, MailErrorKind, Mailbox, Router, Server, Service, Slot,
+    SlotContext, Slots, SlotsHandle,
 };
 use grpc_compio::transport::Error;
 use grpc_compio::{Code, Status, rt};
@@ -257,8 +257,7 @@ async fn failing(failure: Failure) -> Result<(), Error> {
         .serve();
     assert!(handle.ready().await.is_err());
     let ended = end_within(handle, SOON).await;
-    // Well within the time a blocked slot is given.
-    assert!(started.elapsed() < Duration::from_secs(3), "promptly");
+    assert!(started.elapsed() < Duration::from_secs(1), "promptly");
     ended
 }
 
@@ -301,11 +300,13 @@ fn a_slot_that_fails_while_serving_stops_all() {
     });
 }
 
+/// Nor does it take mail once it is left behind.
 #[test]
 fn a_blocked_slot_does_not_hold_the_error_back() {
     rt::block_on(async {
         let blocked = Arc::new(AtomicBool::new(false));
         let handle = Slots::new("api", 2)
+            .mailbox(|_slot| Blocker)
             .add_server(move |slot| {
                 let blocked = blocked.clone();
                 async move {
@@ -318,8 +319,11 @@ fn a_blocked_slot_does_not_hold_the_error_back() {
                 }
             })
             .serve();
+        let blocked = handle.mailbox(0);
         let ended = end_within(handle, Duration::from_secs(20)).await;
         assert_eq!(ended.unwrap_err().to_string(), "slot 1 fails");
+        let refused = blocked.try_mail(Arc::default()).unwrap_err();
+        assert_eq!(refused.kind(), MailErrorKind::Stopped);
     });
 }
 
@@ -328,13 +332,16 @@ fn a_port_in_use_fails_every_slot() {
     rt::block_on(async {
         let held = std::net::TcpListener::bind(any()).unwrap();
         let addr = held.local_addr().unwrap();
+        let started = Instant::now();
         let handle = Slots::new("api", 3)
             .add_server(move |slot| labeled(&slot, "A", addr))
             .serve();
         assert!(matches!(handle.ready().await, Err(Error::Bind { .. })));
-        // At once, not after a wait for the others.
-        let ended = end_within(handle, Duration::from_millis(900)).await;
+        let ended = end_within(handle, SOON).await;
         assert!(matches!(ended, Err(Error::Bind { .. })), "{ended:?}");
+        // At once, not after a wait for the others.
+        let took = started.elapsed();
+        assert!(took < Duration::from_millis(900), "{took:?}");
     });
 }
 
