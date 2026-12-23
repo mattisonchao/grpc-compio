@@ -330,7 +330,7 @@ fn a_call_in_flight_outlives_the_acknowledgement_wait() {
 mod tls {
     use std::sync::OnceLock;
 
-    use grpc_compio::client::{DialTarget, Endpoint, Grpc as Client};
+    use grpc_compio::client::{ConnectTarget, Endpoint, Grpc as Client};
     use grpc_compio::server::Server;
 
     use super::*;
@@ -380,7 +380,7 @@ mod tls {
             for accepting in 0..n {
                 let addr = cluster.addrs[accepting as usize];
                 for k in 0..n {
-                    let steered = endpoint(addr).connector(move |_: DialTarget| async move {
+                    let steered = endpoint(addr).connector(move |_: ConnectTarget| async move {
                         let (stream, reply) = steer(addr, k).await;
                         if reply != accepted(k) {
                             let reply = String::from_utf8_lossy(&reply).into_owned();
@@ -408,7 +408,7 @@ mod tls {
             let cluster = Cluster::hashed(n, with_tls).await;
             let addr = cluster.addrs[0];
             let k = 1;
-            let glued = endpoint(addr).connector(move |_: DialTarget| async move {
+            let glued = endpoint(addr).connector(move |_: ConnectTarget| async move {
                 let io = rt::TcpStream::connect(addr).await?;
                 Ok(Glued::new(io, connect_head(addr, k), accepted(k)))
             });
@@ -416,7 +416,7 @@ mod tls {
             assert_eq!(call_on(&c, k, n).await, None);
             c.inner().close();
 
-            let dribble = endpoint(addr).connector(move |_: DialTarget| async move {
+            let dribble = endpoint(addr).connector(move |_: ConnectTarget| async move {
                 Ok(Dribble::new(dial_nodelay(addr), 64))
             });
             let c = Client::new(dribble.connect_lazy());

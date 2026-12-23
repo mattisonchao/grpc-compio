@@ -485,7 +485,7 @@ impl core::fmt::Debug for grpc_compio_alts::AltsClient
 pub fn grpc_compio_alts::AltsClient::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl grpc_compio::transport::ClientHandshaker for grpc_compio_alts::AltsClient
 pub const grpc_compio_alts::AltsClient::AUTH_INFO: grpc_compio::credentials::auth_info::AuthInfo
-pub async fn grpc_compio_alts::AltsClient::handshake(&self, grpc_compio::transport::handshake::BoxedIo, &grpc_compio::client::connector::DialTarget) -> core::io::error::Result<grpc_compio::transport::handshake::Handshaken>
+pub async fn grpc_compio_alts::AltsClient::handshake(&self, grpc_compio::transport::handshake::BoxedIo, &grpc_compio::client::connector::ConnectTarget) -> core::io::error::Result<grpc_compio::transport::handshake::Handshaken>
 pub struct grpc_compio_alts::AltsContext
 impl grpc_compio_alts::AltsContext
 pub fn grpc_compio_alts::AltsContext::application_protocol(&self) -> &str

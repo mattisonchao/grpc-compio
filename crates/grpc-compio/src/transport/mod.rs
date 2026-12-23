@@ -104,7 +104,7 @@ pub trait ClientHandshaker: 'static {
     fn handshake(
         &self,
         io: BoxedIo,
-        target: &crate::client::DialTarget,
+        target: &crate::client::ConnectTarget,
     ) -> impl std::future::Future<Output = std::io::Result<Handshaken>>;
 }
 

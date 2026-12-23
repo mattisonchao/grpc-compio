@@ -87,19 +87,19 @@ Bring your own byte stream on either side: vsock, a SOCKS or SSH tunnel, a socke
 
 ```mermaid
 flowchart LR
-    c["Connector::connect(DialTarget)"] --> io1["your stream"] --> ctls["TLS if tls_config"] --> ch2["HTTP/2 client"]
+    c["Connector::connect(ConnectTarget)"] --> io1["your stream"] --> ctls["TLS if tls_config"] --> ch2["HTTP/2 client"]
     inc["Stream of Accepted<br/>or ExternalAcceptor::hand_over"] --> io2["your stream"] --> stls["TLS if tls_config"] --> sh2["HTTP/2 server"]
 ```
 
-**Client.** A `Connector` (or any `Fn(DialTarget) -> impl Future<Output = io::Result<Io>>`) opens each connection; the URI still names the server (its authority goes in every call, its host is the TLS server name).
+**Client.** A `Connector` (or any `Fn(ConnectTarget) -> impl Future<Output = io::Result<Io>>`) opens each connection; the URI still names the server (its authority goes in every call, its host is the TLS server name).
 
 ```rust
-use grpc_compio::client::{DialTarget, Endpoint, TcpConnector};
+use grpc_compio::client::{ConnectTarget, Endpoint, TcpConnector};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 // A SOCKS-like tunnel: dial the relay, name the target, then speak gRPC.
 let channel = Endpoint::from_static("http://backend:50051")
-    .connect_with_connector_lazy(move |target: DialTarget| async move {
+    .connect_with_connector_lazy(move |target: ConnectTarget| async move {
         let mut stream = TcpConnector::new().dial_any(&[relay]).await?;
         stream.write_all(format!("CONNECT {}:{}\n", target.host(), target.port()).as_bytes()).await?;
         stream.flush().await?; // writes are buffered until flushed
@@ -114,7 +114,7 @@ let channel = Endpoint::from_static("http://backend:50051")
 
 - `Endpoint::connector(c)` keeps a `!Send` connector on its thread (a channel made elsewhere fails `UNAVAILABLE`); `connector_with(|| make())` makes one on each slot that dials, once per connection attempt. `connect_with_connector(_lazy)` are tonic's names.
 - A connector's error fails the dial: calls get `UNAVAILABLE` with the error's message, and the channel retries after its connect backoff. The connect timeout bounds each attempt.
-- `DialTarget` gives the URI, its host and port, and the addresses a balanced channel's resolver found. The endpoint's proxy and TCP options don't apply; `TcpConnector` is grpc-compio's own TCP dialing to build on.
+- `ConnectTarget` gives the URI, its host and port, and the addresses a balanced channel's resolver found. The endpoint's proxy and TCP options don't apply; `TcpConnector` is grpc-compio's own TCP dialing to build on.
 
 **Server.** `Listener::from_incoming(stream)` serves any `Stream<Item = io::Result<C>>` where `C: Into<Accepted>` (`Accepted::new(io)` for any stream; grpc-compio TCP and Unix streams convert directly and keep their addresses). `Listener::external()` returns an `ExternalAcceptor` to hand over connections one at a time, as gRPC C++'s external connection acceptor; `Accepted::from_std(std::net::TcpStream)` takes a socket accepted elsewhere.
 

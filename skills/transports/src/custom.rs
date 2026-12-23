@@ -12,7 +12,7 @@ use std::io;
 use std::rc::Rc;
 use std::task::{Poll, Waker};
 
-use grpc_compio::client::{DialTarget, Endpoint};
+use grpc_compio::client::{ConnectTarget, Endpoint};
 use grpc_compio::server::{Accepted, Listener, Server};
 use grpc_compio::{Request, Response, Status};
 
@@ -80,7 +80,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // Each dial makes a pipe: one end for the channel, one for the server.
     let channel = Endpoint::from_static("http://pipe.local").connect_with_connector_lazy(
-        move |target: DialTarget| {
+        move |target: ConnectTarget| {
             println!("dialing {} over a pipe", target.uri());
             let (client, server) = tokio::io::duplex(64 * 1024);
             let handed = acceptor

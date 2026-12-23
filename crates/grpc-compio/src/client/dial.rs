@@ -14,7 +14,7 @@ use tokio::io::{AsyncRead, AsyncWrite};
 use tracing::field::{Empty, display};
 use tracing::{Instrument, Span};
 
-use super::connector::{ConnectorSource, DialTarget};
+use super::connector::{ConnectTarget, ConnectorSource};
 use super::endpoint::{Endpoint, Target};
 use super::hints::parse_owner_slot;
 use super::http2::Http2;
@@ -242,7 +242,7 @@ async fn through_connector(
     let connector = source
         .get()
         .map_err(|e| unavailable(format!("dial {uri}: {e}")))?;
-    let target = DialTarget::new(uri.clone(), addresses.to_vec(), endpoint.is_tls());
+    let target = ConnectTarget::new(uri.clone(), addresses.to_vec(), endpoint.is_tls());
     tracing::debug!("connecting with the endpoint's connector");
     let io = connector
         .connect_boxed(target)

@@ -112,7 +112,7 @@ pub(crate) trait DynClientHandshaker {
     fn handshake_boxed<'a>(
         &'a self,
         io: BoxedIo,
-        target: &'a crate::client::DialTarget,
+        target: &'a crate::client::ConnectTarget,
     ) -> Handshake<'a>;
 }
 
@@ -121,7 +121,7 @@ impl<H: super::ClientHandshaker> DynClientHandshaker for H {
     fn handshake_boxed<'a>(
         &'a self,
         io: BoxedIo,
-        target: &'a crate::client::DialTarget,
+        target: &'a crate::client::ConnectTarget,
     ) -> Handshake<'a> {
         Box::pin(self.handshake(io, target))
     }

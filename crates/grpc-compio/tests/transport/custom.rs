@@ -10,7 +10,7 @@ use std::rc::Rc;
 
 use common::Trigger;
 use futures_util::StreamExt;
-use grpc_compio::client::{Channel, DialTarget, Endpoint, Grpc as Client, TcpConnector};
+use grpc_compio::client::{Channel, ConnectTarget, Endpoint, Grpc as Client, TcpConnector};
 use grpc_compio::codec::ProstCodec;
 use grpc_compio::rt;
 use grpc_compio::server::{Accepted, ExternalAcceptor, Listener, Server};
@@ -123,7 +123,7 @@ fn pipe_connector(
     acceptor: ExternalAcceptor,
     dials: Rc<Cell<u32>>,
 ) -> impl grpc_compio::client::Connector<Io = DuplexStream> {
-    move |_target: DialTarget| {
+    move |_target: ConnectTarget| {
         let acceptor = acceptor.clone();
         let dials = dials.clone();
         async move {
@@ -162,7 +162,7 @@ fn accepted_connections_keep_the_addresses_given() {
         let server = serve(listener, Server::builder(), Svc::default());
         let peer: SocketAddr = "192.0.2.7:4242".parse().unwrap();
         let channel = Endpoint::from_static("http://pipe.test").connect_with_connector_lazy(
-            move |_: DialTarget| {
+            move |_: ConnectTarget| {
                 let acceptor = acceptor.clone();
                 async move {
                     let (client, server) = tokio::io::duplex(64 * 1024);
@@ -190,7 +190,7 @@ fn a_server_on_an_ended_incoming_returns_once_its_connections_close() {
         let serving = rt::spawn(router.listener(Listener::from_incoming(incoming)).serve());
         let taken = RefCell::new(Some(client));
         let channel = Endpoint::from_static("http://pipe.test").connect_with_connector_lazy(
-            move |_: DialTarget| {
+            move |_: ConnectTarget| {
                 let stream = taken.borrow_mut().take();
                 async move { stream.ok_or_else(|| io::Error::other("the pipe was used")) }
             },
@@ -243,7 +243,7 @@ fn connector_errors_are_unavailable_with_their_message() {
         let attempts = Rc::new(Cell::new(0));
         let seen = attempts.clone();
         let channel = Endpoint::from_static("http://198.51.100.1:50051")
-            .connect_with_connector_lazy(move |target: DialTarget| {
+            .connect_with_connector_lazy(move |target: ConnectTarget| {
                 seen.set(seen.get() + 1);
                 assert_eq!((target.host(), target.port()), ("198.51.100.1", 50051));
                 async move {
@@ -279,7 +279,7 @@ fn a_connector_tunnels_through_a_relay() {
         let relaying = rt::spawn(run_relay(relay, tunnels.clone()));
         let channel = Endpoint::from_shared(format!("http://{target}"))
             .unwrap()
-            .connect_with_connector_lazy(move |target: DialTarget| async move {
+            .connect_with_connector_lazy(move |target: ConnectTarget| async move {
                 let mut stream = TcpConnector::new().dial_any(&[relay_addr]).await?;
                 let line = format!("CONNECT {}:{}\n", target.host(), target.port());
                 stream.write_all(line.as_bytes()).await?;
@@ -343,7 +343,7 @@ fn a_pre_dialed_stream_carries_the_channel() {
         let local_port = i64::from(stream.local_addr().port());
         let held = RefCell::new(Some(stream));
         let channel = Endpoint::from_static("http://pre-dialed")
-            .connect_with_connector(move |_: DialTarget| {
+            .connect_with_connector(move |_: ConnectTarget| {
                 let stream = held.borrow_mut().take();
                 async move { stream.ok_or_else(|| io::Error::other("used already")) }
             })
@@ -385,7 +385,7 @@ fn an_incoming_of_tcp_streams_keeps_their_addresses() {
         let held = RefCell::new(Some(stream));
         let channel = Endpoint::from_shared(format!("http://{addr}"))
             .unwrap()
-            .connect_with_connector_lazy(move |_: DialTarget| {
+            .connect_with_connector_lazy(move |_: ConnectTarget| {
                 let stream = held.borrow_mut().take();
                 async move { stream.ok_or_else(|| io::Error::other("used already")) }
             });
@@ -430,7 +430,7 @@ fn local_credentials_need_a_loopback_peer_on_custom_streams() {
         let dial_as = |peer: Option<SocketAddr>| {
             let acceptor = acceptor.clone();
             Endpoint::from_static("http://pipe.test").connect_with_connector_lazy(
-                move |_: DialTarget| {
+                move |_: ConnectTarget| {
                     let acceptor = acceptor.clone();
                     async move {
                         let (client, server) = tokio::io::duplex(64 * 1024);
@@ -492,7 +492,7 @@ fn http3_does_not_run_over_a_connector() {
     rt::test(|| async {
         let channel = Endpoint::from_static("https://localhost:443")
             .http3(true)
-            .connect_with_connector_lazy(|_: DialTarget| async {
+            .connect_with_connector_lazy(|_: ConnectTarget| async {
                 Err::<DuplexStream, _>(io::Error::other("never asked"))
             });
         let err = echo(&channel, 1).await.unwrap_err();
@@ -558,7 +558,7 @@ fn std_sockets_and_compio_streams_carry_calls() {
         let held = RefCell::new(Some(client));
         let channel = Endpoint::from_shared(format!("http://{addr}"))
             .unwrap()
-            .connect_with_connector_lazy(move |_: DialTarget| {
+            .connect_with_connector_lazy(move |_: ConnectTarget| {
                 let client = held.borrow_mut().take();
                 async move {
                     let client = client.ok_or_else(|| io::Error::other("used already"))?;

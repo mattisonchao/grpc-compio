@@ -2,11 +2,11 @@ use super::*;
 
 #[test]
 fn targets_default_the_port_by_scheme() {
-    let plain = DialTarget::new(Uri::from_static("http://[::1]"), Vec::new(), false);
+    let plain = ConnectTarget::new(Uri::from_static("http://[::1]"), Vec::new(), false);
     assert_eq!((plain.host(), plain.port()), ("::1", 80));
-    let secure = DialTarget::new(Uri::from_static("https://example.com"), Vec::new(), true);
+    let secure = ConnectTarget::new(Uri::from_static("https://example.com"), Vec::new(), true);
     assert_eq!((secure.host(), secure.port()), ("example.com", 443));
-    let explicit = DialTarget::new(Uri::from_static("http://h:7"), Vec::new(), true);
+    let explicit = ConnectTarget::new(Uri::from_static("http://h:7"), Vec::new(), true);
     assert_eq!(explicit.port(), 7);
 }
 

@@ -110,7 +110,8 @@ where
     I: AsyncRead + AsyncWrite + Unpin + 'static,
 {
     if let Some(handshaker) = endpoint.handshaker() {
-        let target = DialTarget::new(endpoint.uri().clone(), remote.into_iter().collect(), false);
+        let target =
+            ConnectTarget::new(endpoint.uri().clone(), remote.into_iter().collect(), false);
         let (io, _) = handshaker
             .get()
             .handshake_boxed(BoxedIo::new(io), &target)

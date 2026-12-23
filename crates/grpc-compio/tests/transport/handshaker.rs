@@ -17,7 +17,7 @@ use std::task::{Context, Poll};
 use std::time::Duration;
 
 use common::start;
-use grpc_compio::client::{Channel, DialTarget, Endpoint, Grpc as Client};
+use grpc_compio::client::{Channel, ConnectTarget, Endpoint, Grpc as Client};
 use grpc_compio::codec::ProstCodec;
 use grpc_compio::credentials::Protection;
 use grpc_compio::credentials::{AuthInfo, AuthKind, BearerToken, ChannelCredentials};
@@ -118,7 +118,7 @@ struct ToyClient {
 impl ClientHandshaker for ToyClient {
     const AUTH_INFO: AuthInfo = AuthInfo::ALTS;
 
-    async fn handshake(&self, mut io: BoxedIo, target: &DialTarget) -> io::Result<Handshaken> {
+    async fn handshake(&self, mut io: BoxedIo, target: &ConnectTarget) -> io::Result<Handshaken> {
         self.attempts.fetch_add(1, Ordering::Relaxed);
         assert_eq!(target.host(), "127.0.0.1", "the target is the endpoint's");
         io.write_all(format!("hello {}\n", self.name).as_bytes())
@@ -144,7 +144,7 @@ struct Silent;
 impl ClientHandshaker for Silent {
     const AUTH_INFO: AuthInfo = AuthInfo::ALTS;
 
-    async fn handshake(&self, mut io: BoxedIo, _: &DialTarget) -> io::Result<Handshaken> {
+    async fn handshake(&self, mut io: BoxedIo, _: &ConnectTarget) -> io::Result<Handshaken> {
         let mut byte = [0];
         match io.read(&mut byte).await? {
             0 => Err(io::Error::other("the server closed the connection")),
@@ -191,7 +191,7 @@ struct IntegrityOnly;
 impl ClientHandshaker for IntegrityOnly {
     const AUTH_INFO: AuthInfo = AuthInfo::new(AuthKind::Alts, Protection::Integrity);
 
-    async fn handshake(&self, io: BoxedIo, target: &DialTarget) -> io::Result<Handshaken> {
+    async fn handshake(&self, io: BoxedIo, target: &ConnectTarget) -> io::Result<Handshaken> {
         let client = ToyClient {
             name: "alice",
             attempts: Arc::default(),

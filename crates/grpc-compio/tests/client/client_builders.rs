@@ -13,7 +13,7 @@ use grpc_compio::client::resolver::{
     DnsResolver, ManualResolver, NameResolver, ResolvedEndpoint, ResolverUpdate, StaticResolver,
 };
 use grpc_compio::client::{
-    CallConfig, Channel, ConfigSelector, DialTarget, Endpoint, GrpcService, SlotAwareChannel,
+    CallConfig, Channel, ConfigSelector, ConnectTarget, Endpoint, GrpcService, SlotAwareChannel,
     TcpConnector,
 };
 use grpc_compio::metadata::MetadataMap;
@@ -233,7 +233,7 @@ fn a_slot_aware_channel_over_a_connector_never_steers() {
         let connector = {
             let dials = dials.clone();
             let uri = uri.clone();
-            move |target: DialTarget| {
+            move |target: ConnectTarget| {
                 let dials = dials.clone();
                 let uri = uri.clone();
                 async move {
@@ -291,7 +291,7 @@ fn the_tcp_connector_resolves_names_and_reports_refusals() {
             "{error}"
         );
         let listed = Endpoint::from_static("http://unused.invalid:1").connector(
-            move |target: DialTarget| async move {
+            move |target: ConnectTarget| async move {
                 assert!(!target.addresses().is_empty());
                 TcpConnector::new().dial(&target).await
             },

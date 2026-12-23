@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use grpc_compio::client::lb::Policy;
 use grpc_compio::client::resolver::{NameResolver, ResolvedEndpoint, ResolverUpdate};
-use grpc_compio::client::{Channel, DialTarget, Endpoint, Grpc as Client};
+use grpc_compio::client::{Channel, ConnectTarget, Endpoint, Grpc as Client};
 use grpc_compio::codec::ProstCodec;
 use grpc_compio::credentials::AuthInfo;
 use grpc_compio::transport::{BoxedIo, ClientHandshaker, Error, Handshaken, TransportSecurity};
@@ -21,7 +21,7 @@ struct Counting(Arc<AtomicU32>);
 impl ClientHandshaker for Counting {
     const AUTH_INFO: AuthInfo = AuthInfo::ALTS;
 
-    async fn handshake(&self, _: BoxedIo, _: &DialTarget) -> io::Result<Handshaken> {
+    async fn handshake(&self, _: BoxedIo, _: &ConnectTarget) -> io::Result<Handshaken> {
         self.0.fetch_add(1, Ordering::Relaxed);
         Err(io::Error::other("refused"))
     }

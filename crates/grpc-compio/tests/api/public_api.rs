@@ -218,9 +218,12 @@ use grpc_compio::transport::server::Router as _;
 
 // Custom transports.
 #[cfg(feature = "client")]
-use grpc_compio::client::Connector as _;
+use grpc_compio::client::ConnectTarget as _;
 #[cfg(feature = "client")]
+#[allow(deprecated)]
 use grpc_compio::client::DialTarget as _;
+#[cfg(feature = "client")]
+use grpc_compio::client::Connector as _;
 #[cfg(feature = "client")]
 use grpc_compio::client::TcpConnector as _;
 #[cfg(feature = "server")]
@@ -428,9 +431,9 @@ use grpc_compio::credentials::BearerToken as _;
 use grpc_compio::credentials::CallCredentials as _;
 #[cfg(feature = "client")]
 use grpc_compio::credentials::ChannelCredentials as _;
+use grpc_compio::credentials::Protection as _;
 #[cfg(feature = "client")]
 use grpc_compio::credentials::RequestInfo as _;
-use grpc_compio::credentials::Protection as _;
 #[allow(deprecated)]
 use grpc_compio::credentials::SecurityLevel as _;
 #[cfg(feature = "client")]

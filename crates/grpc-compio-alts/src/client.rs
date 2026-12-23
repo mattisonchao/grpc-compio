@@ -2,7 +2,7 @@
 
 use std::io;
 
-use grpc_compio::client::DialTarget;
+use grpc_compio::client::ConnectTarget;
 use grpc_compio::client::Endpoint;
 use grpc_compio::credentials::AuthInfo;
 use grpc_compio::transport::BoxedIo;
@@ -100,7 +100,7 @@ impl AltsClient {
 impl ClientHandshaker for AltsClient {
     const AUTH_INFO: AuthInfo = AuthInfo::ALTS;
 
-    async fn handshake(&self, io: BoxedIo, target: &DialTarget) -> io::Result<Handshaken> {
+    async fn handshake(&self, io: BoxedIo, target: &ConnectTarget) -> io::Result<Handshaken> {
         let channel = self.service.channel()?;
         let mut options = self.options.clone();
         options.target_name = target

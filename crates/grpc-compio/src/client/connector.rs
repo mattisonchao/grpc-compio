@@ -36,13 +36,13 @@ use crate::transport::tcp::TcpOptions;
 /// backoff. The endpoint's connect timeout bounds each attempt.
 ///
 /// Connectors are per-slot and need not be `Send`. A closure that takes the
-/// [`DialTarget`] and returns a future of a stream is one:
+/// [`ConnectTarget`] and returns a future of a stream is one:
 ///
 /// ```
-/// use grpc_compio::client::{DialTarget, Endpoint};
+/// use grpc_compio::client::{ConnectTarget, Endpoint};
 ///
 /// let endpoint = Endpoint::from_static("http://backend:50051").connector(
-///     |target: DialTarget| async move {
+///     |target: ConnectTarget| async move {
 ///         // Dial however you like; here, plain TCP to the endpoint.
 ///         grpc_compio::client::TcpConnector::new().dial(&target).await
 ///     },
@@ -55,18 +55,18 @@ pub trait Connector: 'static {
     type Io: AsyncRead + AsyncWrite + Unpin + 'static;
 
     /// Opens a stream to `target`.
-    fn connect(&self, target: DialTarget) -> impl Future<Output = io::Result<Self::Io>>;
+    fn connect(&self, target: ConnectTarget) -> impl Future<Output = io::Result<Self::Io>>;
 }
 
 impl<F, Fut, I> Connector for F
 where
-    F: Fn(DialTarget) -> Fut + 'static,
+    F: Fn(ConnectTarget) -> Fut + 'static,
     Fut: Future<Output = io::Result<I>>,
     I: AsyncRead + AsyncWrite + Unpin + 'static,
 {
     type Io = I;
 
-    fn connect(&self, target: DialTarget) -> impl Future<Output = io::Result<I>> {
+    fn connect(&self, target: ConnectTarget) -> impl Future<Output = io::Result<I>> {
         self(target)
     }
 }
@@ -74,15 +74,19 @@ where
 /// Where a [`Connector`] dials: the endpoint's URI, and the addresses the
 /// channel's resolver found for this connection, if it has a resolver.
 #[derive(Debug, Clone)]
-pub struct DialTarget {
+pub struct ConnectTarget {
     uri: Uri,
     addresses: Vec<SocketAddr>,
     tls: bool,
 }
 
-impl DialTarget {
+/// The old name of [`ConnectTarget`].
+#[deprecated(since = "0.13.0", note = "renamed to `ConnectTarget`")]
+pub type DialTarget = ConnectTarget;
+
+impl ConnectTarget {
     pub(crate) fn new(uri: Uri, addresses: Vec<SocketAddr>, tls: bool) -> Self {
-        DialTarget {
+        ConnectTarget {
             uri,
             addresses,
             tls,
@@ -186,7 +190,7 @@ impl TcpConnector {
     }
 
     /// Dials `target` over TCP.
-    pub async fn dial(&self, target: &DialTarget) -> io::Result<rt::TcpStream> {
+    pub async fn dial(&self, target: &ConnectTarget) -> io::Result<rt::TcpStream> {
         let addresses = match target.addresses() {
             [] => {
                 let (host, port) = (target.host(), target.port());
@@ -218,7 +222,7 @@ impl TcpConnector {
 impl Connector for TcpConnector {
     type Io = rt::TcpStream;
 
-    async fn connect(&self, target: DialTarget) -> io::Result<rt::TcpStream> {
+    async fn connect(&self, target: ConnectTarget) -> io::Result<rt::TcpStream> {
         self.dial(&target).await
     }
 }
@@ -227,14 +231,14 @@ impl Connector for TcpConnector {
 pub(crate) trait DynConnector {
     fn connect_boxed(
         &self,
-        target: DialTarget,
+        target: ConnectTarget,
     ) -> Pin<Box<dyn Future<Output = io::Result<BoxIo>> + '_>>;
 }
 
 impl<C: Connector> DynConnector for C {
     fn connect_boxed(
         &self,
-        target: DialTarget,
+        target: ConnectTarget,
     ) -> Pin<Box<dyn Future<Output = io::Result<BoxIo>> + '_>> {
         Box::pin(async move {
             let io = self.connect(target).await?;

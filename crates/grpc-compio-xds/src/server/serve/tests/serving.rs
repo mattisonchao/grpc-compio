@@ -110,7 +110,7 @@ fn validated(
 /// default chain.
 #[test]
 fn connections_no_chain_takes_are_refused() {
-    use grpc_compio::client::DialTarget;
+    use grpc_compio::client::ConnectTarget;
     use grpc_compio::server::Accepted;
     use listener_pb::filter_chain_match::ConnectionSourceType;
     rt::test(|| async {
@@ -142,7 +142,7 @@ fn connections_no_chain_takes_are_refused() {
         let pipe = |addresses: bool| {
             let acceptor = acceptor.clone();
             Endpoint::from_static("http://pipe.test").connect_with_connector_lazy(
-                move |_: DialTarget| {
+                move |_: ConnectTarget| {
                     let acceptor = acceptor.clone();
                     async move {
                         let (client, server) = tokio::io::duplex(64 * 1024);

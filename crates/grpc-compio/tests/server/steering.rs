@@ -326,7 +326,7 @@ mod tls {
     use std::sync::{Arc, Mutex};
     use std::task::{Context, Poll, ready};
 
-    use grpc_compio::client::{DialTarget, Endpoint, Grpc as Client};
+    use grpc_compio::client::{ConnectTarget, Endpoint, Grpc as Client};
     use grpc_compio::server::Server;
     use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 
@@ -425,7 +425,7 @@ mod tls {
             let placement = HashPlacement::new(n);
             let addr = cluster.addrs[0];
             let k = 1;
-            let steered = endpoint(addr).connector(move |_target: DialTarget| async move {
+            let steered = endpoint(addr).connector(move |_target: ConnectTarget| async move {
                 let mut io = rt::TcpStream::connect(addr).await?;
                 let target = format!("slot-{k}:{}", addr.port());
                 let head = format!("CONNECT {target} HTTP/1.1\r\nHost: {target}\r\n\r\n");

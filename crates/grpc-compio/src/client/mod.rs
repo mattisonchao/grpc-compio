@@ -55,7 +55,8 @@ pub use self::call::{ClientStream, RetryStats};
 pub use self::config_selector::{
     CallConfig, ConfigSelector, FilterRequest, FilterStart, RouteFilter, RouteFilterCall,
 };
-pub use self::connector::{Connector, DialTarget, TcpConnector};
+#[allow(deprecated)]
+pub use self::connector::{ConnectTarget, Connector, DialTarget, TcpConnector};
 pub use self::endpoint::Endpoint;
 pub use self::grpc::Grpc;
 pub use self::handle::Channel;
