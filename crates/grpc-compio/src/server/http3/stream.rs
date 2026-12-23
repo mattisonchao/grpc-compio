@@ -225,6 +225,10 @@ impl ServerStream for H3ServerStream {
         next
     }
 
+    fn receive_window(&self) -> usize {
+        self.window
+    }
+
     fn release_capacity(&mut self, n: usize) {
         let blocked = self.held >= self.window;
         self.held = self.held.saturating_sub(n);

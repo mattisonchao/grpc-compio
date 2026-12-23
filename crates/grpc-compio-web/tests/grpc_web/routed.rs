@@ -264,7 +264,7 @@ fn padded_body(value: i64, pad: usize) -> Vec<u8> {
 }
 
 fn budget(server: Server) -> Server {
-    server.load_shed(grpc_compio::server::LoadShed::new().max_buffered_bytes(2 << 20))
+    server.load_shed(grpc_compio::server::LoadShed::new().max_buffered_bytes(1536 * 1024))
 }
 
 #[test]
@@ -286,15 +286,17 @@ fn a_large_http1_body_is_relayed_to_a_slow_owner_as_it_reads() {
             .await;
             h1.response().await
         };
-        // Meanwhile slot 0 still takes calls: its budget isn't full.
+        // Meanwhile slot 1 takes a 600 KiB call of its own: it fits beside
+        // the waiting call only if no more than a window of its 1 MiB was
+        // read ahead of its handler.
         let meanwhile = async {
             rt::sleep(Duration::from_millis(100)).await;
-            let mut other = H1::connect(addrs[0]).await;
+            let mut other = H1::connect(addrs[1]).await;
             other
                 .send(&web_request(
                     "/test.Echo/Echo",
                     "application/grpc-web",
-                    &web_body(2, false),
+                    &padded_body(5, 600 * 1024),
                     "",
                 ))
                 .await;
@@ -307,7 +309,7 @@ fn a_large_http1_body_is_relayed_to_a_slow_owner_as_it_reads() {
             [3],
             "the body arrived whole"
         );
-        assert_eq!(parse_web(&meanwhile.body, false).messages, [2]);
+        assert_eq!(parse_web(&meanwhile.body, false).messages, [5]);
         slots.shutdown();
         slots.await.unwrap();
     });
