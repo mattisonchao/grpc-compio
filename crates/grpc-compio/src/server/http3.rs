@@ -43,6 +43,7 @@ use crate::server::shutdown::{Shutdown, Watch};
 use crate::server::slots::Gate;
 use crate::server::{Listener, ListenerOptions};
 use crate::transport::Error;
+use crate::transport::http3::accept_gate::AcceptGate;
 use crate::transport::http3::{cid, reuseport};
 
 /// HTTP/3's code for closing a connection without an error.

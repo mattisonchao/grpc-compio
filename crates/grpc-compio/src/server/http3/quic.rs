@@ -24,6 +24,15 @@ use compio::quic::h3::quic::{
 };
 use compio::quic::{Connection, RecvStream, SendStream, VarInt, WriteError};
 
+use crate::transport::http3::accept_gate::AcceptGate;
+
+/// The gated accepts of a connection's two kinds of stream.
+#[derive(Default)]
+struct Accepts {
+    recv: AcceptGate,
+    bidi: AcceptGate,
+}
+
 /// The halves of request streams whose call hasn't claimed them yet, by
 /// stream ID.
 type Unclaimed = Rc<RefCell<HashMap<u64, Halves>>>;
@@ -42,6 +51,10 @@ pub(super) struct H3Quic {
     /// Request streams that came in 0-RTT early data, until their call
     /// asks ([`take_early`](Self::take_early)).
     early: Rc<RefCell<HashSet<u64>>>,
+    /// The accepts of unidirectional and request streams: h3 polls them
+    /// whenever the connection's task wakes (see [`AcceptGate`]). Shared
+    /// with the clones h3 opens streams through, which never accept.
+    accepts: Rc<RefCell<Accepts>>,
 }
 
 impl H3Quic {
@@ -50,6 +63,7 @@ impl H3Quic {
             connection,
             unclaimed: Rc::default(),
             early: Rc::default(),
+            accepts: Rc::default(),
         }
     }
 
@@ -307,15 +321,24 @@ impl<B: Buf> quic::Connection<B> for H3Quic {
         &mut self,
         cx: &mut Context<'_>,
     ) -> Poll<Result<Self::RecvStream, ConnectionErrorIncoming>> {
-        quic::Connection::<B>::poll_accept_recv(&mut self.connection, cx)
+        let connection = &mut self.connection;
+        self.accepts.borrow_mut().recv.poll(cx, |cx| {
+            quic::Connection::<B>::poll_accept_recv(connection, cx)
+        })
     }
 
     fn poll_accept_bidi(
         &mut self,
         cx: &mut Context<'_>,
     ) -> Poll<Result<Self::BidiStream, ConnectionErrorIncoming>> {
+        let connection = &self.connection;
         // Cancel-safe: a stream is accepted only when the poll is ready.
-        let (send, recv) = ready!(pin!(self.connection.accept_bi()).poll(cx))?;
+        let (send, recv) = ready!(
+            self.accepts
+                .borrow_mut()
+                .bidi
+                .poll(cx, |cx| pin!(connection.accept_bi()).poll(cx))
+        )?;
         Poll::Ready(Ok(self.bidi(send, recv)))
     }
 
