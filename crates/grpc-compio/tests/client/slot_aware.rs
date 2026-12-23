@@ -440,3 +440,33 @@ fn shutdown_closes_steered_connections_in_slot_order() {
         assert_eq!(first, [1, 2, 3, 4], "in slot order");
     });
 }
+
+#[test]
+fn a_call_whose_router_reads_the_message_has_no_key() {
+    rt::test(|| async {
+        let server = common::start(Hinter, Server::builder()).await;
+        let seen = Rc::new(Cell::new(0));
+        let asked = seen.clone();
+        // A router that needs the message: the channel never has it.
+        let router = move |req: &RouteRequest<'_>| {
+            asked.set(asked.get() + 1);
+            assert_eq!(req.message(), None, "the channel routes before any message");
+            Route::ReadMessage
+        };
+        let endpoint = Endpoint::from_shared(format!("http://{}", server.addr)).unwrap();
+        let channel = SlotAwareChannel::new(endpoint).route_by(router);
+        let c = Client::new(channel.clone());
+        // The call goes on the ordinary connection and succeeds; the hint it
+        // gets back teaches nothing, as the channel had no key.
+        let reply = c
+            .unary(ask(None, Some("3")), "/test.Hint/Unary", Codec::default())
+            .await
+            .unwrap();
+        assert_eq!(reply.into_inner().value, 1);
+        assert_eq!(seen.get(), 1, "asked once, no second ask");
+        assert_eq!(channel.cached_slot(key(0)), None);
+        drop(c);
+        channel.shutdown();
+        server.shutdown().await;
+    });
+}

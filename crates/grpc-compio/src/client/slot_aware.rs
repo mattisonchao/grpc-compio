@@ -207,6 +207,13 @@ impl SlotAwareChannel {
     /// key; it goes on the ordinary connection, and the server decides. The
     /// router reads the endpoint's authority as the call's
     /// ([`RouteRequest::authority`]).
+    ///
+    /// The channel runs the router when it opens a call, before any message
+    /// goes out, so [`RouteRequest::message`] is always `None` here. A call
+    /// routed [`Route::ReadMessage`] has no key either: it goes on the
+    /// ordinary connection, and the server reads its message and routes it.
+    /// Such a call learns nothing from the owner slot its response names,
+    /// as the channel never knew its key.
     pub fn route_by(mut self, router: impl Router) -> Self {
         self.router = Some(Rc::new(move |req: &RouteRequest<'_>| router.route(req)));
         self
