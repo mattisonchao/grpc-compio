@@ -121,6 +121,39 @@ fn slots_add_up_and_keep_their_counts() {
     });
 }
 
+/// Two threads, each with its own observer and server, record the same
+/// series at once: the exported count is their sum.
+#[cfg(not(compio_sim))]
+#[test]
+fn two_threads_recording_one_series_add_up() {
+    let metrics = Metrics::shared();
+    let before = metrics.counter(SERVER_STARTED, &[("grpc.method", "test.Svc/Echo")]);
+    let threads: Vec<_> = [40, 60]
+        .into_iter()
+        .map(|calls| {
+            let provider = metrics.provider().clone();
+            // Benchmarks and tests may start threads of their own.
+            #[allow(clippy::disallowed_methods)]
+            std::thread::spawn(move || {
+                rt::block_on(async move {
+                    let server =
+                        start(Server::builder().observer(OtelObserver::new(&provider))).await;
+                    let client = plain_client(server.addr);
+                    for _ in 0..calls {
+                        echo(&client).await;
+                    }
+                    server.shutdown().await;
+                })
+            })
+        })
+        .collect();
+    for thread in threads {
+        thread.join().unwrap();
+    }
+    let after = metrics.counter(SERVER_STARTED, &[("grpc.method", "test.Svc/Echo")]);
+    assert_eq!(after - before, 100);
+}
+
 /// A client attempt counter with the custom label (gRFC A108) keeps 1024
 /// series per observer; calls past that count in the overflow series.
 #[test]
