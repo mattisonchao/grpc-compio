@@ -639,8 +639,14 @@ fn wrappers_hand_a_whole_response_on() {
     let mut plain = adapted("/x", &fake).expect("passed");
     send(&mut plain);
     assert_eq!(fake.sent(), whole(None));
-    // Once ended, nothing more goes out.
+    // Once ended, nothing more goes out, a second whole response included.
     assert!(plain.send_data(Chunk::raw(Bytes::new())).is_err());
+    assert!(
+        plain
+            .send_response(Response::new(()), Bytes::new(), false)
+            .is_err()
+    );
+    assert_eq!(fake.sent(), []);
 
     let fake = Fake::whole();
     send(&mut Primed {
