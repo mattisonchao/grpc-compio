@@ -45,7 +45,7 @@ fmt-check:
 
 # Build everything.
 build:
-    cargo build --workspace --all-targets --all-features
+    cargo build --workspace --all-targets $(scripts/dev/features.sh)
 
 # Type-check everything with the default features (as the MSRV job does).
 check-default:
@@ -58,12 +58,12 @@ sim-check-default:
 
 # Lint with clippy, warnings as errors.
 lint:
-    cargo clippy --workspace --all-targets --all-features -- -D warnings
+    cargo clippy --workspace --all-targets $(scripts/dev/features.sh) -- -D warnings
 
 # Report style-guide findings (Google's Rust style guide plus our per-slot rules;
 # see AGENTS.md). Report-only for now: it never fails, and `just check` doesn't run it.
 style:
-    -CLIPPY_CONF_DIR=style cargo clippy --workspace --all-targets --all-features -- \
+    -CLIPPY_CONF_DIR=style cargo clippy --workspace --all-targets $(scripts/dev/features.sh) -- \
         -W clippy::undocumented_unsafe_blocks -W clippy::wildcard_imports \
         -W clippy::unwrap_used -W clippy::exhaustive_enums -W clippy::needless_for_each \
         -W clippy::disallowed_methods -W clippy::disallowed_types
@@ -97,7 +97,7 @@ lint-default:
 
 # Run the tests on compio.
 test *args:
-    cargo test --workspace --all-features {{args}}
+    cargo test --workspace $(scripts/dev/features.sh) {{args}}
 
 # Run the tests on compio with the default features only.
 test-default *args:
@@ -224,7 +224,7 @@ cov_ignore := '(^|/)(tests|benches|examples|interop|skills)/|/src/(.*/)?(tests|[
 # misses doesn't fail the gate. CI uses 2.
 coverage *args:
     cargo llvm-cov clean --workspace
-    for run in $(seq "${COVERAGE_RUNS:-1}"); do cargo llvm-cov --workspace --all-features --no-report {{args}} || exit; done
+    for run in $(seq "${COVERAGE_RUNS:-1}"); do cargo llvm-cov --workspace $(scripts/dev/features.sh) --no-report {{args}} || exit; done
     just _coverage-report target/coverage
 
 # Summarize what a compio-sim run explored, from the lines its tests wrote
@@ -254,7 +254,7 @@ grfc-watch mode="check":
 
 # Build the API docs, warnings as errors.
 doc:
-    RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --all-features
+    RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps $(scripts/dev/features.sh)
 
 # Fail when a public item of grpc-compio isn't named in the public API test
 # (tests/api/public_api.rs), which keeps every public path compiling (#218).
@@ -274,7 +274,7 @@ docs-rs toolchain=api_nightly:
     for crate in {{published}}; do
         echo "docs-rs: $crate"
         DOCS_RS=1 scripts/dev/with-toolchain.sh "{{toolchain}}" \
-            cargo rustdoc -p "$crate" --all-features -- --cfg docsrs -D warnings
+            cargo rustdoc -p "$crate" $(scripts/dev/features.sh "$crate") -- --cfg docsrs -D warnings
     done
 
 # The public API snapshots: cargo-public-api and the nightly whose rustdoc JSON
@@ -298,7 +298,7 @@ api-snapshot:
     tmp=$(mktemp -d)
     trap 'rm -rf "$tmp"' EXIT
     for crate in {{published}}; do
-        scripts/dev/with-toolchain.sh "{{api_nightly}}" cargo public-api -p "$crate" --all-features -ss --color never > "$tmp/$crate.txt"
+        scripts/dev/with-toolchain.sh "{{api_nightly}}" cargo public-api -p "$crate" $(scripts/dev/features.sh "$crate") -ss --color never > "$tmp/$crate.txt"
     done
     mkdir -p api
     for crate in {{published}}; do mv "$tmp/$crate.txt" "api/$crate.txt"; done
@@ -348,9 +348,15 @@ semver-check baseline="":
     echo "semver-check: $version against $baseline"
     # A crate new since the baseline has nothing to compare with: skip it.
     released=$(git grep -h -E '^name = "' "$baseline" -- '*/Cargo.toml' | sed -E 's/^name = "([^"]+)".*/\1/')
+    # Crates with a feature that needs the patched OpenTelemetry SDK
+    # (scripts/dev/features.sh) are checked with their default features.
+    patched=$(scripts/dev/features.sh --patched-crates)
     args=()
+    default_args=()
     for crate in {{published}}; do
-        if grep -qx "$crate" <<<"$released"; then
+        if grep -qx "$crate" <<<"$patched" && grep -qx "$crate" <<<"$released"; then
+            default_args+=(-p "$crate")
+        elif grep -qx "$crate" <<<"$released"; then
             args+=(-p "$crate")
         else
             echo "semver-check: skipping $crate, new since $baseline"
@@ -361,8 +367,17 @@ semver-check baseline="":
     status=0
     # Without CARGO_TARGET_DIR: set, it would send the baseline's and the current
     # rustdoc JSON to one target/doc, and the check could read either for both.
-    env -u CARGO_TARGET_DIR cargo semver-checks check-release "${args[@]}" --all-features --baseline-rev "$baseline" 2>&1 \
-        | tee "$out" || status=$?
+    (
+        set +e
+        env -u CARGO_TARGET_DIR cargo semver-checks check-release "${args[@]}" --all-features --baseline-rev "$baseline" 2>&1
+        first=$?
+        second=0
+        if [ ${#default_args[@]} -gt 0 ]; then
+            env -u CARGO_TARGET_DIR cargo semver-checks check-release "${default_args[@]}" --default-features --baseline-rev "$baseline" 2>&1
+            second=$?
+        fi
+        exit $(( first != 0 || second != 0 ))
+    ) | tee "$out" || status=$?
     [ "$status" -ne 0 ] || exit 0
     # A documented break a release makes on purpose (see the file) passes,
     # but only when every failure is one listed for this baseline.
@@ -476,7 +491,7 @@ sanitize sanitizer *args:
     RUSTFLAGS="-Zsanitizer={{sanitizer}}" CARGO_TARGET_DIR=target/san-{{sanitizer}} \
         TSAN_OPTIONS="suppressions=$PWD/scripts/dev/tsan-suppressions.txt ${TSAN_OPTIONS:-}" \
         scripts/dev/with-toolchain.sh "{{nightly_toolchain}}" cargo test {{ if sanitizer == "thread" { "-Zbuild-std" } else { "" } }} --target "$(rustc -vV | sed -n "s/^host: //p")" \
-        --workspace --exclude benches --all-features --lib --tests {{args}}
+        --workspace --exclude benches $(scripts/dev/features.sh --exclude benches) --lib --tests {{args}}
 
 # Build grpc-compio's interop client and server.
 interop-build:
