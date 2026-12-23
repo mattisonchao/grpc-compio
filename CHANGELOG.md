@@ -74,7 +74,8 @@ grpc-compio 0.13 extends slot routing from the slots of one server to the server
 
 - server: a connection the client reset while it waited in the listen backlog no longer ends `serve`. On Linux, accept hands such a connection over and asking for its peer address fails with `ENOTCONN`, which was taken as fatal ("failed to accept connections: Transport endpoint is not connected"): one client that connected and reset (a crash, a dial timeout, `SO_LINGER 0`) took the whole listener down, on real servers and simulated ones. `NotConnected` now counts, like `ECONNABORTED` and `ECONNRESET`, as a connection gone before it was taken.
 - otel: the process's series bound is 1999 series plus the overflow series, within the OpenTelemetry SDK's default cardinality limit of 2000. At 2001 the SDK filed the overflow series under its own overflow, whose total replaced ours: once the bound was reached, every call past it was lost, and the overflow series showed some other series' total.
-- server: (placeholder) the HTTP/1.1 shutdown deadline; lane D's fix lands here.
+- server: an HTTP/1.1 connection being shut down now closes once the shutdown's grace (and 1 s) has passed, even if its client stops reading; it waited forever for a client that sent `Connection: close` or more bytes after its request and then stopped reading.
+- server: a shutdown no longer cuts short an HTTP/1.1 answer still being written to a kept-alive client.
 - Service wrappers forward `is_idempotent` (#235): grpc-compio-orca's `BackendMetrics`, grpc-compio-xds's `AdsServer` and `LrsServer`, and the interop compression wrapper answered the default instead of the wrapped service's, so their idempotent methods were refused in HTTP/3 early data (0-RTT).
 - server: stream wrappers forward `send_response` and the read-ahead methods to the stream they wrap.
 
