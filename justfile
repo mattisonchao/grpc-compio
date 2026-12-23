@@ -550,6 +550,12 @@ interop-retry *args: interop-build
 interop-proxy *args: interop-build
     scripts/interop/proxy.sh {{args}}
 
+# Routing by the request message: grpc-go's stock interop client runs its
+# test cases against interop-server --slots=4, which routes every call by its
+# first message (needs scripts/interop/build-go.sh).
+interop-by-message *args: interop-build
+    scripts/interop/by-message.sh {{args}}
+
 # Steering interop: stock grpc-go, grpc-java and grpc-js clients steer calls
 # to their owner slot on interop-steer-server (Go, and Docker for Java and Node).
 interop-steer *args: interop-build

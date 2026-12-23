@@ -6,6 +6,7 @@
 //! interop-server --port=10000 [--max_concurrent_streams=N] [--health_status=NOT_SERVING]
 //!   [--use_tls --test_certs_dir=DIR [--port_http3=PORT]]
 //!   [--use_alts [--alts_handshaker_service_address=HOST:PORT]]
+//! interop-server --port=10000 --slots=N   # every call routed by its message
 //! ```
 //!
 //! Besides the interop test descriptions, it follows the `rpc-behavior`
@@ -50,6 +51,7 @@ use grpc_compio_reflection::server::Builder;
 
 mod compression;
 mod service;
+mod slots;
 
 use compression::*;
 
@@ -293,6 +295,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
     let default_behavior =
         Some(flags.str("default_rpc_behavior", "").to_owned()).filter(|b| !b.is_empty());
+    // `--slots=N`: plaintext h2 on N slots, routed by the request message.
+    let slots: usize = flags.num("slots", 0)?;
+    if slots > 0 {
+        return slots::serve(slots, port, hostname, default_behavior).await;
+    }
     let qps: f64 = flags.num("orca_per_query_qps", 0.0)?;
     if qps > 0.0 {
         let _ = PER_QUERY_QPS.set(qps);

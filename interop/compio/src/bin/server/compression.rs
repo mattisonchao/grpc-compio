@@ -37,6 +37,13 @@ impl Service for WithCompression {
     fn call_type(&self, method: &str) -> Option<CallType> {
         self.0.call_type(method)
     }
+
+    // The raw methods take gzip, the generated ones what they were given.
+    fn request_settings(&self) -> grpc_compio::server::RequestSettings {
+        self.0
+            .request_settings()
+            .accept_compressed(CompressionEncoding::Gzip)
+    }
 }
 
 /// Sets up the request messages' encoding from `grpc-encoding` (gzip only),
