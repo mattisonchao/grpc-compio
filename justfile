@@ -140,14 +140,36 @@ lint-default:
 test *args:
     cargo test --workspace $(scripts/dev/features.sh) {{args}}
 
+# CI's Unit pipeline: each crate's unit tests (its lib and bin test targets,
+# which see the crate's internals), the white-box half of `just test`.
+test-unit *args:
+    cargo test --workspace $(scripts/dev/features.sh) --lib --bins {{args}}
+
+# CI's Integration pipeline: the integration test binaries (tests/, the
+# public API only) and the doctests, the black-box half of `just test`. (With
+# the default features cargo can't select this half alone: `--test '*'`
+# fails on test binaries whose required features are off. CI runs
+# `test-default` whole there.) Black-box tests on real compio, every feature.
+test-integration *args:
+    cargo test --workspace $(scripts/dev/features.sh) --test '*' {{args}}
+    cargo test --workspace $(scripts/dev/features.sh) --doc {{args}}
+
+# Black-box tests on compio's polling driver alone, as `test-polling`.
+test-integration-polling *args:
+    cargo test -p grpc-compio --no-default-features --features {{polling_features}} --test '*' {{args}}
+    cargo test -p grpc-compio --no-default-features --features {{polling_features}} --doc {{args}}
+
 # Run the tests on compio with the default features only.
 test-default *args:
     cargo test --workspace {{args}}
 
+# The features of the polling-driver runs: no io_uring, no `tls`.
+polling_features := "client,server,prost,polling,http1"
+
 # Run grpc-compio's tests on compio's polling driver alone, HTTP/1.1 included; `just test-polling
 # --no-run` only builds them (as `ci-lite` does).
 test-polling *args:
-    cargo test -p grpc-compio --no-default-features --features client,server,prost,polling,http1 {{args}}
+    cargo test -p grpc-compio --no-default-features --features {{polling_features}} {{args}}
 
 # The multi-process end-to-end scenarios (tests/e2e): real e2e-server,
 # e2e-client and e2e-control-plane processes over real sockets. Linux only;
