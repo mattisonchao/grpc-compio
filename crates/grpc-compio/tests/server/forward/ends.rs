@@ -215,3 +215,57 @@ fn a_call_across_a_bridge_is_forwarded_from_its_far_end() {
         stop([front, far, owner]).await;
     });
 }
+
+/// A client that goes while the forwarding server still connects to the
+/// target (here, a TLS handshake the target never answers) ends the
+/// forwarding there, and the server goes on serving.
+#[cfg(feature = "tls")]
+#[test]
+fn a_client_gone_while_the_target_connects_ends_the_forwarding() {
+    rt::test(|| async move {
+        let silent = compio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let silent_addr = silent.local_addr().unwrap();
+        let accepted = Arc::new(AtomicUsize::new(0));
+        let counted = accepted.clone();
+        let acceptor = rt::spawn(async move {
+            let mut held = Vec::new();
+            while let Ok((stream, _)) = silent.accept().await {
+                counted.fetch_add(1, Ordering::SeqCst);
+                held.push(stream);
+            }
+        });
+        let seen = Arc::new(Seen::default());
+        let tls = crate::certs::Pki::new().client();
+        let to = To(Some(target(silent_addr)));
+        let front = serve("front", to, &seen, move |server| {
+            let tls = tls.clone();
+            server
+                .remote_calls(RemoteCalls::Forward)
+                .forward_endpoint(move |addr| {
+                    Endpoint::from_shared(format!("https://{addr}"))
+                        .unwrap()
+                        .tls_config(tls.clone())
+                        .unwrap()
+                })
+        })
+        .await;
+        let client = client_of(&front);
+        let caller = client.clone();
+        let call = rt::spawn(async move {
+            let _ = caller
+                .unary(keyed(text("x")), "/fw.Svc/Echo", Codec::default())
+                .await;
+        });
+        Seen::reach(&accepted, 1).await;
+        drop(call);
+        // A call without a key runs on the front itself.
+        let reply = client
+            .unary(Request::new(text("h")), "/fw.Svc/Echo", Codec::default())
+            .await
+            .unwrap();
+        assert_eq!(reply.into_inner().text, "front:h");
+        client.inner().close();
+        drop(acceptor);
+        stop([front]).await;
+    });
+}

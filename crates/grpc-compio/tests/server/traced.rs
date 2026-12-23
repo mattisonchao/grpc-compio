@@ -220,3 +220,42 @@ fn a_connect_to_a_slot_out_of_range_is_logged() {
         common::stop_slots(handle).await;
     });
 }
+
+/// A forwarded call whose key the server it reached doesn't own either is
+/// redirected, not forwarded again, with an event naming the owner, once
+/// per server.
+#[test]
+fn a_forwarded_call_not_forwarded_again_is_logged() {
+    use crate::forward::{Codec, Seen, To, client_of, keyed, serve, stop, target, text};
+    use grpc_compio::server::RemoteCalls;
+
+    rt::test(|| async {
+        let capture = Capture::default();
+        let on_slot = capture.clone();
+        let seen = Arc::new(Seen::default());
+        let elsewhere = To(Some(target("127.0.0.1:9".parse().unwrap())));
+        let far = serve("far", elsewhere, &seen, move |server| {
+            // For the slot's thread, as long as it runs.
+            std::mem::forget(tracing::subscriber::set_default(on_slot.clone()));
+            server.remote_calls(RemoteCalls::Forward)
+        })
+        .await;
+        let client = client_of(&far);
+        for _ in 0..2 {
+            let mut marked = keyed(text("x"));
+            marked
+                .metadata_mut()
+                .insert("grpc-compio-forwarded", "1".parse().unwrap());
+            let status = client
+                .unary(marked, "/fw.Svc/Echo", Codec::default())
+                .await
+                .unwrap_err();
+            assert_eq!(status.code(), Code::Unavailable, "{status:?}");
+        }
+        let event = capture.wait_for("not forwarded twice").await;
+        assert!(event.contains("127.0.0.1:9"), "{event}");
+        assert_eq!(capture.with("not forwarded twice").len(), 1, "warned once");
+        client.inner().close();
+        stop([far]).await;
+    });
+}

@@ -98,9 +98,16 @@ fn http3_calls_cross_a_bridge() {
                     .http3_only(true)
                     .tls_config(tls.clone())
                     .unwrap()
-                    .route(|req: &RouteRequest| match req.metadata().get("x-bridge") {
-                        Some(_) => Route::Bridge,
-                        None => Route::Here,
+                    .route(|req: &RouteRequest| {
+                        let metadata = req.metadata();
+                        if metadata.contains_key("x-read") && req.message().is_none() {
+                            // Read the message first, then cross.
+                            return Route::ReadMessage;
+                        }
+                        match metadata.get("x-bridge") {
+                            Some(_) => Route::Bridge,
+                            None => Route::Here,
+                        }
                     })
                     .bridge(&link)
                     .add_service(Side { side: "near" })
@@ -120,6 +127,10 @@ fn http3_calls_cross_a_bridge() {
         assert_eq!(here.into_inner().text, "near");
         let there = at(crossing(Msg::default())).await.unwrap();
         assert_eq!(there.into_inner().text, "far");
+        // What was read for the router crosses with the call.
+        let mut read = crossing(Msg::default());
+        read.metadata_mut().insert("x-read", "1".parse().unwrap());
+        assert_eq!(at(read).await.unwrap().into_inner().text, "far");
 
         let messages = stream::iter((0..5).map(|_| Msg::default()));
         let counted = client
