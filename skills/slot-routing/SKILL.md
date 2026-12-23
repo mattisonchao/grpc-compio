@@ -1,6 +1,6 @@
 ---
 name: slot-routing
-description: Run each call on the slot that owns its key (a shard, a tenant) with Server::route_by and your own Router and Placement, learn the owner from the compio-owner-slot hint, and send calls straight to it with SlotAwareChannel. Use when per-slot state is split by a header key and calls must reach the key's slot.
+description: Run each call on the slot that owns its key (a shard, a tenant) with Server::route_by and your own Router and Placement, learn the owner from the compio-owner-slot hint, and send calls straight to it with SlotAwareChannel. Use when per-slot state is split by a key (in a header, or only in the request message) and calls must reach the key's slot.
 ---
 
 # Slot routing
@@ -11,9 +11,8 @@ Everything is in `grpc_compio::routing`.
 
 ## When to use it
 
-- **Use it** when state is split by a key that every call carries in its headers, and each part lives on one slot in a plain `RefCell`: a store with a shard per slot, a tenant per slot, a session cache keyed by user.
+- **Use it** when state is split by a key that every call carries, and each part lives on one slot in a plain `RefCell`: a store with a shard per slot, a tenant per slot, a session cache keyed by user. The key is best in a header; a key only in the request message works too ([below](#a-key-in-the-message)).
 - **Don't** when the service is stateless, or its state is `Send + Sync` and shared by every slot: the default already runs each call where it arrives, with no hop ([shared state](#shared-state-without-routing)).
-- **Don't** when the key is only in the message body: the router runs before the body is read. Put the key in a header.
 
 ## What it is
 
@@ -23,7 +22,7 @@ Every server has a router. The default one keeps every call on the slot that acc
 
 `route_by(placement, router)` replaces the default with your own pair. You say **where**:
 
-- a **`Router`** finds the key a call is for, from its `RouteRequest`: the service (`req.service()`, `acme.v1.Admin` of `/acme.v1.Admin/AddNode`), the method path, the authority and the request metadata. It sees headers only, before any of the body is read: a key carried only in the request message can't be routed on, so clients send it as metadata too;
+- a **`Router`** finds the key a call is for, from its `RouteRequest`: the service (`req.service()`, `acme.v1.Admin` of `/acme.v1.Admin/AddNode`), the method path, the authority and the request metadata. It sees headers first, before any of the body is read; for a key only in the request message it answers `Route::ReadMessage`, and sees the message on a second ask ([below](#a-key-in-the-message));
 - a **`Placement`** says which slot owns that key.
 
 grpc-compio does **how**. Once `route_by` is set:
@@ -109,6 +108,46 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 - Routing needs slots: `route_by` on a server you serve without `Slots` is `transport::Error::Config`, before it binds anything.
 - A slot can run several servers, one per port: [below](#several-ports-on-one-slot).
 - The example crate in this folder ([`src/lib.rs`](src/lib.rs)) has two placements to copy: `HashPlacement`, a hash of the key over the slots, and `TablePlacement`, which puts each new key on the slot with the fewest keys. Its [tests](tests/routing.rs) serve both end to end.
+
+## A key in the message
+
+Some clients name their key only in the request message, and can't be changed. The router then answers `Route::ReadMessage`: the accepting slot reads the call's first message and asks the router again, with `req.message()` set to its bytes (without the gRPC prefix, decompressed). One router covers both kinds of client, with no redirect of the application's own:
+
+```rust
+use grpc_compio::routing::{Route, RouteKey, RouteRequest};
+use prost::Message;
+
+use kv::GetRequest; // the `kv` module of the example above
+
+fn by_shard(req: &RouteRequest<'_>) -> Route {
+    if let Some(id) = req.metadata().get("shard-id") {
+        return match id.to_str().ok().and_then(|id| id.parse::<u64>().ok()) {
+            Some(id) => Route::Key(RouteKey::from(id)),
+            None => Route::Reject(grpc_compio::Status::invalid_argument("bad shard-id")),
+        };
+    }
+    match req.message() {
+        None => Route::ReadMessage,                          // read it, then ask again
+        Some(_) if req.message_missing() => Route::Here,     // the request had no message
+        Some(bytes) => match GetRequest::decode(bytes) {    // the handler's own request type
+            Ok(get) => Route::Key(RouteKey::from(get.shard)),
+            Err(_) => Route::Reject(grpc_compio::Status::invalid_argument("bad request")),
+        },
+    }
+}
+```
+
+- **Nothing changes for the handler.** What was read travels with the call, to the owner slot, back from a stale owner and across a bridge, and the handler reads the message as if nothing had happened. A compressed message isn't decompressed twice. `Placement::resolve` sees `req.message()` too.
+- **Checked as the handler would.** The server reads only once the call filter, the server's check (`Server::authenticate`) and the authorization policy let the call through, and only for a `grpc-encoding` the service accepts (`Unimplemented` otherwise). The message meets the service's size limit (`ResourceExhausted`), the slot's memory budget, and the framing rules (`Internal` for one cut off or with an unknown flag). The limit and the encodings come from `Service::request_settings`: generated services report their `max_decoding_message_size` and `accept_compressed`; a hand-written one reports `Grpc::new`'s defaults unless it overrides the method.
+- **The wait is bounded** by the call's deadline, a client reset and the server's shutdown. A client that never sends holds only its own call.
+- **Flow control:** the read holds at most half the stream window without giving it back, so a small message keeps its window until the handler takes it, and a large one still arrives whole.
+- **Empty or missing:** a request that ends without a message gives an empty `message()`, as an empty message does (a message with every field at its default encodes to no bytes); `message_missing()` tells them apart.
+- **Streams:** the first message routes the whole stream.
+- **Asking twice** (`ReadMessage` again once the message is there) fails the call `Internal`, with a warning in the log.
+- **Cost:** calls whose router doesn't ask take exactly the path they took before. A call that is read first waits for its first message before it moves, so a header key stays the cheaper choice for clients you control.
+- **On a `SlotAwareChannel`**, which routes a call before any message goes out, `ReadMessage` means no key: the call takes the ordinary connection and the server routes it.
+- HTTP/2, HTTP/3 and grpc-web over HTTP/2. HTTP/1.1 calls (grpc-web) aren't slot-routed at all; they run where they arrive.
+- The example crate's [`by_header_or_message`](src/lib.rs) is this router in general form, with a [test](tests/routing.rs).
 
 ## The `Placement` trait
 
@@ -317,7 +356,7 @@ A client that does none of it still works, through the hop.
 
 ## Limits
 
-- **Header keys only.** No routing on the message body.
+- **The first message only.** A router reads at most the first request message; a key further into a stream can't be routed on.
 - **Ownership is checked on arrival.** A running call (a long stream) stays on the slot it started on, even if its key moves.
 - **One server per channel.** A `SlotAwareChannel` steers between the slots of the server its endpoint names. Which server holds a key is the application's choice.
 - **Steering needs TCP or UDP:** `CONNECT slot-K` on HTTP/2 over TCP, the connection ID on HTTP/3. Unix sockets, in-process listeners and custom connectors get the hop and the hint, not steering.

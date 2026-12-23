@@ -9,20 +9,24 @@ use std::time::Duration;
 
 use grpc_compio::client::{Endpoint, Grpc as Client, SlotAwareChannel};
 use grpc_compio::codec::ProstCodec;
-use grpc_compio::routing::{Placement, RouteKey, SlotId};
+use grpc_compio::routing::{Placement, RouteKey, Router, SlotId};
 use grpc_compio::server::{
     Call, Grpc, Listener, ListenerOptions, NamedService, Server, Service, SlotContext, Slots,
     SlotsHandle,
 };
 use grpc_compio::service::{CallInfo, CallObserver, CallSpan};
 use grpc_compio::{Request, Response, Status, rt};
-use skill_slot_routing::{HashPlacement, Table, TablePlacement, by_header};
+use prost::Message;
+use skill_slot_routing::{HashPlacement, Table, TablePlacement, by_header, by_header_or_message};
 
 #[derive(Clone, PartialEq, prost::Message)]
 struct Msg {
     /// The slot that answered.
     #[prost(uint32, tag = "1")]
     slot: u32,
+    /// The tenant, for clients that send it in the message.
+    #[prost(uint64, tag = "2")]
+    tenant: u64,
 }
 
 type Codec = ProstCodec<Msg, Msg>;
@@ -41,7 +45,10 @@ impl Service for Where {
         let slot = self.slot;
         Grpc::new(Codec::default())
             .unary(call, move |_req: Request<Msg>| async move {
-                Ok(Response::new(Msg { slot }))
+                Ok(Response::new(Msg {
+                    slot,
+                    ..Msg::default()
+                }))
             })
             .await
     }
@@ -88,6 +95,15 @@ async fn serve<P: Placement>(
     placement: impl Fn(&SlotContext) -> P + Send + Sync + 'static,
     hops: &Hops,
 ) -> Running {
+    serve_routed(placement, hops, || by_header("tenant")).await
+}
+
+/// As [`serve`], routing by the router `router` makes.
+async fn serve_routed<P: Placement, R: Router>(
+    placement: impl Fn(&SlotContext) -> P + Send + Sync + 'static,
+    hops: &Hops,
+    router: fn() -> R,
+) -> Running {
     let (hops, placement) = (hops.clone(), Arc::new(placement));
     let (sender, bound) = std::sync::mpsc::channel();
     let slots = Slots::new("where", 2)
@@ -99,7 +115,7 @@ async fn serve<P: Placement>(
                 sender.send((slot.id(), listener.local_addr()?))?;
                 Ok(Server::builder()
                     .listener(listener)
-                    .route_by(placement(&slot), by_header("tenant"))
+                    .route_by(placement(&slot), router())
                     .observer(hops)
                     .add_service(Where {
                         slot: slot.id().get(),
@@ -260,5 +276,45 @@ fn steered_calls_stop_hopping() {
         );
         channel.shutdown();
         slots.stop().await;
+    });
+}
+
+/// The tenant in a `Msg`, for clients that send it only there.
+fn tenant_in(message: &[u8]) -> Option<RouteKey> {
+    let msg = Msg::decode(message).ok()?;
+    (msg.tenant != 0).then(|| RouteKey::from(msg.tenant))
+}
+
+#[test]
+fn a_key_only_in_the_message_is_routed_too() {
+    rt::test(|| async {
+        let hops = Hops::default();
+        let running = serve_routed(
+            |slot: &SlotContext| HashPlacement::new(slot.count()),
+            &hops,
+            || by_header_or_message("tenant", tenant_in),
+        )
+        .await;
+        let placement = HashPlacement::new(2);
+        let client = Client::new(
+            Endpoint::from_shared(format!("http://{}", running.addrs[0]))
+                .unwrap()
+                .connect_lazy(),
+        );
+        for tenant in 1..=8u64 {
+            let owner = placement.owner(RouteKey::from(tenant)).get();
+            // The tenant in the message only.
+            let req = Request::new(Msg {
+                tenant,
+                ..Msg::default()
+            });
+            let reply = client
+                .unary(req, "/test.Where/Where", Codec::default())
+                .await
+                .unwrap();
+            assert_eq!(reply.into_inner().slot, owner, "tenant {tenant}");
+        }
+        drop(client);
+        running.stop().await;
     });
 }

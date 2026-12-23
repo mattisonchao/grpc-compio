@@ -14,6 +14,8 @@
 //!   balance.
 //!
 //! [`by_header`] is a router for both: the key is a request header.
+//! [`by_header_or_message`] also finds it in the request message, for
+//! clients that send it only there.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -34,6 +36,28 @@ pub fn by_header(name: &'static str) -> impl Router {
             None => Route::Key(RouteKey::from_bytes(value.as_encoded_bytes())),
         },
         None => Route::Here,
+    }
+}
+
+/// As [`by_header`], and for a call without the header, the key in its
+/// first request message: the server reads the message
+/// ([`Route::ReadMessage`]) and `key_of` finds the key in its bytes. A call
+/// with no message, or none `key_of` reads a key from, runs where it
+/// arrives.
+pub fn by_header_or_message(
+    name: &'static str,
+    key_of: fn(&[u8]) -> Option<RouteKey>,
+) -> impl Router {
+    let header = by_header(name);
+    move |req: &RouteRequest| {
+        if req.metadata().contains_key(name) {
+            return header.route(req);
+        }
+        match req.message() {
+            None => Route::ReadMessage,
+            Some(_) if req.message_missing() => Route::Here,
+            Some(message) => key_of(message).map_or(Route::Here, Route::Key),
+        }
     }
 }
 
