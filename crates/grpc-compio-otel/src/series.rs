@@ -27,8 +27,13 @@ pub(crate) const MAX: usize = 1024;
 /// observers (nanometer keeps a series for good, so observers made one
 /// after another, each with its own bounds, could add up without end).
 /// Past it, new series go to the overflow series, as past the
-/// OpenTelemetry SDK's default cardinality limit, also 2000.
-pub(crate) const PROCESS_MAX: usize = 2000;
+/// OpenTelemetry SDK's default cardinality limit (2000 series).
+///
+/// One less than that limit, so that with the overflow series a metric
+/// stays within it: nanometer exports through an SDK observable counter,
+/// and the SDK files a series past its limit under the same overflow
+/// attribute, where it replaces the total ours exported.
+pub(crate) const PROCESS_MAX: usize = 1999;
 
 /// The series of each metric the process made, by name, as sorted
 /// `key=value` lines.
