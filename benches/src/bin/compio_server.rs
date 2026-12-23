@@ -11,12 +11,14 @@
 //! the key's owner slot (key `k` on slot `k % threads`); the two differ only
 //! in the client. `--routing bridge` sends every call across a bridge
 //! (`Server::bridge`) to a second server, of one slot, on the next port.
+//! `--routing forward` forwards every call (`Server::remote_calls`) to such
+//! a second server over plain h2 on the loopback.
 
 use futures_util::stream::{self, LocalBoxStream, StreamExt};
 use grpc_compio::codec::Streaming;
-use grpc_compio::routing::{Route, RouteRequest};
+use grpc_compio::routing::{Lookup, Placement, RemoteTarget, Route, RouteKey, RouteRequest};
 use grpc_compio::server::{
-    Cpus, Router, Server, ServerBridge, Slot, SlotContext, SlotHandle, Slots,
+    Cpus, RemoteCalls, Router, Server, ServerBridge, Slot, SlotContext, SlotHandle, Slots,
 };
 use grpc_compio::transport::{Identity, ServerTlsConfig};
 use grpc_compio::{Request, Response, Status};
@@ -96,6 +98,12 @@ fn router(
                 .route(|_: &RouteRequest| Route::Bridge)
                 .bridge(bridge);
         }
+        Routing::Forward => {
+            let far = RemoteTarget::new(far_addr(options).to_string().parse().expect("an address"));
+            server = server
+                .route_by(Elsewhere(far), benches::key_router)
+                .remote_calls(RemoteCalls::Forward);
+        }
     }
     if let Some(tls) = tls {
         server = server
@@ -127,24 +135,39 @@ fn cpus() -> Result<Cpus, Box<dyn std::error::Error>> {
     })
 }
 
-/// The far end of `--routing bridge`'s bridge: one slot on the port after
-/// `--addr`'s, serving the same service. Calls reach it across the bridge
-/// only, over any transport.
-fn bridged_end(
-    options: &Options,
-    bridge: &ServerBridge,
-) -> Result<SlotHandle, Box<dyn std::error::Error>> {
+/// Says the far end owns every key (`--routing forward`).
+#[derive(Clone)]
+struct Elsewhere(RemoteTarget);
+
+impl Placement for Elsewhere {
+    fn lookup(&self, _key: RouteKey) -> Lookup {
+        Lookup::Remote(self.0.clone())
+    }
+}
+
+/// The far end's address: the port after `--addr`'s.
+fn far_addr(options: &Options) -> std::net::SocketAddr {
     let mut addr = options.addr;
     addr.set_port(addr.port() + 1);
-    let bridge = bridge.clone();
-    Ok(Slot::new("bridged")
+    addr
+}
+
+/// The far end of `--routing bridge`'s bridge, or of `--routing forward`'s
+/// forwarded calls: one slot on the port after `--addr`'s, serving the same
+/// service. Bridged calls reach it across the bridge, over any transport;
+/// forwarded ones on its port, over h2.
+fn far_end(options: &Options, bridge: &ServerBridge) -> SlotHandle {
+    let addr = far_addr(options);
+    let bridge = (options.routing == Routing::Bridge).then(|| bridge.clone());
+    Slot::new("far")
         .add_server(move |_slot| {
-            Server::builder()
-                .listen(addr)
-                .bridge(&bridge)
-                .add_service(BenchServer::new(BenchService))
+            let mut server = Server::builder().listen(addr);
+            if let Some(bridge) = &bridge {
+                server = server.bridge(bridge);
+            }
+            server.add_service(BenchServer::new(BenchService))
         })
-        .serve())
+        .serve()
 }
 
 #[compio::main]
@@ -152,7 +175,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let options = Options::from_args()?;
     let bridge = ServerBridge::new().label("bench");
     let far_end = match options.routing {
-        Routing::Bridge => Some(bridged_end(&options, &bridge)?),
+        Routing::Bridge | Routing::Forward => Some(far_end(&options, &bridge)),
         _ => None,
     };
     let tls = match options.transport {

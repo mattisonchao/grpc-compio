@@ -139,4 +139,9 @@ fn finds_the_key_in_a_payload() {
         Routing::Message
     );
     assert_eq!(Routing::Message.to_string(), "message");
+    assert_eq!(
+        parse(&["--routing", "forward"]).unwrap().routing,
+        Routing::Forward
+    );
+    assert_eq!(Routing::Forward.to_string(), "forward");
 }

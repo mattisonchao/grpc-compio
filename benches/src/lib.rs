@@ -113,6 +113,9 @@ pub enum Routing {
     /// (`Route::ReadMessage`), which it reads before routing: `Hop` with the
     /// key in the message instead of a header.
     Message,
+    /// Every call is forwarded (`Server::remote_calls`) to a second server,
+    /// of one slot, on the next port, over the network: next to `Bridge`.
+    Forward,
 }
 
 impl FromStr for Routing {
@@ -125,8 +128,9 @@ impl FromStr for Routing {
             "steer" => Ok(Routing::Steer),
             "bridge" => Ok(Routing::Bridge),
             "message" => Ok(Routing::Message),
+            "forward" => Ok(Routing::Forward),
             _ => Err(format!(
-                "unknown routing {s:?} (none, hop, steer, bridge or message)"
+                "unknown routing {s:?} (none, hop, steer, bridge, message or forward)"
             )),
         }
     }
@@ -140,6 +144,7 @@ impl fmt::Display for Routing {
             Routing::Steer => "steer",
             Routing::Bridge => "bridge",
             Routing::Message => "message",
+            Routing::Forward => "forward",
         })
     }
 }

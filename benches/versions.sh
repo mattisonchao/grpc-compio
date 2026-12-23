@@ -28,7 +28,8 @@
 #                       higher (0: don't check); the numbers are noise on a
 #                       busy machine
 #
-# The default workloads are regress.sh's plus the bridge (routing bridge).
+# The default workloads are regress.sh's plus the bridge (routing bridge)
+# and forwarding (routing forward).
 set -euo pipefail
 
 if [ $# -ne 2 ]; then
@@ -41,7 +42,7 @@ OUT=${OUT:-benches/versions}
 CLIENT=${CLIENT:-base}
 MAX_LOAD=${MAX_LOAD:-8}
 BUILD_WRAPPER=${BUILD_WRAPPER:-}
-export WORKLOADS=${WORKLOADS:-unary:0:16:h2:none unary:1024:256:h2:none unary:65536:16:h2:none server-stream:1024:16:h2:none ping-pong:1024:16:h2:none unary:1024:16:h3:none unary:0:256:h2:hop unary:0:256:h2:steer unary:0:256:h2:bridge}
+export WORKLOADS=${WORKLOADS:-unary:0:16:h2:none unary:1024:256:h2:none unary:65536:16:h2:none server-stream:1024:16:h2:none ping-pong:1024:16:h2:none unary:1024:16:h3:none unary:0:256:h2:hop unary:0:256:h2:steer unary:0:256:h2:bridge unary:0:256:h2:forward}
 mkdir -p "$OUT/bin"
 OUT=$(cd "$OUT" && pwd)
 
