@@ -142,3 +142,65 @@ fn many_remote_wakes_under_a_lock_the_woken_slot_waits_for_dont_deadlock() {
         .recv_timeout(Duration::from_secs(10))
         .expect("two slots deadlocked on a full queue of remote wakes");
 }
+
+// compio-executor 0.1.4 aborts the process when a wake from another thread
+// runs while the waking thread unwinds a panic. A destructor that tells
+// another slot it stopped (a slot whose closure panicked) did that. The wake
+// runs in a child process, so a regression fails this test instead of
+// aborting the test binary.
+#[test]
+fn a_wake_from_a_panicking_thread_does_not_abort() {
+    let name = "rt::real::tests::wake_from_a_panicking_thread";
+    let status = std::process::Command::new(std::env::current_exe().expect("the test binary"))
+        .args(["--exact", name, "--ignored", "--test-threads=1"])
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .expect("the child test runs");
+    assert!(status.success(), "the wake aborted the process: {status}");
+}
+
+/// Run by `a_wake_from_a_panicking_thread_does_not_abort` in a child
+/// process: a thread wakes a task of this runtime from a destructor while it
+/// unwinds a panic, and the task runs.
+#[test]
+#[ignore = "run by a_wake_from_a_panicking_thread_does_not_abort"]
+fn wake_from_a_panicking_thread() {
+    use std::task::{Poll, Waker};
+
+    struct WakeOnDrop(Waker);
+    impl Drop for WakeOnDrop {
+        fn drop(&mut self) {
+            self.0.wake_by_ref();
+        }
+    }
+
+    block_on(async {
+        let (waker_tx, waker_rx) = std::sync::mpsc::channel::<Waker>();
+        let (parked_tx, parked_rx) = std::sync::mpsc::channel::<()>();
+        let panicking = std::thread::spawn(move || {
+            let waker = waker_rx.recv().expect("the task sends its waker");
+            parked_rx
+                .recv()
+                .expect("the runtime says the task is parked");
+            let _wake = WakeOnDrop(waker);
+            panic!("the waking thread panics");
+        });
+        // A task, parked when the wake comes: only then does compio take
+        // the path that aborts.
+        let mut first = true;
+        let task = spawn(std::future::poll_fn(move |cx| {
+            if !std::mem::take(&mut first) {
+                return Poll::Ready(());
+            }
+            waker_tx
+                .send(remote_waker(cx.waker()))
+                .expect("the waking thread is there");
+            Poll::Pending
+        }));
+        yield_now().await;
+        parked_tx.send(()).expect("the waking thread is there");
+        task.await.expect("the task ran");
+        assert!(panicking.join().is_err(), "the waking thread panicked");
+    });
+}

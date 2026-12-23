@@ -64,11 +64,39 @@ impl Wake for Gated {
     fn wake_by_ref(self: &Arc<Self>) {
         self.gate.waking.fetch_add(1, Ordering::SeqCst);
         if !self.gate.closed.load(Ordering::SeqCst) {
-            self.waker.wake_by_ref();
+            if std::thread::panicking() {
+                wake_from_another_thread(&self.waker, &self.gate);
+            } else {
+                self.waker.wake_by_ref();
+            }
         }
         // Release: the runtime's load orders this whole wake before the
         // runtime is dropped.
         self.gate.waking.fetch_sub(1, Ordering::Release);
+    }
+}
+
+/// Wakes `waker` from a new thread, counted by `gate` until it is done.
+///
+/// For a wake made while the thread unwinds a panic (a destructor that
+/// tells another slot it stopped): compio-executor 0.1.4 aborts the process
+/// when a wake from another thread runs during an unwind (its
+/// `panic_guard`), so a thread that isn't unwinding makes it.
+fn wake_from_another_thread(waker: &Waker, gate: &Arc<Gate>) {
+    gate.waking.fetch_add(1, Ordering::SeqCst);
+    let (waker, gate) = (waker.clone(), gate.clone());
+    let waking = std::thread::Builder::new()
+        .name("grpc-compio-wake".into())
+        .spawn(move || {
+            waker.wake();
+            gate.waking.fetch_sub(1, Ordering::Release);
+        });
+    // Without a thread the wake is lost: its task would never run. Abort as
+    // compio would have, saying why.
+    // coverage: unreachable (os: a thread fails to start)
+    if let Err(error) = waking {
+        tracing::error!(%error, "no thread to wake a task from during a panic: aborting");
+        std::process::abort();
     }
 }
 
