@@ -38,10 +38,14 @@ fn several_slots_share_one_http_port() {
             assert_eq!(answer.status(), 200);
             answered.insert(answer.text().to_owned());
         }
-        assert!(
-            answered.len() > 1,
-            "one slot took every connection: {answered:?}"
-        );
+        // Only Linux spreads SO_REUSEPORT connections over the sockets;
+        // elsewhere one slot may take them all.
+        if cfg!(target_os = "linux") {
+            assert!(
+                answered.len() > 1,
+                "one slot took every connection: {answered:?}"
+            );
+        }
         assert!(answered.iter().all(|id| id.parse::<u32>().unwrap() < 4));
         stop(handle).await;
     });
