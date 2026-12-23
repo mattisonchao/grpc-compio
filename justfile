@@ -103,10 +103,10 @@ test *args:
 test-default *args:
     cargo test --workspace {{args}}
 
-# Run grpc-compio's tests on compio's polling driver alone; `just test-polling
+# Run grpc-compio's tests on compio's polling driver alone, HTTP/1.1 included; `just test-polling
 # --no-run` only builds them (as `ci-lite` does).
 test-polling *args:
-    cargo test -p grpc-compio --no-default-features --features client,server,prost,polling {{args}}
+    cargo test -p grpc-compio --no-default-features --features client,server,prost,polling,http1 {{args}}
 
 # The multi-process end-to-end scenarios (tests/e2e): real e2e-server,
 # e2e-client and e2e-control-plane processes over real sockets. Linux only;
