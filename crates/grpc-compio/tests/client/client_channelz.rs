@@ -208,8 +208,8 @@ fn a_socket_shows_the_servers_limit_pings_and_goaway() {
             service,
             Server::builder()
                 .max_concurrent_streams(16)
-                .http2_keepalive_min_time(Duration::from_millis(10))
-                .http2_keepalive_permit_without_stream(true),
+                .http2_keepalive_min_interval(Duration::from_millis(10))
+                .http2_keepalive_permit_while_idle(true),
         )
         .await;
         let channelz = Channelz::new();

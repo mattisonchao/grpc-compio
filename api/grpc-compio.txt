@@ -3055,7 +3055,9 @@ pub fn grpc_compio::server::Server::http2_adaptive_window(self, impl core::conve
 pub fn grpc_compio::server::Server::http2_encoder_header_table_size(self, impl core::convert::Into<core::option::Option<u32>>) -> Self
 pub fn grpc_compio::server::Server::http2_header_table_size(self, impl core::convert::Into<core::option::Option<u32>>) -> Self
 pub fn grpc_compio::server::Server::http2_keepalive_interval(self, impl core::convert::Into<core::option::Option<core::time::Duration>>) -> Self
+pub fn grpc_compio::server::Server::http2_keepalive_min_interval(self, impl core::convert::Into<core::option::Option<core::time::Duration>>) -> Self
 pub fn grpc_compio::server::Server::http2_keepalive_min_time(self, impl core::convert::Into<core::option::Option<core::time::Duration>>) -> Self
+pub fn grpc_compio::server::Server::http2_keepalive_permit_while_idle(self, bool) -> Self
 pub fn grpc_compio::server::Server::http2_keepalive_permit_without_stream(self, bool) -> Self
 pub fn grpc_compio::server::Server::http2_keepalive_timeout(self, impl core::convert::Into<core::option::Option<core::time::Duration>>) -> Self
 pub fn grpc_compio::server::Server::http2_max_header_list_size(self, impl core::convert::Into<core::option::Option<u32>>) -> Self
@@ -3844,7 +3846,9 @@ pub fn grpc_compio::server::Server::http2_adaptive_window(self, impl core::conve
 pub fn grpc_compio::server::Server::http2_encoder_header_table_size(self, impl core::convert::Into<core::option::Option<u32>>) -> Self
 pub fn grpc_compio::server::Server::http2_header_table_size(self, impl core::convert::Into<core::option::Option<u32>>) -> Self
 pub fn grpc_compio::server::Server::http2_keepalive_interval(self, impl core::convert::Into<core::option::Option<core::time::Duration>>) -> Self
+pub fn grpc_compio::server::Server::http2_keepalive_min_interval(self, impl core::convert::Into<core::option::Option<core::time::Duration>>) -> Self
 pub fn grpc_compio::server::Server::http2_keepalive_min_time(self, impl core::convert::Into<core::option::Option<core::time::Duration>>) -> Self
+pub fn grpc_compio::server::Server::http2_keepalive_permit_while_idle(self, bool) -> Self
 pub fn grpc_compio::server::Server::http2_keepalive_permit_without_stream(self, bool) -> Self
 pub fn grpc_compio::server::Server::http2_keepalive_timeout(self, impl core::convert::Into<core::option::Option<core::time::Duration>>) -> Self
 pub fn grpc_compio::server::Server::http2_max_header_list_size(self, impl core::convert::Into<core::option::Option<u32>>) -> Self
@@ -4401,7 +4405,9 @@ pub fn grpc_compio::server::Server::http2_adaptive_window(self, impl core::conve
 pub fn grpc_compio::server::Server::http2_encoder_header_table_size(self, impl core::convert::Into<core::option::Option<u32>>) -> Self
 pub fn grpc_compio::server::Server::http2_header_table_size(self, impl core::convert::Into<core::option::Option<u32>>) -> Self
 pub fn grpc_compio::server::Server::http2_keepalive_interval(self, impl core::convert::Into<core::option::Option<core::time::Duration>>) -> Self
+pub fn grpc_compio::server::Server::http2_keepalive_min_interval(self, impl core::convert::Into<core::option::Option<core::time::Duration>>) -> Self
 pub fn grpc_compio::server::Server::http2_keepalive_min_time(self, impl core::convert::Into<core::option::Option<core::time::Duration>>) -> Self
+pub fn grpc_compio::server::Server::http2_keepalive_permit_while_idle(self, bool) -> Self
 pub fn grpc_compio::server::Server::http2_keepalive_permit_without_stream(self, bool) -> Self
 pub fn grpc_compio::server::Server::http2_keepalive_timeout(self, impl core::convert::Into<core::option::Option<core::time::Duration>>) -> Self
 pub fn grpc_compio::server::Server::http2_max_header_list_size(self, impl core::convert::Into<core::option::Option<u32>>) -> Self

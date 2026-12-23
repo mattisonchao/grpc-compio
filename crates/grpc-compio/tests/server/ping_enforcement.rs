@@ -128,7 +128,7 @@ fn pinging_too_often_gets_goaway_too_many_pings() {
 fn idle_pings_need_permission() {
     rt::test(|| async {
         let server =
-            start(Server::builder().http2_keepalive_min_time(Duration::from_millis(50))).await;
+            start(Server::builder().http2_keepalive_min_interval(Duration::from_millis(50))).await;
         // With no call open, even pings min_time apart are too many...
         let (_, how) = pings(server.addr, false, 6, Duration::from_millis(100)).await;
         assert!(too_many_pings(&how), "{how:?}");
@@ -140,8 +140,8 @@ fn idle_pings_need_permission() {
 
         let server = start(
             Server::builder()
-                .http2_keepalive_min_time(Duration::from_millis(50))
-                .http2_keepalive_permit_without_stream(true),
+                .http2_keepalive_min_interval(Duration::from_millis(50))
+                .http2_keepalive_permit_while_idle(true),
         )
         .await;
         let (answered, how) = pings(server.addr, false, 6, Duration::from_millis(100)).await;
@@ -178,7 +178,7 @@ fn a_queued_call_is_not_open_for_pings() {
         let queued = Queued::default();
         let server = start(
             Server::builder()
-                .http2_keepalive_min_time(Duration::from_millis(50))
+                .http2_keepalive_min_interval(Duration::from_millis(50))
                 .concurrency_limit_per_connection(0)
                 .queue_limit_per_connection(1)
                 .observer(queued.clone()),
@@ -195,7 +195,7 @@ fn a_queued_call_is_not_open_for_pings() {
 #[test]
 fn no_min_time_lets_clients_ping_at_will() {
     rt::test(|| async {
-        let server = start(Server::builder().http2_keepalive_min_time(None)).await;
+        let server = start(Server::builder().http2_keepalive_min_interval(None)).await;
         let (answered, how) = pings(server.addr, false, 20, Duration::from_millis(1)).await;
         assert_eq!((answered, how), (20, None));
         server.stop.fire();

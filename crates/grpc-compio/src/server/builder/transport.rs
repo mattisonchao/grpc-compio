@@ -335,29 +335,49 @@ impl Server {
         self
     }
 
-    /// The least time a client must leave between its keep-alive pings, as
-    /// grpc-go's `EnforcementPolicy.MinTime` (gRFC A8). A client that pings
-    /// sooner three times in a row, with the server sending nothing in
-    /// between, gets GOAWAY ENHANCE_YOUR_CALM ("too_many_pings") and the
-    /// connection closes; gRPC clients then ping half as often. Default
-    /// 5 minutes, as grpc-go and gRPC C++; `None` lets clients ping at will.
+    /// The least time a client must leave between its keep-alive pings
+    /// (gRFC A8; grpc-go `EnforcementPolicy.MinTime`, gRPC C++
+    /// `GRPC_ARG_HTTP2_MIN_RECV_PING_INTERVAL_WITHOUT_DATA_MS`). A client
+    /// that pings sooner three times in a row, with the server sending
+    /// nothing in between, gets GOAWAY ENHANCE_YOUR_CALM ("too_many_pings")
+    /// and the connection closes; gRPC clients then ping half as often.
+    /// Default 5 minutes, as grpc-go and gRPC C++; `None` lets clients ping
+    /// at will.
     ///
     /// New in 0.7: 0.6 and earlier didn't enforce. A client that pings more
     /// often than every 5 minutes, or while idle without
-    /// [`http2_keepalive_permit_without_stream`](Self::http2_keepalive_permit_without_stream),
+    /// [`http2_keepalive_permit_while_idle`](Self::http2_keepalive_permit_while_idle),
     /// is now disconnected; set `None` to keep the old behavior.
-    pub fn http2_keepalive_min_time(mut self, min_time: impl Into<Option<Duration>>) -> Self {
-        self.config.keepalive_min_time = min_time.into();
+    pub fn http2_keepalive_min_interval(mut self, interval: impl Into<Option<Duration>>) -> Self {
+        self.config.keepalive_min_time = interval.into();
         self
     }
 
-    /// Whether clients may ping (every `http2_keepalive_min_time`) with no
-    /// call open, as grpc-go's `EnforcementPolicy.PermitWithoutStream`.
-    /// When not, a client with no call open may ping once every two hours.
-    /// Default false, as grpc-go and gRPC C++.
-    pub fn http2_keepalive_permit_without_stream(mut self, permit: bool) -> Self {
+    /// The old name of
+    /// [`http2_keepalive_min_interval`](Self::http2_keepalive_min_interval).
+    #[deprecated(since = "0.13.0", note = "renamed to `http2_keepalive_min_interval`")]
+    pub fn http2_keepalive_min_time(self, min_time: impl Into<Option<Duration>>) -> Self {
+        self.http2_keepalive_min_interval(min_time)
+    }
+
+    /// Whether clients may ping (every `http2_keepalive_min_interval`) with
+    /// no call open (grpc-go `EnforcementPolicy.PermitWithoutStream`, gRPC
+    /// C++ `GRPC_ARG_KEEPALIVE_PERMIT_WITHOUT_CALLS`). When not, a client
+    /// with no call open may ping once every two hours. Default false, as
+    /// grpc-go and gRPC C++.
+    pub fn http2_keepalive_permit_while_idle(mut self, permit: bool) -> Self {
         self.config.keepalive_permit_without_stream = permit;
         self
+    }
+
+    /// The old name of
+    /// [`http2_keepalive_permit_while_idle`](Self::http2_keepalive_permit_while_idle).
+    #[deprecated(
+        since = "0.13.0",
+        note = "renamed to `http2_keepalive_permit_while_idle`"
+    )]
+    pub fn http2_keepalive_permit_without_stream(self, permit: bool) -> Self {
+        self.http2_keepalive_permit_while_idle(permit)
     }
 
     /// Closes a connection gracefully (GOAWAY) after it has had no open

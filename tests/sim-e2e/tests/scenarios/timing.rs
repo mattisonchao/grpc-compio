@@ -344,8 +344,8 @@ async fn pinging(server: Option<Duration>) -> Cluster {
         .start(move |node: NodeCx| async move {
             Server::builder()
                 .http2_keepalive_interval(server)
-                .http2_keepalive_min_time(Duration::from_secs(1))
-                .http2_keepalive_permit_without_stream(true)
+                .http2_keepalive_min_interval(Duration::from_secs(1))
+                .http2_keepalive_permit_while_idle(true)
                 .add_service(crate::cluster::who_service(&node))
         })
         .await

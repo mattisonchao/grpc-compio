@@ -293,7 +293,7 @@ fn client_pings_at_its_interval() {
     rt::test(|| async {
         // Pings every 100 ms with no call open: far more than a server
         // allows by default (gRFC A8), so this one lets the client.
-        let server = start(Svc, Server::builder().http2_keepalive_min_time(None)).await;
+        let server = start(Svc, Server::builder().http2_keepalive_min_interval(None)).await;
         let (addr, log) = proxy(server.addr).await;
         let c = client(
             endpoint(addr)
@@ -318,7 +318,7 @@ fn client_pings_at_its_interval() {
 #[test]
 fn client_stops_pinging_after_two_pings_without_data() {
     rt::test(|| async {
-        let server = start(Svc, Server::builder().http2_keepalive_min_time(None)).await;
+        let server = start(Svc, Server::builder().http2_keepalive_min_interval(None)).await;
         let (addr, log) = proxy(server.addr).await;
         let c = client(
             endpoint(addr)
