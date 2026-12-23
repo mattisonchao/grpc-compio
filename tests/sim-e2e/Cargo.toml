@@ -12,12 +12,14 @@ repository.workspace = true
 # (`grpc_compio::rt::sim`), with what they need turned on here, so a run
 # needs no `--features`. The library is empty: everything is a dev-dependency.
 [dev-dependencies]
-grpc-compio = { workspace = true, features = ["default", "tls", "http3"] }
+grpc-compio = { workspace = true, features = ["default", "tls", "http3", "http1"] }
+bytes.workspace = true
 futures-util.workspace = true
 http.workspace = true
 grpc-compio-xds = { workspace = true, features = ["control-plane"] }
 prost.workspace = true
 rcgen.workspace = true
+tokio = { workspace = true, features = ["io-util"] }
 rustls.workspace = true
 tracing.workspace = true
 

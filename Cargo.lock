@@ -1455,6 +1455,7 @@ dependencies = [
 name = "grpc-compio-sim-e2e"
 version = "0.12.0"
 dependencies = [
+ "bytes",
  "compio-sim",
  "futures-util",
  "grpc-compio",
@@ -1463,6 +1464,7 @@ dependencies = [
  "prost",
  "rcgen",
  "rustls",
+ "tokio",
  "tracing",
 ]
 

@@ -15,6 +15,7 @@ mod endpoints;
 mod example_kv;
 mod fault;
 mod history;
+mod http1;
 mod placements;
 mod sites;
 mod slot_lanes;

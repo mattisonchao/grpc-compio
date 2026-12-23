@@ -1,8 +1,8 @@
 //! One HTTP/1.1 exchange's edges, through the pass-through translating
 //! adapter of `http1_serving`: a shutdown while a call runs, an answer that
-//! comes before the request body ends, a client that closes mid-body, a big
-//! response to a client slow to read, and a call refused before it starts.
-//! On compio.
+//! comes before the request body ends, a body that never ends, a client
+//! that closes mid-body, a big response to a client slow to read, and a call
+//! refused before it starts. On compio.
 
 use crate::common;
 use crate::http1_serving::server;
@@ -94,6 +94,38 @@ fn an_answer_before_the_body_ends_reads_past_the_rest() {
         send(&mut tcp, &second).await;
         let answer = read_all(&mut tcp).await;
         assert_eq!(answer.matches("HTTP/1.1 200").count(), 2, "{answer}");
+        server_.shutdown().await;
+    });
+}
+
+/// A body that never ends, which the handler doesn't read, is read past
+/// only up to the window: the connection closes rather than read on.
+#[test]
+fn an_endless_unread_body_does_not_keep_the_connection() {
+    rt::test(|| async {
+        let handler = script(|_call| async { Status::unimplemented("not here") });
+        let server_ = start(handler, server()).await;
+        let mut tcp = rt::TcpStream::connect(server_.addr).await.unwrap();
+        send(&mut tcp, &head("transfer-encoding: chunked\r\n")).await;
+        let (mut read, mut write) = tokio::io::split(&mut tcp);
+        let feeding = async {
+            // Chunks until the server closes, for at most 10 s.
+            let chunk = vec![0u8; 0x10000];
+            while write.write_all(b"10000\r\n").await.is_ok()
+                && write.write_all(&chunk).await.is_ok()
+                && write.write_all(b"\r\n").await.is_ok()
+            {}
+        };
+        let reading = async {
+            let mut answer = Vec::new();
+            let _ = rt::timeout(Duration::from_secs(10), read.read_to_end(&mut answer)).await;
+            String::from_utf8_lossy(&answer).into_owned()
+        };
+        let feeding = rt::timeout(Duration::from_secs(10), feeding);
+        let (fed, answer) = futures_util::future::join(feeding, reading).await;
+        assert!(fed.is_ok(), "the server read on: {answer}");
+        assert!(answer.starts_with("HTTP/1.1 200"), "{answer}");
+        assert!(answer.contains("grpc-status: 12"), "{answer}");
         server_.shutdown().await;
     });
 }
