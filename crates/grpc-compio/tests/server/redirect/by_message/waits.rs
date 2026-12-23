@@ -250,6 +250,16 @@ fn a_read_waiting_for_its_message_counts_as_a_running_call() {
             .await
             .unwrap_err();
         assert_eq!(shed.code(), Code::ResourceExhausted);
+        // So is a call keyed by its message: shed before it is read.
+        let shed = c
+            .unary(
+                Request::new(msg(here as i64)),
+                "/test.Shard/Where",
+                Codec::default(),
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(shed.code(), Code::ResourceExhausted);
         c.inner().close();
         cluster.stop().await;
     });

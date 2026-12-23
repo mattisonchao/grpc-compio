@@ -296,3 +296,56 @@ fn the_far_ends_policy_checks_a_call_read_at_the_other_end() {
         stop_slots(control).await;
     });
 }
+
+/// Places every key by hash, but only when asked (`resolve`).
+#[derive(Clone)]
+struct OnlyResolves;
+
+impl grpc_compio::routing::Placement for OnlyResolves {
+    fn lookup(&self, _key: RouteKey) -> grpc_compio::routing::Lookup {
+        grpc_compio::routing::Lookup::Miss
+    }
+
+    fn resolve(
+        &self,
+        key: RouteKey,
+        _req: &RouteRequest<'_>,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Option<grpc_compio::routing::SlotId>>>>
+    {
+        let owner = HashPlacement::new(2).owner(key.get());
+        Box::pin(async move { Some(owner) })
+    }
+}
+
+#[test]
+fn the_far_end_reads_then_resolves_where_a_call_goes() {
+    rt::test(|| async {
+        let link = ServerBridge::new();
+        let data_link = link.clone();
+        let (data, port) = on_slots(1, move |_slot, server: Server| {
+            server
+                .route_by(HashPlacement::new(1), data_router(false))
+                .bridge(&data_link)
+                .add_service(Echo { who: "data".into() })
+        })
+        .await;
+        let (control, _) = on_slots(2, move |slot, server: Server| {
+            server
+                .route_by(OnlyResolves, control_router)
+                .bridge(&link)
+                .add_service(Echo {
+                    who: format!("control/{}", slot.id()),
+                })
+        })
+        .await;
+        let placement = HashPlacement::new(2);
+        for owner in 0..2 {
+            let key = placement.key_on(owner);
+            let reply = echo(port, key as i64).await.unwrap();
+            assert_eq!(reply.text, format!("control/{owner}"));
+            assert_eq!(reply.value, key as i64);
+        }
+        stop_slots(data).await;
+        stop_slots(control).await;
+    });
+}

@@ -10,13 +10,26 @@ use grpc_compio::server::{Slots, SlotsHandle};
 
 use super::*;
 
-/// Key `k` lives on slot `k % 2`.
+/// Key `k` lives on slot `k % 2`; keys from 100 on are placed only when
+/// asked (`resolve`).
 #[derive(Clone)]
 struct Modulo;
 
 impl Placement for Modulo {
     fn lookup(&self, key: RouteKey) -> Lookup {
+        if key.get() >= 100 {
+            return Lookup::Miss;
+        }
         Lookup::Slot(SlotId::new((key.get() % 2) as u32))
+    }
+
+    fn resolve(
+        &self,
+        key: RouteKey,
+        _req: &RouteRequest<'_>,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Option<SlotId>>>> {
+        let owner = SlotId::new((key.get() % 2) as u32);
+        Box::pin(async move { Some(owner) })
     }
 }
 
@@ -295,6 +308,27 @@ fn a_large_http1_body_is_relayed_to_a_slow_owner_as_it_reads() {
             "the body arrived whole"
         );
         assert_eq!(parse_web(&meanwhile.body, false).messages, [2]);
+        slots.shutdown();
+        slots.await.unwrap();
+    });
+}
+
+#[test]
+fn an_http1_key_the_placement_resolves_is_relayed_once_placed() {
+    rt::test(|| async {
+        let (addrs, slots) = start_routed().await;
+        let mut h1 = H1::connect(addrs[0]).await;
+        // Key 103 isn't in the table: the placement resolves it to slot 1.
+        h1.send(&web_request(
+            "/test.Echo/Echo",
+            "application/grpc-web",
+            &web_body(103, false),
+            "",
+        ))
+        .await;
+        let response = h1.response().await;
+        assert_eq!(response.header("compio-owner-slot"), Some("1"));
+        assert_eq!(parse_web(&response.body, false).messages, [103]);
         slots.shutdown();
         slots.await.unwrap();
     });
