@@ -122,3 +122,21 @@ fn records_only_inside_the_window() {
     r.error(&open);
     assert_eq!((r.histogram.len(), r.errors), (1, 1));
 }
+
+#[test]
+fn finds_the_key_in_a_payload() {
+    // Field 1, a 10-byte body whose first 8 bytes are key 7.
+    let mut message = vec![0x0a, 10];
+    message.extend_from_slice(&7u64.to_le_bytes());
+    message.extend_from_slice(&[0, 0]);
+    assert_eq!(key_in_payload(&message), Some(7));
+    // A body too short, a message of another shape.
+    assert_eq!(key_in_payload(&[0x0a, 2, 1, 2]), None);
+    assert_eq!(key_in_payload(&[0x12, 0]), None);
+    assert_eq!(key_in_payload(&[]), None);
+    assert_eq!(
+        parse(&["--routing", "message"]).unwrap().routing,
+        Routing::Message
+    );
+    assert_eq!(Routing::Message.to_string(), "message");
+}

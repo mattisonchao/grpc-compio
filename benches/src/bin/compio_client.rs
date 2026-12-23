@@ -10,7 +10,9 @@
 //! `--transport h3` calls over HTTP/3, trusting the certificate the server
 //! wrote to `--tls-dir`. With `--routing hop` or `steer`, worker `n` sends
 //! every call with `bench-key: n`; `hop` uses a plain `Channel`, `steer` a
-//! `SlotAwareChannel` running the server's router.
+//! `SlotAwareChannel` running the server's router. With `--routing message`,
+//! worker `n` puts `n` in the first 8 bytes of its payloads (at least 8
+//! bytes long then) instead of a header, and the server reads it there.
 
 use std::time::Instant;
 
@@ -47,8 +49,19 @@ async fn worker<C: GrpcService>(
     window: Window,
 ) -> Recorder {
     let mut recorder = Recorder::default();
-    let payload = Payload {
+    let mut payload = Payload {
         body: vec![0; options.size],
+    };
+    // `message` routing: the key is the body's first 8 bytes, not a header.
+    let key = match (options.routing, key) {
+        (Routing::Message, Some(k)) => {
+            if payload.body.len() < 8 {
+                payload.body.resize(8, 0);
+            }
+            payload.body[..8].copy_from_slice(&(k as u64).to_le_bytes());
+            None
+        }
+        (_, key) => key,
     };
     match options.rpc {
         Rpc::Unary => {

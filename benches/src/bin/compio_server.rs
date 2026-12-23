@@ -88,6 +88,9 @@ fn router(
         Routing::Hop | Routing::Steer => {
             server = server.route_by(ModuloPlacement(slot.count()), benches::key_router);
         }
+        Routing::Message => {
+            server = server.route_by(ModuloPlacement(slot.count()), benches::message_router);
+        }
         Routing::Bridge => {
             server = server
                 .route(|_: &RouteRequest| Route::Bridge)

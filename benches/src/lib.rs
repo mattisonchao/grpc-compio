@@ -109,6 +109,10 @@ pub enum Routing {
     /// key's calls to its owner slot: no hops once the channel has learned
     /// where each key lives.
     Steer,
+    /// The server routes each call by the key in its first request message
+    /// (`Route::ReadMessage`), which it reads before routing: `Hop` with the
+    /// key in the message instead of a header.
+    Message,
 }
 
 impl FromStr for Routing {
@@ -120,8 +124,9 @@ impl FromStr for Routing {
             "hop" => Ok(Routing::Hop),
             "steer" => Ok(Routing::Steer),
             "bridge" => Ok(Routing::Bridge),
+            "message" => Ok(Routing::Message),
             _ => Err(format!(
-                "unknown routing {s:?} (none, hop, steer or bridge)"
+                "unknown routing {s:?} (none, hop, steer, bridge or message)"
             )),
         }
     }
@@ -134,6 +139,7 @@ impl fmt::Display for Routing {
             Routing::Hop => "hop",
             Routing::Steer => "steer",
             Routing::Bridge => "bridge",
+            Routing::Message => "message",
         })
     }
 }
@@ -158,6 +164,32 @@ fn route_of_key(metadata: &grpc_compio::metadata::MetadataMap) -> grpc_compio::r
         Some(key) => Route::Key(RouteKey::from(key)),
         None => Route::Here,
     }
+}
+
+/// The router of `Routing::Message`: a `bench-key` header wins; without
+/// one, the key is the first 8 bytes (little-endian) of the first message's
+/// payload body, which the server reads first.
+pub fn message_router(req: &grpc_compio::routing::RouteRequest<'_>) -> grpc_compio::routing::Route {
+    use grpc_compio::routing::{Route, RouteKey};
+    if req.metadata().contains_key(KEY_HEADER) {
+        return route_of_key(req.metadata());
+    }
+    match req.message() {
+        None => Route::ReadMessage,
+        Some(message) => match key_in_payload(message) {
+            Some(key) => Route::Key(RouteKey::from(key)),
+            None => Route::Here,
+        },
+    }
+}
+
+/// The first 8 bytes of a `Payload`'s body, little-endian: field 1's tag,
+/// its length, then the body.
+pub fn key_in_payload(message: &[u8]) -> Option<u64> {
+    let rest = message.strip_prefix(&[0x0a])?;
+    let len = rest.iter().position(|b| b & 0x80 == 0)? + 1;
+    let body = rest.get(len..)?;
+    Some(u64::from_le_bytes(body.get(..8)?.try_into().ok()?))
 }
 
 /// Key `k` lives on slot `k % slots`.
