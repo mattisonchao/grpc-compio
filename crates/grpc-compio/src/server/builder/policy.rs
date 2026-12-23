@@ -234,6 +234,7 @@ impl Server {
     ///     }
     /// });
     /// ```
+    #[doc(hidden)] // Unstable: see `server::__internal`.
     pub fn call_filter(mut self, filter: impl CallFilter) -> Self {
         self.call_filter = Some(Filter(Rc::new(filter)));
         self

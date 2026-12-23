@@ -12,7 +12,7 @@ const DENIED: &str = "unauthorized RPC request rejected";
 
 impl AuthorizationPolicy {
     /// Checks `call` against the policy: `PermissionDenied` when denied.
-    /// For [`CallFilter`](crate::server::CallFilter)s that authorize by
+    /// For [`CallFilter`](crate::server::__internal::CallFilter)s that authorize by
     /// connection or by route, as an xDS server's RBAC filter does.
     #[cfg(feature = "server")]
     pub fn check(&self, call: &crate::server::IncomingCall<'_>) -> Result<(), Status> {

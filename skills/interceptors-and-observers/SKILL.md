@@ -14,7 +14,7 @@ grpc-compio has no tower. Its hooks, all in `grpc_compio::service`, are `!Send` 
 | Sync or async | async around the call; its hooks are sync | async (a plain closure works too) | sync, inline with the call |
 | Where | every call of a server (`Server::layer`, `Router::layer`) or of a channel (`Channel::layer`); one service with `Layered` | one service or channel; every call with `.layer(InterceptorLayer::new(i))` | every call of a server, also refused ones |
 
-Use a layer for anything that wraps the call. The other hooks are narrower and cheaper: an interceptor for a metadata check, an observer for metrics that must also see refused calls, a `CallFilter` (`Server::call_filter`) for refusing a call before anything is spent on it.
+Use a layer for anything that wraps the call. The other hooks are narrower and cheaper: an interceptor for a metadata check, an observer for metrics that must also see refused calls, `Server::authenticate` for refusing a caller before anything is routed. (`Server::call_filter`, a sync check of the head, is hidden and unstable since 0.13: xDS builds on it.)
 
 ## Where they sit
 
@@ -39,7 +39,7 @@ flowchart LR
 
 On the server:
 
-- The call filters (`Admission::call_filter`, then `Server::call_filter`) run on the slot that accepted the connection, before the call is handed to another slot. The observer sees a call they refuse start and end, on that slot. The observer, the authorization policies, the layers and the handler run on the slot that runs the call (see [slot-routing](../slot-routing/SKILL.md)).
+- The call filters (hidden API, used by xDS: `Admission::call_filter`, then `Server::call_filter`) run on the slot that accepted the connection, before the call is handed to another slot. The observer sees a call they refuse start and end, on that slot. The observer, the authorization policies, the layers and the handler run on the slot that runs the call (see [slot-routing](../slot-routing/SKILL.md)).
 - `Server::authenticate` runs next on that slot, before the router and the placement, and before any of the body is read ([below](#who-sends-a-call-authenticate)).
 - The observer starts before the service is looked up, so it also sees calls to an unknown service (ending `Unimplemented`), calls the authorization policy denies, and calls a layer ends early. A request the header checks reject (wrong method or content-type, bad `grpc-timeout`) is answered before the observer sees it.
 - Layers run in the order added: `Server::layer` layers first, then `Router::layer` layers, then a `Layered` service's own layer. Calls the call filters, the header checks or the authorization policy refuse, and unknown methods, never reach a layer.
@@ -178,7 +178,6 @@ let user = request.extensions().get::<User>();
 
 | Use | When |
 |---|---|
-| `Server::call_filter` | To turn calls away at once, from the head: a header, a quota, the peer. Sync, adds nothing, runs first. |
 | `Server::authenticate` | To find out who calls. Async, adds an identity, runs before routing: a refused caller makes the server read, place and hand over nothing. |
 | An interceptor | For one service, for the owner slot's state, or to change metadata. Runs last, on the slot that handles the call. |
 

@@ -2249,7 +2249,6 @@ impl core::fmt::Debug for grpc_compio::server::Accepted
 pub fn grpc_compio::server::Accepted::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub struct grpc_compio::server::Admission
 impl grpc_compio::server::Admission
-pub fn grpc_compio::server::Admission::call_filter(self, alloc::rcs::rc::Rc<dyn grpc_compio::server::CallFilter>) -> Self
 pub fn grpc_compio::server::Admission::drain_on(self, &grpc_compio::server::Drain) -> Self
 pub fn grpc_compio::server::Admission::plaintext(self) -> Self
 pub fn grpc_compio::server::Admission::refuse() -> Self
@@ -2567,7 +2566,6 @@ pub fn grpc_compio::server::Server::accept_http1(self, bool) -> Self
 pub fn grpc_compio::server::Server::authenticate(self, impl grpc_compio::server::Authenticate) -> Self
 pub fn grpc_compio::server::Server::authorization_policy(self, grpc_compio::authz::AuthorizationPolicy) -> Self
 pub fn grpc_compio::server::Server::authorization_policy_watcher(self, grpc_compio::authz::PolicyFileWatcher) -> Self
-pub fn grpc_compio::server::Server::call_filter(self, impl grpc_compio::server::CallFilter) -> Self
 pub fn grpc_compio::server::Server::channelz(self, &grpc_compio::channelz::Channelz) -> Self
 pub fn grpc_compio::server::Server::concurrency_limit_per_connection(self, impl core::convert::Into<core::option::Option<usize>>) -> Self
 pub fn grpc_compio::server::Server::connection_gate(self, impl grpc_compio::server::ConnectionGate) -> Self
@@ -2757,10 +2755,6 @@ pub fn grpc_compio::server::BodyTranslator::response_head(&mut self, &mut http::
 pub fn grpc_compio::server::BodyTranslator::response_trailers(&mut self, http::header::map::HeaderMap) -> bytes::bytes::Bytes
 pub trait grpc_compio::server::Bridged: grpc_compio::server::Mailbox
 pub type grpc_compio::server::Bridged::Peer: grpc_compio::server::Bridged<Peer = Self>
-pub trait grpc_compio::server::CallFilter: 'static
-pub fn grpc_compio::server::CallFilter::check(&self, &grpc_compio::server::IncomingCall<'_>) -> core::result::Result<(), grpc_compio::Status>
-impl<F: core::ops::function::Fn(&grpc_compio::server::IncomingCall<'_>) -> core::result::Result<(), grpc_compio::Status> + 'static> grpc_compio::server::CallFilter for F
-pub fn F::check(&self, &grpc_compio::server::IncomingCall<'_>) -> core::result::Result<(), grpc_compio::Status>
 pub trait grpc_compio::server::ConnectionGate: 'static
 pub fn grpc_compio::server::ConnectionGate::admit(&self, &grpc_compio::server::IncomingConnection) -> grpc_compio::server::Admission
 impl<F: core::ops::function::Fn(&grpc_compio::server::IncomingConnection) -> grpc_compio::server::Admission + 'static> grpc_compio::server::ConnectionGate for F
@@ -3063,7 +3057,6 @@ impl core::fmt::Debug for grpc_compio::server::Accepted
 pub fn grpc_compio::server::Accepted::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub struct grpc_compio::transport::server::Admission
 impl grpc_compio::server::Admission
-pub fn grpc_compio::server::Admission::call_filter(self, alloc::rcs::rc::Rc<dyn grpc_compio::server::CallFilter>) -> Self
 pub fn grpc_compio::server::Admission::drain_on(self, &grpc_compio::server::Drain) -> Self
 pub fn grpc_compio::server::Admission::plaintext(self) -> Self
 pub fn grpc_compio::server::Admission::refuse() -> Self
@@ -3381,7 +3374,6 @@ pub fn grpc_compio::server::Server::accept_http1(self, bool) -> Self
 pub fn grpc_compio::server::Server::authenticate(self, impl grpc_compio::server::Authenticate) -> Self
 pub fn grpc_compio::server::Server::authorization_policy(self, grpc_compio::authz::AuthorizationPolicy) -> Self
 pub fn grpc_compio::server::Server::authorization_policy_watcher(self, grpc_compio::authz::PolicyFileWatcher) -> Self
-pub fn grpc_compio::server::Server::call_filter(self, impl grpc_compio::server::CallFilter) -> Self
 pub fn grpc_compio::server::Server::channelz(self, &grpc_compio::channelz::Channelz) -> Self
 pub fn grpc_compio::server::Server::concurrency_limit_per_connection(self, impl core::convert::Into<core::option::Option<usize>>) -> Self
 pub fn grpc_compio::server::Server::connection_gate(self, impl grpc_compio::server::ConnectionGate) -> Self
@@ -3571,10 +3563,6 @@ pub fn grpc_compio::transport::server::BodyTranslator::response_head(&mut self, 
 pub fn grpc_compio::transport::server::BodyTranslator::response_trailers(&mut self, http::header::map::HeaderMap) -> bytes::bytes::Bytes
 pub trait grpc_compio::transport::server::Bridged: grpc_compio::server::Mailbox
 pub type grpc_compio::transport::server::Bridged::Peer: grpc_compio::server::Bridged<Peer = Self>
-pub trait grpc_compio::transport::server::CallFilter: 'static
-pub fn grpc_compio::transport::server::CallFilter::check(&self, &grpc_compio::server::IncomingCall<'_>) -> core::result::Result<(), grpc_compio::Status>
-impl<F: core::ops::function::Fn(&grpc_compio::server::IncomingCall<'_>) -> core::result::Result<(), grpc_compio::Status> + 'static> grpc_compio::server::CallFilter for F
-pub fn F::check(&self, &grpc_compio::server::IncomingCall<'_>) -> core::result::Result<(), grpc_compio::Status>
 pub trait grpc_compio::transport::server::ConnectionGate: 'static
 pub fn grpc_compio::transport::server::ConnectionGate::admit(&self, &grpc_compio::server::IncomingConnection) -> grpc_compio::server::Admission
 impl<F: core::ops::function::Fn(&grpc_compio::server::IncomingConnection) -> grpc_compio::server::Admission + 'static> grpc_compio::server::ConnectionGate for F
@@ -3943,7 +3931,6 @@ pub fn grpc_compio::server::Server::accept_http1(self, bool) -> Self
 pub fn grpc_compio::server::Server::authenticate(self, impl grpc_compio::server::Authenticate) -> Self
 pub fn grpc_compio::server::Server::authorization_policy(self, grpc_compio::authz::AuthorizationPolicy) -> Self
 pub fn grpc_compio::server::Server::authorization_policy_watcher(self, grpc_compio::authz::PolicyFileWatcher) -> Self
-pub fn grpc_compio::server::Server::call_filter(self, impl grpc_compio::server::CallFilter) -> Self
 pub fn grpc_compio::server::Server::channelz(self, &grpc_compio::channelz::Channelz) -> Self
 pub fn grpc_compio::server::Server::concurrency_limit_per_connection(self, impl core::convert::Into<core::option::Option<usize>>) -> Self
 pub fn grpc_compio::server::Server::connection_gate(self, impl grpc_compio::server::ConnectionGate) -> Self

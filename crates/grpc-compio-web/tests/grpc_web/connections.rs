@@ -59,7 +59,7 @@ fn a_client_gone_mid_body_ends_the_call() {
 /// Refuses every call to `/test.Echo/Denied`.
 struct DenyOne;
 
-impl grpc_compio::server::CallFilter for DenyOne {
+impl grpc_compio::server::__internal::CallFilter for DenyOne {
     fn check(&self, call: &grpc_compio::server::IncomingCall<'_>) -> Result<(), Status> {
         if call.path() == "/test.Echo/Denied" {
             return Err(Status::permission_denied("denied"));

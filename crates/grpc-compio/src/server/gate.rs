@@ -119,6 +119,7 @@ impl Admission {
 
     /// Check every call of the connection with `filter` before its handler
     /// runs (and before slot routing hands it elsewhere).
+    #[doc(hidden)] // Unstable: see `server::__internal`.
     pub fn call_filter(mut self, filter: Rc<dyn CallFilter>) -> Self {
         self.filter = Some(filter);
         self

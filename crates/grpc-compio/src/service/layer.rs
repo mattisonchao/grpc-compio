@@ -21,7 +21,7 @@ use crate::service::CallType;
 ///
 /// A layer runs on the slot that runs the call's handler (the one a call is
 /// handed to, with slot routing), after the server's
-/// [call filters](crate::server::CallFilter), its observer's start and its
+/// [call filters](crate::server::__internal::CallFilter), its observer's start and its
 /// authorization policies, and before the service. Calls refused before
 /// that (by a call filter, the policies, or for an unknown method) don't reach
 /// it, nor do calls the server sheds for overload; an observer sees those.

@@ -10,6 +10,8 @@
 //! tonic's paths name the same types: `transport::Server` and
 //! `transport::server::Router`.
 
+#[doc(hidden)]
+pub mod __internal;
 pub(crate) mod adapter;
 pub(crate) mod authenticate;
 mod bridge;
@@ -73,9 +75,8 @@ pub use self::builder::{HandlerPanics, Router, Server};
 pub(crate) use self::call::{CallState, Outcome, drive, trailers_only};
 #[cfg(feature = "client")]
 pub use self::forward::RemoteCalls;
-pub use self::gate::{
-    Admission, CallFilter, ConnectionGate, Drain, IncomingCall, IncomingConnection,
-};
+pub(crate) use self::gate::CallFilter;
+pub use self::gate::{Admission, ConnectionGate, Drain, IncomingCall, IncomingConnection};
 pub use self::grpc::Grpc;
 #[cfg(feature = "http1")]
 pub use self::http_server::{HttpBody, HttpBodyError, HttpRequestExt, HttpServer, HttpService};

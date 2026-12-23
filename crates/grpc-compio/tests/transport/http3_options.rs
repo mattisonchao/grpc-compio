@@ -13,8 +13,9 @@ use common::Trigger;
 use compio::quic::h3;
 use grpc_compio::client::{Endpoint, Grpc as Client};
 use grpc_compio::codec::ProstCodec;
+use grpc_compio::server::__internal::CallFilter;
 use grpc_compio::server::{
-    Adapt, Call, CallFilter, Grpc, HttpAdapter, IncomingCall, NamedService, Server, Service,
+    Adapt, Call, Grpc, HttpAdapter, IncomingCall, NamedService, Server, Service,
 };
 use grpc_compio::{Code, Request, Response, Status, rt};
 

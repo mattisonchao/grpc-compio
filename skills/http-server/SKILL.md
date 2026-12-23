@@ -145,7 +145,7 @@ A refusal is answered as follows:
 | `Unavailable` | `503` |
 | anything else | `500` |
 
-A `connection_gate`'s per-connection `CallFilter` checks each request head
+A `connection_gate`'s per-connection call filter (hidden API) checks each request head
 before `authenticate`, and its refusals are answered the same way.
 
 ## Settings

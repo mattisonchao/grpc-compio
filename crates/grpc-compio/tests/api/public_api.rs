@@ -135,11 +135,11 @@ use grpc_compio::routing::RouteRequest as _;
 use grpc_compio::routing::Router as _;
 use grpc_compio::routing::SlotId as _;
 #[cfg(feature = "server")]
+use grpc_compio::server::__internal::CallFilter as _;
+#[cfg(feature = "server")]
 use grpc_compio::server::Admission as _;
 #[cfg(feature = "server")]
 use grpc_compio::server::Call as _;
-#[cfg(feature = "server")]
-use grpc_compio::server::CallFilter as _;
 #[cfg(feature = "server")]
 use grpc_compio::server::ConnectionGate as _;
 #[cfg(feature = "server")]
