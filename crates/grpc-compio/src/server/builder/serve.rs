@@ -79,6 +79,8 @@ impl Prepared for Ready {
 }
 
 impl Ready {
+    // Without HTTP/3 the outer `if let` holds only the TCP one.
+    #[cfg_attr(not(feature = "http3"), allow(clippy::collapsible_if))]
     async fn serve_on(
         self,
         sockets: Option<Sockets>,
