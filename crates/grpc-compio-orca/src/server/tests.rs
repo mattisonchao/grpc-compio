@@ -108,3 +108,26 @@ fn local_copy_follows_updates_from_other_threads() {
     // The old snapshot a reader still holds is unchanged.
     assert_eq!(first.cpu_utilization, 0.0);
 }
+
+/// A service that takes request messages of up to 10 bytes.
+struct Small;
+
+impl Service for Small {
+    async fn call(&self, _call: Call) -> Status {
+        Status::ok("")
+    }
+
+    fn request_settings(&self) -> RequestSettings {
+        RequestSettings::new().max_decoding_message_size(10)
+    }
+}
+
+#[test]
+fn the_wrapped_services_request_settings_pass_through() {
+    let wrapped = BackendMetrics::new(Small);
+    assert_eq!(
+        format!("{:?}", wrapped.request_settings()),
+        format!("{:?}", Small.request_settings()),
+    );
+    assert!(format!("{:?}", wrapped.request_settings()).contains("max_decoding_message_size: 10"));
+}

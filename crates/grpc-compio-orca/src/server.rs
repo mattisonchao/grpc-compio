@@ -8,7 +8,7 @@ use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use grpc_compio::server::{Call, NamedService, Service};
+use grpc_compio::server::{Call, NamedService, RequestSettings, Service};
 use grpc_compio::service::CallType;
 use grpc_compio::{Request, Status};
 
@@ -405,6 +405,10 @@ impl<S: NamedService> NamedService for BackendMetrics<S> {
 impl<S: Service> Service for BackendMetrics<S> {
     fn call_type(&self, method: &str) -> Option<CallType> {
         self.inner.call_type(method)
+    }
+
+    fn request_settings(&self) -> RequestSettings {
+        self.inner.request_settings()
     }
 
     async fn call(&self, mut call: Call) -> Status {

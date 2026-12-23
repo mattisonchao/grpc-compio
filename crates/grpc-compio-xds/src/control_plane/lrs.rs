@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use futures_core::Stream;
 use grpc_compio::codec::Streaming;
-use grpc_compio::server::{Call, NamedService, Service};
+use grpc_compio::server::{Call, NamedService, RequestSettings, Service};
 use grpc_compio::service::CallType;
 use grpc_compio::{Request, Response, Status, rt};
 
@@ -148,6 +148,10 @@ impl Service for LrsServer {
 
     fn call_type(&self, method: &str) -> Option<CallType> {
         self.inner.call_type(method)
+    }
+
+    fn request_settings(&self) -> RequestSettings {
+        self.inner.request_settings()
     }
 }
 
