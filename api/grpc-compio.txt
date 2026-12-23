@@ -1352,6 +1352,7 @@ pub fn grpc_compio::client::Endpoint::connect_backoff(self, core::time::Duration
 pub fn grpc_compio::client::Endpoint::connect_timeout(self, impl core::convert::Into<core::option::Option<core::time::Duration>>) -> Self
 pub fn grpc_compio::client::Endpoint::health_check_service<'a>(self, impl core::convert::Into<core::option::Option<&'a str>>) -> Self
 pub fn grpc_compio::client::Endpoint::idle_timeout(self, impl core::convert::Into<core::option::Option<core::time::Duration>>) -> Self
+pub fn grpc_compio::client::Endpoint::origin(self, http::uri::Uri) -> Self
 pub fn grpc_compio::client::Endpoint::rate_limit(self, u64, core::time::Duration) -> Self
 pub fn grpc_compio::client::Endpoint::retry_buffer_size(self, usize, usize) -> Self
 pub fn grpc_compio::client::Endpoint::service_config(self, grpc_compio::client::service_config::ServiceConfig) -> Self
@@ -4217,6 +4218,7 @@ pub fn grpc_compio::client::Endpoint::connect_backoff(self, core::time::Duration
 pub fn grpc_compio::client::Endpoint::connect_timeout(self, impl core::convert::Into<core::option::Option<core::time::Duration>>) -> Self
 pub fn grpc_compio::client::Endpoint::health_check_service<'a>(self, impl core::convert::Into<core::option::Option<&'a str>>) -> Self
 pub fn grpc_compio::client::Endpoint::idle_timeout(self, impl core::convert::Into<core::option::Option<core::time::Duration>>) -> Self
+pub fn grpc_compio::client::Endpoint::origin(self, http::uri::Uri) -> Self
 pub fn grpc_compio::client::Endpoint::rate_limit(self, u64, core::time::Duration) -> Self
 pub fn grpc_compio::client::Endpoint::retry_buffer_size(self, usize, usize) -> Self
 pub fn grpc_compio::client::Endpoint::service_config(self, grpc_compio::client::service_config::ServiceConfig) -> Self

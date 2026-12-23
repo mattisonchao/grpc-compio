@@ -1,5 +1,5 @@
 //! The `:authority` a call carries: the target's by default, the channel's
-//! default ([`Endpoint::authority`]) in its place, and a call's own
+//! default ([`Endpoint::origin`]) in its place, and a call's own
 //! ([`Request::set_authority`]) over both; what the server's handler sees.
 //!
 
@@ -73,7 +73,7 @@ fn the_channel_default_replaces_the_target() {
         let server = start(Who, Server::builder()).await;
         let endpoint = Endpoint::from_shared(format!("http://{}", server.addr))
             .unwrap()
-            .authority("api.example.com".parse().unwrap());
+            .origin("http://api.example.com".parse().unwrap());
         let client = Client::new(endpoint.connect_lazy());
         for _ in 0..3 {
             assert_eq!(seen(&client, None).await, "api.example.com");
@@ -88,7 +88,9 @@ fn a_call_overrides_the_channel_for_itself_only() {
     rt::test(|| async {
         let server = start(Who, Server::builder()).await;
         let plain = Endpoint::from_shared(format!("http://{}", server.addr)).unwrap();
-        let named = plain.clone().authority("api.example.com".parse().unwrap());
+        let named = plain
+            .clone()
+            .origin("http://api.example.com".parse().unwrap());
         for endpoint in [plain, named] {
             let client = Client::new(endpoint.connect_lazy());
             let channel_default = seen(&client, None).await;
@@ -117,7 +119,7 @@ fn a_resolved_channel_takes_the_template_authority() {
         drop(client);
         // The template's authority otherwise.
         let channel = Channel::from_target_with(&target, &registry, Policy::RoundRobin, |e| {
-            e.authority("lb.example".parse().unwrap())
+            e.origin("http://lb.example".parse().unwrap())
         })
         .unwrap();
         let client = Client::new(channel);
@@ -136,10 +138,10 @@ fn a_balanced_list_names_each_call_by_its_override() {
         let channel = Channel::balance_list([
             Endpoint::from_shared(format!("http://{}", a.addr))
                 .unwrap()
-                .authority("pool.example".parse().unwrap()),
+                .origin("http://pool.example".parse().unwrap()),
             Endpoint::from_shared(format!("http://{}", b.addr))
                 .unwrap()
-                .authority("pool.example".parse().unwrap()),
+                .origin("http://pool.example".parse().unwrap()),
         ]);
         let client = Client::new(channel);
         for _ in 0..4 {

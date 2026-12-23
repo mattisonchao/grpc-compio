@@ -34,7 +34,7 @@ fn routers_see_the_service_path_and_authority() {
         .await;
         let endpoint = Endpoint::from_shared(format!("http://{addr}"))
             .unwrap()
-            .authority("db.example".parse().unwrap());
+            .origin("http://db.example".parse().unwrap());
         let channel = SlotAwareChannel::new(endpoint).route_by(recording);
         let c = Client::new(channel.clone());
         c.unary(keyed(msg(0), 3), "/test.Shard/Where", Codec::default())

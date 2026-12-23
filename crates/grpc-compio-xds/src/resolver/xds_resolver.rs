@@ -96,10 +96,10 @@ impl XdsResolver {
 
     /// As [`new`](Self::new), with virtual hosts matched against
     /// `authority` instead of the service name: for a channel whose calls
-    /// carry that authority ([`Endpoint::authority`]), as gRPC matches the
+    /// carry that authority ([`Endpoint::origin`]), as gRPC matches the
     /// channel's default authority.
     ///
-    /// [`Endpoint::authority`]: grpc_compio::client::Endpoint::authority
+    /// [`Endpoint::origin`]: grpc_compio::client::Endpoint::origin
     pub fn with_authority(
         client: &XdsClient,
         target: &str,

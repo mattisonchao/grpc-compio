@@ -72,11 +72,11 @@ Request metadata bigger than what the server announced (`SETTINGS_MAX_HEADER_LIS
 
 ## Authority
 
-Calls carry the target's `host:port` as `:authority` (a resolver target's first address). Behind a proxy or ingress that routes by virtual host, change it per channel or per call, as gRPC C++'s default authority and `ClientContext::set_authority`, and tonic's `Endpoint::origin` and `with_origin`:
+Calls carry the target's `host:port` as `:authority` (a resolver target's first address). Behind a proxy or ingress that routes by virtual host, change it per channel or per call, with `Endpoint::origin` and `Request::set_authority` (gRPC C++: the default authority and `ClientContext::set_authority`):
 
 ```rust
 let endpoint = Endpoint::from_static("http://10.0.0.7:8080")
-    .authority("api.example.com".parse()?); // every call on the channel
+    .origin("http://api.example.com".parse()?); // every call on the channel
 
 let mut request = Request::new(HelloRequest { name: "x".into() });
 request.set_authority("tenant-a.example.com".parse()?); // this call only

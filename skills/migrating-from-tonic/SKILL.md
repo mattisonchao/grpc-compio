@@ -121,7 +121,7 @@ Behavior follows gRPC C++. The code and message of the `google.rpc.Status` writt
 - **The address is a setting:** `Server::listen(addr)`, then `serve()` or `serve_with_shutdown(signal)`. tonic's `serve_with_incoming(stream)` is `Server::listener(Listener::from_incoming(stream))`.
 
 - **`Server::timeout` caps each call's deadline.** A call past it ends `DEADLINE_EXCEEDED`, as a client deadline would. tonic ends the handler with `CANCELLED` ("Timeout expired"). Check clients that match on the code.
-- **`Endpoint::authority`** sets `:authority` (tonic's `origin`).
+- **`Endpoint::origin`** sets `:authority`, as in tonic (only the origin's authority is used).
 - **`Channel::balance_list`** works as in tonic. For endpoints that change, push the full address list to a `client::resolver::ManualResolver` instead of sending `Change::Insert`/`Remove`; names (`dns:`, `unix:`, ...) resolve through `Channel::from_target`.
 - **Settings that belong to tower** (`buffer_size`, `executor`, a `ServiceBuilder` over a channel) have no equivalent: there's no worker task to buffer for. Use `channel.layer(..)` for the rest.
 

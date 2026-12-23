@@ -82,7 +82,7 @@ fn authority_overrides_reach_the_handler() {
         // address and checks its certificate.
         let channel = server
             .endpoint()
-            .authority("virtual.example".parse().unwrap())
+            .origin("http://virtual.example".parse().unwrap())
             .connect_lazy();
         let c = Client::new(channel);
         assert_eq!(head(c.clone(), None).await.unwrap(), "virtual.example");

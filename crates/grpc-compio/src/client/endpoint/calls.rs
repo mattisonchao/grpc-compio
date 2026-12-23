@@ -1,10 +1,12 @@
 use super::*;
 
 impl Endpoint {
-    /// Sets the `:authority` every call carries, in place of the one the
-    /// URI gives (its `host:port`): for a server behind a proxy or ingress
-    /// that routes by virtual host. As gRPC's default authority channel
-    /// argument and tonic's `Endpoint::origin`.
+    /// Sets the origin every call names: its authority (`host:port`) becomes
+    /// the `:authority` calls carry, in place of the one the endpoint's URI
+    /// gives. For a server behind a proxy or ingress that routes by virtual
+    /// host. The origin's scheme and path are not used: the scheme stays the
+    /// endpoint's. An origin without an authority changes nothing. As gRPC's
+    /// default authority channel argument (`grpc.default_authority`).
     /// [`Request::set_authority`](crate::Request::set_authority) overrides
     /// it for one call.
     ///
@@ -17,17 +19,26 @@ impl Endpoint {
     /// ```
     /// # use grpc_compio::client::Endpoint;
     /// let endpoint = Endpoint::from_static("http://10.0.0.7:8080")
-    ///     .authority("api.example.com".parse().expect("a valid authority"));
+    ///     .origin("http://api.example.com".parse().expect("a valid URI"));
     /// ```
-    #[doc(alias = "origin")]
+    #[doc(alias = "authority")]
     #[doc(alias = "default_authority")]
+    pub fn origin(mut self, origin: Uri) -> Self {
+        if let Some(authority) = origin.into_parts().authority {
+            self.authority = Some(authority);
+        }
+        self
+    }
+
+    /// Sets the `:authority` every call carries.
+    #[deprecated(since = "0.13.0", note = "use `Endpoint::origin`, tonic's name")]
     pub fn authority(mut self, authority: Authority) -> Self {
         self.authority = Some(authority);
         self
     }
 
     /// The `:authority` calls carry: the one set by
-    /// [`authority`](Self::authority), else the URI's.
+    /// [`origin`](Self::origin), else the URI's.
     pub(crate) fn authority_value(&self) -> Option<&Authority> {
         self.authority.as_ref().or_else(|| self.uri.authority())
     }

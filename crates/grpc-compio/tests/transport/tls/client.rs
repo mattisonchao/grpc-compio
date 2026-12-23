@@ -131,7 +131,7 @@ fn client_authority_overrides_keep_the_tls_name() {
             // handshake still checks the address the endpoint names.
             let endpoint = Endpoint::from_shared(format!("https://{}", server.addr))
                 .unwrap()
-                .authority("virtual.example".parse().unwrap())
+                .origin("http://virtual.example".parse().unwrap())
                 .tls_config(client_tls(&pki))
                 .unwrap();
             let c = Client::new(endpoint.connect_lazy());

@@ -97,7 +97,7 @@ async fn start_router(router: Router) -> Running {
 async fn answer(addr: std::net::SocketAddr, authority: &str, path: &str) -> Result<String, Status> {
     let endpoint = Endpoint::from_shared(format!("http://{addr}"))
         .unwrap()
-        .authority(authority.parse().unwrap());
+        .origin(format!("http://{authority}").parse().unwrap());
     let client = Client::new(endpoint.connect_lazy());
     let response = client
         .unary(Request::new(Text::default()), path, Codec::default())

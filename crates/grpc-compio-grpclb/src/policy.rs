@@ -147,8 +147,9 @@ impl GrpclbPolicy {
 fn default_endpoint(balancer: &GrpclbBalancer) -> Endpoint {
     let endpoint = Endpoint::from_shared(format!("http://{}", balancer.address))
         .expect("a socket address makes a URI");
-    match format!("{}:{}", balancer.name, balancer.address.port()).parse() {
-        Ok(authority) => endpoint.authority(authority),
+    let origin = format!("http://{}:{}", balancer.name, balancer.address.port());
+    match origin.parse::<http::Uri>() {
+        Ok(origin) => endpoint.origin(origin),
         Err(_) => endpoint,
     }
 }

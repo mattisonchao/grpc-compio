@@ -267,7 +267,7 @@ fn virtual_hosts_match_the_channel_default_authority() {
 
         // A channel whose calls carry another authority matches by it.
         let by_authority = channel(
-            Endpoint::from_static("http://svc").authority("api.example".parse().unwrap()),
+            Endpoint::from_static("http://svc").origin("http://api.example".parse().unwrap()),
             XdsResolver::with_authority(&client, "xds:///svc", "api.example").unwrap(),
         );
         assert_eq!(who(&by_authority, &[]).await, Ok("b"));
