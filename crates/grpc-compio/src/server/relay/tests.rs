@@ -233,7 +233,7 @@ fn relays_a_call_both_ways() {
     rt::test(|| async {
         let fake = Fake::default();
         let (mut owner, end) = pair();
-        let relaying = rt::spawn(run(end, fake.clone()));
+        let relaying = rt::spawn(run(end, fake.clone(), None));
         fake.push(b"hello");
         assert_eq!(data(&mut owner).await.unwrap().unwrap(), "hello");
         owner.release_capacity(5);
@@ -266,7 +266,7 @@ fn a_reset_reaches_the_owner() {
     rt::test(|| async {
         let fake = Fake::default();
         let (mut owner, end) = pair();
-        let relaying = rt::spawn(run(end, fake.clone()));
+        let relaying = rt::spawn(run(end, fake.clone(), None));
         fake.peer_reset();
         poll_fn(|cx| owner.poll_reset(cx)).await;
         assert!(owner.send_trailers(HeaderMap::new()).is_err());
@@ -287,7 +287,7 @@ fn the_owners_reset_reaches_the_stream() {
     rt::test(|| async {
         let fake = Fake::default();
         let (mut owner, end) = pair();
-        let relaying = rt::spawn(run(end, fake.clone()));
+        let relaying = rt::spawn(run(end, fake.clone(), None));
         owner.send_headers(Response::new(()), false).unwrap();
         owner.reset(8);
         assert!(owner.send_trailers(HeaderMap::new()).is_err());
@@ -313,7 +313,7 @@ fn the_owner_waits_for_room() {
         )
         .await;
         assert!(waiting.is_err(), "no room while a window waits");
-        let relaying = rt::spawn(run(end, fake.clone()));
+        let relaying = rt::spawn(run(end, fake.clone(), None));
         poll_fn(|cx| owner.poll_capacity(cx, 10)).await.unwrap();
         drop(owner);
         relaying.await.unwrap();
@@ -327,7 +327,7 @@ fn a_response_far_past_the_bound_goes_out_as_the_window_opens() {
         let fake = Fake::default();
         fake.limit_window(0);
         let (mut owner, end) = pair();
-        let relaying = rt::spawn(run(end, fake.clone()));
+        let relaying = rt::spawn(run(end, fake.clone(), None));
         let messages = 8;
         let sent_all = Rc::new(std::cell::Cell::new(false));
         let sending = {
@@ -383,7 +383,7 @@ fn a_reset_wakes_an_owner_waiting_for_room() {
         let fake = Fake::default();
         fake.limit_window(0);
         let (mut owner, end) = pair();
-        let relaying = rt::spawn(run(end, fake.clone()));
+        let relaying = rt::spawn(run(end, fake.clone(), None));
         owner.send_data(chunk(OUTBOUND_LIMIT)).unwrap();
         let waiting = rt::timeout(
             Duration::from_millis(50),
@@ -413,7 +413,7 @@ fn a_reset_wakes_an_owner_waiting_for_request_data() {
     rt::test(|| async {
         let fake = Fake::default();
         let (mut owner, end) = pair();
-        let relaying = rt::spawn(run(end, fake.clone()));
+        let relaying = rt::spawn(run(end, fake.clone(), None));
         fake.push(b"first");
         assert_eq!(data(&mut owner).await.unwrap().unwrap(), "first");
         let reset = {
@@ -441,7 +441,7 @@ fn the_relay_ends_when_the_owner_drops_mid_response() {
     rt::test(|| async {
         let fake = Fake::default();
         let (mut owner, end) = pair();
-        let relaying = rt::spawn(run(end, fake.clone()));
+        let relaying = rt::spawn(run(end, fake.clone(), None));
         owner.send_headers(Response::new(()), false).unwrap();
         owner.send_data(chunk(10)).unwrap();
         // No trailers, and the request never ends: dropping the real stream
@@ -460,7 +460,7 @@ fn the_relay_stops_reading_once_the_owner_answered_early() {
     rt::test(|| async {
         let fake = Fake::default();
         let (mut owner, end) = pair();
-        let relaying = rt::spawn(run(end, fake.clone()));
+        let relaying = rt::spawn(run(end, fake.clone(), None));
         fake.push(b"first");
         assert_eq!(data(&mut owner).await.unwrap().unwrap(), "first");
         // The owner answers before the request ends, as a handler that
@@ -495,7 +495,7 @@ fn a_failed_request_read_reaches_the_owner() {
         let fake = Fake::default();
         fake.0.borrow_mut().request_fails = true;
         let (mut owner, end) = pair();
-        let relaying = rt::spawn(run(end, fake.clone()));
+        let relaying = rt::spawn(run(end, fake.clone(), None));
         let read = rt::timeout(Duration::from_secs(5), data(&mut owner))
             .await
             .expect("the failure reaches the owner");
@@ -516,7 +516,7 @@ fn a_refused_send_makes_the_stream_gone() {
         let fake = Fake::default();
         fake.0.borrow_mut().sends_fail = true;
         let (mut owner, end) = pair();
-        let relaying = rt::spawn(run(end, fake.clone()));
+        let relaying = rt::spawn(run(end, fake.clone(), None));
         owner.send_headers(Response::new(()), false).unwrap();
         rt::timeout(Duration::from_secs(5), poll_fn(|cx| owner.poll_reset(cx)))
             .await
@@ -528,5 +528,75 @@ fn a_refused_send_makes_the_stream_gone() {
             .expect("the relay ends")
             .unwrap();
         assert_eq!(fake.seen(), []);
+    });
+}
+
+#[test]
+fn the_request_is_read_ahead_of_the_owner_at_most_the_limit() {
+    let mut relay = Relay::default();
+    let piece = INBOUND_LIMIT / 4;
+    for _ in 0..4 {
+        assert!(relay.wants_data(), "under the limit");
+        relay.push_data(Bytes::from(vec![7; piece]));
+    }
+    assert!(!relay.wants_data(), "the owner hasn't given any of it back");
+    assert_eq!(relay.queued(), INBOUND_LIMIT);
+    // Taking it isn't enough: the owner gives it back as its handler does.
+    let _ = relay.take_data();
+    assert_eq!(relay.queued(), INBOUND_LIMIT - piece);
+    assert!(!relay.wants_data());
+    relay.release(piece);
+    assert!(
+        relay.wants_data(),
+        "room again once the owner gives some back"
+    );
+    // Bytes released that never went through the relay (read before it,
+    // for a router) don't make room past the limit.
+    relay.release(10 * INBOUND_LIMIT);
+    relay.push_data(Bytes::from(vec![7; INBOUND_LIMIT]));
+    assert!(!relay.wants_data());
+}
+
+#[test]
+fn a_larger_limit_for_a_larger_window() {
+    let mut relay = Relay::default();
+    relay.set_inbound_limit(4 * INBOUND_LIMIT);
+    relay.push_data(Bytes::from(vec![7; 2 * INBOUND_LIMIT]));
+    assert!(relay.wants_data());
+    relay.set_inbound_limit(1);
+    assert!(!relay.wants_data(), "never below the default");
+    relay.release(2 * INBOUND_LIMIT);
+    assert!(relay.wants_data());
+}
+
+#[test]
+fn what_waits_for_the_owner_counts_on_the_budget() {
+    use crate::server::LoadShed;
+    use crate::server::load::SlotLoad;
+
+    rt::test(|| async {
+        let load = Rc::new(SlotLoad::new(LoadShed::new().max_buffered_bytes(1 << 20)));
+        let fake = Fake::default();
+        let (mut owner, end) = pair();
+        let relaying = rt::spawn(run(end, fake.clone(), load.hold(0)));
+        fake.push(&[7; 100]);
+        // The relay reads it ahead of the owner, and counts it.
+        let counted = async {
+            while load.buffered() != 100 {
+                rt::sleep(Duration::from_millis(1)).await;
+            }
+        };
+        rt::timeout(Duration::from_secs(5), counted)
+            .await
+            .expect("counted while it waits");
+        assert_eq!(data(&mut owner).await.unwrap().unwrap().len(), 100);
+        fake.end();
+        assert!(data(&mut owner).await.is_none());
+        drop(owner);
+        rt::timeout(Duration::from_secs(5), relaying)
+            .await
+            .expect("the relay ends with the call")
+            .unwrap();
+        assert_eq!(load.buffered(), 0, "the owner took it");
     });
 }

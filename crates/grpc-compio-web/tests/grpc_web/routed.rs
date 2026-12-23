@@ -40,6 +40,11 @@ fn by_key(req: &RouteRequest<'_>) -> Route {
 /// Two slots, each on a port of its own, serving grpc-web over HTTP/1.1 and
 /// HTTP/2; their ports, by slot.
 async fn start_routed() -> (Vec<SocketAddr>, SlotsHandle) {
+    start_routed_with(|server| server).await
+}
+
+/// As [`start_routed`], with `configure` applied to each server first.
+async fn start_routed_with(configure: fn(Server) -> Server) -> (Vec<SocketAddr>, SlotsHandle) {
     let (sender, bound) = std::sync::mpsc::channel();
     let sender = Arc::new(Mutex::new(sender));
     let slots = Slots::new("web", 2)
@@ -50,7 +55,7 @@ async fn start_routed() -> (Vec<SocketAddr>, SlotsHandle) {
                 let listener = Listener::bind(any, ListenerOptions::new()).await?;
                 let addr = listener.local_addr()?;
                 sender.lock().unwrap().send((slot.id().get(), addr))?;
-                let server = Server::builder()
+                let server = configure(Server::builder())
                     .accept_http1(true)
                     .http_adapter(GrpcWebLayer::new())
                     .route_by(Modulo, by_key)
@@ -225,6 +230,71 @@ fn http1_calls_the_router_reads_nothing_for_end_as_any_would() {
             .await;
         let response = again.response().await;
         assert_eq!(parse_web(&response.body, false).messages, [3]);
+        slots.shutdown();
+        slots.await.unwrap();
+    });
+}
+
+/// A grpc-web body of one `Num` for `value`, padded with an unknown field of
+/// `pad` bytes, which the handler skips.
+fn padded_body(value: i64, pad: usize) -> Vec<u8> {
+    use prost::encoding::{WireType, encode_key, encode_varint};
+
+    let mut message = Num { value }.encode_to_vec();
+    encode_key(15, WireType::LengthDelimited, &mut message);
+    encode_varint(pad as u64, &mut message);
+    message.resize(message.len() + pad, 0);
+    let mut framed = vec![0u8];
+    framed.extend_from_slice(&(message.len() as u32).to_be_bytes());
+    framed.extend_from_slice(&message);
+    framed
+}
+
+fn budget(server: Server) -> Server {
+    server.load_shed(grpc_compio::server::LoadShed::new().max_buffered_bytes(2 << 20))
+}
+
+#[test]
+fn a_large_http1_body_is_relayed_to_a_slow_owner_as_it_reads() {
+    rt::test(|| async {
+        let (addrs, slots) = start_routed_with(budget).await;
+        // 1 MiB for slot 1, keyed by header so the body streams through the
+        // relay, to a handler that reads nothing for 300 ms: slot 0
+        // reads at most a window ahead of it, counted on its budget.
+        let mut h1 = H1::connect(addrs[0]).await;
+        let body = padded_body(3, 1 << 20);
+        let late = async {
+            h1.send(&web_request(
+                "/test.Echo/Late",
+                "application/grpc-web",
+                &body,
+                "shard-id: 3\r\n",
+            ))
+            .await;
+            h1.response().await
+        };
+        // Meanwhile slot 0 still takes calls: its budget isn't full.
+        let meanwhile = async {
+            rt::sleep(Duration::from_millis(100)).await;
+            let mut other = H1::connect(addrs[0]).await;
+            other
+                .send(&web_request(
+                    "/test.Echo/Echo",
+                    "application/grpc-web",
+                    &web_body(2, false),
+                    "",
+                ))
+                .await;
+            other.response().await
+        };
+        let (late, meanwhile) = futures_util::join!(late, meanwhile);
+        assert_eq!(late.header("compio-owner-slot"), Some("1"));
+        assert_eq!(
+            parse_web(&late.body, false).messages,
+            [3],
+            "the body arrived whole"
+        );
+        assert_eq!(parse_web(&meanwhile.body, false).messages, [2]);
         slots.shutdown();
         slots.await.unwrap();
     });

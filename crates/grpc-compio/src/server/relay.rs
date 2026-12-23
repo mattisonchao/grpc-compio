@@ -7,7 +7,10 @@
 //! [`Relay`], and a task on the accepting slot moves the request data, the
 //! window releases and the response between the relay and the real stream.
 //! As with HTTP/2, every frame of a moved call passes through the accepting
-//! slot.
+//! slot. It reads the request ahead of the owner by at most the stream's
+//! window ([`INBOUND_LIMIT`] at least), and only as the owner gives bytes
+//! back, so a handler that doesn't read holds back its client; what waits
+//! in the relay counts on the accepting slot's memory budget.
 //!
 //! [`Relay`] is the sans-IO state machine; [`run`] drives it on the
 //! accepting slot.
@@ -20,12 +23,19 @@ use std::task::{Context, Poll, Waker};
 use bytes::Bytes;
 use http::{HeaderMap, Response};
 
+use super::load::Buffered;
 use super::stream::{ServerStream, StreamGone};
 use crate::codec::Chunk;
 
 /// How many response bytes may wait in the relay before the owner slot's
 /// sends wait for room: about one HTTP/2 frame window.
 pub(crate) const OUTBOUND_LIMIT: usize = 64 * 1024;
+
+/// How many request bytes the accepting slot reads ahead of the owner at
+/// least before it waits for the owner to give some back: the owner's call
+/// engine gives bytes back as its handler takes messages (or waits for a
+/// longer one), so a handler that doesn't read holds back its client.
+pub(crate) const INBOUND_LIMIT: usize = 64 * 1024;
 
 /// A response operation on its way to the real stream.
 #[derive(Debug)]
@@ -59,6 +69,12 @@ pub(crate) enum End {
 #[derive(Debug, Default)]
 pub(crate) struct Relay {
     inbound: VecDeque<Bytes>,
+    /// The bytes in `inbound`.
+    inbound_bytes: usize,
+    /// The bytes read for the owner that it hasn't given back yet.
+    unreleased: usize,
+    /// How many of those may be read ahead: at least [`INBOUND_LIMIT`].
+    inbound_limit: usize,
     inbound_end: Option<End>,
     to_release: usize,
     outbound: VecDeque<Out>,
@@ -77,6 +93,7 @@ impl Relay {
     /// The next piece of the request: `None` when none has arrived yet.
     pub(crate) fn take_data(&mut self) -> Option<Option<Result<Bytes, StreamGone>>> {
         if let Some(data) = self.inbound.pop_front() {
+            self.inbound_bytes -= data.len();
             return Some(Some(Ok(data)));
         }
         match self.inbound_end {
@@ -91,6 +108,9 @@ impl Relay {
     /// peer's window.
     pub(crate) fn release(&mut self, n: usize) {
         self.to_release += n;
+        // What was read before the relay (for a router) and given back
+        // through it makes no room past the limit.
+        self.unreleased = self.unreleased.saturating_sub(n);
     }
 
     pub(crate) fn is_gone(&self) -> bool {
@@ -133,11 +153,25 @@ impl Relay {
 
     /// Whether to read more of the request for the owner.
     pub(crate) fn wants_data(&self) -> bool {
-        self.inbound_end.is_none() && !self.owner_done && !self.gone
+        let room = self.unreleased < self.inbound_limit.max(INBOUND_LIMIT);
+        self.inbound_end.is_none() && !self.owner_done && !self.gone && room
+    }
+
+    /// Lets up to `limit` bytes (never less than [`INBOUND_LIMIT`]) be read
+    /// ahead of the owner: the window of the stream relayed.
+    pub(crate) fn set_inbound_limit(&mut self, limit: usize) {
+        self.inbound_limit = limit;
+    }
+
+    /// The request bytes waiting for the owner to take them.
+    pub(crate) fn queued(&self) -> usize {
+        self.inbound_bytes
     }
 
     pub(crate) fn push_data(&mut self, data: Bytes) {
         if !self.owner_done {
+            self.inbound_bytes += data.len();
+            self.unreleased += data.len();
             self.inbound.push_back(data);
         }
     }
@@ -286,13 +320,23 @@ impl Drop for RelayedStream {
 /// slot, until the owner slot is done with it and its response has gone
 /// out, or the stream is gone. Dropping `stream` then ends it (a reset, if
 /// the response didn't end).
-pub(crate) async fn run<S: ServerStream>(end: RelayEnd, mut stream: S) {
+pub(crate) async fn run<S: ServerStream>(end: RelayEnd, mut stream: S, mut held: Option<Buffered>) {
     let handle = end.0;
+    // As much as the stream's window (twice its read-ahead hold) is read
+    // ahead of the owner.
+    handle
+        .lock()
+        .relay
+        .set_inbound_limit(stream.read_ahead_hold().saturating_mul(2));
     poll_fn(|cx| {
         let mut shared = handle.lock();
         shared.relayer = Some(cx.waker().clone());
         let mut wake_owner = false;
         let finished = step(&mut shared.relay, &mut stream, cx, &mut wake_owner);
+        // What waits for the owner counts on this slot's budget.
+        if let Some(held) = &mut held {
+            held.set(shared.relay.queued());
+        }
         let owner = if wake_owner || finished {
             shared.owner.take()
         } else {

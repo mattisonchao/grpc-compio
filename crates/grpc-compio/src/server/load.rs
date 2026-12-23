@@ -241,7 +241,7 @@ impl SlotLoad {
     }
 
     #[cfg(test)]
-    fn buffered(&self) -> usize {
+    pub(crate) fn buffered(&self) -> usize {
         self.buffered.get()
     }
 }

@@ -103,7 +103,8 @@ async fn serve_placed<S: ServerStream>(
                         .hand_off(head, relayed, &content_type, deadline, owner)
                 }
             };
-            relay::run(end, stream).await;
+            // What the relay reads ahead of the owner counts on this slot.
+            relay::run(end, stream, routes.load.hold(0)).await;
             return;
         }
     };
