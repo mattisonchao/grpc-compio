@@ -187,5 +187,11 @@ fn accepts_polled_while_the_client_opens_nothing_hold_one_waker() {
         let accepted =
             poll_fn(|cx| quic::Connection::<Bytes>::poll_accept_bidi(&mut quic, cx)).await;
         assert!(accepted.is_ok());
+
+        // A gated accept still hears of the connection closing.
+        to_server.close(VarInt::from_u32(0), b"");
+        let accepted =
+            poll_fn(|cx| quic::Connection::<Bytes>::poll_accept_bidi(&mut quic, cx)).await;
+        assert!(accepted.is_err(), "closed");
     });
 }
