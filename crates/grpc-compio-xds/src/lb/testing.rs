@@ -4,10 +4,11 @@ use std::rc::Rc;
 use std::time::Instant;
 
 use grpc_compio::Status;
-use grpc_compio::client::lb::{
-    BuildContext, EndpointId, EndpointState, LbConfig, LoadBalancer, LoadReport, Output, PickArgs,
-    PickResult, Picked, PickerUpdate, Registry, SubchannelState, Update,
+use grpc_compio::client::__internal::{
+    BuildContext, EndpointId, EndpointState, LbConfig, LoadBalancer, Output, PickArgs, PickResult,
+    Picked, PickerUpdate, Registry, Update,
 };
+use grpc_compio::client::lb::{LoadReport, SubchannelState};
 use grpc_compio::metadata::MetadataMap;
 
 use super::{ClusterSelection, LoadStore, registry};
@@ -237,7 +238,7 @@ impl ChannelSim {
     /// A channel over `update` with the policies of `registry`, on the
     /// runtime's clock (for policies that read it, such as RLS).
     pub(crate) fn with_registry(
-        update: &grpc_compio::client::resolver::ResolverUpdate,
+        update: &grpc_compio::client::__internal::ResolverUpdate,
         registry: &Registry,
     ) -> Self {
         let config = Self::config_of(update, registry);
@@ -259,7 +260,7 @@ impl ChannelSim {
     /// A later update from the resolver, as the channel applies it.
     pub(crate) fn apply(
         &mut self,
-        update: &grpc_compio::client::resolver::ResolverUpdate,
+        update: &grpc_compio::client::__internal::ResolverUpdate,
         registry: &Registry,
     ) {
         let config = Self::config_of(update, registry);
@@ -292,7 +293,7 @@ impl ChannelSim {
     }
 
     fn config_of(
-        update: &grpc_compio::client::resolver::ResolverUpdate,
+        update: &grpc_compio::client::__internal::ResolverUpdate,
         registry: &Registry,
     ) -> Rc<dyn LbConfig> {
         let sc: serde_json::Value =
@@ -303,7 +304,9 @@ impl ChannelSim {
             .expect("a valid config")
     }
 
-    fn endpoints_of(update: &grpc_compio::client::resolver::ResolverUpdate) -> Vec<EndpointState> {
+    fn endpoints_of(
+        update: &grpc_compio::client::__internal::ResolverUpdate,
+    ) -> Vec<EndpointState> {
         update
             .endpoints
             .iter()
@@ -332,7 +335,7 @@ impl ChannelSim {
     }
 
     pub(crate) fn new(
-        update: &grpc_compio::client::resolver::ResolverUpdate,
+        update: &grpc_compio::client::__internal::ResolverUpdate,
         loads: Rc<LoadStore>,
     ) -> Self {
         let sc: serde_json::Value =

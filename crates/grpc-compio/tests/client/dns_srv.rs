@@ -10,10 +10,12 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use crate::dns::FakeDns;
-use grpc_compio::client::lb::{
-    BuildContext, EndpointId, FieldErrors, GrpclbBalancer, GrpclbBalancers, LbConfig, LoadBalancer,
-    Output, Policy, PolicyBuilder, Registry, SubchannelState, Update,
+use grpc_compio::client::__internal::FieldErrors;
+use grpc_compio::client::__internal::{
+    BuildContext, EndpointId, GrpclbBalancer, GrpclbBalancers, LbConfig, LoadBalancer, Output,
+    PolicyBuilder, Registry, Update,
 };
+use grpc_compio::client::lb::{Policy, SubchannelState};
 use grpc_compio::client::resolver::ResolverRegistry;
 use grpc_compio::client::{Channel, Endpoint};
 use grpc_compio::rt;

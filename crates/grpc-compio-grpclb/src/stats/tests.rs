@@ -1,4 +1,4 @@
-use grpc_compio::client::lb::CallEnd;
+use grpc_compio::client::__internal::CallEnd;
 
 use super::*;
 

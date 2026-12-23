@@ -40,7 +40,7 @@ impl CallCounter {
 /// far it got. gRPC C++ gives LB policies the same facts.
 ///
 /// ```
-/// use grpc_compio::client::lb::CallEnd;
+/// use grpc_compio::client::__internal::CallEnd;
 ///
 /// let end = CallEnd::sent(false, true);
 /// assert!(end.request_sent && end.response_headers_received && !end.succeeded);

@@ -14,7 +14,8 @@
 use std::time::Duration;
 
 use base64::Engine as _;
-use grpc_compio::client::resolver::{ResolverRegistry, TargetUri};
+use grpc_compio::client::__internal::TargetUri;
+use grpc_compio::client::resolver::ResolverRegistry;
 
 use super::{DecodeContext, VResult, ValidationError, bail, decode_msg, duration, extension_type};
 use crate::bootstrap::{CallCreds, ChannelCreds};

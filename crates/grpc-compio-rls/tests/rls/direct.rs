@@ -4,11 +4,13 @@ use super::*;
 
 use std::time::Instant;
 
-use grpc_compio::client::lb::Registry;
-use grpc_compio::client::lb::{
-    BuildContext, EndpointId, EndpointPicker, EndpointState, FieldErrors, LbConfig, LoadBalancer,
-    LoadReport, Output, PickArgs, PickResult, Picked, PolicyBuilder, SubchannelState, Update,
+use grpc_compio::client::__internal::FieldErrors;
+use grpc_compio::client::__internal::Registry;
+use grpc_compio::client::__internal::{
+    BuildContext, EndpointId, EndpointPicker, EndpointState, LbConfig, LoadBalancer, Output,
+    PickArgs, PickResult, Picked, PolicyBuilder, Update,
 };
+use grpc_compio::client::lb::{LoadReport, SubchannelState};
 use grpc_compio_rls::RlsPolicy;
 use serde_json::{Map, Value};
 

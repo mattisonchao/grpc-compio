@@ -1,5 +1,5 @@
 use super::super::testing::{Harness, S, endpoint_under};
-use grpc_compio::client::lb::PickResult;
+use grpc_compio::client::__internal::PickResult;
 
 fn template(cluster: &str) -> String {
     format!(

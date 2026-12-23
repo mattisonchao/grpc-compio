@@ -359,10 +359,10 @@ pub(super) async fn lb_policy_case(flags: &Flags, case: &str) -> CaseResult {
 // balancer's list; the balancer is asked about --grpclb_service_name.
 
 /// Hands the channel one update naming the balancer, then nothing more.
-pub(super) struct BalancerOnly(Option<grpc_compio::client::resolver::ResolverUpdate>);
+pub(super) struct BalancerOnly(Option<grpc_compio::client::__internal::ResolverUpdate>);
 
-impl grpc_compio::client::resolver::NameResolver for BalancerOnly {
-    async fn next(&mut self) -> Result<grpc_compio::client::resolver::ResolverUpdate, Status> {
+impl grpc_compio::client::__internal::NameResolver for BalancerOnly {
+    async fn next(&mut self) -> Result<grpc_compio::client::__internal::ResolverUpdate, Status> {
         match self.0.take() {
             Some(update) => Ok(update),
             None => std::future::pending().await,
@@ -371,8 +371,8 @@ impl grpc_compio::client::resolver::NameResolver for BalancerOnly {
 }
 
 pub(super) async fn lb_grpclb_case(flags: &Flags) -> CaseResult {
-    use grpc_compio::client::lb::{GrpclbBalancer, GrpclbBalancers, Registry};
-    use grpc_compio::client::resolver::ResolverUpdate;
+    use grpc_compio::client::__internal::ResolverUpdate;
+    use grpc_compio::client::__internal::{GrpclbBalancer, GrpclbBalancers, Registry};
     use grpc_compio_grpclb::GrpclbPolicy;
 
     let addrs = lb_addresses(flags)?;

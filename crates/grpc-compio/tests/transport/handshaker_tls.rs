@@ -7,8 +7,8 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 
+use grpc_compio::client::__internal::{NameResolver, ResolvedEndpoint, ResolverUpdate};
 use grpc_compio::client::lb::Policy;
-use grpc_compio::client::resolver::{NameResolver, ResolvedEndpoint, ResolverUpdate};
 use grpc_compio::client::{Channel, ConnectTarget, Endpoint, Grpc as Client};
 use grpc_compio::codec::ProstCodec;
 use grpc_compio::credentials::AuthInfo;

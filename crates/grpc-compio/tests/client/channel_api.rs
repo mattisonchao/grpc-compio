@@ -1,10 +1,9 @@
 //! A channel's tonic-style constructors and debug forms, and a target whose
 //! address makes no authority. Nothing here connects.
 
+use grpc_compio::client::__internal::{ResolverBuilder, TargetUri};
 use grpc_compio::client::lb::Policy;
-use grpc_compio::client::resolver::{
-    BoxResolver, Resolution, ResolverBuilder, ResolverRegistry, StaticResolver, TargetUri,
-};
+use grpc_compio::client::resolver::{BoxResolver, Resolution, ResolverRegistry, StaticResolver};
 use grpc_compio::client::{Channel, Endpoint};
 use grpc_compio::service::{CallInfo, CallObserver, CallSpan};
 use grpc_compio::transport::Error;

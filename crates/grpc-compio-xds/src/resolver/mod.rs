@@ -18,7 +18,7 @@
 //! [gRFC A28]: https://github.com/grpc/proposal/blob/master/A28-xds-traffic-splitting-and-routing.md
 //!
 //! [`ConfigWatcher`]: crate::config::ConfigWatcher
-//! [`Locality`]: grpc_compio::client::lb::Locality
+//! [`Locality`]: grpc_compio::client::__internal::Locality
 //! [`RouteTable`]: crate::routing::RouteTable
 
 use std::collections::BTreeMap;

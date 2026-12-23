@@ -1,4 +1,4 @@
-use grpc_compio::client::lb::{Attributes, EndpointState, Picked};
+use grpc_compio::client::__internal::{Attributes, EndpointState, Picked};
 
 use super::super::testing::{Harness, S, endpoint_under};
 use super::*;

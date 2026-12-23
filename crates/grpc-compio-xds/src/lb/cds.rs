@@ -8,10 +8,12 @@ use std::rc::Rc;
 use std::time::Instant;
 
 use grpc_compio::Status;
-use grpc_compio::client::lb::{
-    BuildContext, EndpointId, FieldErrors, GracefulSwitch, LbConfig, LoadBalancer, LoadReport,
-    Output, PolicyBuilder, Registry, SubchannelState, Update, config_of,
+use grpc_compio::client::__internal::FieldErrors;
+use grpc_compio::client::__internal::{
+    BuildContext, EndpointId, GracefulSwitch, LbConfig, LoadBalancer, Output, PolicyBuilder,
+    Registry, Update, config_of,
 };
+use grpc_compio::client::lb::{LoadReport, SubchannelState};
 use grpc_compio::metrics::BACKEND_SERVICE;
 use serde_json::{Map, Value};
 

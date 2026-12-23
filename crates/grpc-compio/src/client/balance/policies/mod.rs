@@ -5,10 +5,13 @@ mod children;
 mod context;
 #[cfg(test)]
 mod edges_tests;
+// Built only by tests since the policy API went internal (0.13).
+#[cfg_attr(not(test), allow(dead_code))]
 mod endpoint_sharding;
 mod endpoints;
 mod graceful_switch;
 mod labels;
+#[cfg_attr(not(test), allow(dead_code))]
 mod lazy;
 mod least_request;
 pub(crate) mod orca;
@@ -44,18 +47,20 @@ pub use self::attributes::{
     RequestHash, locality_label,
 };
 pub use self::call_tracker::{CallCounter, CallEnd, CallTracker};
-pub use self::children::{CHILD_RETENTION, ChildManager};
+pub use self::children::ChildManager;
 pub use self::config::config_of;
 pub use self::context::{BuildContext, PolicyWaker};
 pub(crate) use self::deadline::earliest;
-pub use self::endpoint_sharding::EndpointShardingConfig;
+#[cfg(test)]
+pub(crate) use self::endpoint_sharding::EndpointShardingConfig;
 pub use self::endpoint_state::{EndpointState, SubchannelState};
 pub use self::fixed_picker::fixed_picker;
 pub(crate) use self::fixed_picker::{FixedPicker, no_endpoints, publish_fixed};
 pub use self::graceful_switch::GracefulSwitch;
 pub(crate) use self::labels::OptionalLabels;
 pub use self::labels::{EndpointLabels, LOCALITY_LABEL};
-pub use self::lazy::LazyConfig;
+#[cfg(test)]
+pub(crate) use self::lazy::LazyConfig;
 pub use self::pick::{PickArgs, PickResult, Picked};
 pub use self::registry::{LbConfig, PolicyBuilder, Registry};
 pub(crate) use self::rng::{PickRng, Rng};

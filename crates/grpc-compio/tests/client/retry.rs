@@ -599,9 +599,9 @@ fn retry_stats_count_hedges() {
 /// then nothing more.
 struct OneUpdate(Option<(std::net::SocketAddr, Option<String>)>);
 
-impl grpc_compio::client::resolver::NameResolver for OneUpdate {
-    async fn next(&mut self) -> Result<grpc_compio::client::resolver::ResolverUpdate, Status> {
-        use grpc_compio::client::resolver::{ResolvedEndpoint, ResolverUpdate};
+impl grpc_compio::client::__internal::NameResolver for OneUpdate {
+    async fn next(&mut self) -> Result<grpc_compio::client::__internal::ResolverUpdate, Status> {
+        use grpc_compio::client::__internal::{ResolvedEndpoint, ResolverUpdate};
         match self.0.take() {
             Some((addr, config)) => {
                 let update = ResolverUpdate::new([ResolvedEndpoint::new([addr])]);
@@ -697,12 +697,12 @@ struct Feed(Rc<RefCell<Fed>>);
 
 /// Updates not yet taken, and the waker of a pending `next`.
 type Fed = (
-    std::collections::VecDeque<grpc_compio::client::resolver::ResolverUpdate>,
+    std::collections::VecDeque<grpc_compio::client::__internal::ResolverUpdate>,
     Option<std::task::Waker>,
 );
 
 impl Feed {
-    fn push(&self, update: grpc_compio::client::resolver::ResolverUpdate) {
+    fn push(&self, update: grpc_compio::client::__internal::ResolverUpdate) {
         let mut fed = self.0.borrow_mut();
         fed.0.push_back(update);
         if let Some(waker) = fed.1.take() {
@@ -711,8 +711,8 @@ impl Feed {
     }
 }
 
-impl grpc_compio::client::resolver::NameResolver for Feed {
-    async fn next(&mut self) -> Result<grpc_compio::client::resolver::ResolverUpdate, Status> {
+impl grpc_compio::client::__internal::NameResolver for Feed {
+    async fn next(&mut self) -> Result<grpc_compio::client::__internal::ResolverUpdate, Status> {
         std::future::poll_fn(|cx| {
             let mut fed = self.0.borrow_mut();
             match fed.0.pop_front() {
@@ -730,13 +730,13 @@ impl grpc_compio::client::resolver::NameResolver for Feed {
 /// Configures every call with nothing: no retries.
 struct Plain;
 
-impl grpc_compio::client::ConfigSelector for Plain {
+impl grpc_compio::client::__internal::ConfigSelector for Plain {
     fn select(
         &self,
         _path: &str,
         _md: &grpc_compio::metadata::MetadataMap,
-    ) -> Result<grpc_compio::client::CallConfig, Status> {
-        Ok(grpc_compio::client::CallConfig::default())
+    ) -> Result<grpc_compio::client::__internal::CallConfig, Status> {
+        Ok(grpc_compio::client::__internal::CallConfig::default())
     }
 }
 
@@ -746,7 +746,7 @@ impl grpc_compio::client::ConfigSelector for Plain {
 /// with it.
 #[test]
 fn a_resolvers_selector_wins_and_a_config_that_goes_away_leaves_the_channels_own() {
-    use grpc_compio::client::resolver::{ResolvedEndpoint, ResolverUpdate};
+    use grpc_compio::client::__internal::{ResolvedEndpoint, ResolverUpdate};
 
     rt::test(|| async {
         let (server, attempts) = serve(|_| Answer::Fail(Code::Unavailable)).await;

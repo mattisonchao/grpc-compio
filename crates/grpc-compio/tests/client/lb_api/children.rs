@@ -112,29 +112,3 @@ fn a_new_policy_from_the_resolver_takes_over_without_failing_calls() {
         stop(channel, servers).await;
     });
 }
-
-#[test]
-fn endpoint_sharding_with_lazy_pick_first_children() {
-    rt::test(|| async {
-        let servers = backends(3).await;
-        let feed = Feed::default();
-        let pick_first = Registry::default()
-            .parse_json(r#"[{"pick_first": {}}]"#)
-            .unwrap();
-        let policy = Policy::from_config(Rc::new(EndpointShardingConfig::new(pick_first, true)));
-        let channel = Channel::balanced(template(), feed.clone())
-            .policy(policy)
-            .build();
-        feed.push(Ok(ResolverUpdate::new(
-            servers.iter().map(|s| ResolvedEndpoint::new([s.addr])),
-        )));
-        let c = Client::new(channel.clone());
-        while spread(&c, 6).await.len() < 3 {}
-        // A child per endpoint, taken in turn.
-        assert_eq!(
-            spread(&c, 30).await,
-            BTreeMap::from([(1, 10), (2, 10), (3, 10)])
-        );
-        stop(channel, servers).await;
-    });
-}

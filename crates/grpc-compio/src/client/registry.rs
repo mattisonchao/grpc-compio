@@ -27,7 +27,7 @@ pub const DEFAULT_PORT: u16 = 443;
 /// `scheme:endpoint` with no authority.
 ///
 /// ```
-/// use grpc_compio::client::resolver::TargetUri;
+/// use grpc_compio::client::__internal::TargetUri;
 ///
 /// let t = TargetUri::parse("dns:///example.com:8443").unwrap();
 /// assert_eq!((t.scheme(), t.authority(), t.endpoint()), ("dns", "", "example.com:8443"));
@@ -147,9 +147,8 @@ impl fmt::Debug for Resolution {
 /// [`ResolverRegistry::register`].
 ///
 /// ```
-/// use grpc_compio::client::resolver::{
-///     BoxResolver, Resolution, ResolverBuilder, ResolverRegistry, StaticResolver, TargetUri,
-/// };
+/// use grpc_compio::client::resolver::{BoxResolver, Resolution, ResolverRegistry, StaticResolver};
+/// use grpc_compio::client::__internal::{ResolverBuilder, TargetUri};
 /// use grpc_compio::transport::Error;
 ///
 /// /// `fixed:name` always means 10.0.0.1:50051.

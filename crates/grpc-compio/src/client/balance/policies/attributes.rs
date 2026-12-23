@@ -10,7 +10,7 @@ use std::rc::Rc;
 /// `Rc`); adding a value makes a new map.
 ///
 /// ```
-/// use grpc_compio::client::lb::{Attributes, Locality};
+/// use grpc_compio::client::__internal::{Attributes, Locality};
 ///
 /// let attributes = Attributes::new().with(Locality::new("us-east1-b", 3));
 /// assert_eq!(attributes.get::<Locality>().unwrap().weight, 3);
@@ -143,7 +143,7 @@ pub struct OwnEndpoints {
 /// and `name` itself for any other name.
 ///
 /// ```
-/// use grpc_compio::client::lb::locality_label;
+/// use grpc_compio::client::__internal::locality_label;
 ///
 /// let name = r#"{"region":"us-east1","zone":"us-east1-b","subZone":""}"#;
 /// assert_eq!(locality_label(name), "{region=us-east1, zone=us-east1-b, sub_zone=}");

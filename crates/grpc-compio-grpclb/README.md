@@ -26,7 +26,7 @@ asks for.
   while the balancer gives no list.
 
 ```rust
-use grpc_compio::client::lb::Registry;
+use grpc_compio::client::__internal::Registry;
 use grpc_compio_grpclb::GrpclbPolicy;
 
 let mut registry = Registry::default();

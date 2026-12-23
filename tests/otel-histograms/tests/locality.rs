@@ -11,10 +11,9 @@ use std::time::Instant;
 
 use common::*;
 use grpc_compio::client::lb::Policy;
-use grpc_compio::client::lb::{
-    BuildContext, EndpointId, EndpointPicker, FieldErrors, LbConfig, LoadBalancer, Output,
-    PickArgs, PickResult, Picked, PolicyBuilder, Registry, SubchannelState, Update,
-};
+use grpc_compio::client::lb::SubchannelState;
+use grpc_compio::client::__internal::FieldErrors;
+use grpc_compio::client::__internal::{BuildContext, EndpointId, EndpointPicker, LbConfig, LoadBalancer, Output, PickArgs, PickResult, Picked, PolicyBuilder, Registry, Update};
 use grpc_compio::client::resolver::StaticResolver;
 use grpc_compio::client::{Channel, Endpoint, Grpc as Client};
 use grpc_compio::transport::Server;

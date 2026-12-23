@@ -27,6 +27,8 @@ use http::uri::Authority;
 use super::subchannel::SubchannelLabels;
 use crate::ConnectivityState;
 use crate::Status;
+use crate::client::__internal::{EndpointLabels, LOCALITY_LABEL, Locality, locality_label};
+use crate::client::__internal::{ResolvedEndpoint, ResolverUpdate};
 use crate::client::balance::policies::OptionalLabels;
 use crate::client::balance::policies::Registry;
 use crate::client::balance::policies::{
@@ -36,8 +38,6 @@ use crate::client::balance::policies::{
 };
 use crate::client::balance::{GivenEndpoint, Policy, SubchannelId, Target};
 use crate::client::config_selector::ConfigSelector;
-use crate::client::lb::{EndpointLabels, LOCALITY_LABEL, Locality, locality_label};
-use crate::client::resolver::{ResolvedEndpoint, ResolverUpdate};
 use crate::client::service_config::ServiceConfig;
 use crate::metadata::MetadataMap;
 use crate::metrics::{BACKEND_SERVICE, MetricsScope};
@@ -186,7 +186,7 @@ fn metric_labels(attributes: &Attributes) -> SubchannelLabels {
     }
 }
 
-fn dial_security(attributes: &crate::client::lb::Attributes) -> Option<DialSecurity> {
+fn dial_security(attributes: &crate::client::__internal::Attributes) -> Option<DialSecurity> {
     #[cfg(feature = "tls")]
     let tls = attributes
         .get::<crate::transport::TransportSecurity>()

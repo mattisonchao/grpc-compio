@@ -5,7 +5,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use grpc_compio::client::{FilterRequest, FilterStart, RouteFilter, RouteFilterCall};
+use grpc_compio::client::__internal::{FilterRequest, FilterStart, RouteFilter, RouteFilterCall};
 use grpc_compio::credentials::PerCallCredentials;
 use grpc_compio_google::IdentityTokenCredentials;
 use http::Uri;

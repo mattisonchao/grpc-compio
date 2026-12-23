@@ -7,11 +7,12 @@ use std::rc::Rc;
 use std::time::Instant;
 
 use grpc_compio::Status;
-use grpc_compio::client::lb::{
-    BuildContext, ChildManager, EndpointId, EndpointPicker, FieldErrors, LbConfig, LoadBalancer,
-    LoadReport, Output, PickArgs, PickResult, PolicyBuilder, Registry, SubchannelState, Update,
-    config_of,
+use grpc_compio::client::__internal::FieldErrors;
+use grpc_compio::client::__internal::{
+    BuildContext, ChildManager, EndpointId, EndpointPicker, LbConfig, LoadBalancer, Output,
+    PickArgs, PickResult, PolicyBuilder, Registry, Update, config_of,
 };
+use grpc_compio::client::lb::{LoadReport, SubchannelState};
 use serde_json::{Map, Value};
 
 use super::{ClusterSelection, child_policy};

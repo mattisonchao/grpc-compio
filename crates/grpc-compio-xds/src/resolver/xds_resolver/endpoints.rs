@@ -5,8 +5,8 @@ use std::collections::{BTreeMap, HashMap};
 use std::net::SocketAddr;
 use std::rc::Rc;
 
-use grpc_compio::client::lb::{EndpointLabels, Hostname, Locality};
-use grpc_compio::client::resolver::ResolvedEndpoint;
+use grpc_compio::client::__internal::ResolvedEndpoint;
+use grpc_compio::client::__internal::{EndpointLabels, Hostname, Locality};
 use grpc_compio::metrics::BACKEND_SERVICE;
 use grpc_compio::rt;
 use serde_json::{Value, json};

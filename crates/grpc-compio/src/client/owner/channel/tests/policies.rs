@@ -120,7 +120,7 @@ fn a_policy_gets_subchannels_of_its_own() {
 
 #[test]
 fn endpoints_with_other_metric_labels_get_their_own_subchannel() {
-    use crate::client::lb::{EndpointLabels, Locality};
+    use crate::client::__internal::{EndpointLabels, Locality};
 
     let labelled = |cluster: &str| {
         ResolvedEndpoint::new([addr(1)])
@@ -161,8 +161,12 @@ fn endpoints_with_other_metric_labels_get_their_own_subchannel() {
 struct Marker;
 
 impl ConfigSelector for Marker {
-    fn select(&self, _path: &str, _md: &MetadataMap) -> Result<crate::client::CallConfig, Status> {
-        Ok(crate::client::CallConfig::default())
+    fn select(
+        &self,
+        _path: &str,
+        _md: &MetadataMap,
+    ) -> Result<crate::client::__internal::CallConfig, Status> {
+        Ok(crate::client::__internal::CallConfig::default())
     }
 }
 

@@ -3,7 +3,7 @@
 
 use std::rc::Rc;
 
-use grpc_compio::client::lb::FieldErrors;
+use grpc_compio::client::__internal::FieldErrors;
 use serde_json::{Map, Value};
 
 /// How the policy spreads calls over the balancer's backends.

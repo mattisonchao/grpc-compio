@@ -210,8 +210,8 @@ fn calls_go_through_the_tunnel() {
 
 #[test]
 fn a_tunnel_to_a_resolved_ipv6_address_names_it_in_brackets() {
+    use grpc_compio::client::__internal::{ResolvedEndpoint, ResolverUpdate};
     use grpc_compio::client::lb::Policy;
-    use grpc_compio::client::resolver::{ResolvedEndpoint, ResolverUpdate};
     rt::test(|| async {
         // Skipped where the host has no IPv6 loopback.
         let Ok(listener) = Listener::bind("[::1]:0".parse().unwrap(), ListenerOptions::new()).await
@@ -370,10 +370,10 @@ fn no_proxy_connects_directly() {
 }
 
 /// Answers one resolution, then nothing.
-struct OneUpdate(Option<grpc_compio::client::resolver::ResolverUpdate>);
+struct OneUpdate(Option<grpc_compio::client::__internal::ResolverUpdate>);
 
-impl grpc_compio::client::resolver::NameResolver for OneUpdate {
-    async fn next(&mut self) -> Result<grpc_compio::client::resolver::ResolverUpdate, Status> {
+impl grpc_compio::client::__internal::NameResolver for OneUpdate {
+    async fn next(&mut self) -> Result<grpc_compio::client::__internal::ResolverUpdate, Status> {
         match self.0.take() {
             Some(update) => Ok(update),
             None => std::future::pending().await,
@@ -386,8 +386,8 @@ impl grpc_compio::client::resolver::NameResolver for OneUpdate {
 /// separate, direct subchannel.
 #[test]
 fn an_endpoint_attribute_tunnels_its_subchannel() {
+    use grpc_compio::client::__internal::{ResolvedEndpoint, ResolverUpdate};
     use grpc_compio::client::lb::Policy;
-    use grpc_compio::client::resolver::{ResolvedEndpoint, ResolverUpdate};
     rt::test(|| async {
         let server = start(Svc, Server::builder()).await;
         let proxy = TestProxy::start(Mode::default()).await;

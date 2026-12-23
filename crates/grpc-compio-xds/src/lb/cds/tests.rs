@@ -1,5 +1,6 @@
 use super::super::testing::{Harness, S, endpoint_under};
-use grpc_compio::client::lb::{LoadReport, PickResult};
+use grpc_compio::client::__internal::PickResult;
+use grpc_compio::client::lb::LoadReport;
 
 #[test]
 fn delegates_to_its_tree() {

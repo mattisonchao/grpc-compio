@@ -44,7 +44,7 @@ impl ServiceConfigError {
 
 /// The invalid fields found while reading a config, each with the path of
 /// the field it is about (such as `loadBalancingConfig[0].my_policy.size`).
-/// A [`PolicyBuilder`](crate::client::lb::PolicyBuilder) adds one per
+/// A [`PolicyBuilder`](crate::client::__internal::PolicyBuilder) adds one per
 /// invalid field of its config.
 ///
 /// Its `Display` form lists them as gRPC C++ does:

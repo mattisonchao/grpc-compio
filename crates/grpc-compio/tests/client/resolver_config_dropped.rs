@@ -8,8 +8,8 @@ use std::rc::Rc;
 use std::task::{Poll, Waker};
 use std::time::Duration;
 
+use grpc_compio::client::__internal::{NameResolver, ResolvedEndpoint, ResolverUpdate};
 use grpc_compio::client::lb::Policy;
-use grpc_compio::client::resolver::{NameResolver, ResolvedEndpoint, ResolverUpdate};
 use grpc_compio::client::{Channel, Endpoint, GrpcService};
 use grpc_compio::server::Server;
 use grpc_compio::{Request, Status, rt};

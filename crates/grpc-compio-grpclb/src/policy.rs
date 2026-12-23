@@ -18,12 +18,15 @@ use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use grpc_compio::client::lb::{
-    BuildContext, EndpointId, EndpointState, FieldErrors, GracefulSwitch, GrpclbBalancer,
-    GrpclbBalancers, LbConfig, LoadBalancer, LoadReport, Output, OwnEndpoints, PickerUpdate,
-    Policy, PolicyBuilder, Registry, SubchannelState, Update, config_of,
+use grpc_compio::client::__internal::FieldErrors;
+use grpc_compio::client::__internal::ResolvedEndpoint;
+use grpc_compio::client::__internal::{
+    BuildContext, EndpointId, EndpointState, GracefulSwitch, GrpclbBalancer, GrpclbBalancers,
+    LbConfig, LoadBalancer, Output, OwnEndpoints, PickerUpdate, PolicyBuilder, Registry, Update,
+    config_of,
 };
-use grpc_compio::client::resolver::{ResolvedEndpoint, StaticResolver};
+use grpc_compio::client::lb::{LoadReport, Policy, SubchannelState};
+use grpc_compio::client::resolver::StaticResolver;
 use grpc_compio::client::{Channel, Endpoint};
 use grpc_compio::{Status, rt};
 use serde_json::{Map, Value};
@@ -57,7 +60,7 @@ type MakeEndpoint = Rc<dyn Fn(&GrpclbBalancer) -> Endpoint>;
 /// a [`GrpclbBalancers`] attribute from your own.
 ///
 /// ```
-/// use grpc_compio::client::lb::Registry;
+/// use grpc_compio::client::__internal::Registry;
 /// use grpc_compio_grpclb::GrpclbPolicy;
 ///
 /// let mut registry = Registry::default();

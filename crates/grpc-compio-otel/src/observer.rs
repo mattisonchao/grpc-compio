@@ -113,7 +113,7 @@ use crate::server::{self, ServerSpan};
 ///
 /// The attempt metrics but `started` take the optional labels asked for
 /// ([`optional_labels`](Self::optional_labels)), as the attempt's pick set
-/// them ([`Picked::with_label`](grpc_compio::client::lb::Picked::with_label)),
+/// them ([`Picked::with_label`](grpc_compio::client::__internal::Picked::with_label)),
 /// or empty: gRFC A78's `grpc.lb.locality`, the locality xDS clusters name,
 /// and gRFC A89's `grpc.lb.backend_service`.
 ///

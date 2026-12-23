@@ -224,7 +224,7 @@ fn the_revert_switch_sends_the_channels_host() {
             };
             for authority in [true, false] {
                 let tls = providers.client_tls(&upstream, None, authority).unwrap();
-                let endpoint = grpc_compio::client::resolver::ResolvedEndpoint::new([addr])
+                let endpoint = grpc_compio::client::__internal::ResolvedEndpoint::new([addr])
                     .with_attribute(tls);
                 let update = ResolverUpdate::new([endpoint]);
                 assert_eq!(echo(channel_over(update)).await.unwrap(), 5);

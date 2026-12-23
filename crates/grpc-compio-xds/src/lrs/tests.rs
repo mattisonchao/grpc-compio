@@ -4,7 +4,7 @@
 use std::rc::Rc;
 use std::time::Duration;
 
-use grpc_compio::client::lb::{Attributes, Locality, PickResult};
+use grpc_compio::client::__internal::{Attributes, Locality, PickResult};
 use grpc_compio::rt;
 
 use super::*;

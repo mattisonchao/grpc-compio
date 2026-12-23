@@ -16,7 +16,7 @@ use crate::Status;
 
 /// How long a child no longer in use is kept, so that it is still connected
 /// if it comes back soon.
-pub const CHILD_RETENTION: Duration = Duration::from_secs(15 * 60);
+pub(crate) const CHILD_RETENTION: Duration = Duration::from_secs(15 * 60);
 
 pub(super) struct Child {
     pub(super) config: Rc<dyn LbConfig>,
@@ -34,7 +34,7 @@ pub(super) struct Child {
 ///
 /// Each child gets the endpoints whose hierarchical path starts with its
 /// name, with the name removed, and runs behind a [`GracefulSwitch`]. A
-/// child taken out of use is kept for [`CHILD_RETENTION`] (15 minutes) and then
+/// child taken out of use is kept for 15 minutes and then
 /// removed, unless it is used again.
 pub struct ChildManager {
     pub(super) map: BTreeMap<Rc<str>, Child>,

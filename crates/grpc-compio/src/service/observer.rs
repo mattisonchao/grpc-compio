@@ -237,7 +237,7 @@ pub trait CallSpan: 'static {
     /// Client only: the pick of an attempt named the optional label `key` =
     /// `value`, as gRFC A66's optional labels: A78's `grpc.lb.locality`,
     /// A89's `grpc.lb.backend_service`, or any other a policy sets with
-    /// [`Picked::with_label`](crate::client::lb::Picked::with_label). Told
+    /// [`Picked::with_label`](crate::client::__internal::Picked::with_label). Told
     /// once per label, in the order the pick set them, when the attempt's
     /// stream opens, so after the
     /// [`on_attempt_end`](Self::on_attempt_end) of the attempt before. An

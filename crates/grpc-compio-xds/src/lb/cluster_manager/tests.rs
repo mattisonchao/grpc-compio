@@ -1,6 +1,7 @@
 use super::super::ClusterSelection;
 use super::super::testing::{Harness, S, endpoint_under};
-use grpc_compio::client::lb::{LoadReport, PickResult};
+use grpc_compio::client::__internal::PickResult;
+use grpc_compio::client::lb::LoadReport;
 
 const CM: &str = r#"[{"xds_cluster_manager_experimental": {"children": {
         "cluster:a": {"childPolicy": [{"round_robin": {}}]},

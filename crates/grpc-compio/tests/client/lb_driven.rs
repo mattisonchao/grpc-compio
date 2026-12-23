@@ -5,10 +5,11 @@
 use std::time::{Duration, Instant};
 
 use grpc_compio::Status;
-use grpc_compio::client::lb::{
-    BuildContext, EndpointState, LoadReport, Output, OverrideHost, PickArgs, Picked, PolicyWaker,
-    Registry, SubchannelState, Update,
+use grpc_compio::client::__internal::{
+    BuildContext, EndpointState, Output, OverrideHost, PickArgs, Picked, PolicyWaker, Registry,
+    Update,
 };
+use grpc_compio::client::lb::{LoadReport, SubchannelState};
 use grpc_compio::metadata::MetadataMap;
 
 const NAME: &str = "outlier_detection_experimental";

@@ -5,8 +5,8 @@ use std::rc::{Rc, Weak};
 use std::task::Poll;
 
 use grpc_compio::Status;
-use grpc_compio::client::lb::Registry;
-use grpc_compio::client::resolver::{NameResolver, ResolvedEndpoint, ResolverUpdate};
+use grpc_compio::client::__internal::Registry;
+use grpc_compio::client::__internal::{NameResolver, ResolvedEndpoint, ResolverUpdate};
 use grpc_compio::rt;
 use grpc_compio::transport::TransportSecurity;
 use serde_json::{Value, json};

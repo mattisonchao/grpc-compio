@@ -3,7 +3,8 @@
 use std::net::SocketAddr;
 use std::time::Duration;
 
-use grpc_compio::client::resolver::{DnsResolver, NameResolver, Resolver, StaticResolver};
+use grpc_compio::client::__internal::NameResolver;
+use grpc_compio::client::resolver::{DnsResolver, Resolver, StaticResolver};
 use grpc_compio::{Status, rt};
 
 /// The addresses of `resolver`'s next update: a `DnsResolver` is a

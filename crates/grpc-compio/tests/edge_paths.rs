@@ -15,10 +15,12 @@ use std::sync::Once;
 use std::time::{Duration, Instant};
 
 use futures_util::stream;
-use grpc_compio::client::lb::{
-    BuildContext, EndpointId, EndpointPicker, FieldErrors, LbConfig, LoadBalancer, LoadReport,
-    Output, PickArgs, PickResult, Picked, Policy, PolicyBuilder, Registry, SubchannelState, Update,
+use grpc_compio::client::__internal::FieldErrors;
+use grpc_compio::client::__internal::{
+    BuildContext, EndpointId, EndpointPicker, LbConfig, LoadBalancer, Output, PickArgs, PickResult,
+    Picked, PolicyBuilder, Registry, Update,
 };
+use grpc_compio::client::lb::{LoadReport, Policy, SubchannelState};
 use grpc_compio::client::resolver::StaticResolver;
 use grpc_compio::client::{Channel, Endpoint, Grpc as Client};
 use grpc_compio::codec::{ProstCodec, Streaming};

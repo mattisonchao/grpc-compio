@@ -14,7 +14,7 @@ pub const LOCALITY_LABEL: &str = "grpc.lb.locality";
 /// labels get different subchannels.
 ///
 /// ```
-/// use grpc_compio::client::lb::{Attributes, EndpointLabels};
+/// use grpc_compio::client::__internal::{Attributes, EndpointLabels};
 ///
 /// let labels = EndpointLabels::new().with_label("grpc.lb.backend_service", "cluster-a");
 /// let attributes = Attributes::new().with(labels);

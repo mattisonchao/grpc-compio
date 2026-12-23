@@ -1,6 +1,6 @@
 ---
 name: load-balancing
-description: Choose how a balanced channel spreads calls (round_robin, weighted_round_robin, least_request, ring_hash, outlier_detection, priority, weighted_target, wrr_locality, random_subsetting) from a loadBalancingConfig, and write and register your own policy with grpc_compio::client::lb. Use when pick_first and round_robin are not enough.
+description: Choose how a balanced channel spreads calls (round_robin, weighted_round_robin, least_request, ring_hash, outlier_detection, priority, weighted_target, wrr_locality, random_subsetting) from a loadBalancingConfig, and (unstable, hidden API) write and register your own policy. Use when pick_first and round_robin are not enough.
 ---
 
 # Load balancing
@@ -71,7 +71,7 @@ Here calls go to `primary` while any of its endpoints works, a quarter to target
 
 ## Writing your own policy
 
-`grpc_compio::client::lb` is the API the built-in policies use (unstable). A policy is a state machine on the channel's slot: the channel tells it what happened, and it answers through an `Output`.
+The policy API is what the built-in policies and the xDS, RLS and grpclb crates use. It lives in the hidden `grpc_compio::client::__internal` module: it is not in the docs and can change in any release, with no semver promise. Applications pick a `Policy` or write a `Picker` instead. A policy is a state machine on the channel's slot: the channel tells it what happened, and it answers through an `Output`.
 
 ```mermaid
 sequenceDiagram

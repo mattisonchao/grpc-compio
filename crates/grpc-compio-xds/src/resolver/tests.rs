@@ -5,12 +5,12 @@
 use std::rc::Rc;
 use std::sync::Arc;
 
-use grpc_compio::client::lb::{EndpointLabels, Locality};
-use grpc_compio::client::lb::{
-    EndpointState, LoadBalancer, Output, PickArgs, PickResult, PickerUpdate, SubchannelState,
-    Update,
+use grpc_compio::client::__internal::{EndpointLabels, Locality};
+use grpc_compio::client::__internal::{
+    EndpointState, LoadBalancer, Output, PickArgs, PickResult, PickerUpdate, Update,
 };
-use grpc_compio::client::resolver::{NameResolver, ResolverUpdate};
+use grpc_compio::client::__internal::{NameResolver, ResolverUpdate};
+use grpc_compio::client::lb::SubchannelState;
 use grpc_compio::metadata::MetadataMap;
 use grpc_compio::metrics::BACKEND_SERVICE;
 use grpc_compio::rt;
@@ -75,7 +75,7 @@ impl Channelish {
                 e
             })
             .collect();
-        let mut lb = config.build(&grpc_compio::client::lb::BuildContext::detached(1));
+        let mut lb = config.build(&grpc_compio::client::__internal::BuildContext::detached(1));
         let mut out = Output::default();
         lb.update(
             Update::new(Ok(endpoints.clone()), config),
@@ -541,7 +541,7 @@ fn a_missing_rls_target_is_an_error_tree() {
 /// other filters add nothing but the cluster hold.
 #[test]
 fn session_filters_need_a_cookie_and_a_cluster() {
-    use grpc_compio::client::ConfigSelector;
+    use grpc_compio::client::__internal::ConfigSelector;
 
     use crate::config::XdsConfig;
     use crate::config::dependencies::tests as deps;

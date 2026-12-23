@@ -1,4 +1,4 @@
-use grpc_compio::client::lb::{Attributes, EndpointState, OverrideHost};
+use grpc_compio::client::__internal::{Attributes, EndpointState, OverrideHost};
 
 use super::super::testing::{Harness, S};
 use super::*;

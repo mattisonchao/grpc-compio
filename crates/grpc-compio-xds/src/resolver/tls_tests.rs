@@ -7,8 +7,8 @@
 use std::net::SocketAddr;
 use std::rc::Rc;
 
+use grpc_compio::client::__internal::{NameResolver, ResolverUpdate};
 use grpc_compio::client::lb::Policy;
-use grpc_compio::client::resolver::{NameResolver, ResolverUpdate};
 use grpc_compio::client::{Channel, Endpoint, Grpc as Client};
 use grpc_compio::codec::ProstCodec;
 use grpc_compio::server::{Call, Grpc, NamedService, Service};
@@ -169,7 +169,7 @@ fn client(fake: &Fake, ca_file: &std::path::Path) -> XdsClient {
 /// Hands out one update, then nothing more.
 struct OneUpdate(Option<ResolverUpdate>);
 
-impl grpc_compio::client::resolver::NameResolver for OneUpdate {
+impl grpc_compio::client::__internal::NameResolver for OneUpdate {
     async fn next(&mut self) -> Result<ResolverUpdate, Status> {
         match self.0.take() {
             Some(update) => Ok(update),

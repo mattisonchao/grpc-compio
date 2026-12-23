@@ -17,8 +17,8 @@ use base64::engine::general_purpose::STANDARD;
 
 use crate::resource::filter::SessionCookie;
 use grpc_compio::Status;
-use grpc_compio::client::lb::OverrideHost;
-use grpc_compio::client::{FilterRequest, FilterStart, RouteFilter, RouteFilterCall};
+use grpc_compio::client::__internal::OverrideHost;
+use grpc_compio::client::__internal::{FilterRequest, FilterStart, RouteFilter, RouteFilterCall};
 use grpc_compio::metadata::MetadataMap;
 
 /// The endpoint and cluster a session cookie names.

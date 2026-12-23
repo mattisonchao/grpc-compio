@@ -4,7 +4,7 @@ use std::rc::Rc;
 use super::registry::LbConfig;
 use super::{Attributes, EndpointId, EndpointPicker, EndpointState, SubchannelState, fixed_picker};
 use crate::Status;
-use crate::client::resolver::ResolvedEndpoint;
+use crate::client::__internal::ResolvedEndpoint;
 
 /// An ORCA load report for one endpoint: the numbers policies use.
 #[derive(Debug, Clone, Default, PartialEq)]

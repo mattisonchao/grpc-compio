@@ -1,6 +1,6 @@
 //! `xds_override_host_experimental` (gRFC A55): stateful session affinity.
 //! A call whose session cookie names an endpoint (the
-//! [`OverrideHost`](grpc_compio::client::lb::OverrideHost)
+//! [`OverrideHost`](grpc_compio::client::__internal::OverrideHost)
 //! request extension, with the endpoint's addresses comma-separated, gRFC
 //! A61) goes to that endpoint while it is ready and its
 //! health is one the cluster allows (`override_host_status`); other calls,
@@ -14,11 +14,12 @@ use std::rc::Rc;
 use std::time::Instant;
 
 use grpc_compio::Status;
-use grpc_compio::client::lb::{
-    BuildContext, EndpointId, EndpointPicker, FieldErrors, GracefulSwitch, LbConfig, LoadBalancer,
-    LoadReport, Output, PickArgs, PickResult, Picked, PolicyBuilder, Registry, SubchannelState,
-    Update, config_of,
+use grpc_compio::client::__internal::FieldErrors;
+use grpc_compio::client::__internal::{
+    BuildContext, EndpointId, EndpointPicker, GracefulSwitch, LbConfig, LoadBalancer, Output,
+    PickArgs, PickResult, Picked, PolicyBuilder, Registry, Update, config_of,
 };
+use grpc_compio::client::lb::{LoadReport, SubchannelState};
 use serde_json::{Map, Value};
 
 use super::child_policy;

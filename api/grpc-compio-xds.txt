@@ -673,8 +673,8 @@ pub fn grpc_compio_xds::resolver::XdsResolver::with_authority(&grpc_compio_xds::
 pub fn grpc_compio_xds::resolver::XdsResolver::xds_credentials(self, bool) -> Self
 impl core::fmt::Debug for grpc_compio_xds::resolver::XdsResolver
 pub fn grpc_compio_xds::resolver::XdsResolver::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-impl grpc_compio::client::resolver::NameResolver for grpc_compio_xds::resolver::XdsResolver
-pub async fn grpc_compio_xds::resolver::XdsResolver::next(&mut self) -> core::result::Result<grpc_compio::client::resolver::ResolverUpdate, grpc_compio::status::Status>
+impl grpc_compio::client::resolver::update::NameResolver for grpc_compio_xds::resolver::XdsResolver
+pub async fn grpc_compio_xds::resolver::XdsResolver::next(&mut self) -> core::result::Result<grpc_compio::client::resolver::update::ResolverUpdate, grpc_compio::status::Status>
 pub fn grpc_compio_xds::resolver::XdsResolver::resolve_now(&mut self)
 pub mod grpc_compio_xds::resource
 pub mod grpc_compio_xds::resource::cluster

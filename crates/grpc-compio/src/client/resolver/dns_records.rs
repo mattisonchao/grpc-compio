@@ -48,7 +48,7 @@ use std::time::Duration;
 use hickory_proto::op::{Message, MessageType, OpCode, Query, ResponseCode};
 use hickory_proto::rr::{Name, RData, Record, RecordType};
 
-use crate::client::lb::GrpclbBalancer;
+use crate::client::__internal::GrpclbBalancer;
 use crate::rt;
 
 /// How long one try at one server waits for its reply, unless

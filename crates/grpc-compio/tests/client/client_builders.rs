@@ -8,13 +8,12 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use bytes::Bytes;
+use grpc_compio::client::__internal::{CallConfig, ConfigSelector};
+use grpc_compio::client::__internal::{NameResolver, ResolvedEndpoint, ResolverUpdate};
 use grpc_compio::client::lb::Policy;
-use grpc_compio::client::resolver::{
-    DnsResolver, ManualResolver, NameResolver, ResolvedEndpoint, ResolverUpdate, StaticResolver,
-};
+use grpc_compio::client::resolver::{DnsResolver, ManualResolver, StaticResolver};
 use grpc_compio::client::{
-    CallConfig, Channel, ConfigSelector, ConnectTarget, Endpoint, GrpcService, SlotAwareChannel,
-    TcpConnector,
+    Channel, ConnectTarget, Endpoint, GrpcService, SlotAwareChannel, TcpConnector,
 };
 use grpc_compio::metadata::MetadataMap;
 use grpc_compio::metrics::{MetricDescriptor, MetricsRecorder};

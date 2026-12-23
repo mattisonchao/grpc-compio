@@ -11,14 +11,14 @@ use std::time::{Duration, Instant};
 
 use common::script::*;
 use common::*;
-use grpc_compio::client::lb::RequestHash;
+use grpc_compio::client::__internal::RequestHash;
+use grpc_compio::client::__internal::{
+    CallConfig, ConfigSelector, FilterRequest, FilterStart, RouteFilter, RouteFilterCall,
+};
 use grpc_compio::client::lb::{Backend, PickInfo, Picker, Policy};
 use grpc_compio::client::resolver::StaticResolver;
 use grpc_compio::client::service_config::ServiceConfig;
-use grpc_compio::client::{
-    CallConfig, Channel, ConfigSelector, Endpoint, FilterRequest, FilterStart, Grpc as Client,
-    RouteFilter, RouteFilterCall,
-};
+use grpc_compio::client::{Channel, Endpoint, Grpc as Client};
 use grpc_compio::codec::ProstCodec;
 use grpc_compio::metadata::MetadataMap;
 use grpc_compio::server::Server;

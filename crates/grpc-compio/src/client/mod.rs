@@ -7,6 +7,8 @@
 //! (it is `!Send`); make one per slot to call from several slots.
 
 // HTTP/3 discovery through alt-svc; sans-IO, so tested on every runtime.
+#[doc(hidden)]
+pub mod __internal;
 #[cfg_attr(not(feature = "http3"), allow(dead_code))]
 mod alt_svc;
 mod attempts;
@@ -57,9 +59,6 @@ pub(crate) use self::call::ResponseSource;
 pub use self::call::{ClientStream, RetryStats};
 #[cfg(feature = "server")]
 pub(crate) use self::channel::Forwarded;
-pub use self::config_selector::{
-    CallConfig, ConfigSelector, FilterRequest, FilterStart, RouteFilter, RouteFilterCall,
-};
 #[allow(deprecated)]
 pub use self::connector::{ConnectTarget, Connector, DialTarget, TcpConnector};
 pub use self::endpoint::Endpoint;

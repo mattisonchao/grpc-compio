@@ -8,10 +8,10 @@ use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use grpc_compio::client::service_config::RetryPolicy;
-use grpc_compio::client::{
+use grpc_compio::client::__internal::{
     CallConfig, ConfigSelector, FilterRequest, FilterStart, RouteFilter, RouteFilterCall,
 };
+use grpc_compio::client::service_config::RetryPolicy;
 use grpc_compio::metadata::MetadataMap;
 use grpc_compio::{Status, rt};
 use grpc_compio_fault::{ActiveFault, FaultInjector};

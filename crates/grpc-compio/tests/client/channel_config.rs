@@ -7,12 +7,12 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use bytes::Bytes;
-use grpc_compio::client::resolver::{NameResolver, ResolvedEndpoint, ResolverUpdate};
-use grpc_compio::client::service_config::RetryPolicy;
-use grpc_compio::client::{
-    CallConfig, Channel, ConfigSelector, Endpoint, FilterRequest, FilterStart, GrpcService,
-    RouteFilter, RouteFilterCall,
+use grpc_compio::client::__internal::{
+    CallConfig, ConfigSelector, FilterRequest, FilterStart, RouteFilter, RouteFilterCall,
 };
+use grpc_compio::client::__internal::{NameResolver, ResolvedEndpoint, ResolverUpdate};
+use grpc_compio::client::service_config::RetryPolicy;
+use grpc_compio::client::{Channel, Endpoint, GrpcService};
 use grpc_compio::metadata::MetadataMap;
 use grpc_compio::server::{Call, Server};
 use grpc_compio::{Code, Request, Status, rt};

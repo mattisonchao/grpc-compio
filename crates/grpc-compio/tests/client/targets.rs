@@ -12,10 +12,9 @@ use std::path::PathBuf;
 
 use common::script::*;
 use common::*;
+use grpc_compio::client::__internal::{ResolverBuilder, TargetUri};
 use grpc_compio::client::lb::Policy;
-use grpc_compio::client::resolver::{
-    BoxResolver, Resolution, ResolverBuilder, ResolverRegistry, StaticResolver, TargetUri,
-};
+use grpc_compio::client::resolver::{BoxResolver, Resolution, ResolverRegistry, StaticResolver};
 use grpc_compio::client::{Channel, Grpc as Client};
 use grpc_compio::codec::ProstCodec;
 use grpc_compio::server::Server;

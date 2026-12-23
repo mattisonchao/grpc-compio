@@ -7,7 +7,7 @@
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
 
-use grpc_compio::client::lb::EndpointLabels;
+use grpc_compio::client::__internal::EndpointLabels;
 use grpc_compio::client::{Endpoint, Grpc as Client};
 use grpc_compio::codec::ProstCodec;
 use grpc_compio::metrics::{

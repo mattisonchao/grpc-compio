@@ -7,8 +7,8 @@ use std::rc::Rc;
 
 use super::signal::Changes;
 use crate::Status;
+use crate::client::__internal::{NameResolver, ResolvedEndpoint, ResolverUpdate};
 use crate::client::lb::Policy;
-use crate::client::resolver::{NameResolver, ResolvedEndpoint, ResolverUpdate};
 use crate::client::service_config::{ServiceConfig, ServiceConfigError};
 use crate::client::{Channel, Endpoint};
 

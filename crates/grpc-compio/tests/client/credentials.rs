@@ -482,7 +482,7 @@ fn endpoints_with_call_credentials_stay_send() {
 
 // --- Per-call credentials -----------------------------------------------------
 
-use grpc_compio::client::{
+use grpc_compio::client::__internal::{
     CallConfig, ConfigSelector, FilterRequest, FilterStart, RouteFilter, RouteFilterCall,
 };
 use grpc_compio::credentials::PerCallCredentials;

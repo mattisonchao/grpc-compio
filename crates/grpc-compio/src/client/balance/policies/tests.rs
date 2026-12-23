@@ -165,7 +165,7 @@ impl LbConfig for Asker {
 impl LoadBalancer for Asker {
     fn update(&mut self, _: Update, _: std::time::Instant, out: &mut Output) -> Result<(), Status> {
         let address = "10.0.0.9:443".parse().unwrap();
-        out.own_endpoints(vec![crate::client::resolver::ResolvedEndpoint::new([
+        out.own_endpoints(vec![crate::client::__internal::ResolvedEndpoint::new([
             address,
         ])]);
         let state = if self.ready {

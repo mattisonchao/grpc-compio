@@ -1,4 +1,5 @@
-use grpc_compio::client::lb::{CallEnd, SubchannelState, fixed_picker};
+use grpc_compio::client::__internal::{CallEnd, fixed_picker};
+use grpc_compio::client::lb::SubchannelState;
 
 use super::*;
 

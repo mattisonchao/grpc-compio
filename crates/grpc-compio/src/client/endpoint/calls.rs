@@ -47,9 +47,9 @@ impl Endpoint {
     /// wait-for-ready, message size limits, and retry or hedging policy
     /// come from its method's config, and its `retryThrottling` limits the
     /// retries of all of them. It is the channel's default: a service config
-    /// from the resolver ([`ResolverUpdate::service_config`](super::super::resolver::ResolverUpdate::service_config))
+    /// from the resolver ([`ResolverUpdate::service_config`](crate::client::__internal::ResolverUpdate::service_config))
     /// takes its place while the resolver gives one, and so does a resolver's
-    /// own [`ConfigSelector`](super::super::ConfigSelector) for choosing each call's
+    /// own [`ConfigSelector`](crate::client::__internal::ConfigSelector) for choosing each call's
     /// config. [`Channel::set_config_selector`](super::super::Channel::set_config_selector)
     /// replaces it as well.
     ///

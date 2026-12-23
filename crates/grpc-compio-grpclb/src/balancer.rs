@@ -11,8 +11,8 @@ use std::task::{Context, Poll, Waker};
 use std::time::{Duration, SystemTime};
 
 use futures_core::Stream;
+use grpc_compio::client::__internal::PolicyWaker;
 use grpc_compio::client::Channel;
-use grpc_compio::client::lb::PolicyWaker;
 use grpc_compio::{Request, rt};
 
 use crate::pb::load_balance_request::LoadBalanceRequestType;

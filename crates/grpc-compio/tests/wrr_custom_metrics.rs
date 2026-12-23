@@ -2,7 +2,7 @@
 //! experiment variable, `GRPC_EXPERIMENTAL_WRR_CUSTOM_METRICS`: checked in
 //! a child process, since the environment is process-wide.
 
-use grpc_compio::client::lb::Registry;
+use grpc_compio::client::__internal::Registry;
 
 const WRR_CUSTOM_METRICS: &str = "GRPC_EXPERIMENTAL_WRR_CUSTOM_METRICS";
 

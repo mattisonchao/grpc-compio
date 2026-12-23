@@ -27,7 +27,7 @@ use crate::metadata::MetadataMap;
 /// use std::time::Duration;
 ///
 /// use grpc_compio::Status;
-/// use grpc_compio::client::{CallConfig, ConfigSelector};
+/// use grpc_compio::client::__internal::{CallConfig, ConfigSelector};
 /// use grpc_compio::metadata::MetadataMap;
 ///
 /// /// Hashes `x-user` for ring_hash, and gives `/slow.Svc/*` a longer
@@ -71,12 +71,12 @@ pub trait ConfigSelector: 'static {
 pub struct CallConfig {
     /// Values for the load-balancing picker, by type: they join the call's
     /// request extensions, which pickers read through
-    /// [`PickArgs::extensions`](crate::client::lb::PickArgs::extensions).
+    /// [`PickArgs::extensions`](crate::client::__internal::PickArgs::extensions).
     /// xDS puts the cluster a route chose here.
     pub extensions: http::Extensions,
     /// A hash of the request, for hash-based policies such as ring_hash: it
     /// goes into the call's extensions as a
-    /// [`RequestHash`](crate::client::lb::RequestHash).
+    /// [`RequestHash`](crate::client::__internal::RequestHash).
     pub request_hash: Option<u64>,
     /// The call's timeout. The call's own deadline still applies: whichever
     /// ends first wins (see [`CallConfig::deadline`]).
@@ -158,7 +158,7 @@ impl ConfigSelector for ServiceConfig {
 ///
 /// ```
 /// use grpc_compio::Status;
-/// use grpc_compio::client::{RouteFilterCall, RouteFilter, FilterRequest, FilterStart};
+/// use grpc_compio::client::__internal::{RouteFilterCall, RouteFilter, FilterRequest, FilterStart};
 /// use grpc_compio::metadata::MetadataMap;
 ///
 /// /// Remembers the `x-session` the server sets and sends it back.

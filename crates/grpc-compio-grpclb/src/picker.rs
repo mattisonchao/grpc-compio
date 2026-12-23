@@ -7,7 +7,7 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use grpc_compio::Status;
-use grpc_compio::client::lb::{EndpointId, EndpointPicker, PickArgs, PickResult, Picked};
+use grpc_compio::client::__internal::{EndpointId, EndpointPicker, PickArgs, PickResult, Picked};
 use grpc_compio::metadata::{Ascii, MetadataMap, MetadataValue};
 
 use crate::config::ChildPolicy;

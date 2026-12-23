@@ -5,7 +5,7 @@
 
 use std::rc::Rc;
 
-use grpc_compio::client::lb::Registry;
+use grpc_compio::client::__internal::Registry;
 use grpc_compio::client::service_config::ServiceConfig;
 use libfuzzer_sys::fuzz_target;
 

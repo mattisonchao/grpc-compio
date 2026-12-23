@@ -6,7 +6,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
-use grpc_compio::client::lb::{CallCounter, CallTracker};
+use grpc_compio::client::__internal::{CallCounter, CallTracker};
 
 use crate::pb::{ClientStats, ClientStatsPerToken};
 

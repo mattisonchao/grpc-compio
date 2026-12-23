@@ -10,9 +10,9 @@
 //!   `loadBalancingConfig` names `grpclb`, with an optional `childPolicy`
 //!   (`round_robin`, the default, or `pick_first`) and `serviceName`.
 //!   Register [`GrpclbPolicy`] in the channel's
-//!   [`Registry`](grpc_compio::client::lb::Registry).
+//!   [`Registry`](grpc_compio::client::__internal::Registry).
 //! - **Finding the balancers (gRFC A5):** the resolver hands them to the
-//!   policy as a [`GrpclbBalancers`](grpc_compio::client::lb::GrpclbBalancers)
+//!   policy as a [`GrpclbBalancers`](grpc_compio::client::__internal::GrpclbBalancers)
 //!   attribute, never as backends. grpc-compio's DNS resolver looks up
 //!   `_grpclb._tcp.<host>` SRV records when its SRV queries are on.
 //! - **Fallback:** until the first server list (10 s by default), when the
@@ -21,7 +21,7 @@
 //!   resolver's own backends.
 //!
 //! ```
-//! use grpc_compio::client::lb::Registry;
+//! use grpc_compio::client::__internal::Registry;
 //! use grpc_compio_grpclb::GrpclbPolicy;
 //!
 //! let mut registry = Registry::default();

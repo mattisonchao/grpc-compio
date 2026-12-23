@@ -9,10 +9,10 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use super::Unsent;
+use crate::client::__internal::{NameResolver, ResolverUpdate};
 use crate::client::config_selector::{
     CallConfig, ConfigSelector, FilterRequest, FilterStart, RouteFilter, RouteFilterCall,
 };
-use crate::client::resolver::{NameResolver, ResolverUpdate};
 use crate::client::{Channel, Endpoint};
 use crate::credentials::{CallCredentials, CredentialsRequest};
 use crate::metadata::{BinaryMetadataValue, MetadataMap};
@@ -279,11 +279,13 @@ fn what_the_call_config_adds_is_not_in_the_request_handed_back() {
 mod served {
     use super::*;
 
-    use crate::client::lb::{
-        BuildContext, EndpointId, EndpointPicker, FieldErrors, LbConfig, LoadBalancer, Output,
-        PickArgs, PickResult, Picked, Policy, PolicyBuilder, Registry, SubchannelState, Update,
+    use crate::client::__internal::FieldErrors;
+    use crate::client::__internal::ResolvedEndpoint;
+    use crate::client::__internal::{
+        BuildContext, EndpointId, EndpointPicker, LbConfig, LoadBalancer, Output, PickArgs,
+        PickResult, Picked, PolicyBuilder, Registry, Update,
     };
-    use crate::client::resolver::ResolvedEndpoint;
+    use crate::client::lb::{Policy, SubchannelState};
     use crate::server::{Call, Listener, ListenerOptions, Server, Service};
 
     /// Answers nothing: no call reaches it.

@@ -306,6 +306,62 @@ use grpc_compio::channelz::TraceEvent as _;
 #[cfg(feature = "client")]
 use grpc_compio::channelz::TrackedChannel as _;
 #[cfg(feature = "client")]
+use grpc_compio::client::__internal::Attributes as _;
+#[cfg(feature = "client")]
+use grpc_compio::client::__internal::BuildContext as _;
+#[cfg(feature = "client")]
+use grpc_compio::client::__internal::CallCounter as _;
+#[cfg(feature = "client")]
+use grpc_compio::client::__internal::CallTracker as _;
+#[cfg(feature = "client")]
+use grpc_compio::client::__internal::ChildManager as _;
+#[cfg(feature = "client")]
+use grpc_compio::client::__internal::EndpointId as _;
+#[cfg(feature = "client")]
+use grpc_compio::client::__internal::EndpointPicker as _;
+#[cfg(feature = "client")]
+use grpc_compio::client::__internal::EndpointState as _;
+#[cfg(feature = "client")]
+use grpc_compio::client::__internal::FieldErrors as _;
+#[cfg(feature = "client")]
+use grpc_compio::client::__internal::GracefulSwitch as _;
+#[cfg(feature = "client")]
+use grpc_compio::client::__internal::LbConfig as _;
+#[cfg(feature = "client")]
+use grpc_compio::client::__internal::LoadBalancer as _;
+#[cfg(feature = "client")]
+use grpc_compio::client::__internal::Locality as _;
+#[cfg(feature = "client")]
+use grpc_compio::client::__internal::NameResolver as _;
+#[cfg(feature = "client")]
+use grpc_compio::client::__internal::Output as _;
+#[cfg(feature = "client")]
+use grpc_compio::client::__internal::OverrideHost as _;
+#[cfg(feature = "client")]
+use grpc_compio::client::__internal::PickArgs as _;
+#[cfg(feature = "client")]
+use grpc_compio::client::__internal::PickResult as _;
+#[cfg(feature = "client")]
+use grpc_compio::client::__internal::Picked as _;
+#[cfg(feature = "client")]
+use grpc_compio::client::__internal::PickerUpdate as _;
+#[cfg(feature = "client")]
+use grpc_compio::client::__internal::PolicyBuilder as _;
+#[cfg(feature = "client")]
+use grpc_compio::client::__internal::PolicyWaker as _;
+#[cfg(feature = "client")]
+use grpc_compio::client::__internal::Registry as _;
+#[cfg(feature = "client")]
+use grpc_compio::client::__internal::ResolvedEndpoint as _;
+#[cfg(feature = "client")]
+use grpc_compio::client::__internal::ResolverUpdate as _;
+#[cfg(feature = "client")]
+use grpc_compio::client::__internal::Update as _;
+#[cfg(feature = "client")]
+use grpc_compio::client::__internal::config_of as _;
+#[cfg(feature = "client")]
+use grpc_compio::client::__internal::fixed_picker as _;
+#[cfg(feature = "client")]
 use grpc_compio::client::BalanceSender as _;
 #[cfg(feature = "client")]
 use grpc_compio::client::Balanced as _;
@@ -314,75 +370,11 @@ use grpc_compio::client::Change as _;
 #[cfg(feature = "client")]
 use grpc_compio::client::SendError as _;
 #[cfg(feature = "client")]
-use grpc_compio::client::lb::Attributes as _;
-#[cfg(feature = "client")]
-use grpc_compio::client::lb::BuildContext as _;
-#[cfg(feature = "client")]
-use grpc_compio::client::lb::CHILD_RETENTION as _;
-#[cfg(feature = "client")]
-use grpc_compio::client::lb::CallCounter as _;
-#[cfg(feature = "client")]
-use grpc_compio::client::lb::CallTracker as _;
-#[cfg(feature = "client")]
-use grpc_compio::client::lb::ChildManager as _;
-#[cfg(feature = "client")]
 use grpc_compio::client::lb::ConfiguredPolicy as _;
-#[cfg(feature = "client")]
-use grpc_compio::client::lb::EndpointId as _;
-#[cfg(feature = "client")]
-use grpc_compio::client::lb::EndpointPicker as _;
-#[cfg(feature = "client")]
-use grpc_compio::client::lb::EndpointShardingConfig as _;
-#[cfg(feature = "client")]
-use grpc_compio::client::lb::EndpointState as _;
-#[cfg(feature = "client")]
-use grpc_compio::client::lb::FieldErrors as _;
-#[cfg(feature = "client")]
-use grpc_compio::client::lb::GracefulSwitch as _;
-#[cfg(feature = "client")]
-use grpc_compio::client::lb::LazyConfig as _;
-#[cfg(feature = "client")]
-use grpc_compio::client::lb::LbConfig as _;
-#[cfg(feature = "client")]
-use grpc_compio::client::lb::LoadBalancer as _;
 #[cfg(feature = "client")]
 use grpc_compio::client::lb::LoadReport as _;
 #[cfg(feature = "client")]
-use grpc_compio::client::lb::Locality as _;
-#[cfg(feature = "client")]
-use grpc_compio::client::lb::Output as _;
-#[cfg(feature = "client")]
-use grpc_compio::client::lb::OverrideHost as _;
-#[cfg(feature = "client")]
-use grpc_compio::client::lb::PickArgs as _;
-#[cfg(feature = "client")]
-use grpc_compio::client::lb::PickResult as _;
-#[cfg(feature = "client")]
-use grpc_compio::client::lb::Picked as _;
-#[cfg(feature = "client")]
-use grpc_compio::client::lb::PickerUpdate as _;
-#[cfg(feature = "client")]
-use grpc_compio::client::lb::PolicyBuilder as _;
-#[cfg(feature = "client")]
-use grpc_compio::client::lb::PolicyWaker as _;
-#[cfg(feature = "client")]
-use grpc_compio::client::lb::Registry as _;
-#[cfg(feature = "client")]
-use grpc_compio::client::lb::RequestHash as _;
-#[cfg(feature = "client")]
 use grpc_compio::client::lb::SubchannelState as _;
-#[cfg(feature = "client")]
-use grpc_compio::client::lb::Update as _;
-#[cfg(feature = "client")]
-use grpc_compio::client::lb::config_of as _;
-#[cfg(feature = "client")]
-use grpc_compio::client::lb::fixed_picker as _;
-#[cfg(feature = "client")]
-use grpc_compio::client::resolver::NameResolver as _;
-#[cfg(feature = "client")]
-use grpc_compio::client::resolver::ResolvedEndpoint as _;
-#[cfg(feature = "client")]
-use grpc_compio::client::resolver::ResolverUpdate as _;
 
 // Used by the code grpc-compio-build generates (hidden from the docs, but
 // generated code names these paths).
@@ -402,21 +394,25 @@ use grpc_compio::authz::Principal as _;
 use grpc_compio::authz::Rule as _;
 use grpc_compio::authz::StringMatch as _;
 #[cfg(feature = "client")]
-use grpc_compio::client::CallConfig as _;
+use grpc_compio::client::__internal::CallConfig as _;
 #[cfg(feature = "client")]
-use grpc_compio::client::ConfigSelector as _;
+use grpc_compio::client::__internal::ConfigSelector as _;
 #[cfg(feature = "client")]
-use grpc_compio::client::FilterRequest as _;
+use grpc_compio::client::__internal::FilterRequest as _;
 #[cfg(feature = "client")]
-use grpc_compio::client::FilterStart as _;
+use grpc_compio::client::__internal::FilterStart as _;
+#[cfg(feature = "client")]
+use grpc_compio::client::__internal::ResolverBuilder as _;
+#[cfg(feature = "client")]
+use grpc_compio::client::__internal::RouteFilter as _;
+#[cfg(feature = "client")]
+use grpc_compio::client::__internal::RouteFilterCall as _;
+#[cfg(feature = "client")]
+use grpc_compio::client::__internal::TargetUri as _;
 #[cfg(feature = "client")]
 use grpc_compio::client::Proxy as _;
 #[cfg(feature = "client")]
 use grpc_compio::client::ProxyError as _;
-#[cfg(feature = "client")]
-use grpc_compio::client::RouteFilter as _;
-#[cfg(feature = "client")]
-use grpc_compio::client::RouteFilterCall as _;
 #[cfg(feature = "client")]
 use grpc_compio::client::resolver::BoxResolver as _;
 #[cfg(feature = "client")]
@@ -424,11 +420,7 @@ use grpc_compio::client::resolver::DEFAULT_PORT as _;
 #[cfg(feature = "client")]
 use grpc_compio::client::resolver::Resolution as _;
 #[cfg(feature = "client")]
-use grpc_compio::client::resolver::ResolverBuilder as _;
-#[cfg(feature = "client")]
 use grpc_compio::client::resolver::ResolverRegistry as _;
-#[cfg(feature = "client")]
-use grpc_compio::client::resolver::TargetUri as _;
 #[cfg(feature = "client")]
 use grpc_compio::client::service_config::RetryPolicyError as _;
 use grpc_compio::credentials::AuthInfo as _;
@@ -482,25 +474,25 @@ use grpc_compio::authz::StdoutAuditLogger as _;
 use grpc_compio::authz::create_audit_logger as _;
 use grpc_compio::authz::register_audit_logger_factory as _;
 #[cfg(feature = "client")]
+use grpc_compio::client::__internal::CallEnd as _;
+#[cfg(feature = "client")]
+use grpc_compio::client::__internal::EndpointLabels as _;
+#[cfg(feature = "client")]
+use grpc_compio::client::__internal::GrpclbBalancer as _;
+#[cfg(feature = "client")]
+use grpc_compio::client::__internal::GrpclbBalancers as _;
+#[cfg(feature = "client")]
+use grpc_compio::client::__internal::Hostname as _;
+#[cfg(feature = "client")]
+use grpc_compio::client::__internal::LOCALITY_LABEL as _;
+#[cfg(feature = "client")]
+use grpc_compio::client::__internal::OwnEndpoints as _;
+#[cfg(feature = "client")]
+use grpc_compio::client::__internal::locality_label as _;
+#[cfg(feature = "client")]
 use grpc_compio::client::RetryStats as _;
 #[cfg(feature = "client")]
 use grpc_compio::client::TelemetryLabel as _;
-#[cfg(feature = "client")]
-use grpc_compio::client::lb::CallEnd as _;
-#[cfg(feature = "client")]
-use grpc_compio::client::lb::EndpointLabels as _;
-#[cfg(feature = "client")]
-use grpc_compio::client::lb::GrpclbBalancer as _;
-#[cfg(feature = "client")]
-use grpc_compio::client::lb::GrpclbBalancers as _;
-#[cfg(feature = "client")]
-use grpc_compio::client::lb::Hostname as _;
-#[cfg(feature = "client")]
-use grpc_compio::client::lb::LOCALITY_LABEL as _;
-#[cfg(feature = "client")]
-use grpc_compio::client::lb::OwnEndpoints as _;
-#[cfg(feature = "client")]
-use grpc_compio::client::lb::locality_label as _;
 #[cfg(feature = "client")]
 use grpc_compio::client::service_config::FieldErrors as _;
 use grpc_compio::codec::CompressionLevel as _;

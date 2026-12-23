@@ -1,6 +1,6 @@
 ---
 name: retries-and-service-config
-description: Give a channel a gRPC service config (per-method timeouts, wait-for-ready, message limits), retry or hedge failed calls with backoff, pushback and throttling, keep idle channels cheap, resolve targets by scheme, and hook every call with a ConfigSelector and RouteFilter. Use when a client must survive transient failures or follow a service config.
+description: Give a channel a gRPC service config (per-method timeouts, wait-for-ready, message limits), retry or hedge failed calls with backoff, pushback and throttling, keep idle channels cheap, resolve targets by scheme, and (unstable, hidden API) hook every call with a ConfigSelector and RouteFilter. Use when a client must survive transient failures or follow a service config.
 ---
 
 # Retries, hedging and service config
@@ -90,16 +90,18 @@ Each channel has a token bucket that starts full with `maxTokens`. Every retryab
 
 - **Idle timeout.** `Endpoint::idle_timeout(d)` closes the connections of a channel that has had no calls for `d` (30 minutes by default; `None` never). The next call, or `state(true)`, reconnects. The resolver keeps running.
 - **Target strings.** `Channel::from_target("dns:///echo.internal:50051")` resolves by scheme through the default `ResolverRegistry`: `dns` (also used when there is no scheme), `ipv4`, `ipv6`, `unix` and `passthrough`. The default port is 443.
-- **Your own schemes.** Implement `ResolverBuilder`, `register` it in a registry, and call `Channel::from_target_with(target, &registry, policy, |endpoint| endpoint)`.
+- **Your own schemes.** Implement `ResolverBuilder` (in the hidden, unstable `grpc_compio::client::__internal` module), `register` it in a registry, and call `Channel::from_target_with(target, &registry, policy, |endpoint| endpoint)`.
 
 ## Per-call config and call filters
+
+**Unstable.** `ConfigSelector`, `CallConfig`, `RouteFilter` and the rest live in the hidden `grpc_compio::client::__internal` module, for grpc-compio's own crates (xDS builds its routes and HTTP filters on them). They are not in the docs and can change in any release.
 
 A `ConfigSelector` decides each call's settings from its method and metadata. A `ServiceConfig` is one; install your own with `channel.set_config_selector(selector)`. It replaces the service config's method settings, so it must set its own timeout and policies.
 
 ```rust
 use std::rc::Rc;
 
-use grpc_compio::client::{CallConfig, RouteFilter, ConfigSelector};
+use grpc_compio::client::__internal::{CallConfig, RouteFilter, ConfigSelector};
 use grpc_compio::metadata::MetadataMap;
 use grpc_compio::Status;
 

@@ -14,8 +14,9 @@ use std::task::{Context, Poll, Waker};
 use std::time::Duration;
 
 use futures_core::Stream;
-use grpc_compio::client::lb::{GrpclbBalancer, GrpclbBalancers, Policy, Registry};
-use grpc_compio::client::resolver::{NameResolver, ResolvedEndpoint, ResolverUpdate};
+use grpc_compio::client::__internal::{GrpclbBalancer, GrpclbBalancers, Registry};
+use grpc_compio::client::__internal::{NameResolver, ResolvedEndpoint, ResolverUpdate};
+use grpc_compio::client::lb::Policy;
 use grpc_compio::client::{Channel, Endpoint, Grpc as Client};
 use grpc_compio::codec::ProstCodec;
 use grpc_compio::codec::Streaming;

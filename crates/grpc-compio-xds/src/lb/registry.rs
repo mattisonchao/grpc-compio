@@ -1,6 +1,7 @@
 use std::rc::Rc;
 
-use grpc_compio::client::lb::{FieldErrors, Registry};
+use grpc_compio::client::__internal::FieldErrors;
+use grpc_compio::client::__internal::Registry;
 use serde_json::{Map, Value};
 
 use super::cluster_impl::LoadStore;
@@ -24,7 +25,7 @@ pub(super) fn child_policy(
     path: &str,
     registry: &Registry,
     errors: &mut FieldErrors,
-) -> Option<Rc<dyn grpc_compio::client::lb::LbConfig>> {
+) -> Option<Rc<dyn grpc_compio::client::__internal::LbConfig>> {
     let field = FieldErrors::field(path, key);
     match config.get(key) {
         Some(list) => registry.parse_list(list, &field, errors),

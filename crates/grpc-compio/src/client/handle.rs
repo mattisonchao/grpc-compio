@@ -168,7 +168,7 @@ impl Channel {
     /// # use grpc_compio::client::{Channel, Endpoint};
     /// # use grpc_compio::client::lb::Policy;
     /// # use grpc_compio::client::resolver::StaticResolver;
-    /// # use grpc_compio::client::lb::Registry;
+    /// # use grpc_compio::client::__internal::Registry;
     /// let registry = Registry::default(); // and register more policies
     /// let policy = Policy::from_json_with(&registry, r#"[{"round_robin": {}}]"#).unwrap();
     /// let channel = Channel::balanced(
@@ -311,7 +311,8 @@ impl Channel {
     ///
     /// ```
     /// use grpc_compio::Status;
-    /// use grpc_compio::client::{CallConfig, Channel, ConfigSelector, Endpoint};
+    /// use grpc_compio::client::{Channel, Endpoint};
+    /// use grpc_compio::client::__internal::{CallConfig, ConfigSelector};
     /// use grpc_compio::metadata::MetadataMap;
     ///
     /// struct DenyAdmin;
@@ -328,6 +329,7 @@ impl Channel {
     /// let channel = Channel::from_endpoint(Endpoint::from_static("http://[::1]:50051"));
     /// channel.set_config_selector(DenyAdmin);
     /// ```
+    #[doc(hidden)] // Part of the policy-author layer: see `client::__internal`.
     pub fn set_config_selector(&self, selector: impl ConfigSelector) {
         self.shared.set_config_selector(Rc::new(selector));
     }

@@ -11,11 +11,13 @@ use std::rc::Rc;
 use std::time::Instant;
 
 use grpc_compio::Status;
-use grpc_compio::client::lb::{
-    BuildContext, CallCounter, EndpointId, EndpointPicker, EndpointState, FieldErrors,
-    GracefulSwitch, Hostname, LbConfig, LoadBalancer, LoadReport, Locality, Output, PickArgs,
-    PickResult, PolicyBuilder, Registry, SubchannelState, Update, config_of, locality_label,
+use grpc_compio::client::__internal::FieldErrors;
+use grpc_compio::client::__internal::{
+    BuildContext, CallCounter, EndpointId, EndpointPicker, EndpointState, GracefulSwitch, Hostname,
+    LbConfig, LoadBalancer, Locality, Output, PickArgs, PickResult, PolicyBuilder, Registry,
+    Update, config_of, locality_label,
 };
+use grpc_compio::client::lb::{LoadReport, SubchannelState};
 use http::uri::Authority;
 use serde_json::{Map, Value};
 

@@ -6,10 +6,10 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use bytes::Bytes;
-use grpc_compio::client::{
-    CallConfig, Channel, ConfigSelector, Endpoint, FilterRequest, FilterStart, GrpcService,
-    RouteFilter, RouteFilterCall,
+use grpc_compio::client::__internal::{
+    CallConfig, ConfigSelector, FilterRequest, FilterStart, RouteFilter, RouteFilterCall,
 };
+use grpc_compio::client::{Channel, Endpoint, GrpcService};
 use grpc_compio::credentials::{CallCredentials, CredentialsRequest};
 use grpc_compio::metadata::MetadataMap;
 use grpc_compio::server::{Call, Server};

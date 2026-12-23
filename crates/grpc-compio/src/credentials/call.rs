@@ -215,7 +215,7 @@ impl<C: CallCredentials> DynCallCredentials for C {
 /// after the channel's, within the call's deadline, on the channel's slot.
 ///
 /// A filter (such as xDS's GCP authentication filter) puts its own in
-/// [`FilterRequest::extensions`](crate::client::FilterRequest), replacing
+/// [`FilterRequest::extensions`](crate::client::__internal::FilterRequest), replacing
 /// the application's or pushing onto them:
 ///
 /// ```

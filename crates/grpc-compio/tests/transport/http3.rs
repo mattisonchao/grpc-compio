@@ -12,7 +12,7 @@ use std::time::Duration;
 use bytes::Bytes;
 use common::Trigger;
 use futures_util::StreamExt;
-use grpc_compio::client::resolver::{NameResolver, ResolvedEndpoint, ResolverUpdate};
+use grpc_compio::client::__internal::{NameResolver, ResolvedEndpoint, ResolverUpdate};
 use grpc_compio::client::{Channel, ClientStream, Endpoint, Grpc as Client, GrpcService};
 use grpc_compio::codec::{ProstCodec, Streaming};
 use grpc_compio::metadata::MetadataValue;

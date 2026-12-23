@@ -27,7 +27,7 @@ use crate::metrics::MetricsScope;
 /// use std::rc::Rc;
 /// use std::time::Instant;
 ///
-/// use grpc_compio::client::lb::PolicyWaker;
+/// use grpc_compio::client::__internal::PolicyWaker;
 ///
 /// /// The state a policy shares with its lookup task.
 /// #[derive(Default)]
