@@ -11,10 +11,10 @@ use bytes::Bytes;
 use grpc_compio::metadata::MetadataValue;
 use grpc_compio::routing::{Lookup, Placement, Route, RouteKey, RouteRequest};
 use grpc_compio::server::{
-    Authenticate, Call, FromInterceptor, HandlerPanics, IncomingCall, RequestHead, Router, Server,
-    ServerBridge, Service, SlotsHandle,
+    Authenticate, Call, HandlerPanics, IncomingCall, RequestHead, Router, Server, ServerBridge,
+    Service, SlotsHandle,
 };
-use grpc_compio::service::{CallInfo, CallObserver, CallSpan};
+use grpc_compio::service::{CallInfo, CallObserver, CallSpan, InterceptorLayer};
 use grpc_compio::transport::Error;
 use grpc_compio::{Code, Request, Status, rt};
 
@@ -412,7 +412,7 @@ fn interceptors_and_functions_are_checks() {
                 .fallback(WhoAmI(format!("slot {slot}"), Arc::default()))
         };
         let (slots, addrs) = on_own_ports(2, move |slot| {
-            let server = Server::builder().authenticate(FromInterceptor(intercept));
+            let server = Server::builder().authenticate(InterceptorLayer::new(intercept));
             make(slot.id().get(), server)
         })
         .await;
@@ -456,7 +456,7 @@ fn a_check_runs_outside_a_server() {
             .await
             .unwrap();
         assert_eq!(head.extensions().get(), Some(&User("ann".to_owned())));
-        let interceptor = FromInterceptor(intercept);
+        let interceptor = InterceptorLayer::new(intercept);
         interceptor.authenticate(&mut head).await.unwrap();
         assert_eq!(parts.extensions.get(), Some(&User("known".to_owned())));
         assert!(parts.headers.contains_key("x-user"));

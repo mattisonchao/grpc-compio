@@ -18,7 +18,7 @@ use super::shutdown::Watch;
 use super::stream::ServerStream;
 use crate::metadata::MetadataMap;
 use crate::request::Connection;
-use crate::service::{HANDLER_PANICKED, Interceptor, panic_message};
+use crate::service::{HANDLER_PANICKED, Interceptor, InterceptorLayer, panic_message};
 use crate::{Request, Status, rt};
 
 /// Checks who sends a request, before the server does anything for it: a
@@ -49,7 +49,9 @@ use crate::{Request, Status, rt};
 ///   also change its metadata: for what belongs to one service, or needs
 ///   that slot's state.
 ///
-/// Use a [`FromInterceptor`] to run an existing interceptor as this check.
+/// An [`InterceptorLayer`] is one too: give it to
+/// [`Server::authenticate`](super::Server::authenticate) to run an existing
+/// interceptor as this check.
 ///
 /// ```
 /// use std::sync::Arc;
@@ -184,14 +186,16 @@ impl<'a> RequestHead<'a> {
 }
 
 /// An [`Interceptor`] as an [`Authenticate`] check, so an application moves
-/// it before routing by changing one line.
+/// it before routing by changing one line: from `.layer(..)` to
+/// `.authenticate(..)`.
 ///
 /// It works as it did, only earlier: what it changes in the call's metadata
 /// and extensions reaches the handler, though a [`RequestHead`] doesn't let
 /// other checks change headers.
 ///
 /// ```
-/// use grpc_compio::server::{FromInterceptor, Server};
+/// use grpc_compio::server::Server;
+/// use grpc_compio::service::InterceptorLayer;
 /// use grpc_compio::{Request, Status};
 ///
 /// fn check(request: Request<()>) -> Result<Request<()>, Status> {
@@ -201,12 +205,9 @@ impl<'a> RequestHead<'a> {
 ///     }
 /// }
 ///
-/// let server = Server::builder().authenticate(FromInterceptor(check));
+/// let server = Server::builder().authenticate(InterceptorLayer::new(check));
 /// ```
-#[derive(Debug, Clone)]
-pub struct FromInterceptor<I>(pub I);
-
-impl<I: Interceptor> Authenticate for FromInterceptor<I> {
+impl<I: Interceptor> Authenticate for InterceptorLayer<I> {
     async fn authenticate(&self, head: &mut RequestHead<'_>) -> Result<(), Status> {
         // Copies: the head of a call that is refused, or given up on
         // meanwhile, stays whole for the observer.

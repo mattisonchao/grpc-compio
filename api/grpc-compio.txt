@@ -2298,13 +2298,6 @@ impl<P: grpc_compio::server::Mailbox> grpc_compio::server::FarSlots<P>
 pub fn grpc_compio::server::FarSlots<P>::mailbox(&self, impl core::convert::Into<grpc_compio::routing::SlotId>) -> grpc_compio::server::MailboxRef<<P as grpc_compio::server::Mailbox>::Message>
 impl<P: grpc_compio::server::Mailbox> core::fmt::Debug for grpc_compio::server::FarSlots<P>
 pub fn grpc_compio::server::FarSlots<P>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-pub struct grpc_compio::server::FromInterceptor<I>(pub I)
-impl<I: core::clone::Clone> core::clone::Clone for grpc_compio::server::FromInterceptor<I>
-pub fn grpc_compio::server::FromInterceptor<I>::clone(&self) -> Self
-impl<I: core::fmt::Debug> core::fmt::Debug for grpc_compio::server::FromInterceptor<I>
-pub fn grpc_compio::server::FromInterceptor<I>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-impl<I: grpc_compio::service::Interceptor> grpc_compio::server::Authenticate for grpc_compio::server::FromInterceptor<I>
-pub async fn grpc_compio::server::FromInterceptor<I>::authenticate(&self, &mut grpc_compio::server::RequestHead<'_>) -> core::result::Result<(), grpc_compio::Status>
 pub struct grpc_compio::server::Grpc<C>
 impl<C: grpc_compio::codec::Codec> grpc_compio::server::Grpc<C>
 pub fn grpc_compio::server::Grpc<C>::accept_compressed(self, grpc_compio::codec::CompressionEncoding) -> Self
@@ -2737,8 +2730,8 @@ pub trait grpc_compio::server::Authenticate: 'static
 pub fn grpc_compio::server::Authenticate::authenticate(&self, &mut grpc_compio::server::RequestHead<'_>) -> impl core::future::future::Future<Output = core::result::Result<(), grpc_compio::Status>>
 impl<F> grpc_compio::server::Authenticate for F where F: core::ops::async_function::AsyncFn(&mut grpc_compio::server::RequestHead<'_>) -> core::result::Result<(), grpc_compio::Status> + 'static
 pub async fn F::authenticate(&self, &mut grpc_compio::server::RequestHead<'_>) -> core::result::Result<(), grpc_compio::Status>
-impl<I: grpc_compio::service::Interceptor> grpc_compio::server::Authenticate for grpc_compio::server::FromInterceptor<I>
-pub async fn grpc_compio::server::FromInterceptor<I>::authenticate(&self, &mut grpc_compio::server::RequestHead<'_>) -> core::result::Result<(), grpc_compio::Status>
+impl<I: grpc_compio::service::Interceptor> grpc_compio::server::Authenticate for grpc_compio::service::InterceptorLayer<I>
+pub async fn grpc_compio::service::InterceptorLayer<I>::authenticate(&self, &mut grpc_compio::server::RequestHead<'_>) -> core::result::Result<(), grpc_compio::Status>
 pub trait grpc_compio::server::BodyTranslator: core::marker::Send + 'static
 pub fn grpc_compio::server::BodyTranslator::request_data(&mut self, bytes::bytes::Bytes) -> core::result::Result<bytes::bytes::Bytes, grpc_compio::Status>
 pub fn grpc_compio::server::BodyTranslator::request_end(&mut self) -> core::result::Result<(), grpc_compio::Status>
@@ -2888,6 +2881,8 @@ pub fn grpc_compio::service::InterceptorLayer<I>::default() -> Self
 impl<I: core::fmt::Debug> core::fmt::Debug for grpc_compio::service::InterceptorLayer<I>
 pub fn grpc_compio::service::InterceptorLayer<I>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl<I: core::marker::Copy> core::marker::Copy for grpc_compio::service::InterceptorLayer<I>
+impl<I: grpc_compio::service::Interceptor> grpc_compio::server::Authenticate for grpc_compio::service::InterceptorLayer<I>
+pub async fn grpc_compio::service::InterceptorLayer<I>::authenticate(&self, &mut grpc_compio::server::RequestHead<'_>) -> core::result::Result<(), grpc_compio::Status>
 impl<I: grpc_compio::service::Interceptor> grpc_compio::service::ClientLayer for grpc_compio::service::InterceptorLayer<I>
 pub async fn grpc_compio::service::InterceptorLayer<I>::call(&self, &str, grpc_compio::Request<()>, grpc_compio::service::ClientNext<'_>) -> core::result::Result<grpc_compio::client::ClientStream, grpc_compio::Status>
 impl<I: grpc_compio::service::Interceptor> grpc_compio::service::Layer for grpc_compio::service::InterceptorLayer<I>

@@ -236,7 +236,6 @@ use grpc_compio::server::ExternalAcceptor as _;
 #[cfg(feature = "server")]
 use grpc_compio::server::FarSlots as _;
 #[cfg(feature = "server")]
-use grpc_compio::server::FromInterceptor as _;
 #[cfg(feature = "server")]
 use grpc_compio::server::HandOverError as _;
 #[cfg(feature = "server")]

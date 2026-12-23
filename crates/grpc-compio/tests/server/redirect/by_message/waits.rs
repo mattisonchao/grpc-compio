@@ -136,7 +136,7 @@ fn no_sums_policy(server: Server) -> Server {
 
 /// Refuses every `Sum` call in the server's check of who sends it.
 fn no_sums_check(server: Server) -> Server {
-    server.authenticate(grpc_compio::server::FromInterceptor(
+    server.authenticate(grpc_compio::service::InterceptorLayer::new(
         |req: Request<()>| -> Result<Request<()>, Status> {
             match req.metadata().get("x-sum") {
                 Some(_) => Ok(req),

@@ -181,7 +181,7 @@ let user = request.extensions().get::<User>();
 | `Server::authenticate` | To find out who calls. Async, adds an identity, runs before routing: a refused caller makes the server read, place and hand over nothing. |
 | An interceptor | For one service, for the owner slot's state, or to change metadata. Runs last, on the slot that handles the call. |
 
-- **An existing interceptor moves there with one line:** `.authenticate(FromInterceptor(my_interceptor))`. What it changes in the metadata still reaches the handler. An `async` closure or function is a check too.
+- **An existing interceptor moves there with one line:** `.authenticate(InterceptorLayer::new(my_interceptor))`. What it changes in the metadata still reaches the handler. An `async` closure or function is a check too.
 - **It holds up only its own call,** and waits no longer than the call: the deadline, a client that gives up and the end of a shutdown's grace drop it.
 - **Once per call.** The identity goes with a call to another slot and across a `ServerBridge`, and isn't checked again there. A call from a server without a check is checked by the far server, if that one has a check.
 - **One per server.** A second `authenticate` is `Error::Config` when the server starts. The trait has no gRPC types but `Status`.
