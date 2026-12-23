@@ -51,7 +51,7 @@ fn both_secured() -> Error {
     )
 }
 
-const DEFAULT_HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(120);
+pub(super) const DEFAULT_HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(120);
 const DEFAULT_KEEPALIVE_TIMEOUT: Duration = Duration::from_secs(20);
 
 /// How long a connection goes without reading anything before the server
@@ -257,6 +257,10 @@ pub(super) struct SlotRoutes {
     pub(super) load: Rc<SlotLoad>,
     /// How a shutdown ends the calls of this slot.
     pub(super) stop: Rc<CallStop>,
+    /// The services of an [`HttpServer`](crate::server::HttpServer): when
+    /// set, its connections speak HTTP/1.1 to them alone.
+    #[cfg(feature = "http1")]
+    pub(super) http: Option<Rc<super::http_server::HttpRoutes>>,
 }
 
 /// Holds a handler's panic until the serving slot resumes it.
@@ -382,6 +386,8 @@ mod transport;
 
 pub(super) use self::dispatch::*;
 pub(super) use self::prepare::*;
+#[cfg(feature = "http1")]
+pub(in crate::server) use self::serve::Handover;
 
 #[cfg(test)]
 mod tests;

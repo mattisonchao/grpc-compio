@@ -10,7 +10,7 @@ use crate::server::slots::{Gate, Prepared, Serving, Shape, Signal, SlotServer, S
 pub(in crate::server) struct Handover<T>(Rc<RefCell<Option<T>>>);
 
 impl<T> Handover<T> {
-    pub(super) fn new(value: T) -> Self {
+    pub(in crate::server) fn new(value: T) -> Self {
         Handover(Rc::new(RefCell::new(Some(value))))
     }
 
@@ -290,4 +290,41 @@ fn nothing_to_serve_on() -> Error {
          (Server::listener), or on slots, a bridge (Server::bridge)"
             .to_owned(),
     )
+}
+
+#[cfg(feature = "http1")]
+impl Router {
+    /// The router an [`HttpServer`](crate::server::HttpServer) serves as:
+    /// its settings, and its services in place of gRPC's.
+    pub(in crate::server) fn for_http(
+        config: Config,
+        http: crate::server::http_server::HttpRoutes,
+        handler_panics: HandlerPanics,
+    ) -> Router {
+        Router {
+            config,
+            routes: SlotRoutes {
+                handler_panics,
+                http: Some(Rc::new(http)),
+                ..SlotRoutes::default()
+            },
+        }
+    }
+}
+
+#[cfg(feature = "http1")]
+impl SlotRoutes {
+    /// A service of an [`HttpServer`](crate::server::HttpServer) panicked,
+    /// and its request was answered: with [`HandlerPanics::Propagate`], the
+    /// panic resumes on the serving slot. Says whether it will.
+    pub(in crate::server) fn service_panicked(
+        &self,
+        payload: Box<dyn std::any::Any + Send>,
+    ) -> bool {
+        let propagate = self.handler_panics == HandlerPanics::Propagate;
+        if propagate {
+            self.panicked.put(payload);
+        }
+        propagate
+    }
 }

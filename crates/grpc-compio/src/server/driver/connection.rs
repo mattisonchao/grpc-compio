@@ -100,6 +100,11 @@ pub(super) async fn connection_task(
         info.auth = AuthInfo::TLS;
         let accept = async {
             #[cfg(feature = "http1")]
+            if routes.http.is_some() {
+                let (io, certs) = tls.accept_http1_only(stream).await?;
+                return Ok((io, certs, Some(true)));
+            }
+            #[cfg(feature = "http1")]
             if config.accept_http1 {
                 return tls.accept_with_http1(stream).await;
             }
@@ -224,6 +229,19 @@ pub(super) async fn run_connection<I>(
 {
     #[cfg_attr(not(feature = "http1"), allow(unused_mut))]
     let (mut io, closing) = linger::Shared::new(io);
+    #[cfg(feature = "http1")]
+    if routes.http.is_some() {
+        let peer = super::super::http1::Peer {
+            info,
+            certs: secured.certs.as_ref(),
+            extensions: secured.extensions.as_ref(),
+            socket: None,
+            filter: conn.filter.as_deref(),
+        };
+        super::super::http_server::serve_connection(io, peer, &routes, &config, &goaway).await;
+        linger::close(closing).await;
+        return;
+    }
     #[cfg(feature = "http1")]
     if config.accept_http1 {
         use super::super::http1::{Prefixed, Protocol};

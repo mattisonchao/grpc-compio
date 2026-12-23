@@ -488,6 +488,14 @@ use grpc_compio::server::Adapt as _;
 use grpc_compio::server::BodyTranslator as _;
 #[cfg(feature = "server")]
 use grpc_compio::server::HttpAdapter as _;
+#[cfg(feature = "http1")]
+use grpc_compio::server::HttpBody as _;
+#[cfg(feature = "http1")]
+use grpc_compio::server::HttpBodyError as _;
+#[cfg(feature = "http1")]
+use grpc_compio::server::HttpServer as _;
+#[cfg(feature = "http1")]
+use grpc_compio::server::HttpService as _;
 #[cfg(feature = "server")]
 use grpc_compio::server::Routes as _;
 #[cfg(feature = "server")]

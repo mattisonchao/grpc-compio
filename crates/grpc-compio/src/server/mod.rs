@@ -28,6 +28,8 @@ pub(crate) mod http2;
 mod http3;
 // hyper over our runtime, for the servers built on it.
 #[cfg(feature = "http1")]
+mod http_server;
+#[cfg(feature = "http1")]
 pub(crate) mod hyper_rt;
 pub(crate) mod incoming;
 mod lanes;
@@ -70,6 +72,8 @@ pub use self::gate::{
     Admission, CallFilter, ConnectionGate, Drain, IncomingCall, IncomingConnection,
 };
 pub use self::grpc::Grpc;
+#[cfg(feature = "http1")]
+pub use self::http_server::{HttpBody, HttpBodyError, HttpServer, HttpService};
 pub use self::incoming::{Accepted, ExternalAcceptor, HandOverError};
 pub use self::listener::{Listener, ListenerOptions};
 pub use self::load::LoadShed;

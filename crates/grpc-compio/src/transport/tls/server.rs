@@ -392,6 +392,28 @@ impl ServerTls {
         let certs = session.peer_certificates().map(owned_chain);
         Ok((TlsIo { inner: stream }, certs, http1))
     }
+
+    /// The handshake of a server that speaks HTTP/1.1 alone (an
+    /// [`HttpServer`](crate::server::HttpServer)): ALPN offers `http/1.1`
+    /// only. A client that names no protocol is taken as HTTP/1.1; one that
+    /// asks only for others is refused in the handshake.
+    #[cfg(feature = "http1")]
+    pub(crate) async fn accept_http1_only<I>(
+        &self,
+        io: I,
+    ) -> io::Result<(TlsIo<tokio_rustls::server::TlsStream<I>>, Option<PeerCerts>)>
+    where
+        I: AsyncRead + AsyncWrite + Unpin,
+    {
+        #[cfg(compio_sim)]
+        crate::rt::sim::fault::io_step(crate::rt::sim::fault::Site::TlsHandshake).await?;
+        let mut config = ServerConfig::clone(&self.source.current());
+        config.alpn_protocols = vec![ALPN_HTTP1.to_vec()];
+        let acceptor = tokio_rustls::TlsAcceptor::from(Arc::new(config));
+        let stream = acceptor.accept(io).await?;
+        let certs = stream.get_ref().1.peer_certificates().map(owned_chain);
+        Ok((TlsIo { inner: stream }, certs))
+    }
 }
 
 impl<I> TlsIo<tokio_rustls::server::TlsStream<I>> {
