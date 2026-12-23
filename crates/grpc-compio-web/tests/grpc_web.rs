@@ -37,10 +37,27 @@ struct Num {
 
 type Codec = ProstCodec<Num, Num>;
 
+thread_local! {
+    /// How many `Watched` calls ended.
+    static ENDED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// How many messages `Tally` produced.
+    static PRODUCED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Counts a `Watched` call's end in `ENDED`.
+struct Ended;
+
+impl Drop for Ended {
+    fn drop(&mut self) {
+        ENDED.with(|ended| ended.set(ended.get() + 1));
+    }
+}
+
 /// `Echo` echoes; `Slow` echoes after 300 ms; `Late` reads its request
 /// only after 300 ms; `Count` streams
 /// `0..value`; `Fail` fails at once, unread; `FailLate` sends one message,
-/// then fails.
+/// then fails; `Watched` holds its call for a minute, `Tally` streams as
+/// `Count` does, both counting for the tests.
 struct Echo;
 
 impl NamedService for Echo {
@@ -77,6 +94,27 @@ impl Service for Echo {
                 grpc.unary(call, |req: Request<Num>| async move {
                     rt::sleep(Duration::from_millis(300)).await;
                     Ok(Response::new(req.into_inner()))
+                })
+                .await
+            }
+            "/test.Echo/Watched" => {
+                // Holds the call; `ENDED` counts its end.
+                let _ended = Ended;
+                grpc.unary(call, |req: Request<Num>| async move {
+                    rt::sleep(Duration::from_secs(60)).await;
+                    Ok(Response::new(req.into_inner()))
+                })
+                .await
+            }
+            "/test.Echo/Tally" => {
+                // As `Count`, and `PRODUCED` counts what it produced.
+                grpc.server_streaming(call, |req: Request<Num>| async move {
+                    let n = req.into_inner().value;
+                    let items = (0..n).map(|value| {
+                        PRODUCED.with(|produced| produced.set(produced.get() + 1));
+                        Ok(Num { value })
+                    });
+                    Ok(Response::new(futures_util::stream::iter(items)))
                 })
                 .await
             }

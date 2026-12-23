@@ -25,11 +25,23 @@ fn an_idle_connection_times_out() {
 fn a_client_gone_mid_body_ends_the_call() {
     rt::test(|| async {
         let server = start_web().await;
+        let ended = ENDED.with(std::cell::Cell::get);
         let mut h1 = H1::connect(server.addr).await;
-        let mut request = web_head("/test.Echo/Echo", 100, "");
+        let mut request = web_head("/test.Echo/Watched", 100, "");
         request.extend_from_slice(b"\x00\x00");
         h1.send(&request).await;
+        rt::sleep(Duration::from_millis(50)).await;
+        assert_eq!(ENDED.with(std::cell::Cell::get), ended, "the call runs");
         drop(h1);
+        // The call ends at once, though it would hold a minute.
+        let start = rt::now();
+        while ENDED.with(std::cell::Cell::get) == ended {
+            assert!(
+                start.elapsed() < Duration::from_secs(2),
+                "the call never ended"
+            );
+            rt::sleep(Duration::from_millis(10)).await;
+        }
         // The server is still well.
         let mut h1 = H1::connect(server.addr).await;
         h1.send(&web_request(
@@ -158,7 +170,13 @@ fn a_body_the_call_leaves_unread_is_read_past() {
             }
             sent += chunk.len();
         }
-        assert!(h1.closed().await || sent < big);
+        // Whether the writes went through or stopped, the server closed.
+        assert!(
+            rt::timeout(Duration::from_secs(5), h1.closed())
+                .await
+                .expect("the server closes"),
+            "sent {sent}"
+        );
         server.stop.fire();
     });
 }
@@ -181,6 +199,27 @@ fn a_slow_reader_holds_the_response_back() {
         let web = parse_web(&h1.response().await.body, false);
         assert_eq!(web.messages.len(), n as usize);
         assert_eq!(web.trailer("grpc-status"), Some("0"));
+
+        // Far more than the sockets hold: while the client doesn't read,
+        // the server stops producing, about 64 KiB queued plus hyper's
+        // buffer past what the sockets took.
+        let n = 4_000_000;
+        let mut h1 = H1::connect(server.addr).await;
+        let before = PRODUCED.with(std::cell::Cell::get);
+        h1.send(&web_request(
+            "/test.Echo/Tally",
+            "application/grpc-web",
+            &web_body(n, false),
+            "",
+        ))
+        .await;
+        rt::sleep(Duration::from_millis(500)).await;
+        let first = PRODUCED.with(std::cell::Cell::get) - before;
+        rt::sleep(Duration::from_millis(500)).await;
+        let then = PRODUCED.with(std::cell::Cell::get) - before;
+        assert!(first > 0, "the call streams");
+        assert_eq!(then, first, "it went on producing for a client not reading");
+        assert!(first < n as usize, "{first} of {n}");
         server.stop.fire();
     });
 }
