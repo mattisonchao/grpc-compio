@@ -31,8 +31,9 @@ impl TestRecorder {
         std::mem::take(&mut *self.records.lock().expect("not poisoned"))
     }
 
-    /// The sum of the values recorded for `name` (the last value, for a
-    /// gauge, per label set: see [`gauges`](Self::gauges)), without taking.
+    /// The sum of every value recorded for `name`, without taking. For a
+    /// gauge that adds up each recording too, not only the last one; read
+    /// those with [`of`](Self::of).
     pub fn sum(&self, name: &str) -> f64 {
         self.records
             .lock()
