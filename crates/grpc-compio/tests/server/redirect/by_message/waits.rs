@@ -297,3 +297,27 @@ fn a_read_without_a_deadline_gives_its_place_back_in_time() {
         cluster.stop().await;
     });
 }
+
+fn no_handshake_limit(server: Server) -> Server {
+    server.handshake_timeout(Duration::MAX)
+}
+
+#[test]
+fn a_read_may_wait_as_long_as_the_server_lets_it() {
+    rt::test(|| async {
+        let cluster = cluster(2, no_handshake_limit).await;
+        let mut send = connect(cluster.addrs[0]).await;
+        // No deadline, and the server waits without bound: the message that
+        // comes later is read, and the call served.
+        let (response, mut body) = send
+            .send_request(request("/test.Shard/Where", &[]), false)
+            .unwrap();
+        rt::sleep(Duration::from_millis(50)).await;
+        body.send_data(framed_msg(&msg(1)), true).unwrap();
+        let answer = rt::timeout(Duration::from_secs(5), read_answer(response))
+            .await
+            .expect("the call is served");
+        assert_eq!(code_of(&answer), Some(0));
+        cluster.stop().await;
+    });
+}

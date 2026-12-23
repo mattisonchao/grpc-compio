@@ -85,7 +85,7 @@ impl SlotRoutes {
         let wait = match deadline {
             Some(at) => (at, Status::deadline_exceeded("deadline exceeded")),
             None => (
-                rt::now() + self.read_wait,
+                crate::util::later(rt::now(), self.read_wait),
                 Status::cancelled("no request message within the server's handshake timeout"),
             ),
         };
