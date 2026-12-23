@@ -121,18 +121,34 @@ fn two_http3_servers_keep_datagrams_apart() {
 fn http3_serves_on_the_port_of_an_own_listener() {
     let pki = certs::Pki::new();
     rt::block_on(async {
-        let (sender, bound) = std::sync::mpsc::channel();
-        let tls = pki.server();
-        let slot = Slot::new("h3")
-            .add_server(move |_slot| async move {
-                let listener = Listener::bind(any(), ListenerOptions::new()).await?;
-                sender.send(listener.local_addr()?)?;
-                let server = Server::builder().listener(listener).http3(true);
-                Ok(server.tls_config(tls)?.add_service(Named("own".to_owned())))
-            })
-            .serve();
-        slot.ready().await.unwrap();
-        let addr = bound.recv().unwrap();
+        // The listener's port is the system's choice for TCP only: its UDP
+        // twin, which HTTP/3 then binds, may be another socket's (a QUIC
+        // client's, say), and with a listener of its own the server can't
+        // move to another port. Then it fails to start, and the test picks
+        // again.
+        let mut clashes = 0;
+        let (slot, addr) = loop {
+            let (sender, bound) = std::sync::mpsc::channel();
+            let tls = pki.server();
+            let slot = Slot::new("h3")
+                .add_server(move |_slot| async move {
+                    let listener = Listener::bind(any(), ListenerOptions::new()).await?;
+                    sender.send(listener.local_addr()?)?;
+                    let server = Server::builder().listener(listener).http3(true);
+                    Ok(server.tls_config(tls)?.add_service(Named("own".to_owned())))
+                })
+                .serve();
+            match slot.ready().await {
+                Ok(()) => break (slot, bound.recv().unwrap()),
+                Err(Error::Bind { source, .. })
+                    if source.kind() == std::io::ErrorKind::AddrInUse && clashes < 100 =>
+                {
+                    clashes += 1;
+                    assert!(slot.await.is_err(), "it failed to start");
+                }
+                Err(e) => panic!("the slot didn't start: {e}"),
+            }
+        };
         for http3 in [true, false] {
             assert_eq!(ask(addr, &pki, http3).await.0, "own");
         }
