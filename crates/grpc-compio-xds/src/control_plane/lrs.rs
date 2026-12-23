@@ -150,6 +150,10 @@ impl Service for LrsServer {
         self.inner.call_type(method)
     }
 
+    fn is_idempotent(&self, method: &str) -> bool {
+        self.inner.is_idempotent(method)
+    }
+
     fn request_settings(&self) -> RequestSettings {
         self.inner.request_settings()
     }

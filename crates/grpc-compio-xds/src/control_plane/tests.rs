@@ -21,9 +21,11 @@ use crate::lb::{self, LoadStore};
 use crate::lrs::LrsClient;
 use crate::pb::envoy::service::discovery::v3::DiscoveryRequest;
 use crate::pb::envoy::service::discovery::v3::aggregated_discovery_service_client::AggregatedDiscoveryServiceClient;
+use crate::pb::envoy::service::discovery::v3::aggregated_discovery_service_server::AggregatedDiscoveryServiceServer;
+use crate::pb::envoy::service::load_stats::v3::load_reporting_service_server::LoadReportingServiceServer;
 use crate::resolver::XdsResolver;
 use crate::resource::ResourceType;
-use crate::testing::{Queue, WAIT, client_builder};
+use crate::testing::{FakeAds, FakeLrs, Queue, WAIT, client_builder};
 use futures_core::Stream as _;
 
 /// The items of a queue, as a request stream.
@@ -110,6 +112,23 @@ fn ads_and_lrs_servers_serve_an_xds_channel() {
         assert_eq!(
             format!("{:?}", grpc_compio::server::Service::request_settings(&lrs)),
             default
+        );
+        // HTTP/3 0-RTT gets the generated servers' answer on idempotency.
+        let generated_ads = AggregatedDiscoveryServiceServer::new(FakeAds::default());
+        for method in [
+            "/envoy.service.discovery.v3.AggregatedDiscoveryService/StreamAggregatedResources",
+            "/envoy.service.discovery.v3.AggregatedDiscoveryService/DeltaAggregatedResources",
+        ] {
+            assert_eq!(
+                grpc_compio::server::Service::is_idempotent(&ads, method),
+                grpc_compio::server::Service::is_idempotent(&generated_ads, method),
+            );
+        }
+        let generated_lrs = LoadReportingServiceServer::new(FakeLrs::default());
+        let method = "/envoy.service.load_stats.v3.LoadReportingService/StreamLoadStats";
+        assert_eq!(
+            grpc_compio::server::Service::is_idempotent(&lrs, method),
+            grpc_compio::server::Service::is_idempotent(&generated_lrs, method),
         );
         let (cp, cp_stop, cp_serving) =
             serve(Server::builder().add_service(ads).add_service(lrs)).await;
