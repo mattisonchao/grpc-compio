@@ -12,6 +12,7 @@ mod by_message;
 mod certs;
 mod chaos;
 mod cluster;
+mod discovery;
 mod endpoints;
 mod example_kv;
 mod fault;
