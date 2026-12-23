@@ -93,6 +93,12 @@ pub enum Route {
     /// as if nothing had happened, on whichever slot runs the call. For a
     /// stream, the first message routes the whole stream.
     ///
+    /// When the placement then names another server
+    /// ([`Lookup::Remote`](super::Lookup::Remote)), the call is redirected
+    /// there unrun: the first message was read only to route it, the
+    /// handler never ran and nothing past that message was read, so the
+    /// client may still resend the call, whatever the method.
+    ///
     /// A [`SlotAwareChannel`](crate::client::SlotAwareChannel) reads it as
     /// no key: the call goes on its ordinary connection, and the server
     /// routes it by its message.
