@@ -378,3 +378,55 @@ fn a_slot_that_never_answers_is_given_up_on() {
     stop_tx.send(()).unwrap();
     owner.join().unwrap();
 }
+
+// A scope's pump runs on its owning slot, and readers ask from any thread:
+// each wakes the other from its own thread. Through the wake gate, the
+// woken task is woken from its own thread, never through compio's bounded
+// queue from the other.
+
+#[test]
+fn a_reader_on_another_thread_wakes_the_pump_through_the_gate() {
+    rt::test(|| async {
+        let mailbox = std::sync::Arc::new(node::Mailbox::default());
+        let (woken_on, waker) = crate::test_support::WokenOn::waker();
+        assert!(
+            mailbox
+                .poll_asks(&mut std::task::Context::from_waker(&waker))
+                .is_pending()
+        );
+        let reader = mailbox.clone();
+        std::thread::spawn(move || reader.ask(vec![1]))
+            .join()
+            .expect("the reader ran");
+        assert_eq!(
+            woken_on.thread().await,
+            Some(std::thread::current().id()),
+            "woken from the reader's thread, through compio's queue",
+        );
+    });
+}
+
+#[test]
+fn the_pump_on_another_thread_wakes_the_reader_through_the_gate() {
+    rt::test(|| async {
+        let mailbox = node::Mailbox::default();
+        let reply = mailbox.ask(vec![1]);
+        let mut waiting = std::pin::pin!(reply.wait());
+        let (woken_on, waker) = crate::test_support::WokenOn::waker();
+        assert!(
+            waiting
+                .as_mut()
+                .poll(&mut std::task::Context::from_waker(&waker))
+                .is_pending()
+        );
+        let pump = reply.clone();
+        std::thread::spawn(move || pump.fill(std::collections::HashMap::new()))
+            .join()
+            .expect("the pump ran");
+        assert_eq!(
+            woken_on.thread().await,
+            Some(std::thread::current().id()),
+            "woken from the pump's thread, through compio's queue",
+        );
+    });
+}

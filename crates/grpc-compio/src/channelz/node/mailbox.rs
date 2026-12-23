@@ -16,7 +16,9 @@ pub(in crate::channelz) struct Ask {
 #[derive(Default)]
 pub(in crate::channelz) struct MailboxState {
     pub(in crate::channelz) asks: Vec<Ask>,
-    pub(in crate::channelz) pump: Option<Waker>,
+    /// The pump task on the owning slot, woken by readers on any thread:
+    /// through the wake gate, kept while the task stays the same.
+    pub(in crate::channelz) pump: Option<rt::RemoteWaker>,
     pub(in crate::channelz) closed: bool,
 }
 
@@ -43,7 +45,7 @@ impl Mailbox {
             ids,
             reply: reply.clone(),
         });
-        let pump = state.pump.take();
+        let pump = state.pump.as_ref().map(|pump| pump.waker().clone());
         drop(state);
         if let Some(pump) = pump {
             pump.wake();
@@ -57,7 +59,7 @@ impl Mailbox {
         let mut state = self.lock();
         state.closed = true;
         let asks = std::mem::take(&mut state.asks);
-        let pump = state.pump.take();
+        let pump = state.pump.take().map(|pump| pump.waker().clone());
         drop(state);
         for ask in asks {
             ask.reply.fill(HashMap::new());
@@ -74,7 +76,7 @@ impl Mailbox {
             return Poll::Ready(None);
         }
         if state.asks.is_empty() {
-            state.pump = Some(cx.waker().clone());
+            rt::RemoteWaker::store(&mut state.pump, cx.waker());
             return Poll::Pending;
         }
         Poll::Ready(Some(std::mem::take(&mut state.asks)))
@@ -84,6 +86,8 @@ impl Mailbox {
 #[derive(Default)]
 pub(in crate::channelz) struct ReplyState {
     pub(in crate::channelz) answer: Option<HashMap<u64, Stats>>,
+    /// The reader waiting for the answer, woken from the owning slot:
+    /// through the wake gate.
     pub(in crate::channelz) waker: Option<Waker>,
 }
 
@@ -109,7 +113,7 @@ impl Reply {
             match state.answer.take() {
                 Some(answer) => Poll::Ready(answer),
                 None => {
-                    state.waker = Some(cx.waker().clone());
+                    state.waker = Some(rt::remote_waker(cx.waker()));
                     Poll::Pending
                 }
             }

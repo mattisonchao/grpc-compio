@@ -19,8 +19,6 @@ pub(crate) fn keep_a_second_dispatcher() {
 
 /// A waker that records the thread that woke it: a task woken from another
 /// slot through the wake gate is woken from its own thread.
-// Used by the server's tests only, so far.
-#[cfg_attr(not(feature = "server"), allow(dead_code))]
 #[derive(Default)]
 pub(crate) struct WokenOn(std::sync::Mutex<Option<std::thread::ThreadId>>);
 
@@ -34,7 +32,6 @@ impl std::task::Wake for WokenOn {
     }
 }
 
-#[cfg_attr(not(feature = "server"), allow(dead_code))]
 impl WokenOn {
     /// A new one, and the waker that records into it.
     pub(crate) fn waker() -> (std::sync::Arc<Self>, std::task::Waker) {
