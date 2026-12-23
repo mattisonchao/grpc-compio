@@ -6,14 +6,12 @@
 //! maps schemes to resolvers.
 
 use crate::util::later;
-use std::cell::RefCell;
 use std::fmt;
-use std::future::{Future, poll_fn};
+use std::future::Future;
 #[cfg(feature = "dns-records")]
 use std::net::IpAddr;
 use std::net::SocketAddr;
 use std::rc::Rc;
-use std::task::{Poll, Waker};
 use std::time::{Duration, Instant};
 
 use super::config_selector::ConfigSelector;
@@ -24,10 +22,12 @@ use crate::{Status, rt};
 mod dns;
 #[cfg(feature = "dns-records")]
 pub(crate) mod dns_records;
+#[cfg(any(test, feature = "test-util"))]
 mod manual;
 pub(super) mod update;
 
 pub use self::dns::*;
+#[cfg(any(test, feature = "test-util"))]
 pub use self::manual::*;
 pub(crate) use self::update::{NameResolver, ResolvedEndpoint, ResolverUpdate};
 

@@ -1,6 +1,10 @@
+use std::cell::RefCell;
+use std::future::poll_fn;
+use std::task::{Poll, Waker};
+
 use super::*;
 
-/// A resolver fed by hand: a test (or the application) pushes address lists
+/// A resolver fed by hand, for tests (the `test-util` feature): a test pushes address lists
 /// and errors, and the channel reacts as it would to any resolver.
 ///
 /// Clones share one resolver: give one clone to

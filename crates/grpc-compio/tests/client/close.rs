@@ -7,10 +7,10 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::Duration;
 
+use crate::common::manual::ManualResolver;
 use bytes::Bytes;
 use grpc_compio::ConnectivityState;
 use grpc_compio::client::lb::Policy;
-use grpc_compio::client::resolver::ManualResolver;
 use grpc_compio::client::{Channel, ClientStream, Endpoint, GrpcService};
 use grpc_compio::server::Call;
 use grpc_compio::server::Server;

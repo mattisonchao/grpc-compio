@@ -10,10 +10,11 @@ use std::pin::{Pin, pin};
 use std::task::Poll;
 use std::time::Duration;
 
+use common::manual::ManualResolver;
 use common::{Refusing, Trigger};
 use grpc_compio::ConnectivityState;
 use grpc_compio::client::lb::{Backend, PickInfo, Picker, Policy};
-use grpc_compio::client::resolver::{ManualResolver, StaticResolver};
+use grpc_compio::client::resolver::StaticResolver;
 use grpc_compio::client::{Change, Channel, Endpoint, Grpc as Client, SendError};
 use grpc_compio::codec::ProstCodec;
 use grpc_compio::metadata::MetadataValue;

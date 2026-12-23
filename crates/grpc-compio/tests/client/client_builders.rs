@@ -7,11 +7,12 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
+use crate::common::manual::ManualResolver;
 use bytes::Bytes;
 use grpc_compio::client::__internal::{CallConfig, ConfigSelector};
 use grpc_compio::client::__internal::{NameResolver, ResolvedEndpoint, ResolverUpdate};
 use grpc_compio::client::lb::Policy;
-use grpc_compio::client::resolver::{DnsResolver, ManualResolver, StaticResolver};
+use grpc_compio::client::resolver::{DnsResolver, StaticResolver};
 use grpc_compio::client::{
     Channel, ConnectTarget, Endpoint, GrpcService, SlotAwareChannel, TcpConnector,
 };

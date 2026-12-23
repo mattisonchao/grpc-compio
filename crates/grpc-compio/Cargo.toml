@@ -61,6 +61,9 @@ http3 = ["tls", "compio/h3", "compio/ring", "compio-dst/h3", "compio-dst/ring", 
 # beside gRPC), and Server::accept_http1 for requests an HttpAdapter
 # translates, such as grpc-web from browsers. Off by default.
 http1 = ["server", "dep:hyper", "dep:http-body"]
+# Helpers for tests: client::resolver::ManualResolver, a resolver fed by
+# hand. Not covered by semver.
+test-util = ["client"]
 
 [dependencies]
 base64.workspace = true

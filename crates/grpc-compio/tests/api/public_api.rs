@@ -41,6 +41,7 @@ use grpc_compio::client::lb::Policy as _;
 #[cfg(feature = "client")]
 use grpc_compio::client::resolver::DnsResolver as _;
 #[cfg(feature = "client")]
+#[cfg(feature = "test-util")]
 use grpc_compio::client::resolver::ManualResolver as _;
 #[cfg(feature = "client")]
 use grpc_compio::client::resolver::Resolver as _;

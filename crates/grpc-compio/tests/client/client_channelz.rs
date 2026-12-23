@@ -4,10 +4,10 @@
 
 use std::time::Duration;
 
+use crate::common::manual::ManualResolver;
 use bytes::Bytes;
 use grpc_compio::channelz::{ChannelInfo, Channelz, Severity};
 use grpc_compio::client::lb::Policy;
-use grpc_compio::client::resolver::ManualResolver;
 use grpc_compio::client::{Channel, Endpoint, GrpcService};
 use grpc_compio::server::{Call, Server};
 use grpc_compio::{Code, ConnectivityState, Request, Status, rt};
