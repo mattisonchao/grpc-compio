@@ -33,6 +33,10 @@ struct Probe {
 
 impl CallCredentials for Probe {
     async fn metadata(&self, info: &CredentialsRequest<'_>) -> Result<MetadataMap, Status> {
+        // The 0.12 name still answers.
+        #[allow(deprecated)]
+        let old = info.security_level();
+        assert_eq!(old, info.protection());
         self.seen.lock().unwrap().push(format!(
             "{} {} {:?}",
             info.service_url(),

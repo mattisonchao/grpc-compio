@@ -73,7 +73,7 @@ impl Target {
                 .map(ToString::to_string)
                 .unwrap_or_default(),
             Target::Endpoint(i) => format!("endpoint-{i}"),
-            Target::Given(given) => given.endpoint().uri().to_string(), // coverage: unreachable (balance_channel balances with round_robin)
+            Target::Given(given) => given.endpoint().uri().to_string(),
         }
     }
 
@@ -91,3 +91,6 @@ impl Target {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

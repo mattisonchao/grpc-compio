@@ -30,6 +30,9 @@ fn the_context_says_what_the_handshake_found() {
     assert_eq!(context.application_protocol(), "grpc");
     assert_eq!(context.record_protocol(), "ALTSRP_GCM_AES128");
     assert_eq!(context.protection(), Protection::Privacy);
+    #[allow(deprecated)]
+    let old = context.security_level();
+    assert_eq!(old, Protection::Privacy);
     assert_eq!(
         context.peer_service_account(),
         "peer@example.iam.gserviceaccount.com"

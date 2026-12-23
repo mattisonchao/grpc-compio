@@ -153,3 +153,23 @@ fn a_balanced_list_names_each_call_by_its_override() {
         b.shutdown().await;
     });
 }
+
+#[test]
+fn an_origin_without_an_authority_changes_nothing_and_the_old_name_still_works() {
+    rt::test(|| async {
+        let server = start(Who, Server::builder()).await;
+        let plain = Endpoint::from_shared(format!("http://{}", server.addr)).unwrap();
+        // A URI with a path only has no authority to take.
+        let unchanged = plain.clone().origin("/only/a/path".parse().unwrap());
+        let client = Client::new(unchanged.connect_lazy());
+        assert_eq!(seen(&client, None).await, server.addr.to_string());
+        drop(client);
+        // The 0.12 name sets the authority as `origin` does.
+        #[allow(deprecated)]
+        let old = plain.authority("old.example".parse().unwrap());
+        let client = Client::new(old.connect_lazy());
+        assert_eq!(seen(&client, None).await, "old.example");
+        drop(client);
+        server.shutdown().await;
+    });
+}

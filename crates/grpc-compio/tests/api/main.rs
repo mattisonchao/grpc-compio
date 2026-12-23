@@ -14,6 +14,7 @@ mod codegen;
 mod common;
 #[cfg(all(feature = "client", feature = "server"))]
 mod custom_codec;
+mod deprecated;
 mod metadata;
 mod metadata_api;
 mod placement;
