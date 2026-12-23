@@ -41,7 +41,7 @@ given: the app picks the OpenTelemetry SDK and the exporter. For Prometheus,
 use the official
 [`opentelemetry-prometheus`](https://docs.rs/opentelemetry-prometheus)
 exporter behind a small `/metrics` HTTP service, and register
-`HistogramCollector` (the `prometheus-histograms` feature) in its registry for
+`HistogramCollector` (the `prometheus` feature) in its registry for
 the histograms.
 
 Tracing ([A72](https://github.com/grpc/proposal/blob/master/A72-open-telemetry-tracing.md)):

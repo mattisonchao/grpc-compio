@@ -184,7 +184,7 @@ jobs:
       - run: just msrv-check-1-99
       - run: rustc --version && rustc --version | grep -q "^rustc 1\.99\."
 
-  # grpc-compio-otel's histograms and its `prometheus-histograms` feature
+  # grpc-compio-otel's histograms and its `prometheus` feature
   # need an OpenTelemetry SDK with MetricProducer (opentelemetry-rust#3802,
   # unreleased): tests/otel-histograms is a workspace of its own that patches
   # the SDK, so the main workspace never builds against the patch.

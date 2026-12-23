@@ -76,7 +76,7 @@ opentelemetry_sdk = { version = "0.33", default-features = false }
 opentelemetry-appender-tracing = { version = "0.33", default-features = false }
 percent-encoding = "2"
 prettyplease = "0.3.0"
-# grpc-compio-otel's `prometheus-histograms` feature: a collector of its own.
+# grpc-compio-otel's `prometheus` feature: a collector of its own.
 prometheus = { version = "0.14", default-features = false }
 proc-macro2 = "1.0.95"
 prost = "0.14"

@@ -24,7 +24,7 @@ publish = false
 bytes = "1"
 futures-util = { version = "0.3", default-features = false, features = ["std", "alloc"] }
 grpc-compio = { path = "../../crates/grpc-compio", features = ["default", "gzip"] }
-grpc-compio-otel = { path = "../../crates/grpc-compio-otel", features = ["prometheus-histograms"] }
+grpc-compio-otel = { path = "../../crates/grpc-compio-otel", features = ["prometheus"] }
 h2 = "0.4.21"
 http = "1"
 nanometer = { version = "0.2", features = ["sdk"] }

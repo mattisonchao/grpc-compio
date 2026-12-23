@@ -14,7 +14,7 @@ set -euo pipefail
 
 # Features that need the SDK with `MetricProducer` (opentelemetry-rust#3802,
 # not yet released): `crate/feature`, one per entry.
-patched_sdk=(grpc-compio-otel/prometheus-histograms)
+patched_sdk=(grpc-compio-otel/prometheus)
 
 if [ "${1:-}" = --patched-crates ]; then
     printf '%s\n' "${patched_sdk[@]%%/*}" | sort -u

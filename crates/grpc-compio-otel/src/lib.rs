@@ -37,7 +37,7 @@
 //! ```
 //!
 //! `opentelemetry-prometheus` reads no producer: an app that serves
-//! Prometheus registers [`HistogramCollector`] (the `prometheus-histograms`
+//! Prometheus registers [`HistogramCollector`] (the `prometheus`
 //! feature, which also needs the patched SDK) in the exporter's registry.
 //!
 //! The crate needs Rust 1.99 and `opentelemetry` 0.33.1 exactly, as
@@ -106,7 +106,7 @@
 
 mod attributes;
 mod client;
-#[cfg(feature = "prometheus-histograms")]
+#[cfg(feature = "prometheus")]
 mod collector;
 mod metrics;
 mod observer;
@@ -115,8 +115,8 @@ mod propagator;
 mod series;
 mod server;
 
-#[cfg(feature = "prometheus-histograms")]
-#[cfg_attr(docsrs, doc(cfg(feature = "prometheus-histograms")))]
+#[cfg(feature = "prometheus")]
+#[cfg_attr(docsrs, doc(cfg(feature = "prometheus")))]
 pub use self::collector::HistogramCollector;
 pub use self::metrics::{OtelMetrics, OtelMetricsBuilder};
 pub use self::observer::{OtelObserver, OtelSpan};

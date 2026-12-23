@@ -12,7 +12,7 @@ keywords = ["grpc", "opentelemetry", "metrics", "compio"]
 categories.workspace = true
 
 [package.metadata.docs.rs]
-# Every feature but `prometheus-histograms`, which needs the patched
+# Every feature but `prometheus`, which needs the patched
 # OpenTelemetry SDK (scripts/dev/features.sh).
 features = []
 rustdoc-args = ["--cfg", "docsrs"]
@@ -24,7 +24,7 @@ rustdoc-args = ["--cfg", "docsrs"]
 # with `MetricProducer` (opentelemetry-rust#3802): the app patches the SDK and
 # turns on its `experimental_metrics_producer` feature, or this doesn't
 # compile. The crate docs show the `[patch.crates-io]` lines.
-prometheus-histograms = ["nanometer/sdk", "dep:opentelemetry_sdk", "dep:prometheus"]
+prometheus = ["nanometer/sdk", "dep:opentelemetry_sdk", "dep:prometheus"]
 
 [dependencies]
 grpc-compio = { workspace = true, features = ["client", "server"] }

@@ -1,5 +1,5 @@
 //! [`HistogramCollector`]: nanometer's histograms as Prometheus families
-//! (the `prometheus-histograms` feature).
+//! (the `prometheus` feature).
 
 use nanometer::Producer;
 use opentelemetry::KeyValue;
