@@ -14,11 +14,17 @@
 //! [`AcceptGate`] polls the accept with a waker of its own, and polls it
 //! again only once compio-quic has fired that waker; until then a poll only
 //! records the task to wake. compio-quic then holds at most one of the
-//! gate's wakers at a time.
+//! gate's wakers at a time. [`GatedConnection`] is a connection with its
+//! accepts gated, for h3.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::task::{Context, Poll, Wake, Waker};
+
+use bytes::Buf;
+use compio::quic::Connection;
+use compio::quic::h3::error::Code;
+use compio::quic::h3::quic::{self, ConnectionErrorIncoming, StreamErrorIncoming};
 
 /// One accept, polled again only after compio-quic has woken it.
 #[derive(Default)]
@@ -94,6 +100,76 @@ impl AcceptGate {
     #[cfg(test)]
     pub(crate) fn queued(&self) -> usize {
         Arc::strong_count(&self.waker) - 1
+    }
+}
+
+/// A compio-quic connection for h3 with its accepts gated: it otherwise
+/// does what compio-quic's own h3 glue does.
+pub(crate) struct GatedConnection {
+    connection: Connection,
+    recv: AcceptGate,
+    bidi: AcceptGate,
+}
+
+impl GatedConnection {
+    pub(crate) fn new(connection: Connection) -> Self {
+        GatedConnection {
+            connection,
+            recv: AcceptGate::default(),
+            bidi: AcceptGate::default(),
+        }
+    }
+}
+
+impl<B: Buf> quic::OpenStreams<B> for GatedConnection {
+    type BidiStream = compio::quic::h3::BidiStream<B>;
+    type SendStream = compio::quic::h3::SendStream<B>;
+
+    fn poll_open_bidi(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Poll<Result<Self::BidiStream, StreamErrorIncoming>> {
+        quic::OpenStreams::<B>::poll_open_bidi(&mut self.connection, cx)
+    }
+
+    fn poll_open_send(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Poll<Result<Self::SendStream, StreamErrorIncoming>> {
+        quic::OpenStreams::<B>::poll_open_send(&mut self.connection, cx)
+    }
+
+    fn close(&mut self, code: Code, reason: &[u8]) {
+        quic::OpenStreams::<B>::close(&mut self.connection, code, reason);
+    }
+}
+
+impl<B: Buf> quic::Connection<B> for GatedConnection {
+    type RecvStream = compio::quic::RecvStream;
+    type OpenStreams = compio::quic::h3::OpenStreams;
+
+    fn poll_accept_recv(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Poll<Result<Self::RecvStream, ConnectionErrorIncoming>> {
+        let connection = &mut self.connection;
+        self.recv.poll(cx, |cx| {
+            quic::Connection::<B>::poll_accept_recv(connection, cx)
+        })
+    }
+
+    fn poll_accept_bidi(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Poll<Result<Self::BidiStream, ConnectionErrorIncoming>> {
+        let connection = &mut self.connection;
+        self.bidi.poll(cx, |cx| {
+            quic::Connection::<B>::poll_accept_bidi(connection, cx)
+        })
+    }
+
+    fn opener(&self) -> Self::OpenStreams {
+        quic::Connection::<B>::opener(&self.connection)
     }
 }
 
