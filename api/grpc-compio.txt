@@ -2610,6 +2610,21 @@ impl core::fmt::Debug for grpc_compio::server::HandlerPanics
 pub fn grpc_compio::server::HandlerPanics::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl core::marker::Copy for grpc_compio::server::HandlerPanics
 impl core::marker::StructuralPartialEq for grpc_compio::server::HandlerPanics
+#[non_exhaustive] pub enum grpc_compio::server::MailErrorKind
+pub grpc_compio::server::MailErrorKind::Full
+pub grpc_compio::server::MailErrorKind::NoBridge
+pub grpc_compio::server::MailErrorKind::NoSlot
+pub grpc_compio::server::MailErrorKind::NotStarted
+pub grpc_compio::server::MailErrorKind::Stopped
+impl core::clone::Clone for grpc_compio::server::MailErrorKind
+pub fn grpc_compio::server::MailErrorKind::clone(&self) -> Self
+impl core::cmp::Eq for grpc_compio::server::MailErrorKind
+impl core::cmp::PartialEq for grpc_compio::server::MailErrorKind
+pub fn grpc_compio::server::MailErrorKind::eq(&self, &Self) -> bool
+impl core::fmt::Debug for grpc_compio::server::MailErrorKind
+pub fn grpc_compio::server::MailErrorKind::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for grpc_compio::server::MailErrorKind
+impl core::marker::StructuralPartialEq for grpc_compio::server::MailErrorKind
 pub struct grpc_compio::server::Accepted
 impl grpc_compio::server::Accepted
 pub fn grpc_compio::server::Accepted::from_std(std::net::tcp::TcpStream) -> core::io::error::Result<Self>
@@ -2776,6 +2791,7 @@ pub struct grpc_compio::server::MailError<T>
 impl<T> grpc_compio::server::MailError<T>
 pub fn grpc_compio::server::MailError<T>::into_message(self) -> T
 pub fn grpc_compio::server::MailError<T>::is_full(&self) -> bool
+pub fn grpc_compio::server::MailError<T>::kind(&self) -> grpc_compio::server::MailErrorKind
 impl<T> core::error::Error for grpc_compio::server::MailError<T>
 impl<T> core::fmt::Debug for grpc_compio::server::MailError<T>
 pub fn grpc_compio::server::MailError<T>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
@@ -3043,8 +3059,10 @@ impl<F: core::ops::function::Fn(&grpc_compio::server::IncomingConnection) -> grp
 pub fn F::admit(&self, &grpc_compio::server::IncomingConnection) -> grpc_compio::server::Admission
 pub trait grpc_compio::server::HttpAdapter: 'static
 pub fn grpc_compio::server::HttpAdapter::adapt(&self, &mut http::request::Parts) -> grpc_compio::server::Adapt
-pub trait grpc_compio::server::IntoMailbox<M, Kind>
-pub trait grpc_compio::server::IntoServer<Kind>
+pub trait grpc_compio::server::IntoMailbox<M, Kind>: grpc_compio::server::slots::into::sealed::MakesMailbox<M, Kind>
+impl<T: grpc_compio::server::slots::into::sealed::MakesMailbox<M, Kind>, M, Kind> grpc_compio::server::IntoMailbox<M, Kind> for T
+pub trait grpc_compio::server::IntoServer<Kind>: grpc_compio::server::slots::into::sealed::MakesServer<Kind>
+impl<T: grpc_compio::server::slots::into::sealed::MakesServer<Kind>, Kind> grpc_compio::server::IntoServer<Kind> for T
 pub trait grpc_compio::server::Mailbox: core::marker::Sized + 'static
 pub type grpc_compio::server::Mailbox::Message: core::marker::Send + 'static
 pub fn grpc_compio::server::Mailbox::on_message(&self, &grpc_compio::server::SlotContext<Self>, Self::Message) -> impl core::future::future::Future<Output = ()>
@@ -3260,6 +3278,21 @@ impl core::fmt::Debug for grpc_compio::server::HandlerPanics
 pub fn grpc_compio::server::HandlerPanics::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl core::marker::Copy for grpc_compio::server::HandlerPanics
 impl core::marker::StructuralPartialEq for grpc_compio::server::HandlerPanics
+#[non_exhaustive] pub enum grpc_compio::transport::server::MailErrorKind
+pub grpc_compio::transport::server::MailErrorKind::Full
+pub grpc_compio::transport::server::MailErrorKind::NoBridge
+pub grpc_compio::transport::server::MailErrorKind::NoSlot
+pub grpc_compio::transport::server::MailErrorKind::NotStarted
+pub grpc_compio::transport::server::MailErrorKind::Stopped
+impl core::clone::Clone for grpc_compio::server::MailErrorKind
+pub fn grpc_compio::server::MailErrorKind::clone(&self) -> Self
+impl core::cmp::Eq for grpc_compio::server::MailErrorKind
+impl core::cmp::PartialEq for grpc_compio::server::MailErrorKind
+pub fn grpc_compio::server::MailErrorKind::eq(&self, &Self) -> bool
+impl core::fmt::Debug for grpc_compio::server::MailErrorKind
+pub fn grpc_compio::server::MailErrorKind::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for grpc_compio::server::MailErrorKind
+impl core::marker::StructuralPartialEq for grpc_compio::server::MailErrorKind
 pub struct grpc_compio::transport::server::Accepted
 impl grpc_compio::server::Accepted
 pub fn grpc_compio::server::Accepted::from_std(std::net::tcp::TcpStream) -> core::io::error::Result<Self>
@@ -3426,6 +3459,7 @@ pub struct grpc_compio::transport::server::MailError<T>
 impl<T> grpc_compio::server::MailError<T>
 pub fn grpc_compio::server::MailError<T>::into_message(self) -> T
 pub fn grpc_compio::server::MailError<T>::is_full(&self) -> bool
+pub fn grpc_compio::server::MailError<T>::kind(&self) -> grpc_compio::server::MailErrorKind
 impl<T> core::error::Error for grpc_compio::server::MailError<T>
 impl<T> core::fmt::Debug for grpc_compio::server::MailError<T>
 pub fn grpc_compio::server::MailError<T>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
@@ -3693,8 +3727,10 @@ impl<F: core::ops::function::Fn(&grpc_compio::server::IncomingConnection) -> grp
 pub fn F::admit(&self, &grpc_compio::server::IncomingConnection) -> grpc_compio::server::Admission
 pub trait grpc_compio::transport::server::HttpAdapter: 'static
 pub fn grpc_compio::transport::server::HttpAdapter::adapt(&self, &mut http::request::Parts) -> grpc_compio::server::Adapt
-pub trait grpc_compio::transport::server::IntoMailbox<M, Kind>
-pub trait grpc_compio::transport::server::IntoServer<Kind>
+pub trait grpc_compio::transport::server::IntoMailbox<M, Kind>: grpc_compio::server::slots::into::sealed::MakesMailbox<M, Kind>
+impl<T: grpc_compio::server::slots::into::sealed::MakesMailbox<M, Kind>, M, Kind> grpc_compio::server::IntoMailbox<M, Kind> for T
+pub trait grpc_compio::transport::server::IntoServer<Kind>: grpc_compio::server::slots::into::sealed::MakesServer<Kind>
+impl<T: grpc_compio::server::slots::into::sealed::MakesServer<Kind>, Kind> grpc_compio::server::IntoServer<Kind> for T
 pub trait grpc_compio::transport::server::Mailbox: core::marker::Sized + 'static
 pub type grpc_compio::transport::server::Mailbox::Message: core::marker::Send + 'static
 pub fn grpc_compio::transport::server::Mailbox::on_message(&self, &grpc_compio::server::SlotContext<Self>, Self::Message) -> impl core::future::future::Future<Output = ()>
