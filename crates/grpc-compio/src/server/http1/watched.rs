@@ -1,6 +1,7 @@
 //! A connection's stream as hyper reads it, watched by the connection
 //! task: it reads ahead while a call runs, to see the client leave when
-//! hyper isn't reading.
+//! hyper isn't reading, and it can end the reads when the server shuts
+//! down.
 
 use std::cell::RefCell;
 use std::io;
@@ -26,6 +27,8 @@ struct Inner<I> {
     ahead: BytesMut,
     /// The client closed its side, or the stream failed.
     ended: bool,
+    /// Reads end here: hyper sees the stream's end.
+    cut: bool,
 }
 
 /// `io`, for hyper and for the connection task.
@@ -34,6 +37,7 @@ pub(crate) fn watched<I>(io: I) -> (Watched<I>, Lookout<I>) {
         io,
         ahead: BytesMut::new(),
         ended: false,
+        cut: false,
     }));
     (Watched(inner.clone()), Lookout(inner))
 }
@@ -47,7 +51,7 @@ impl<I: AsyncRead + Unpin> Lookout<I> {
             if inner.ended {
                 return Poll::Ready(());
             }
-            if inner.ahead.len() >= READ_AHEAD {
+            if inner.cut || inner.ahead.len() >= READ_AHEAD {
                 return Poll::Pending;
             }
             let mut chunk = [0u8; 4096];
@@ -68,6 +72,14 @@ impl<I: AsyncRead + Unpin> Lookout<I> {
     }
 }
 
+impl<I> Lookout<I> {
+    /// Ends the reads: hyper sees the end of the stream, after what it
+    /// already has.
+    pub(crate) fn cut(&self) {
+        self.0.borrow_mut().cut = true;
+    }
+}
+
 impl<I: AsyncRead + Unpin> AsyncRead for Watched<I> {
     fn poll_read(
         self: Pin<&mut Self>,
@@ -75,6 +87,9 @@ impl<I: AsyncRead + Unpin> AsyncRead for Watched<I> {
         buf: &mut ReadBuf<'_>,
     ) -> Poll<io::Result<()>> {
         let mut inner = self.0.borrow_mut();
+        if inner.cut {
+            return Poll::Ready(Ok(()));
+        }
         if !inner.ahead.is_empty() {
             let len = inner.ahead.len().min(buf.remaining());
             buf.put_slice(&inner.ahead[..len]);

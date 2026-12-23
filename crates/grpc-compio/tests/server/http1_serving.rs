@@ -209,10 +209,58 @@ fn a_shutdown_closes_an_idle_connection() {
         tcp.read_exact(&mut first).await.unwrap();
         assert_eq!(&first, b"HTTP/1.1 200");
         rt::sleep(Duration::from_millis(100)).await;
-        rt::timeout(Duration::from_secs(10), server.shutdown())
+        // The rest of the answer, then the close, promptly once the
+        // shutdown starts.
+        server.stop.fire();
+        let started = rt::now();
+        let mut rest = Vec::new();
+        rt::timeout(Duration::from_secs(5), tcp.read_to_end(&mut rest))
             .await
-            .expect("the shutdown returns");
-        // Give the connection a moment to see the shutdown.
+            .expect("the idle connection closes")
+            .unwrap();
+        assert!(
+            started.elapsed() < Duration::from_secs(1),
+            "{:?}",
+            started.elapsed()
+        );
+        rt::timeout(Duration::from_secs(5), server.serving)
+            .await
+            .expect("the shutdown returns")
+            .unwrap()
+            .unwrap();
+    });
+}
+
+/// A shutdown that starts while a request head is half sent closes the
+/// connection at once: the request isn't served, and a client trickling
+/// its head can't hold the shutdown for the handshake timeout.
+#[test]
+fn a_shutdown_closes_a_connection_with_half_a_head() {
+    rt::test(|| async {
+        let server = start(echo(), server()).await;
+        let mut tcp = rt::TcpStream::connect(server.addr).await.unwrap();
+        tcp.write_all(b"POST /e2e.Slot/echo HTTP/1.1\r\nhost:")
+            .await
+            .unwrap();
+        tcp.flush().await.unwrap();
         rt::sleep(Duration::from_millis(50)).await;
+        server.stop.fire();
+        let started = rt::now();
+        rt::sleep(Duration::from_millis(50)).await;
+        let rest = b" test\r\ncontent-type: application/grpc-web+test\r\ncontent-length: 0\r\n\r\n";
+        let _ = tcp.write_all(rest).await;
+        let _ = tcp.flush().await;
+        let mut answer = Vec::new();
+        let _ = rt::timeout(Duration::from_secs(5), tcp.read_to_end(&mut answer)).await;
+        assert!(answer.is_empty(), "{}", String::from_utf8_lossy(&answer));
+        // Closed at once; the server then lingers a moment for the client's
+        // end, as it does for every connection.
+        let took = started.elapsed();
+        assert!(took < Duration::from_millis(500), "{took:?}");
+        rt::timeout(Duration::from_secs(5), server.serving)
+            .await
+            .expect("the shutdown returns")
+            .unwrap()
+            .unwrap();
     });
 }

@@ -85,13 +85,19 @@ pub(crate) async fn serve<I>(
     let mut closing = false;
     let served = poll_fn(|cx| {
         if !closing && goaway.poll_fired(cx).is_ready() {
-            // Idle, it closes at once; a call in flight finishes first, and
-            // its response says `connection: close`.
+            // A call in flight finishes, and its response says
+            // `connection: close`; no other call starts. With none in
+            // flight, the connection closes at once, even with a head half
+            // read: hyper sees the reads end there.
             tracing::debug!(
                 reason = "the server is shutting down",
                 "HTTP/1.1 connection closing"
             );
             closing = true;
+            exchanges.close();
+            if !exchanges.in_flight() {
+                lookout.cut();
+            }
             connection.as_mut().graceful_shutdown();
         }
         // hyper doesn't read while a call answers; the lookout does, to see
@@ -126,6 +132,12 @@ impl hyper::service::Service<Request<Incoming>> for Calls<'_> {
         let (mut parts, body) = request.into_parts();
         parts.uri = request_uri(parts.uri, &parts.headers);
         let (response, stream) = pair(&parts.method, body, &self.exchanges);
+        if self.exchanges.closing() {
+            // A head that came in as the server began to shut down: hyper
+            // closes the connection unanswered.
+            drop(stream);
+            return response;
+        }
         start(parts, stream, self.peer, self.routes, self.config);
         response
     }

@@ -17,6 +17,8 @@ pub(crate) struct Exchanges(Rc<RefCell<Inner>>);
 
 #[derive(Default)]
 struct Inner {
+    /// The server is shutting down: no new call starts.
+    closing: bool,
     /// Requests whose response isn't all with hyper yet: one at a time,
     /// as hyper serves them.
     in_flight: usize,
@@ -66,6 +68,16 @@ impl Exchanges {
         inner.unread = Some(body);
         inner.discarded = 0;
         inner.wake_connection();
+    }
+
+    /// The server is shutting down: no new call starts.
+    pub(crate) fn close(&self) {
+        self.0.borrow_mut().closing = true;
+    }
+
+    /// Whether the server is shutting down.
+    pub(crate) fn closing(&self) -> bool {
+        self.0.borrow().closing
     }
 
     /// Reads past what has come of the unread body, at most `window` bytes

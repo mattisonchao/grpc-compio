@@ -68,6 +68,24 @@ fn it_stops_reading_ahead_when_full() {
 }
 
 #[test]
+fn a_cut_ends_the_reads() {
+    rt::test(|| async {
+        let (ours, mut theirs) = tokio::io::duplex(64);
+        let (mut io, lookout) = watched(ours);
+        theirs.write_all(b"unread").await.unwrap();
+        lookout.cut();
+        let mut got = Vec::new();
+        io.read_to_end(&mut got).await.unwrap();
+        assert!(got.is_empty());
+        assert!(
+            poll_fn(|cx| Poll::Ready(lookout.poll_gone(cx)))
+                .await
+                .is_pending()
+        );
+    });
+}
+
+#[test]
 fn a_failed_stream_is_a_client_gone() {
     let (io, lookout) = watched(Failing);
     let mut cx = Context::from_waker(std::task::Waker::noop());

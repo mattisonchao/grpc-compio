@@ -28,4 +28,7 @@ fn the_connection_waits_for_something_to_do() {
     drop(flight);
     assert_eq!(count.0.load(Ordering::Relaxed), 1);
     assert!(!exchanges.in_flight());
+    assert!(!exchanges.closing());
+    exchanges.close();
+    assert!(exchanges.closing());
 }
