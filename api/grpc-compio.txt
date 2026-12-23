@@ -2500,6 +2500,7 @@ impl core::marker::StructuralPartialEq for grpc_compio::routing::Lookup
 pub grpc_compio::routing::Route::Bridge
 pub grpc_compio::routing::Route::Here
 pub grpc_compio::routing::Route::Key(grpc_compio::routing::RouteKey)
+pub grpc_compio::routing::Route::ReadMessage
 pub grpc_compio::routing::Route::Reject(grpc_compio::Status)
 impl core::clone::Clone for grpc_compio::routing::Route
 pub fn grpc_compio::routing::Route::clone(&self) -> Self
@@ -2533,6 +2534,8 @@ impl core::marker::StructuralPartialEq for grpc_compio::routing::RouteKey
 #[non_exhaustive] pub struct grpc_compio::routing::RouteRequest<'a>
 impl<'a> grpc_compio::routing::RouteRequest<'a>
 pub fn grpc_compio::routing::RouteRequest<'a>::authority(&self) -> core::option::Option<&'a str>
+pub fn grpc_compio::routing::RouteRequest<'a>::message(&self) -> core::option::Option<&'a [u8]>
+pub fn grpc_compio::routing::RouteRequest<'a>::message_missing(&self) -> bool
 pub fn grpc_compio::routing::RouteRequest<'a>::metadata(&self) -> &'a grpc_compio::metadata::MetadataMap
 pub fn grpc_compio::routing::RouteRequest<'a>::path(&self) -> &'a str
 pub fn grpc_compio::routing::RouteRequest<'a>::service(&self) -> &'a str
@@ -2881,6 +2884,19 @@ pub fn grpc_compio::server::RequestHead<'a>::remote_addr(&self) -> core::option:
 pub fn grpc_compio::server::RequestHead<'a>::uri(&self) -> &http::uri::Uri
 impl<'a> core::fmt::Debug for grpc_compio::server::RequestHead<'a>
 pub fn grpc_compio::server::RequestHead<'a>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+#[non_exhaustive] pub struct grpc_compio::server::RequestSettings
+impl grpc_compio::server::RequestSettings
+pub fn grpc_compio::server::RequestSettings::accept_compressed(self, grpc_compio::codec::CompressionEncoding) -> Self
+pub fn grpc_compio::server::RequestSettings::accept_compressed_encodings(self, grpc_compio::codec::EnabledCompressionEncodings) -> Self
+pub fn grpc_compio::server::RequestSettings::max_decoding_message_size(self, impl core::convert::Into<core::option::Option<usize>>) -> Self
+pub fn grpc_compio::server::RequestSettings::new() -> Self
+impl core::clone::Clone for grpc_compio::server::RequestSettings
+pub fn grpc_compio::server::RequestSettings::clone(&self) -> Self
+impl core::default::Default for grpc_compio::server::RequestSettings
+pub fn grpc_compio::server::RequestSettings::default() -> Self
+impl core::fmt::Debug for grpc_compio::server::RequestSettings
+pub fn grpc_compio::server::RequestSettings::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for grpc_compio::server::RequestSettings
 pub struct grpc_compio::server::Requests
 impl grpc_compio::server::Requests
 pub fn grpc_compio::server::Requests::into_streaming<T>(self, impl grpc_compio::codec::Decoder<Item = T, Error = grpc_compio::Status> + 'static) -> grpc_compio::codec::Streaming<T>
@@ -3179,14 +3195,17 @@ pub trait grpc_compio::server::Service: 'static
 pub fn grpc_compio::server::Service::call<'a>(&'a self, grpc_compio::server::Call) -> impl core::future::future::Future<Output = grpc_compio::Status> + 'a
 pub fn grpc_compio::server::Service::call_type(&self, &str) -> core::option::Option<grpc_compio::service::CallType>
 pub fn grpc_compio::server::Service::is_idempotent(&self, &str) -> bool
+pub fn grpc_compio::server::Service::request_settings(&self) -> grpc_compio::server::RequestSettings
 impl<S: grpc_compio::server::Service, I: grpc_compio::service::Interceptor> grpc_compio::server::Service for grpc_compio::service::InterceptedService<S, I>
 pub async fn grpc_compio::service::InterceptedService<S, I>::call(&self, grpc_compio::server::Call) -> grpc_compio::Status
 pub fn grpc_compio::service::InterceptedService<S, I>::call_type(&self, &str) -> core::option::Option<grpc_compio::service::CallType>
 pub fn grpc_compio::service::InterceptedService<S, I>::is_idempotent(&self, &str) -> bool
+pub fn grpc_compio::service::InterceptedService<S, I>::request_settings(&self) -> grpc_compio::server::RequestSettings
 impl<S: grpc_compio::server::Service, L: grpc_compio::service::Layer> grpc_compio::server::Service for grpc_compio::service::Layered<S, L>
 pub fn grpc_compio::service::Layered<S, L>::call<'a>(&'a self, grpc_compio::server::Call) -> impl core::future::future::Future<Output = grpc_compio::Status> + 'a
 pub fn grpc_compio::service::Layered<S, L>::call_type(&self, &str) -> core::option::Option<grpc_compio::service::CallType>
 pub fn grpc_compio::service::Layered<S, L>::is_idempotent(&self, &str) -> bool
+pub fn grpc_compio::service::Layered<S, L>::request_settings(&self) -> grpc_compio::server::RequestSettings
 pub trait grpc_compio::server::SlotsObserver: 'static
 pub fn grpc_compio::server::SlotsObserver::on_start(&self, grpc_compio::server::SlotsStats)
 pub type grpc_compio::server::SlotHandle<M> = grpc_compio::server::SlotsHandle<M, grpc_compio::server::slots::handle::One>
@@ -3279,6 +3298,7 @@ impl<S: grpc_compio::server::Service, I: grpc_compio::service::Interceptor> grpc
 pub async fn grpc_compio::service::InterceptedService<S, I>::call(&self, grpc_compio::server::Call) -> grpc_compio::Status
 pub fn grpc_compio::service::InterceptedService<S, I>::call_type(&self, &str) -> core::option::Option<grpc_compio::service::CallType>
 pub fn grpc_compio::service::InterceptedService<S, I>::is_idempotent(&self, &str) -> bool
+pub fn grpc_compio::service::InterceptedService<S, I>::request_settings(&self) -> grpc_compio::server::RequestSettings
 pub struct grpc_compio::service::Layered<S, L>
 impl<S, L> grpc_compio::service::Layered<S, L>
 pub fn grpc_compio::service::Layered<S, L>::inner(&self) -> &S
@@ -3292,6 +3312,7 @@ impl<S: grpc_compio::server::Service, L: grpc_compio::service::Layer> grpc_compi
 pub fn grpc_compio::service::Layered<S, L>::call<'a>(&'a self, grpc_compio::server::Call) -> impl core::future::future::Future<Output = grpc_compio::Status> + 'a
 pub fn grpc_compio::service::Layered<S, L>::call_type(&self, &str) -> core::option::Option<grpc_compio::service::CallType>
 pub fn grpc_compio::service::Layered<S, L>::is_idempotent(&self, &str) -> bool
+pub fn grpc_compio::service::Layered<S, L>::request_settings(&self) -> grpc_compio::server::RequestSettings
 pub struct grpc_compio::service::Next<'a>
 impl<'a> grpc_compio::service::Next<'a>
 pub async fn grpc_compio::service::Next<'a>::run(self, grpc_compio::server::Call) -> grpc_compio::Status
@@ -3652,6 +3673,19 @@ pub fn grpc_compio::server::RequestHead<'a>::remote_addr(&self) -> core::option:
 pub fn grpc_compio::server::RequestHead<'a>::uri(&self) -> &http::uri::Uri
 impl<'a> core::fmt::Debug for grpc_compio::server::RequestHead<'a>
 pub fn grpc_compio::server::RequestHead<'a>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+#[non_exhaustive] pub struct grpc_compio::transport::server::RequestSettings
+impl grpc_compio::server::RequestSettings
+pub fn grpc_compio::server::RequestSettings::accept_compressed(self, grpc_compio::codec::CompressionEncoding) -> Self
+pub fn grpc_compio::server::RequestSettings::accept_compressed_encodings(self, grpc_compio::codec::EnabledCompressionEncodings) -> Self
+pub fn grpc_compio::server::RequestSettings::max_decoding_message_size(self, impl core::convert::Into<core::option::Option<usize>>) -> Self
+pub fn grpc_compio::server::RequestSettings::new() -> Self
+impl core::clone::Clone for grpc_compio::server::RequestSettings
+pub fn grpc_compio::server::RequestSettings::clone(&self) -> Self
+impl core::default::Default for grpc_compio::server::RequestSettings
+pub fn grpc_compio::server::RequestSettings::default() -> Self
+impl core::fmt::Debug for grpc_compio::server::RequestSettings
+pub fn grpc_compio::server::RequestSettings::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for grpc_compio::server::RequestSettings
 pub struct grpc_compio::transport::server::Requests
 impl grpc_compio::server::Requests
 pub fn grpc_compio::server::Requests::into_streaming<T>(self, impl grpc_compio::codec::Decoder<Item = T, Error = grpc_compio::Status> + 'static) -> grpc_compio::codec::Streaming<T>
@@ -3950,14 +3984,17 @@ pub trait grpc_compio::transport::server::Service: 'static
 pub fn grpc_compio::transport::server::Service::call<'a>(&'a self, grpc_compio::server::Call) -> impl core::future::future::Future<Output = grpc_compio::Status> + 'a
 pub fn grpc_compio::transport::server::Service::call_type(&self, &str) -> core::option::Option<grpc_compio::service::CallType>
 pub fn grpc_compio::transport::server::Service::is_idempotent(&self, &str) -> bool
+pub fn grpc_compio::transport::server::Service::request_settings(&self) -> grpc_compio::server::RequestSettings
 impl<S: grpc_compio::server::Service, I: grpc_compio::service::Interceptor> grpc_compio::server::Service for grpc_compio::service::InterceptedService<S, I>
 pub async fn grpc_compio::service::InterceptedService<S, I>::call(&self, grpc_compio::server::Call) -> grpc_compio::Status
 pub fn grpc_compio::service::InterceptedService<S, I>::call_type(&self, &str) -> core::option::Option<grpc_compio::service::CallType>
 pub fn grpc_compio::service::InterceptedService<S, I>::is_idempotent(&self, &str) -> bool
+pub fn grpc_compio::service::InterceptedService<S, I>::request_settings(&self) -> grpc_compio::server::RequestSettings
 impl<S: grpc_compio::server::Service, L: grpc_compio::service::Layer> grpc_compio::server::Service for grpc_compio::service::Layered<S, L>
 pub fn grpc_compio::service::Layered<S, L>::call<'a>(&'a self, grpc_compio::server::Call) -> impl core::future::future::Future<Output = grpc_compio::Status> + 'a
 pub fn grpc_compio::service::Layered<S, L>::call_type(&self, &str) -> core::option::Option<grpc_compio::service::CallType>
 pub fn grpc_compio::service::Layered<S, L>::is_idempotent(&self, &str) -> bool
+pub fn grpc_compio::service::Layered<S, L>::request_settings(&self) -> grpc_compio::server::RequestSettings
 pub trait grpc_compio::transport::server::SlotsObserver: 'static
 pub fn grpc_compio::transport::server::SlotsObserver::on_start(&self, grpc_compio::server::SlotsStats)
 pub type grpc_compio::transport::server::SlotHandle<M> = grpc_compio::server::SlotsHandle<M, grpc_compio::server::slots::handle::One>

@@ -498,6 +498,7 @@ pub fn grpc_compio_xds::csds::ClientStatusDiscoveryServiceServer<T>::fmt(&self, 
 impl<T: grpc_compio_xds::csds::ClientStatusDiscoveryService> grpc_compio::server::Service for grpc_compio_xds::csds::ClientStatusDiscoveryServiceServer<T>
 pub async fn grpc_compio_xds::csds::ClientStatusDiscoveryServiceServer<T>::call(&self, grpc_compio::server::service_call::Call) -> grpc_compio::status::Status
 pub fn grpc_compio_xds::csds::ClientStatusDiscoveryServiceServer<T>::call_type(&self, &str) -> core::option::Option<grpc_compio::service::observer::CallType>
+pub fn grpc_compio_xds::csds::ClientStatusDiscoveryServiceServer<T>::request_settings(&self) -> grpc_compio::server::request_settings::RequestSettings
 impl<T> core::clone::Clone for grpc_compio_xds::csds::ClientStatusDiscoveryServiceServer<T>
 pub fn grpc_compio_xds::csds::ClientStatusDiscoveryServiceServer<T>::clone(&self) -> Self
 impl<T> grpc_compio::server::NamedService for grpc_compio_xds::csds::ClientStatusDiscoveryServiceServer<T>

@@ -62,6 +62,7 @@ pub fn grpc_compio_grpclb::pb::load_balancer_server::LoadBalancerServer<T>::fmt(
 impl<T: grpc_compio_grpclb::pb::load_balancer_server::LoadBalancer> grpc_compio::server::Service for grpc_compio_grpclb::pb::load_balancer_server::LoadBalancerServer<T>
 pub async fn grpc_compio_grpclb::pb::load_balancer_server::LoadBalancerServer<T>::call(&self, grpc_compio::server::service_call::Call) -> grpc_compio::status::Status
 pub fn grpc_compio_grpclb::pb::load_balancer_server::LoadBalancerServer<T>::call_type(&self, &str) -> core::option::Option<grpc_compio::service::observer::CallType>
+pub fn grpc_compio_grpclb::pb::load_balancer_server::LoadBalancerServer<T>::request_settings(&self) -> grpc_compio::server::request_settings::RequestSettings
 impl<T> core::clone::Clone for grpc_compio_grpclb::pb::load_balancer_server::LoadBalancerServer<T>
 pub fn grpc_compio_grpclb::pb::load_balancer_server::LoadBalancerServer<T>::clone(&self) -> Self
 impl<T> grpc_compio::server::NamedService for grpc_compio_grpclb::pb::load_balancer_server::LoadBalancerServer<T>

@@ -70,6 +70,7 @@ pub fn grpc_compio_reflection::pb::v1::server_reflection_server::ServerReflectio
 impl<T: grpc_compio_reflection::pb::v1::server_reflection_server::ServerReflection> grpc_compio::server::Service for grpc_compio_reflection::pb::v1::server_reflection_server::ServerReflectionServer<T>
 pub async fn grpc_compio_reflection::pb::v1::server_reflection_server::ServerReflectionServer<T>::call(&self, grpc_compio::server::service_call::Call) -> grpc_compio::status::Status
 pub fn grpc_compio_reflection::pb::v1::server_reflection_server::ServerReflectionServer<T>::call_type(&self, &str) -> core::option::Option<grpc_compio::service::observer::CallType>
+pub fn grpc_compio_reflection::pb::v1::server_reflection_server::ServerReflectionServer<T>::request_settings(&self) -> grpc_compio::server::request_settings::RequestSettings
 impl<T> core::clone::Clone for grpc_compio_reflection::pb::v1::server_reflection_server::ServerReflectionServer<T>
 pub fn grpc_compio_reflection::pb::v1::server_reflection_server::ServerReflectionServer<T>::clone(&self) -> Self
 impl<T> grpc_compio::server::NamedService for grpc_compio_reflection::pb::v1::server_reflection_server::ServerReflectionServer<T>
@@ -288,6 +289,7 @@ pub fn grpc_compio_reflection::pb::v1alpha::server_reflection_server::ServerRefl
 impl<T: grpc_compio_reflection::pb::v1alpha::server_reflection_server::ServerReflection> grpc_compio::server::Service for grpc_compio_reflection::pb::v1alpha::server_reflection_server::ServerReflectionServer<T>
 pub async fn grpc_compio_reflection::pb::v1alpha::server_reflection_server::ServerReflectionServer<T>::call(&self, grpc_compio::server::service_call::Call) -> grpc_compio::status::Status
 pub fn grpc_compio_reflection::pb::v1alpha::server_reflection_server::ServerReflectionServer<T>::call_type(&self, &str) -> core::option::Option<grpc_compio::service::observer::CallType>
+pub fn grpc_compio_reflection::pb::v1alpha::server_reflection_server::ServerReflectionServer<T>::request_settings(&self) -> grpc_compio::server::request_settings::RequestSettings
 impl<T> core::clone::Clone for grpc_compio_reflection::pb::v1alpha::server_reflection_server::ServerReflectionServer<T>
 pub fn grpc_compio_reflection::pb::v1alpha::server_reflection_server::ServerReflectionServer<T>::clone(&self) -> Self
 impl<T> grpc_compio::server::NamedService for grpc_compio_reflection::pb::v1alpha::server_reflection_server::ServerReflectionServer<T>
@@ -464,6 +466,7 @@ pub fn grpc_compio_reflection::pb::v1::server_reflection_server::ServerReflectio
 impl<T: grpc_compio_reflection::pb::v1::server_reflection_server::ServerReflection> grpc_compio::server::Service for grpc_compio_reflection::pb::v1::server_reflection_server::ServerReflectionServer<T>
 pub async fn grpc_compio_reflection::pb::v1::server_reflection_server::ServerReflectionServer<T>::call(&self, grpc_compio::server::service_call::Call) -> grpc_compio::status::Status
 pub fn grpc_compio_reflection::pb::v1::server_reflection_server::ServerReflectionServer<T>::call_type(&self, &str) -> core::option::Option<grpc_compio::service::observer::CallType>
+pub fn grpc_compio_reflection::pb::v1::server_reflection_server::ServerReflectionServer<T>::request_settings(&self) -> grpc_compio::server::request_settings::RequestSettings
 impl<T> core::clone::Clone for grpc_compio_reflection::pb::v1::server_reflection_server::ServerReflectionServer<T>
 pub fn grpc_compio_reflection::pb::v1::server_reflection_server::ServerReflectionServer<T>::clone(&self) -> Self
 impl<T> grpc_compio::server::NamedService for grpc_compio_reflection::pb::v1::server_reflection_server::ServerReflectionServer<T>
@@ -502,6 +505,7 @@ pub fn grpc_compio_reflection::pb::v1alpha::server_reflection_server::ServerRefl
 impl<T: grpc_compio_reflection::pb::v1alpha::server_reflection_server::ServerReflection> grpc_compio::server::Service for grpc_compio_reflection::pb::v1alpha::server_reflection_server::ServerReflectionServer<T>
 pub async fn grpc_compio_reflection::pb::v1alpha::server_reflection_server::ServerReflectionServer<T>::call(&self, grpc_compio::server::service_call::Call) -> grpc_compio::status::Status
 pub fn grpc_compio_reflection::pb::v1alpha::server_reflection_server::ServerReflectionServer<T>::call_type(&self, &str) -> core::option::Option<grpc_compio::service::observer::CallType>
+pub fn grpc_compio_reflection::pb::v1alpha::server_reflection_server::ServerReflectionServer<T>::request_settings(&self) -> grpc_compio::server::request_settings::RequestSettings
 impl<T> core::clone::Clone for grpc_compio_reflection::pb::v1alpha::server_reflection_server::ServerReflectionServer<T>
 pub fn grpc_compio_reflection::pb::v1alpha::server_reflection_server::ServerReflectionServer<T>::clone(&self) -> Self
 impl<T> grpc_compio::server::NamedService for grpc_compio_reflection::pb::v1alpha::server_reflection_server::ServerReflectionServer<T>

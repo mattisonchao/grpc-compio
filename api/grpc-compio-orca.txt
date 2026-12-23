@@ -104,6 +104,7 @@ pub fn grpc_compio_orca::pb::xds::service::orca::v3::open_rca_service_server::Op
 impl<T: grpc_compio_orca::pb::xds::service::orca::v3::open_rca_service_server::OpenRcaService> grpc_compio::server::Service for grpc_compio_orca::pb::xds::service::orca::v3::open_rca_service_server::OpenRcaServiceServer<T>
 pub async fn grpc_compio_orca::pb::xds::service::orca::v3::open_rca_service_server::OpenRcaServiceServer<T>::call(&self, grpc_compio::server::service_call::Call) -> grpc_compio::status::Status
 pub fn grpc_compio_orca::pb::xds::service::orca::v3::open_rca_service_server::OpenRcaServiceServer<T>::call_type(&self, &str) -> core::option::Option<grpc_compio::service::observer::CallType>
+pub fn grpc_compio_orca::pb::xds::service::orca::v3::open_rca_service_server::OpenRcaServiceServer<T>::request_settings(&self) -> grpc_compio::server::request_settings::RequestSettings
 impl<T> core::clone::Clone for grpc_compio_orca::pb::xds::service::orca::v3::open_rca_service_server::OpenRcaServiceServer<T>
 pub fn grpc_compio_orca::pb::xds::service::orca::v3::open_rca_service_server::OpenRcaServiceServer<T>::clone(&self) -> Self
 impl<T> grpc_compio::server::NamedService for grpc_compio_orca::pb::xds::service::orca::v3::open_rca_service_server::OpenRcaServiceServer<T>
@@ -162,6 +163,7 @@ pub fn grpc_compio_orca::pb::xds::service::orca::v3::open_rca_service_server::Op
 impl<T: grpc_compio_orca::pb::xds::service::orca::v3::open_rca_service_server::OpenRcaService> grpc_compio::server::Service for grpc_compio_orca::pb::xds::service::orca::v3::open_rca_service_server::OpenRcaServiceServer<T>
 pub async fn grpc_compio_orca::pb::xds::service::orca::v3::open_rca_service_server::OpenRcaServiceServer<T>::call(&self, grpc_compio::server::service_call::Call) -> grpc_compio::status::Status
 pub fn grpc_compio_orca::pb::xds::service::orca::v3::open_rca_service_server::OpenRcaServiceServer<T>::call_type(&self, &str) -> core::option::Option<grpc_compio::service::observer::CallType>
+pub fn grpc_compio_orca::pb::xds::service::orca::v3::open_rca_service_server::OpenRcaServiceServer<T>::request_settings(&self) -> grpc_compio::server::request_settings::RequestSettings
 impl<T> core::clone::Clone for grpc_compio_orca::pb::xds::service::orca::v3::open_rca_service_server::OpenRcaServiceServer<T>
 pub fn grpc_compio_orca::pb::xds::service::orca::v3::open_rca_service_server::OpenRcaServiceServer<T>::clone(&self) -> Self
 impl<T> grpc_compio::server::NamedService for grpc_compio_orca::pb::xds::service::orca::v3::open_rca_service_server::OpenRcaServiceServer<T>
