@@ -61,6 +61,33 @@ pub(crate) async fn serve<I>(
 ) where
     I: AsyncRead + AsyncWrite + Unpin,
 {
+    let make = |exchanges| Calls {
+        peer,
+        routes,
+        config,
+        exchanges,
+    };
+    serve_with(io, prefix, config, goaway, make).await;
+}
+
+/// Serves HTTP/1.1 on `io` as [`serve`] does, with the requests going to
+/// the service `make` makes from the connection's exchanges: each request
+/// is in flight ([`Exchanges::start`]) until its response is all with
+/// hyper, and a request body it leaves unread goes to
+/// [`Exchanges::read_past`].
+pub(crate) async fn serve_with<I, S, B>(
+    io: I,
+    prefix: BytesMut,
+    config: &Config,
+    goaway: &Watch,
+    make: impl FnOnce(Exchanges) -> S,
+) where
+    I: AsyncRead + AsyncWrite + Unpin,
+    S: hyper::service::Service<Request<Incoming>, Response = Response<B>>,
+    S::Error: Into<crate::BoxError>,
+    B: http_body::Body + 'static,
+    B::Error: Into<crate::BoxError>,
+{
     let limit = config.header_limits.hard() as usize;
     let mut builder = http1::Builder::new();
     builder
@@ -75,12 +102,7 @@ pub(crate) async fn serve<I>(
         // The wall clock stays out: the simulator replays runs exactly.
         .auto_date_header(false);
     let exchanges = Exchanges::default();
-    let calls = Calls {
-        peer,
-        routes,
-        config,
-        exchanges: exchanges.clone(),
-    };
+    let calls = make(exchanges.clone());
     let window = config.initial_stream_window_size as usize;
     let idle = config.handshake_timeout;
     let (io, lookout) = watched(Prefixed::new(prefix, io));
@@ -145,7 +167,7 @@ impl hyper::service::Service<Request<Incoming>> for Calls<'_> {
 
 /// The request's URI: its target, with the authority of `host` when the
 /// target is only a path (the origin form, as clients send).
-fn request_uri(uri: Uri, headers: &HeaderMap) -> Uri {
+pub(crate) fn request_uri(uri: Uri, headers: &HeaderMap) -> Uri {
     if uri.authority().is_some() {
         return uri;
     }
