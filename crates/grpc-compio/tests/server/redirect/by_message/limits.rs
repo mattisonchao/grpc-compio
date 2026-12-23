@@ -228,3 +228,58 @@ fn a_compressed_message_is_read_with_the_services_encodings() {
         cluster.stop().await;
     });
 }
+
+fn small_budget(server: Server) -> Server {
+    server.load_shed(grpc_compio::server::LoadShed::new().max_buffered_bytes(64 * 1024))
+}
+
+#[test]
+fn a_message_past_the_memory_budget_fails_as_in_the_handler() {
+    rt::test(|| async {
+        let n = 2;
+        let cluster = cluster(n, small_budget).await;
+        let key = HashPlacement::new(n).key_on(1);
+        let c = cluster.client(0);
+        // Within the budget: read, routed, handled.
+        let reply = c
+            .unary(
+                Request::new(sized(key, 16 * 1024)),
+                "/test.Shard/Where",
+                Codec::default(),
+            )
+            .await
+            .unwrap();
+        assert_from(&reply.into_inner().text, 1);
+        // Past it, read for the router: the status the call's own read gives.
+        let read = c
+            .unary(
+                Request::new(sized(key, 200 * 1024)),
+                "/test.Shard/Where",
+                Codec::default(),
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(read.code(), Code::ResourceExhausted);
+        let in_handler = c
+            .unary(
+                keyed(sized(key, 200 * 1024), key),
+                "/test.Shard/Where",
+                Codec::default(),
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(in_handler.code(), read.code());
+        // The budget is whole again: nothing stays counted.
+        let reply = c
+            .unary(
+                Request::new(sized(key, 16 * 1024)),
+                "/test.Shard/Where",
+                Codec::default(),
+            )
+            .await
+            .unwrap();
+        assert_from(&reply.into_inner().text, 1);
+        c.inner().close();
+        cluster.stop().await;
+    });
+}
