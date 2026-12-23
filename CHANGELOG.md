@@ -76,6 +76,7 @@ grpc-compio 0.13 extends slot routing from the slots of one server to the server
 - otel: the process's series bound is 1999 series plus the overflow series, within the OpenTelemetry SDK's default cardinality limit of 2000. At 2001 the SDK filed the overflow series under its own overflow, whose total replaced ours: once the bound was reached, every call past it was lost, and the overflow series showed some other series' total.
 - server: an HTTP/1.1 connection being shut down now closes once the shutdown's grace (and 1 s) has passed, even if its client stops reading; it waited forever for a client that sent `Connection: close` or more bytes after its request and then stopped reading.
 - server: a shutdown no longer cuts short an HTTP/1.1 answer still being written to a kept-alive client.
+- Cross-slot wakes in the slot relay (HTTP/3 and HTTP/1.1 hand-offs, bridges), a bridge's wait for its far end, channelz requests and the health reporter now go through the wake gate, as other cross-slot wakes have since 0.12.0: no lost or stuck wakes when many are pending, no wake racing a slot's shutdown, and no abort when a slot panics mid-call.
 - Service wrappers forward `is_idempotent` (#235): grpc-compio-orca's `BackendMetrics`, grpc-compio-xds's `AdsServer` and `LrsServer`, and the interop compression wrapper answered the default instead of the wrapped service's, so their idempotent methods were refused in HTTP/3 early data (0-RTT).
 - server: stream wrappers forward `send_response` and the read-ahead methods to the stream they wrap.
 
