@@ -160,6 +160,8 @@ use grpc_compio::server::LoadShed as _;
 #[cfg(feature = "server")]
 use grpc_compio::server::NamedService as _;
 #[cfg(feature = "server")]
+use grpc_compio::server::RequestSettings as _;
+#[cfg(feature = "server")]
 use grpc_compio::server::Requests as _;
 #[cfg(feature = "server")]
 use grpc_compio::server::Responses as _;
