@@ -137,6 +137,29 @@ fn a_wake_during_the_poll_is_kept() {
     assert_eq!(polls, 1, "woken, so polled again");
 }
 
+/// A wake that comes when no task waits (the task woke for it already) is
+/// kept for the next poll.
+#[test]
+fn a_wake_with_no_task_waiting_is_kept() {
+    let task = Arc::new(Task::default());
+    let waker = Waker::from(task.clone());
+    let mut cx = Context::from_waker(&waker);
+    let mut gate = AcceptGate::default();
+    let polled = gate.poll(&mut cx, |cx| {
+        cx.waker().wake_by_ref();
+        Poll::<()>::Pending
+    });
+    assert!(polled.is_pending());
+    Waker::from(gate.waker.clone()).wake();
+    assert_eq!(task.wakes(), 1, "the second wake finds no task");
+    let mut polls = 0;
+    let _ = gate.poll(&mut cx, |_| {
+        polls += 1;
+        Poll::<()>::Pending
+    });
+    assert_eq!(polls, 1, "woken, so polled again");
+}
+
 /// A QUIC connection over loopback: the server's end and the client's,
 /// and the endpoints, which must outlive them.
 async fn pair() -> (Connection, Connection, impl Sized) {
@@ -220,5 +243,16 @@ fn a_gated_connection_holds_one_waker_while_the_peer_opens_nothing() {
             quic::Connection::<Bytes>::poll_accept_recv(&mut gated, cx).map(drop)
         })
         .await;
+
+        // The rest goes to compio-quic as it is: opening and closing.
+        let opened =
+            std::future::poll_fn(|cx| quic::OpenStreams::<Bytes>::poll_open_bidi(&mut gated, cx))
+                .await;
+        assert!(opened.is_ok());
+        quic::OpenStreams::<Bytes>::close(&mut gated, Code::H3_NO_ERROR, b"");
+        let accepted =
+            std::future::poll_fn(|cx| quic::Connection::<Bytes>::poll_accept_recv(&mut gated, cx))
+                .await;
+        assert!(accepted.is_err(), "closed");
     });
 }
