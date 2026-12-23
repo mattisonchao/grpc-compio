@@ -1,30 +1,45 @@
-//! Wakes from other threads that a runtime waits out before it is dropped.
+//! Wakes from other threads: gated, so a runtime waits them out before it is
+//! dropped, and queued on our side, so a wake never waits for the woken
+//! runtime.
 //!
 //! A task on one runtime can be woken from another thread: a server slot
 //! telling whoever awaits its [`SlotsHandle`](crate::server::SlotsHandle) it
 //! stopped, a shutdown reaching the slots, a job handed to another slot, a
-//! call cancelled from elsewhere. That wake can still be running on the
-//! other thread after the woken task has finished and the runtime is being
-//! dropped, and compio-executor 0.1.4 then frees state the wake still reads
-//! (compio's half of the bug: grpc-compio #211). So each runtime
-//! [`block_on`](super::block_on) makes has a gate. Wakers handed to other
-//! threads go through it, and before the runtime is dropped it closes the
-//! gate and waits for the wakes going through it. A wake that comes later
-//! is dropped: nothing would run its task.
+//! call cancelled from elsewhere, or h2 waking a connection's task from the
+//! slot a call was handed to. Two things go wrong with a bare compio waker:
+//!
+//! - The wake can still be running on the other thread after the woken task
+//!   has finished and the runtime is being dropped, and compio-executor 0.1.4
+//!   then frees state the wake still reads (compio's half of grpc-compio
+//!   #211). So each runtime [`block_on`](super::block_on) makes has a gate.
+//!   Wakers handed to other threads go through it, and before the runtime is
+//!   dropped it closes the gate and waits for the wakes going through it. A
+//!   wake that comes later is dropped: nothing would run its task.
+//! - compio-executor 0.1.4 queues wakes from other threads in a bounded
+//!   queue, and a wake that finds it full spins until the woken runtime
+//!   drains it. A thread that wakes while holding a lock the woken runtime
+//!   waits for (h2 wakes under its connection lock) then deadlocks both. So
+//!   a wake from another thread doesn't wake the task: it puts the waker on
+//!   the gate's list, which has no bound, and wakes the runtime's drainer
+//!   task, which wakes the listed tasks from the runtime's own thread. The
+//!   drainer is one task, so compio's queue holds at most one of our wakes.
+//!   A wake from the runtime's own thread wakes the task directly.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::fmt;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::task::{Wake, Waker};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::task::{Poll, Wake, Waker};
 
 thread_local! {
     /// The gate of the runtime `block_on` runs on this thread, if any.
     static GATE: RefCell<Option<Arc<Gate>>> = const { RefCell::new(None) };
+    /// The same gate, as an address to compare a waker's gate with.
+    static HOME: Cell<*const Gate> = const { Cell::new(std::ptr::null()) };
 }
 
 /// Spins this many times before yielding the thread, while a wake is in
-/// flight: a wake is a queue push and a notify, microseconds at most, but
+/// flight: a wake is a list push and a notify, microseconds at most, but
 /// the waking thread may have been preempted.
 const SPINS: u32 = 64;
 
@@ -33,6 +48,13 @@ struct Gate {
     closed: AtomicBool,
     /// Wakes going through the gate right now.
     waking: AtomicUsize,
+    /// Tasks woken from other threads, for the drainer to wake.
+    // Locked by any thread for a push or a take, never across a wake.
+    woken: Mutex<Vec<Arc<Gated>>>,
+    /// The drainer was woken and hasn't taken `woken` since.
+    notified: AtomicBool,
+    /// The drainer's waker, once it has run.
+    drainer: OnceLock<Waker>,
 }
 
 impl Gate {
@@ -48,12 +70,24 @@ impl Gate {
     fn busy(&self) -> bool {
         self.waking.load(Ordering::SeqCst) != 0
     }
+
+    fn woken(&self) -> std::sync::MutexGuard<'_, Vec<Arc<Gated>>> {
+        self.woken.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Whether this is the thread of the gate's runtime.
+    fn is_home(self: &Arc<Self>) -> bool {
+        HOME.try_with(|home| std::ptr::eq(home.get(), Arc::as_ptr(self)))
+            .unwrap_or(false)
+    }
 }
 
 /// A waker that goes through its runtime's gate.
 struct Gated {
     waker: Waker,
     gate: Arc<Gate>,
+    /// On the gate's list, not yet woken.
+    listed: AtomicBool,
 }
 
 impl Wake for Gated {
@@ -62,12 +96,23 @@ impl Wake for Gated {
     }
 
     fn wake_by_ref(self: &Arc<Self>) {
+        if self.gate.is_home() {
+            // The runtime's own thread: compio's local queue has no bound.
+            self.waker.wake_by_ref();
+            return;
+        }
         self.gate.waking.fetch_add(1, Ordering::SeqCst);
-        if !self.gate.closed.load(Ordering::SeqCst) {
-            if std::thread::panicking() {
-                wake_from_another_thread(&self.waker, &self.gate);
-            } else {
-                self.waker.wake_by_ref();
+        if !self.gate.closed.load(Ordering::SeqCst) && !self.listed.swap(true, Ordering::AcqRel) {
+            self.gate.woken().push(self.clone());
+            if !self.gate.notified.swap(true, Ordering::AcqRel)
+                && let Some(drainer) = self.gate.drainer.get()
+            {
+                if std::thread::panicking() {
+                    wake_from_another_thread(drainer, &self.gate);
+                } else {
+                    // The one wake of ours in compio's queue.
+                    drainer.wake_by_ref();
+                }
             }
         }
         // Release: the runtime's load orders this whole wake before the
@@ -107,6 +152,7 @@ pub(crate) fn remote_waker(waker: &Waker) -> Waker {
         Some(gate) => Waker::from(Arc::new(Gated {
             waker: waker.clone(),
             gate: gate.clone(),
+            listed: AtomicBool::new(false),
         })),
         // Not a runtime grpc-compio started: no gate to go through.
         None => waker.clone(),
@@ -176,7 +222,12 @@ impl fmt::Debug for RemoteWaker {
 pub(super) fn open() -> Closer {
     let gate = Arc::new(Gate::default());
     let outer = GATE.with(|slot| slot.borrow_mut().replace(gate.clone()));
-    Closer { gate, outer }
+    let outer_home = HOME.with(|home| home.replace(Arc::as_ptr(&gate)));
+    Closer {
+        gate,
+        outer,
+        outer_home,
+    }
 }
 
 /// Closes a runtime's gate. [`drain`](Self::drain) does it on the runtime,
@@ -186,22 +237,40 @@ pub(super) struct Closer {
     gate: Arc<Gate>,
     /// The gate of the runtime this one runs inside of, put back on drop.
     outer: Option<Arc<Gate>>,
+    outer_home: *const Gate,
 }
 
 impl Closer {
+    /// Wakes, from the runtime's thread, the tasks other threads woke; to
+    /// be spawned on the runtime, for as long as it runs.
+    pub(super) fn wake_listed(&self) -> impl std::future::Future<Output = ()> + use<> {
+        let gate = self.gate.clone();
+        std::future::poll_fn(move |cx| {
+            // Before taking the list: a wake that lists a task after the
+            // take sees `notified` clear and wakes this task again.
+            let _ = gate.drainer.set(cx.waker().clone());
+            gate.notified.store(false, Ordering::SeqCst);
+            let woken = std::mem::take(&mut *gate.woken());
+            for task in woken {
+                task.listed.store(false, Ordering::Release);
+                task.waker.wake_by_ref();
+            }
+            Poll::<()>::Pending
+        })
+    }
+
     /// Closes the gate and waits for the wakes going through it, to be run
-    /// on the runtime: while a wake waits for room in the runtime's queue
-    /// of remote wakes (bounded in compio-executor 0.1.4), the runtime
-    /// keeps draining it.
+    /// on the runtime; tasks still listed are not woken.
     pub(super) async fn drain(&self) {
         let mut spins = 0;
-        if !self.gate.close() {
-            return;
+        if self.gate.close() {
+            while self.gate.busy() {
+                pause(&mut spins);
+                super::yield_now().await;
+            }
         }
-        while self.gate.busy() {
-            pause(&mut spins);
-            super::yield_now().await;
-        }
+        // Dropped here, on the runtime's thread.
+        drop(std::mem::take(&mut *self.gate.woken()));
     }
 }
 
@@ -214,9 +283,11 @@ impl Drop for Closer {
                 pause(&mut spins);
             }
         }
+        drop(std::mem::take(&mut *self.gate.woken()));
         let outer = self.outer.take();
         // The thread may be exiting: its thread-locals may be gone.
         let _ = GATE.try_with(|slot| *slot.borrow_mut() = outer);
+        let _ = HOME.try_with(|home| home.set(self.outer_home));
     }
 }
 

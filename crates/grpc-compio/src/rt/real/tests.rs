@@ -68,13 +68,33 @@ fn yield_now_returns() {
 // woken slot was blocked on the lock.
 #[test]
 fn many_remote_wakes_under_a_lock_the_woken_slot_waits_for_dont_deadlock() {
+    wake_under_lock(REMOTE_WAKES, Wakers::Bare);
+}
+
+// Wakers for other threads (`remote_waker`) never wait for room in compio's
+// queue, even at its default size: the woken runtime's drainer wakes them.
+#[test]
+fn gated_remote_wakes_need_no_room_in_compios_queue() {
+    wake_under_lock(64, Wakers::Remote);
+}
+
+#[derive(Clone, Copy)]
+enum Wakers {
+    /// The task's own waker, as h2 keeps it when polled bare.
+    Bare,
+    /// Through `remote_waker`.
+    Remote,
+}
+
+/// 1,024 wakes of a runtime with room for `queue` remote wakes, from a
+/// thread holding a lock the runtime's thread then waits for.
+fn wake_under_lock(queue: usize, wakers: Wakers) {
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::{Arc, Mutex, mpsc};
     use std::task::{Poll, Waker};
 
-    // Well over compio's default, well under the queue grpc-compio asks for.
+    // Well over compio's default.
     const TASKS: usize = 1024;
-    const { assert!(TASKS < REMOTE_WAKES, "the queue has room for every wake") };
     let lock = Arc::new(Mutex::new(()));
     let locked = Arc::new(AtomicBool::new(false));
     let (wakers_tx, wakers_rx) = mpsc::channel::<Vec<Waker>>();
@@ -86,7 +106,9 @@ fn many_remote_wakes_under_a_lock_the_woken_slot_waits_for_dont_deadlock() {
     let woken = {
         let (lock, locked) = (lock.clone(), locked.clone());
         std::thread::spawn(move || {
-            block_on(async move {
+            let mut builder = builder();
+            builder.sync_queue_size(queue);
+            run(&build(&builder), async move {
                 let parked = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
                 let tasks: Vec<_> = (0..TASKS)
                     .map(|_| {
@@ -95,7 +117,10 @@ fn many_remote_wakes_under_a_lock_the_woken_slot_waits_for_dont_deadlock() {
                             let mut first = true;
                             std::future::poll_fn(|cx| {
                                 if std::mem::take(&mut first) {
-                                    parked.borrow_mut().push(cx.waker().clone());
+                                    parked.borrow_mut().push(match wakers {
+                                        Wakers::Bare => cx.waker().clone(),
+                                        Wakers::Remote => remote_waker(cx.waker()),
+                                    });
                                     Poll::Pending
                                 } else {
                                     Poll::Ready(())

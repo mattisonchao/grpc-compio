@@ -116,7 +116,12 @@ fn build(builder: &compio::runtime::RuntimeBuilder) -> compio::runtime::Runtime 
 /// before the runtime is dropped.
 fn run<F: Future>(runtime: &compio::runtime::Runtime, future: F) -> F::Output {
     let gate = wake_gate::open();
-    let output = runtime.block_on(future);
+    let output = runtime.block_on(async {
+        // Detached: it ends with the runtime. (Cancelling it while a
+        // panic unwinds through `block_on` aborts in compio.)
+        spawn(gate.wake_listed()).detach();
+        future.await
+    });
     runtime.block_on(gate.drain());
     output
 }
