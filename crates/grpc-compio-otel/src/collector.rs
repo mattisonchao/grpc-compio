@@ -29,6 +29,9 @@ use prometheus::proto::{Bucket, Histogram, LabelPair, Metric, MetricFamily, Metr
 /// - The exporter's `target_info` family and its options to change names
 ///   (no unit suffixes, a namespace) don't apply here.
 /// - Durations use nanometer's latency buckets, not the exporter's.
+/// - Don't also record an SDK histogram under one of the A66 names
+///   (`grpc.server.call.duration`, ...): the registry merges the families
+///   of one name, and the two would mix.
 #[derive(Debug)]
 pub struct HistogramCollector {
     producer: Producer,

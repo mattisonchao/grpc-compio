@@ -22,8 +22,11 @@ rustdoc-args = ["--cfg", "docsrs"]
 # app that exports with opentelemetry-prometheus. Off by default. It turns on
 # nanometer's `sdk` feature, which builds only against an OpenTelemetry SDK
 # with `MetricProducer` (opentelemetry-rust#3802): the app patches the SDK and
-# turns on its `experimental_metrics_producer` feature, or this doesn't
-# compile. The crate docs show the `[patch.crates-io]` lines.
+# turns on its `experimental_metrics_producer` feature, or nanometer doesn't
+# compile:
+#   error[E0432]: unresolved import `opentelemetry_sdk::metrics::MetricProducer`
+# (in nanometer's src/producer.rs). The crate docs show the `[patch.crates-io]`
+# lines.
 prometheus = ["nanometer/sdk", "dep:opentelemetry_sdk", "dep:prometheus"]
 
 [dependencies]

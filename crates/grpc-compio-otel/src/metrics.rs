@@ -215,7 +215,7 @@ impl OtelMetricsBuilder {
     }
 
     /// Creates the instruments of the enabled metrics in `provider`'s
-    /// meter of scope `grpc-compio`, with this crate's version.
+    /// meter of scope `grpc-compio` (no version).
     pub fn build<P: MeterProvider + ?Sized>(&self, provider: &P) -> OtelMetrics {
         let meter = &crate::attributes::meter(provider);
         let mut instruments = HashMap::new();

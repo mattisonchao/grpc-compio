@@ -183,8 +183,8 @@ features-check: features-lint
         echo "== $side only: tests"; \
         cargo test -p grpc-compio --lib --tests --no-default-features --features "$side,prost,io-uring,polling"; \
     done
-    # `just test` runs with --all-features, so on aws-lc-rs: the TLS tests
-    # again on ring, the provider of `tls` alone.
+    # `just test` runs with every feature (scripts/dev/features.sh), so on
+    # aws-lc-rs: the TLS tests again on ring, the provider of `tls` alone.
     cargo test -p grpc-compio --lib --test transport --features tls,tls-webpki-roots,http3 tls
 
 # Build and lint the whole workspace on compio-sim, all targets and the sim
