@@ -146,3 +146,46 @@ fn the_reset_watch_is_quiet_once_its_stream_is_gone_or_busy() {
         assert!(reset.poll(&mut cx).is_pending(), "gone");
     });
 }
+
+/// h3 polls the accepts each time the connection's task wakes, for every
+/// call; the client opens its unidirectional streams only at the start.
+/// compio-quic holds one waker per accept, not one per poll (the soak's
+/// leak, #51), and a request stream the client opens later still arrives.
+#[test]
+fn accepts_polled_while_the_client_opens_nothing_hold_one_waker() {
+    use std::sync::Arc;
+
+    use crate::transport::http3::accept_gate::tests::{Task, held};
+
+    rt::test(|| async {
+        let (to_client, to_server, _endpoints) = pair().await;
+        let mut quic = H3Quic::new(to_client);
+        let task = Arc::new(Task::default());
+        let waker = std::task::Waker::from(task.clone());
+        let mut cx = Context::from_waker(&waker);
+        for _ in 0..1000 {
+            let polled = quic::Connection::<Bytes>::poll_accept_recv(&mut quic, &mut cx);
+            assert!(polled.is_pending());
+            let polled = quic::Connection::<Bytes>::poll_accept_bidi(&mut quic, &mut cx);
+            assert!(polled.is_pending());
+        }
+        assert!(held(&task) <= 2, "{} wakers held", held(&task));
+        let queued = {
+            let accepts = quic.accepts.borrow();
+            (accepts.recv.queued(), accepts.bidi.queued())
+        };
+        assert!(
+            queued.0 <= 1 && queued.1 <= 1,
+            "one gate waker each: {queued:?}"
+        );
+
+        let (mut send, _recv) = to_server.open_bi().unwrap();
+        compio::io::AsyncWrite::write(&mut send, b"x".to_vec())
+            .await
+            .0
+            .unwrap();
+        let accepted =
+            poll_fn(|cx| quic::Connection::<Bytes>::poll_accept_bidi(&mut quic, cx)).await;
+        assert!(accepted.is_ok());
+    });
+}
