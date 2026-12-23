@@ -141,7 +141,7 @@ pub(crate) struct ChannelShared {
     shut: Cell<bool>,
     /// Where its calls follow redirects, when they do (a slot-aware
     /// channel's connections).
-    follow: RefCell<Option<std::rc::Weak<dyn super::redirect::Follow>>>,
+    follow: RefCell<Option<super::redirect::Following>>,
 }
 
 impl ChannelShared {

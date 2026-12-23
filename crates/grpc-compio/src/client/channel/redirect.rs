@@ -1,24 +1,23 @@
 //! A channel whose calls follow redirects: a slot-aware channel's
 //! connections (see [`redirect`](crate::client::redirect)).
 
-use std::rc::Weak;
-
 use super::*;
-use crate::client::redirect::{AttemptHead, Follow, Redirecting};
+use crate::client::redirect::{AttemptHead, Following, Redirecting};
 use crate::routing::remote::{OPT_IN, OPT_IN_YES};
 
 impl ChannelShared {
     /// Makes the channel's calls say they follow redirects, and follow
     /// them through `follow`.
-    pub(crate) fn follow_redirects(&self, follow: Weak<dyn Follow>) {
+    pub(crate) fn follow_redirects(&self, follow: Following) {
         *self.follow.borrow_mut() = Some(follow);
     }
 
     /// For a channel that follows redirects: where its calls follow them,
     /// after adding the request header that says so to `metadata`.
-    pub(super) fn follows_redirects(&self, metadata: &mut MetadataMap) -> Option<Weak<dyn Follow>> {
+    pub(super) fn follows_redirects(&self, metadata: &mut MetadataMap) -> Option<Following> {
         let follow = self.follow.borrow().clone()?;
         if follow
+            .follow
             .upgrade()
             .is_none_or(|follow| follow.max_redirects() == 0)
         {
@@ -34,16 +33,18 @@ impl ChannelShared {
     /// What a call's attempts share to follow redirects through `follow`.
     pub(super) fn redirected_call(
         &self,
-        follow: Option<Weak<dyn Follow>>,
+        follow: Option<Following>,
         path: &str,
         extensions: &Rc<http::Extensions>,
         deadline: Option<Instant>,
     ) -> Option<Rc<RedirectedCall>> {
+        let follow = follow?;
         Some(Rc::new(RedirectedCall {
             path: path.into(),
             extensions: extensions.clone(),
             deadline,
-            follow: follow?,
+            follow: follow.follow,
+            server: follow.server,
             buffer_limit: self.per_call_buffer,
         }))
     }
@@ -90,7 +91,7 @@ impl super::super::Channel {
 
 impl super::super::Channel {
     /// See [`ChannelShared::follow_redirects`].
-    pub(crate) fn follow_redirects(&self, follow: Weak<dyn Follow>) {
+    pub(crate) fn follow_redirects(&self, follow: Following) {
         self.shared.follow_redirects(follow);
     }
 }

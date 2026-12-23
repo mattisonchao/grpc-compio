@@ -176,21 +176,24 @@ fn redirect(addr: &'static str) -> HeaderMap {
 struct Channel {
     streams: RefCell<VecDeque<Fake>>,
     followed: RefCell<Vec<RemoteTarget>>,
+    /// The servers it was told it lost.
+    lost: RefCell<Vec<ServerRef>>,
     max: u32,
 }
 
 impl Follow for Channel {
-    fn follow(&self, to: RemoteTarget, _: &Rc<RedirectedCall>, head: Request<()>) -> OpenFuture {
+    fn follow(&self, to: RemoteTarget, _: &Rc<RedirectedCall>, head: Request<()>) -> FollowFuture {
         assert_eq!(
             head.uri(),
             "http://a:1/s/M",
             "reopened with the attempt's head"
         );
         self.followed.borrow_mut().push(to);
+        let server = u32::try_from(self.followed.borrow().len()).expect("few");
         let next = self.streams.borrow_mut().pop_front();
         Box::pin(async move {
             match next {
-                Some(fake) => Ok(fake.stream()),
+                Some(fake) => Ok((fake.stream(), server)),
                 None => Err(Status::unavailable("out of reach")),
             }
         })
@@ -198,6 +201,10 @@ impl Follow for Channel {
 
     fn max_redirects(&self) -> u32 {
         self.max
+    }
+
+    fn lost(&self, server: ServerRef) {
+        self.lost.borrow_mut().push(server);
     }
 }
 
@@ -210,6 +217,7 @@ fn setup(first: &Fake, next: &[&Fake], limit: usize) -> Setup {
     let channel = Rc::new(Channel {
         streams: RefCell::new(next.iter().map(|f| (*f).clone()).collect()),
         followed: RefCell::default(),
+        lost: RefCell::default(),
         max: 3,
     });
     let follow: Rc<dyn Follow> = channel.clone();
@@ -219,6 +227,7 @@ fn setup(first: &Fake, next: &[&Fake], limit: usize) -> Setup {
         deadline: None,
         follow: Rc::downgrade(&follow),
         buffer_limit: limit,
+        server: 0,
     });
     let head = AttemptHead {
         uri: "http://a:1/s/M".parse().expect("a uri"),
@@ -479,4 +488,54 @@ fn redirect_of_reads_only_unavailable_with_a_target() {
     malformed.insert(TO, HeaderValue::from_static("no-port"));
     assert!(redirect_of(&malformed).is_none());
     assert!(redirect_of(&HeaderMap::new()).is_none());
+}
+
+#[test]
+fn a_stream_that_fails_unanswered_tells_the_channel_its_server() {
+    let (a, b) = (Fake::default(), Fake::default());
+    let Setup {
+        channel,
+        mut stream,
+    } = setup(&a, &[&b], 1024);
+    a.trailers_only(redirect("b:2"));
+    b.set(|w| w.head = Some(Err(Status::unavailable("connection reset"))));
+    let failed = head_of(&mut stream).err().expect("b failed");
+    assert_eq!(failed.code(), Code::Unavailable);
+    assert_eq!(
+        *channel.lost.borrow(),
+        [1],
+        "b, the server the redirect gave"
+    );
+}
+
+#[test]
+fn a_refused_or_other_failure_loses_no_server() {
+    for (status, refused) in [
+        (Status::unavailable("refused"), true),
+        (Status::cancelled("gone"), false),
+    ] {
+        let a = Fake::default();
+        let Setup {
+            channel,
+            mut stream,
+        } = setup(&a, &[], 1024);
+        a.set(|w| {
+            w.head = Some(Err(status));
+            w.refused = refused;
+        });
+        assert!(head_of(&mut stream).is_err());
+        assert!(channel.lost.borrow().is_empty());
+    }
+}
+
+#[test]
+fn a_first_stream_that_fails_unanswered_loses_its_server() {
+    let a = Fake::default();
+    let Setup {
+        channel,
+        mut stream,
+    } = setup(&a, &[], 1024);
+    a.set(|w| w.head = Some(Err(Status::unavailable("broken pipe"))));
+    assert!(head_of(&mut stream).is_err());
+    assert_eq!(*channel.lost.borrow(), [0]);
 }

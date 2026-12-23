@@ -6,10 +6,10 @@ use std::task::{Context, Poll, Waker, ready};
 use bytes::Bytes;
 use http::{HeaderMap, Uri};
 
-use super::{AttemptHead, RedirectedCall, redirect_of};
+use super::{AttemptHead, FollowFuture, RedirectedCall, ServerRef, redirect_of};
 use crate::Status;
 use crate::client::balance::policies::OptionalLabels;
-use crate::client::transport::{CallStream, Head, OpenFuture, Peer, Reset, StreamClosed};
+use crate::client::transport::{CallStream, Head, Peer, Reset, StreamClosed};
 use crate::codec::Chunk;
 use crate::routing::RemoteTarget;
 
@@ -17,7 +17,7 @@ use crate::routing::RemoteTarget;
 enum Inner {
     Open(Box<dyn CallStream>),
     /// Opening at a redirect's target.
-    Opening(OpenFuture),
+    Opening(FollowFuture),
     /// Opening at the target failed: the call fails so.
     Failed(Status),
 }
@@ -65,6 +65,8 @@ pub(crate) struct Redirecting {
     /// `None` once the call can't be redirected any more, or kept too much.
     sent: Option<Sent>,
     hops: u32,
+    /// The server the stream underneath is on.
+    server: ServerRef,
     phase: Phase,
     /// Trailers read early (to check them for a redirect), for
     /// `poll_trailers`.
@@ -83,6 +85,7 @@ impl Redirecting {
         call: Rc<RedirectedCall>,
         head: AttemptHead,
     ) -> Box<dyn CallStream> {
+        let server = call.server;
         Box::new(Redirecting {
             inner: Inner::Open(stream),
             call,
@@ -93,6 +96,7 @@ impl Redirecting {
                 closed: false,
             }),
             hops: 0,
+            server,
             phase: Phase::Head,
             trailers: None,
             send_waker: None,
@@ -137,6 +141,13 @@ impl Redirecting {
                 .is_some_and(|follow| self.hops < follow.max_redirects())
     }
 
+    /// Tells the channel the stream's server may be gone.
+    fn lost(&self) {
+        if let Some(follow) = self.call.follow.upgrade() {
+            follow.lost(self.server);
+        }
+    }
+
     /// Reopens the call at `to`, leaving the old stream.
     fn follow(&mut self, to: RemoteTarget) {
         let Some(follow) = self.call.follow.upgrade() else {
@@ -161,7 +172,8 @@ impl Redirecting {
         if let Inner::Opening(opening) = &mut self.inner {
             let opened = ready!(opening.as_mut().poll(cx));
             self.inner = match opened {
-                Ok(mut stream) => {
+                Ok((mut stream, server)) => {
+                    self.server = server;
                     if let Some(sent) = &self.sent {
                         for chunk in &sent.chunks {
                             if stream.send_data(chunk.duplicate()).is_err() {
@@ -309,7 +321,17 @@ impl CallStream for Redirecting {
     fn poll_head(&mut self, cx: &mut Context<'_>, expired: bool) -> Poll<Result<Head, Status>> {
         loop {
             let stream = ready!(self.poll_open_recv(cx))?;
-            let head = ready!(stream.poll_head(cx, expired))?;
+            let head = match ready!(stream.poll_head(cx, expired)) {
+                Ok(head) => head,
+                Err(status) => {
+                    // No answer at all: the server may be gone. A stream
+                    // it refused unread was never there.
+                    if status.code() == crate::Code::Unavailable && !stream.refused() {
+                        self.lost();
+                    }
+                    return Poll::Ready(Err(status));
+                }
+            };
             if self.phase == Phase::Committed {
                 return Poll::Ready(Ok(head));
             }

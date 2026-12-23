@@ -10,12 +10,15 @@
 //! channel ([`Follow`]) for a stream at the target, on which it sends the
 //! request again. The call above sees one stream.
 
+use std::future::Future;
+use std::pin::Pin;
 use std::rc::{Rc, Weak};
 use std::time::Instant;
 
 use http::{HeaderMap, Request, Uri};
 
-use super::transport::OpenFuture;
+use super::transport::CallStream;
+use crate::Status;
 use crate::metadata::MetadataMap;
 use crate::routing::RemoteTarget;
 use crate::routing::remote::TO;
@@ -36,12 +39,29 @@ pub(crate) trait Follow {
     /// reach, wherever the channel can), with `head`, after learning what
     /// `to` says about the call's key. The stream it gives is not wrapped
     /// again: the caller's [`Redirecting`] carries it.
-    fn follow(&self, to: RemoteTarget, call: &Rc<RedirectedCall>, head: Request<()>) -> OpenFuture;
+    fn follow(
+        &self,
+        to: RemoteTarget,
+        call: &Rc<RedirectedCall>,
+        head: Request<()>,
+    ) -> FollowFuture;
+
+    /// A stream on `server` failed before any response came: the server
+    /// may be gone, so the channel stops sending keys there.
+    fn lost(&self, server: ServerRef);
 
     /// The most redirects one attempt follows; the next reaches the caller
     /// as the `UNAVAILABLE` it is.
     fn max_redirects(&self) -> u32;
 }
+
+/// A server, as the channel that follows redirects names it.
+pub(crate) type ServerRef = u32;
+
+/// Opening a redirected call elsewhere: its stream, and the server it is
+/// on.
+pub(crate) type FollowFuture =
+    Pin<Box<dyn Future<Output = Result<(Box<dyn CallStream>, ServerRef), Status>>>>;
 
 /// What every attempt of a call that follows redirects shares: what
 /// [`Follow`] needs to open it again elsewhere.
@@ -54,6 +74,9 @@ pub(crate) struct RedirectedCall {
     pub(crate) deadline: Option<Instant>,
     /// The channel to ask; gone once the channel is.
     pub(crate) follow: Weak<dyn Follow>,
+    /// The server the call's first attempt went to, as the channel names
+    /// it.
+    pub(crate) server: ServerRef,
     /// The most bytes an attempt keeps to send again.
     pub(crate) buffer_limit: usize,
 }
@@ -84,4 +107,12 @@ impl AttemptHead {
         *head.headers_mut() = self.headers.clone();
         head
     }
+}
+
+/// A connection of a channel that follows redirects: the channel, and the
+/// server the connection goes to.
+#[derive(Clone)]
+pub(crate) struct Following {
+    pub(crate) follow: Weak<dyn Follow>,
+    pub(crate) server: ServerRef,
 }

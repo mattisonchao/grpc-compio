@@ -7,7 +7,7 @@ use std::time::Instant;
 use super::*;
 use crate::client::Channel;
 use crate::client::endpoint::Target;
-use crate::client::redirect::Follow;
+use crate::client::redirect::{Follow, Following};
 use crate::client::steering::SteerTo;
 
 /// `endpoint`'s own server.
@@ -56,9 +56,14 @@ fn steerable(endpoint: &Endpoint) -> bool {
 }
 
 impl Server {
-    fn new(addr: Option<Authority>, endpoint: Endpoint, follow: Weak<dyn Follow>) -> Self {
+    fn new(
+        id: ServerId,
+        addr: Option<Authority>,
+        endpoint: Endpoint,
+        follow: Weak<dyn Follow>,
+    ) -> Self {
         let base = endpoint.connect_lazy();
-        base.follow_redirects(follow);
+        base.follow_redirects(Following { follow, server: id });
         Server {
             authority: endpoint.authority_value().cloned(),
             addr,
@@ -76,7 +81,7 @@ impl Servers {
             Target::Tcp => endpoint.uri().authority().cloned(),
             _ => None,
         };
-        let home = Server::new(addr.clone(), endpoint.clone(), follow);
+        let home = Server::new(HOME, addr.clone(), endpoint.clone(), follow);
         let mut by_addr = HashMap::new();
         if let Some(addr) = addr {
             by_addr.insert(addr, HOME);
@@ -131,7 +136,8 @@ impl Servers {
         }
         let at = endpoint.at(addr)?;
         let id = ServerId::try_from(self.list.len()).expect("at most MAX_SERVERS");
-        self.list.push(Server::new(Some(addr.clone()), at, follow));
+        self.list
+            .push(Server::new(id, Some(addr.clone()), at, follow));
         self.by_addr.insert(addr.clone(), id);
         Some(id)
     }
@@ -188,6 +194,7 @@ impl Servers {
         follow: impl FnOnce() -> Weak<dyn Follow>,
     ) -> Option<(SlotId, Channel)> {
         let slot = slot?;
+        let id = server;
         let server = &mut self.list[server as usize];
         if !server.steerable {
             return None;
@@ -201,7 +208,10 @@ impl Servers {
             let to = SteerTo::new(slot, idle);
             let endpoint = endpoint.clone().idle_timeout(idle).steer(to.clone());
             let channel = endpoint.connect_lazy();
-            channel.follow_redirects(follow());
+            channel.follow_redirects(Following {
+                follow: follow(),
+                server: id,
+            });
             Steered { channel, to }
         });
         if steered.channel.is_connected() {

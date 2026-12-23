@@ -7,8 +7,7 @@ use http::{Request as HttpRequest, Uri};
 use super::open::CallKey;
 use super::*;
 use crate::Code;
-use crate::client::redirect::{Follow, RedirectedCall};
-use crate::client::transport::OpenFuture;
+use crate::client::redirect::{Follow, FollowFuture, RedirectedCall, ServerRef};
 use crate::routing::RemoteTarget;
 
 impl Shared {
@@ -54,7 +53,7 @@ impl Follow for Shared {
         to: RemoteTarget,
         call: &Rc<RedirectedCall>,
         head: HttpRequest<()>,
-    ) -> OpenFuture {
+    ) -> FollowFuture {
         let key = call.extensions.get::<CallKey>().map(|key| key.0);
         let target = self.learn_redirect(&to, key);
         let candidates: Vec<(ServerId, Option<SlotId>)> = {
@@ -82,7 +81,7 @@ impl Follow for Shared {
                         .open_redirected(&call, shared.head_for(server, &head))
                         .await;
                     match opened {
-                        Ok(stream) => return Ok(stream),
+                        Ok(stream) => return Ok((stream, server)),
                         Err(status) if status.code() == Code::Unavailable => {
                             tracing::debug!(%slot, %status, "steered connection unavailable");
                         }
@@ -94,7 +93,7 @@ impl Follow for Shared {
                     .open_redirected(&call, shared.head_for(server, &head))
                     .await
                 {
-                    Ok(stream) => return Ok(stream),
+                    Ok(stream) => return Ok((stream, server)),
                     Err(status) if status.code() == Code::Unavailable => {
                         let addr = shared.servers.borrow().addr(server).cloned();
                         tracing::debug!(?addr, %status, "a redirect's server is out of reach");
@@ -112,5 +111,9 @@ impl Follow for Shared {
 
     fn max_redirects(&self) -> u32 {
         self.max_redirects.get()
+    }
+
+    fn lost(&self, server: ServerRef) {
+        self.forget(server);
     }
 }
