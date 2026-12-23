@@ -124,6 +124,8 @@ type Armed = Pin<Box<dyn Future<Output = ()>>>;
 /// The task behind a sleep: waits for its deadline on `rt`, fires it, and
 /// waits again after a reset, until the sleep is dropped.
 async fn timing(handle: Handle) {
+    #[cfg(compio_sim)]
+    let _live = Live::new();
     let mut armed: Option<(Instant, Armed)> = None;
     std::future::poll_fn(|cx| {
         loop {
@@ -164,5 +166,36 @@ async fn timing(handle: Handle) {
     .await;
 }
 
+#[cfg(compio_sim)]
+thread_local! {
+    /// The timer tasks alive in the simulation on this thread.
+    static LIVE: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Counts a timer task while it lives.
+#[cfg(compio_sim)]
+struct Live;
+
+#[cfg(compio_sim)]
+impl Live {
+    fn new() -> Self {
+        LIVE.with(|live| live.set(live.get() + 1));
+        Live
+    }
+}
+
+#[cfg(compio_sim)]
+impl Drop for Live {
+    fn drop(&mut self) {
+        LIVE.with(|live| live.set(live.get() - 1));
+    }
+}
+
+/// How many of hyper's timer tasks are alive on this thread's simulation:
+/// one per sleep hyper holds, so none once its connections are gone.
+#[cfg(compio_sim)]
+pub fn live_timers() -> usize {
+    LIVE.with(std::cell::Cell::get)
+}
 #[cfg(test)]
 mod tests;

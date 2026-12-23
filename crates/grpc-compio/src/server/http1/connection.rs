@@ -14,9 +14,7 @@ use hyper::server::conn::http1;
 use tokio::io::{AsyncRead, AsyncWrite};
 
 use super::exchange::{Aborted, H1Body, H1ServerStream, Leftover, ResponseFuture, pair};
-use super::io::HyperIo;
 use super::sniff::Prefixed;
-use super::timer::RtTimer;
 use crate::channelz::SocketNode;
 use crate::request::ConnectInfo;
 use crate::server::CallFilter;
@@ -24,6 +22,7 @@ use crate::server::adapter::{Adapted, adapt};
 use crate::server::builder::{
     CallSource, Config, Malformed, PeerCerts, SlotRoutes, prepare, refuse_call, start_call,
 };
+use crate::server::hyper_rt::{HyperIo, RtTimer};
 use crate::server::shutdown::Watch;
 use crate::server::stream::ServerStream;
 

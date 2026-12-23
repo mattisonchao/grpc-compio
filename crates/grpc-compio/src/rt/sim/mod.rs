@@ -89,3 +89,7 @@ pub use self::endpoints::{Endpoints, EndpointsResolver};
 pub use self::node::{Node, NodeCx};
 #[cfg(all(feature = "client", feature = "server"))]
 pub use self::spec::{channel_to, serve};
+/// How many of hyper's timer tasks (HTTP/1.1's timers) are alive in this
+/// simulation: one per sleep hyper holds, none once its connections end.
+#[cfg(feature = "http1")]
+pub use crate::server::hyper_rt::live_timers as hyper_timers;

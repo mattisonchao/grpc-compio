@@ -22,9 +22,12 @@ mod grpc;
 pub(crate) mod head;
 #[cfg(feature = "http1")]
 mod http1;
+// hyper over our runtime, for the servers built on it.
 pub(crate) mod http2;
 #[cfg(feature = "http3")]
 mod http3;
+#[cfg(feature = "http1")]
+pub(crate) mod hyper_rt;
 pub(crate) mod incoming;
 mod lanes;
 mod linger;
