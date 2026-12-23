@@ -30,7 +30,6 @@ base64.workspace = true
 bytes.workspace = true
 futures-core.workspace = true
 grpc-compio = { workspace = true, features = ["default", "tls"] }
-grpc-compio-channelz.workspace = true
 grpc-compio-google = { workspace = true, optional = true }
 grpc-compio-fault.workspace = true
 grpc-compio-rls.workspace = true
@@ -43,6 +42,7 @@ thiserror.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]
+grpc-compio-channelz.workspace = true
 rcgen.workspace = true
 grpc-compio-health = { workspace = true, features = ["default"] }
 tokio = { workspace = true, features = ["io-util"] }

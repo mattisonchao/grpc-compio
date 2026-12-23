@@ -19,7 +19,8 @@ use crate::pb::envoy::service::status::v3::{
 
 /// The CSDS service over some xDS clients of this slot. Mount it with
 /// [`into_server`](Self::into_server), on a server or among the admin
-/// services, like any other service.
+/// services (`grpc_compio_channelz::admin::AdminServices::add_service`),
+/// like any other service.
 #[derive(Clone)]
 pub struct CsdsService {
     clients: Rc<Vec<(String, XdsClient)>>,
