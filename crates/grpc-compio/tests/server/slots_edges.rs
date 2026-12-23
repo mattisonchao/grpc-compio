@@ -216,7 +216,7 @@ fn mail_says_where_it_goes_and_why_not() {
         let nobody = slots.mailbox(1);
         assert!(format!("{mine:?}").contains("api-0"), "{mine:?}");
         assert!(format!("{nobody:?}").contains("NoSlot"), "{nobody:?}");
-        let error = nobody.try_mail(1).unwrap_err();
+        let error = nobody.clone().try_mail(1).unwrap_err();
         assert_eq!(format!("{error:?}"), "MailError(NoSlot)");
         assert_eq!((error.is_full(), error.into_message()), (false, 1));
         stop(slots).await;

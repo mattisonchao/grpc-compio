@@ -9,8 +9,8 @@ use std::time::Duration;
 use futures_channel::oneshot;
 use grpc_compio::routing::SlotId;
 use grpc_compio::server::{
-    Bridged, Call, Mailbox, MailboxRef, Server, Service, Slot, SlotBridge, SlotContext, SlotHandle,
-    Slots, SlotsHandle,
+    Bridged, Call, MailErrorKind, Mailbox, MailboxRef, Server, Service, Slot, SlotBridge,
+    SlotContext, SlotHandle, Slots, SlotsHandle,
 };
 use grpc_compio::{Status, rt};
 
@@ -169,7 +169,8 @@ fn a_full_mailbox_makes_mail_wait_and_try_mail_fail() {
         let mailbox = handle.mailbox(0);
         let release = fill(mailbox.clone(), &handle).await;
         let error = mailbox.try_mail(note("over")).unwrap_err();
-        assert!(error.is_full(), "{error}");
+        assert_eq!((error.is_full(), error.kind()), (true, MailErrorKind::Full));
+        assert_eq!(error.to_string(), "the slot's mailbox is full");
         assert!(matches!(error.into_message(), Command::Note(text) if text == "over"));
 
         // Dropped while it waits, it sends nothing.
@@ -736,5 +737,37 @@ fn a_set_takes_the_place_of_one_that_ended() {
         assert_eq!(log.lines().pop().unwrap(), "shard 99 on 3");
         stop(data).await;
         stop(control).await;
+    });
+}
+
+/// The handle of a set that ended may be awaited late: that doesn't push
+/// out the set that took its place.
+#[test]
+fn an_ended_set_leaves_the_one_after_it_alone() {
+    rt::block_on(async {
+        let (link, log) = (Link::new(), Log::default());
+        let old = data(&link.clone());
+        old.ready().await.unwrap();
+        old.shutdown();
+        // Its side is free once its last slot ended.
+        let new = async {
+            loop {
+                let next = data(&link);
+                if next.ready().await.is_ok() {
+                    return [next];
+                }
+                rt::sleep(Duration::from_millis(1)).await;
+            }
+        };
+        let [new] = rt::timeout(SOON, new).await.expect("the side is freed");
+        end_within(old, SOON).await.unwrap();
+        // Still taken.
+        expect_config(end_within(data(&link), SOON).await, "on that side already");
+        let control = control(&link, &log);
+        control.mailbox().mail(Event::Assign(7, 2)).await.unwrap();
+        log.reach(1).await;
+        assert_eq!(log.lines(), ["shard 7 on 2"]);
+        stop(control).await;
+        stop(new).await;
     });
 }

@@ -206,7 +206,7 @@ impl<M, N> Future for SlotsHandle<M, N> {
         }
         let ended = done.then(|| match &state.error {
             Some(error) => Err(copy(error)),
-            None if failed => Err(Error::Config("a slot never ran".to_owned())), // coverage: unreachable (os: a thread that started runs)
+            None if failed => Err(Error::Config("a slot never ran".to_owned())),
             None => Ok(()),
         });
         drop(state);
