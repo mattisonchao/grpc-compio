@@ -1,11 +1,12 @@
 //! HTTP/1.1 (`accept_http1`) on a simulated node: an adapter's answers to
 //! `GET` and `HEAD` on one kept-alive connection, then the idle connection
-//! closed after the handshake timeout, on the simulator's clock.
+//! closed after the handshake timeout, on the simulator's clock, and
+//! hyper's timer tasks gone with the connections.
 
 use std::time::Duration;
 
 use bytes::Bytes;
-use grpc_compio::rt::sim::{Cluster, NodeCx};
+use grpc_compio::rt::sim::{self, Cluster, NodeCx};
 use grpc_compio::rt::{self};
 use grpc_compio::server::{Adapt, HttpAdapter, Routes, Server};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -37,6 +38,7 @@ fn http1_answers_and_closes_an_idle_connection() {
             })
             .await
             .unwrap();
+        let timers = sim::hyper_timers();
         let mut tcp = rt::TcpStream::connect(cluster[0].addr()).await.unwrap();
         let pong = "HTTP/1.1 200 OK\r\ncontent-length: 4\r\n\r\npong";
         let head = "HTTP/1.1 200 OK\r\ncontent-length: 4\r\n\r\n";
@@ -48,6 +50,9 @@ fn http1_answers_and_closes_an_idle_connection() {
             tcp.read_exact(&mut got).await.unwrap();
             assert_eq!(String::from_utf8(got).unwrap(), answer);
         }
+        // An idle kept-alive connection holds one timer task, its head's
+        // read timeout, re-armed for each request rather than made anew.
+        assert_eq!(sim::hyper_timers() - timers, 1);
         // Idle now: closed at the handshake timeout, which started on the
         // server as the answer left, a network delay before it came here.
         let idle = rt::now();
@@ -57,11 +62,31 @@ fn http1_answers_and_closes_an_idle_connection() {
             .expect("the idle connection closes")
             .unwrap();
         assert!(rest.is_empty());
+        drop(tcp);
         let waited = idle.elapsed();
         let early = Duration::from_millis(100);
         assert!(
             waited >= IDLE - early && waited < IDLE + early,
             "{waited:?}"
         );
+        // Gone with the connection, and none pile up over many of them.
+        rt::sleep(Duration::from_millis(100)).await;
+        assert_eq!(sim::hyper_timers(), timers);
+        for _ in 0..20 {
+            let mut tcp = rt::TcpStream::connect(cluster[0].addr()).await.unwrap();
+            tcp.write_all(b"GET / HTTP/1.1\r\nhost: web\r\nconnection: close\r\n\r\n")
+                .await
+                .unwrap();
+            tcp.flush().await.unwrap();
+            let mut answer = Vec::new();
+            tcp.read_to_end(&mut answer).await.unwrap();
+            assert!(
+                answer.ends_with(b"pong"),
+                "{:?}",
+                String::from_utf8_lossy(&answer)
+            );
+        }
+        rt::sleep(Duration::from_millis(100)).await;
+        assert_eq!(sim::hyper_timers(), timers);
     });
 }

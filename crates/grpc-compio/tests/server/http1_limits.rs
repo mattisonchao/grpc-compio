@@ -145,3 +145,24 @@ fn bad_framing_is_refused() {
         server.shutdown().await;
     });
 }
+
+/// A request with both `transfer-encoding: chunked` and `content-length`
+/// is read as chunked, and the connection closes after its answer: a
+/// request smuggled behind it, where the length would have it be body, is
+/// never served.
+#[test]
+fn a_request_smuggled_behind_both_framings_is_never_served() {
+    rt::test(|| async {
+        let server = serve(pages()).await;
+        let smuggled = "GET /ping HTTP/1.1\r\nhost: test\r\n\r\n";
+        let request = format!(
+            "POST /ping HTTP/1.1\r\nhost: test\r\ntransfer-encoding: chunked\r\ncontent-length: {}\r\n\r\n0\r\n\r\n{smuggled}",
+            5 + smuggled.len()
+        );
+        let answer = exchange(server.addr, request.as_bytes()).await;
+        assert!(answer.starts_with("HTTP/1.1 200"), "{answer}");
+        assert!(answer.contains("connection: close"), "{answer}");
+        assert_eq!(answer.matches("HTTP/1.1").count(), 1, "{answer}");
+        server.shutdown().await;
+    });
+}
