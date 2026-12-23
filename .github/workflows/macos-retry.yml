@@ -1,9 +1,12 @@
 name: CI – macOS retry
 
-# Reruns a CI – macOS run that GitHub cancelled before its job got a runner
-# (cancelled, no step run), up to its third attempt. A run that failed or
-# was cancelled after it started (a test failure, a newer push) is left
-# alone. macos.yml says why this exists.
+# Reruns a CI – macOS run whose job GitHub cancelled before it got a runner
+# (the job cancelled with no step run), up to its third attempt. GitHub
+# reports such a run as `failure`, not `cancelled` (run 51328380395: its one
+# job cancelled with 0 steps, the run a failure), so both run conclusions
+# are looked at, and the job check below decides. A run whose jobs started
+# (a test failure, a newer push) is left alone. macos.yml says why this
+# exists.
 on:
   workflow_run:
     workflows: ["CI – macOS"]
@@ -15,7 +18,9 @@ permissions:
 jobs:
   retry:
     name: rerun if no runner was assigned
-    if: github.event.workflow_run.conclusion == 'cancelled' && github.event.workflow_run.run_attempt < 3
+    if: >-
+      (github.event.workflow_run.conclusion == 'cancelled' || github.event.workflow_run.conclusion == 'failure')
+      && github.event.workflow_run.run_attempt < 3
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
