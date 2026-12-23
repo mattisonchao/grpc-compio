@@ -79,8 +79,11 @@ pub enum Route {
     /// the authorization policy let the call through (a policy reloaded
     /// while the call waits applies to later calls). The read waits within
     /// the call's deadline (`DeadlineExceeded`), or, for a call without one,
-    /// the server's handshake timeout (`Server::handshake_timeout`,
-    /// `Cancelled`), and ends with a client reset or the server's shutdown. While it waits, the call counts as running on the slot
+    /// the server's handshake timeout (`Server::handshake_timeout`, then
+    /// `Cancelled`). That timeout is 120 s unless set (`None` keeps the
+    /// default), so the wait is always bounded; `Duration::MAX` makes it
+    /// unbounded in effect. A client reset or the server's shutdown also
+    /// ends it. While it waits, the call counts as running on the slot
     /// (`LoadShed::concurrency_limit`), and what was read counts on the
     /// slot's memory budget until the call is placed.
     /// The message is checked as the call's handler checks it: its

@@ -90,10 +90,9 @@ pub(crate) trait ServerStream: 'static {
     )]
     fn reset(&mut self, code: u32);
 
-    /// The stream's receive window: how many request bytes the client may
-    /// send ahead of what the call gave back, and so how far a relay reads
-    /// ahead of the owner slot. `0`, the default, for a transport with no
-    /// window to keep, or that keeps it itself.
+    /// The window a relay keeps for the stream: how many request bytes it
+    /// reads ahead of the owner slot, the stream's receive window. `0`, the
+    /// default, for streams that are never relayed or have no window.
     fn receive_window(&self) -> usize {
         0
     }
