@@ -1,0 +1,6 @@
+# Who is asked to review each pull request
+# (https://docs.github.com/articles/about-code-owners). Branch protection
+# does not require the owner's approval while the project has one
+# maintainer (RELEASING.md, "Branch protection"); add paths and owners here
+# as maintainers join.
+*       @mattisonchao
