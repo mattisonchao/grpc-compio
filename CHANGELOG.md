@@ -72,7 +72,7 @@ grpc-compio 0.13 extends slot routing from the slots of one server to the server
 
 ### Fixes in detail
 
-- server: a connection the client reset while it waited in the listen backlog no longer ends `serve`. On Linux, accept hands such a connection over and asking for its peer address fails with `ENOTCONN`, which was taken as fatal ("failed to accept connections: Transport endpoint is not connected"): one client that connected and reset (a crash, a dial timeout, `SO_LINGER 0`) took the whole listener down, on real servers and simulated ones. `NotConnected` now counts, like `ECONNABORTED` and `ECONNRESET`, as a connection gone before it was taken.
+- server: a connection the client reset while it waited in the listen backlog no longer ends `serve`. On Linux, accept hands such a connection over and asking for its peer address fails with `ENOTCONN`, which was taken as fatal ("failed to accept connections: Transport endpoint is not connected"): one client that connected and reset (a crash, a dial timeout, `SO_LINGER 0`) took the whole listener down, on real servers and simulated ones. Any error setting up one accepted connection (its addresses; macOS reports such a connection with `EINVAL`) now drops just that connection; only errors from `accept` itself can end `serve`.
 - otel: the process's series bound is 1999 series plus the overflow series, within the OpenTelemetry SDK's default cardinality limit of 2000. At 2001 the SDK filed the overflow series under its own overflow, whose total replaced ours: once the bound was reached, every call past it was lost, and the overflow series showed some other series' total.
 - server: an HTTP/1.1 connection being shut down now closes once the shutdown's grace (and 1 s) has passed, even if its client stops reading; it waited forever for a client that sent `Connection: close` or more bytes after its request and then stopped reading.
 - server: a shutdown no longer cuts short an HTTP/1.1 answer still being written to a kept-alive client.
@@ -128,6 +128,7 @@ grpc-compio 0.13 extends slot routing from the slots of one server to the server
 - ci: rerun a macOS run GitHub reports as failure when its job got no runner (a50fc3d7)
 - client: commit balance::target's tests, which .gitignore hid (ad2b16f5)
 - server: a connection reset before it is accepted doesn't stop serving (fb81b887)
+- server: an accepted connection that can't be set up never stops serving (a218a7ec)
 - otel: the process's series bound leaves room for the overflow series (db239fa8)
 - server: test that an ended adapted stream refuses a whole response (7a03de8e)
 - client: HintCache holds any value per key (f2e6cf72)
