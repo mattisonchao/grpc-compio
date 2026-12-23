@@ -109,11 +109,11 @@ fn an_unfinished_head_times_out() {
     });
 }
 
-/// What requests with bad framing are answered: each is refused and the
-/// connection closed, except chunked with a length too, which is read as
-/// chunked and then closes the connection.
+/// What requests with odd or bad framing are answered, one per connection:
+/// refused with 400 and closed, or taken. Chunked with a length too is
+/// read as chunked and then closes the connection.
 #[test]
-fn bad_framing_is_refused() {
+fn odd_and_bad_framing() {
     rt::test(|| async {
         let server = serve(pages()).await;
         for (request, status) in [
@@ -134,13 +134,42 @@ fn bad_framing_is_refused() {
                 "GET /ping HTTP/1.1\r\nhost: test\r\ntransfer-encoding: chunked\r\ncontent-length: 3\r\n\r\n0\r\n\r\n",
                 "200",
             ),
+            // Taken, as before hyper: bare-LF line ends, and repeated equal
+            // lengths.
+            (
+                "GET /ping HTTP/1.1\nhost: test\nconnection: close\n\n",
+                "200",
+            ),
+            (
+                "POST /ping HTTP/1.1\r\nhost: test\r\ncontent-length: 1\r\ncontent-length: 1\r\nconnection: close\r\n\r\nx",
+                "200",
+            ),
+            // Taken (was refused with 501): `chunked` twice.
+            (
+                "POST /ping HTTP/1.1\r\nhost: test\r\ntransfer-encoding: chunked\r\ntransfer-encoding: chunked\r\nconnection: close\r\n\r\n0\r\n\r\n",
+                "200",
+            ),
+            // Refused, as before hyper: obs-fold, a space before the colon.
+            (
+                "GET /ping HTTP/1.1\r\nhost: test\r\nx-a: 1\r\n folded\r\n\r\n",
+                "400",
+            ),
+            ("GET /ping HTTP/1.1\r\nhost : test\r\n\r\n", "400"),
+            // Refused with 400 (was 501): `chunked, identity`.
+            (
+                "POST /ping HTTP/1.1\r\nhost: test\r\ntransfer-encoding: chunked, identity\r\n\r\n0\r\n\r\n",
+                "400",
+            ),
+            // Refused with 400 (was taken): a transfer-encoding on HTTP/1.0.
+            (
+                "POST /ping HTTP/1.0\r\ntransfer-encoding: chunked\r\n\r\n0\r\n\r\n",
+                "400",
+            ),
         ] {
             let answer = exchange(server.addr, request.as_bytes()).await;
-            assert!(
-                answer.starts_with(&format!("HTTP/1.1 {status}")),
-                "{request:?}: {answer}"
-            );
-            assert_eq!(answer.matches("HTTP/1.1").count(), 1, "{answer}");
+            assert!(answer.starts_with("HTTP/1."), "{request:?}: {answer}");
+            assert_eq!(answer.get(9..12), Some(status), "{request:?}: {answer}");
+            assert_eq!(answer.matches("HTTP/1.").count(), 1, "{answer}");
         }
         server.shutdown().await;
     });
