@@ -110,10 +110,10 @@ mod client;
 mod collector;
 mod metrics;
 mod observer;
-mod per_slot;
 mod propagator;
 mod series;
 mod server;
+mod slots;
 
 #[cfg(feature = "prometheus")]
 #[cfg_attr(docsrs, doc(cfg(feature = "prometheus")))]
@@ -121,3 +121,4 @@ pub use self::collector::HistogramCollector;
 pub use self::metrics::{OtelMetrics, OtelMetricsBuilder};
 pub use self::observer::{OtelObserver, OtelSpan};
 pub use self::propagator::OtelPropagator;
+pub use self::slots::OtelSlots;

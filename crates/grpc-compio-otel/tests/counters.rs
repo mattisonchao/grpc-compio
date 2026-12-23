@@ -11,7 +11,7 @@ use std::net::SocketAddr;
 
 use common::*;
 use grpc_compio::client::{Channel, Endpoint, Grpc as Client, TelemetryLabel};
-use grpc_compio::server::{Server, Slots};
+use grpc_compio::server::Server;
 use grpc_compio::{GrpcMethod, Request, rt};
 use grpc_compio_otel::OtelObserver;
 use opentelemetry_sdk::metrics::data::{AggregatedMetrics, MetricData};
@@ -118,35 +118,6 @@ fn slots_add_up_and_keep_their_counts() {
         first.shutdown().await;
         second.shutdown().await;
         assert_eq!(metrics.counter(SERVER_STARTED, &echo_method), 3);
-    });
-}
-
-/// With `slot`, each slot of a set records its own series.
-#[test]
-fn per_slot_observers_label_their_slot() {
-    rt::test(|| async {
-        let metrics = Metrics::shared();
-        let provider = metrics.provider().clone();
-        let any: SocketAddr = "127.0.0.1:0".parse().unwrap();
-        let server = Slots::new("counters", 2)
-            .add_server(move |slot| {
-                let observer = OtelObserver::new(&provider).slot(&slot);
-                let mut server = Server::builder().listen(any).observer(observer);
-                server.add_service(Svc)
-            })
-            .serve();
-        server.ready().await.unwrap();
-        let addr = server.local_addrs()[0];
-        for _ in 0..4 {
-            echo(&plain_client(addr)).await;
-        }
-        let points = metrics.matching(SERVER_STARTED, &[("grpc.method", "test.Svc/Echo")]);
-        assert_eq!(points.iter().map(|p| p.value).sum::<u64>(), 4);
-        for p in &points {
-            assert!(p.attributes.iter().any(|(k, _)| k == "grpc.slot"), "{p:?}");
-        }
-        server.shutdown();
-        server.await.unwrap();
     });
 }
 

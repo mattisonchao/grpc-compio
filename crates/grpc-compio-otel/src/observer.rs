@@ -6,11 +6,11 @@ use grpc_compio::Status;
 use grpc_compio::client::RetryStats;
 use grpc_compio::server::SlotContext;
 use grpc_compio::service::{CallInfo, CallObserver, CallSpan, OverloadEvent};
+use opentelemetry::KeyValue;
 use opentelemetry::metrics::MeterProvider;
 
 use crate::attributes;
 use crate::client::{self, ClientSpan, Enabled};
-use crate::per_slot::slot_attribute;
 use crate::server::{self, ServerSpan};
 
 /// Records [gRFC A66]'s metrics for every call a server serves
@@ -172,7 +172,7 @@ impl OtelObserver {
     pub fn new<P: MeterProvider + ?Sized>(provider: &P) -> Self {
         let meter = attributes::nano_meter(provider);
         OtelObserver {
-            side: Side::Server(Rc::new(server::Instruments::new(meter, None))),
+            side: Side::Server(Rc::new(server::Instruments::new(meter, Vec::new()))),
             all_methods: false,
             enabled: Enabled::default(),
         }
@@ -199,14 +199,18 @@ impl OtelObserver {
         self
     }
 
-    /// Records `slot` as the `grpc.slot` attribute of a server's call
-    /// metrics (`grpc.server.call.started` and the duration and size
-    /// histograms), for the observer of one of a server's slots:
-    /// one series per slot (sum them in the query for one per method).
-    /// Off by default. A client observer ignores it.
+    /// Records `slot` on a server's call metrics (`grpc.server.call.started`
+    /// and the duration and size histograms): its set's name as
+    /// `grpc.slots` and its number as `grpc.slot`, for the observer of one
+    /// slot of [`Slots`](grpc_compio::server::Slots): one series per slot
+    /// (sum them in the query for one per method). Off by default. A client
+    /// observer ignores it.
     pub fn slot<M>(mut self, slot: &SlotContext<M>) -> Self {
         if let Side::Server(instruments) = &self.side {
-            let instruments = instruments.with_slot(slot_attribute(slot.id()));
+            let instruments = instruments.with_slot([
+                KeyValue::new(attributes::SLOTS, slot.slots_name().to_owned()),
+                KeyValue::new(attributes::SLOT, i64::from(slot.id().get())),
+            ]);
             self.side = Side::Server(Rc::new(instruments));
         }
         self

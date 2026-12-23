@@ -48,6 +48,9 @@ pub(crate) const TARGET: &str = "grpc.target";
 /// The server slot a metric was recorded on (opt in with
 /// `OtelObserver::slot`; always on the `grpc.server.slot.*` metrics).
 pub(crate) const SLOT: &str = "grpc.slot";
+/// The name of the set of slots a metric was recorded on: with `grpc.slot`,
+/// always (`OtelSlots`, and the call metrics with `OtelObserver::slot`).
+pub(crate) const SLOTS: &str = "grpc.slots";
 /// The optional labels the client attempt metrics take when asked for
 /// (gRFC A66), as policies set them on their picks: the locality the
 /// attempt went to (gRFC A78), and its xDS backend service (gRFC A89).

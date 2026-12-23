@@ -13,8 +13,7 @@ use grpc_compio::metrics::{
 };
 use opentelemetry::KeyValue;
 use opentelemetry::metrics::{
-    AsyncInstrument, Counter, Gauge, Histogram, Meter, MeterProvider, ObservableGauge,
-    UpDownCounter,
+    AsyncInstrument, Counter, Gauge, Histogram, MeterProvider, ObservableGauge, UpDownCounter,
 };
 
 /// Records the metrics grpc-compio's load-balancing policies, subchannels
@@ -78,19 +77,7 @@ use opentelemetry::metrics::{
 pub struct OtelMetrics {
     instruments: Arc<HashMap<&'static str, Recorded>>,
     callbacks: Callbacks,
-    /// The meter it was built in, for instruments added later
-    /// ([`per_slot`](Self::per_slot)).
-    pub(crate) meter: Meter,
-    /// Callback instruments added later, held so their callbacks stay
-    /// registered.
-    pub(crate) held: Held,
 }
-
-/// Instruments [`OtelMetrics`] holds, never reads.
-// Added when slots are given, never on a call's path: a lock is
-// fine.
-#[allow(clippy::disallowed_types)]
-pub(crate) type Held = Arc<Mutex<Vec<Box<dyn std::any::Any + Send + Sync>>>>;
 
 /// The registered callbacks (gRFC A79), which the callback gauges run when
 /// the meter collects.
@@ -302,8 +289,6 @@ impl OtelMetricsBuilder {
         OtelMetrics {
             instruments: Arc::new(instruments),
             callbacks,
-            meter: meter.clone(),
-            held: Held::default(),
         }
     }
 }
@@ -436,14 +421,4 @@ fn observe(labeling: &Labeling, callbacks: &Callbacks, observer: &dyn AsyncInstr
     for callback in callbacks {
         callback.run(&mut observing);
     }
-}
-
-/// Keeps `instruments` alive in `held`, so their callbacks stay registered.
-#[allow(clippy::disallowed_types)]
-pub(crate) fn hold(
-    held: &Held,
-    instruments: impl IntoIterator<Item = Box<dyn std::any::Any + Send + Sync>>,
-) {
-    let mut held = held.lock().unwrap_or_else(|e| e.into_inner());
-    held.extend(instruments);
 }

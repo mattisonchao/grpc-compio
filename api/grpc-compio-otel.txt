@@ -3,8 +3,6 @@ pub struct grpc_compio_otel::OtelMetrics
 impl grpc_compio_otel::OtelMetrics
 pub fn grpc_compio_otel::OtelMetrics::builder() -> grpc_compio_otel::OtelMetricsBuilder
 pub fn grpc_compio_otel::OtelMetrics::is_enabled(&self, &str) -> bool
-impl grpc_compio_otel::OtelMetrics
-pub fn grpc_compio_otel::OtelMetrics::per_slot(&self, grpc_compio::server::slots::stats::SlotsStats) -> &Self
 impl core::clone::Clone for grpc_compio_otel::OtelMetrics
 pub fn grpc_compio_otel::OtelMetrics::clone(&self) -> Self
 impl core::fmt::Debug for grpc_compio_otel::OtelMetrics
@@ -60,6 +58,15 @@ pub fn grpc_compio_otel::OtelPropagator::fmt(&self, &mut core::fmt::Formatter<'_
 impl grpc_compio::service::propagator::TracePropagator for grpc_compio_otel::OtelPropagator
 pub fn grpc_compio_otel::OtelPropagator::extract(&self, &grpc_compio::metadata::map::MetadataMap, &tracing::span::Span)
 pub fn grpc_compio_otel::OtelPropagator::inject(&self, &tracing::span::Span, &mut grpc_compio::metadata::map::MetadataMap)
+pub struct grpc_compio_otel::OtelSlots(_)
+impl grpc_compio_otel::OtelSlots
+pub fn grpc_compio_otel::OtelSlots::new<P: opentelemetry::metrics::meter::MeterProvider + ?core::marker::Sized>(&P) -> Self
+impl core::clone::Clone for grpc_compio_otel::OtelSlots
+pub fn grpc_compio_otel::OtelSlots::clone(&self) -> Self
+impl core::fmt::Debug for grpc_compio_otel::OtelSlots
+pub fn grpc_compio_otel::OtelSlots::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl grpc_compio::server::slots::observe::SlotsObserver for grpc_compio_otel::OtelSlots
+pub fn grpc_compio_otel::OtelSlots::on_start(&self, grpc_compio::server::slots::stats::SlotsStats)
 pub struct grpc_compio_otel::OtelSpan(_)
 impl core::fmt::Debug for grpc_compio_otel::OtelSpan
 pub fn grpc_compio_otel::OtelSpan::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result

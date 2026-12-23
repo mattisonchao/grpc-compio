@@ -149,32 +149,31 @@ registry.register(Box::new(grpc_compio_otel::HistogramCollector::default()))?;
 
 ### Per-slot metrics
 
-A server on `Slots` can report what each of its slots is doing, to show load imbalance and the traffic `route_by` moves between slots:
+`OtelSlots`, an observer of the slots, reports what each slot of a set is doing, to show load imbalance and the traffic `route_by` moves between slots:
 
 ```rust
-let of_slots = provider.clone();
-let slots = Slots::new("api", 4)
-    .add_server(move |slot| {
-        Server::builder()
-            .listen(addr)
-            .observer(OtelObserver::new(&*of_slots).slot(&slot)) // opt in: grpc.slot on the call metrics
-            .add_service(GreeterServer::new(MyGreeter::default()))
-    })
+let slots = OtelSlots::new(&provider); // one value for every set: it registers the metrics once
+let data = Slots::new("data", 4)
+    .observer(slots.clone())
+    .add_server(move |slot| Server::builder()
+        .listen(addr)
+        .observer(OtelObserver::new(&provider).slot(&slot)) // opt in: grpc.slots and grpc.slot on the call metrics
+        .add_service(GreeterServer::new(MyGreeter::default())))
     .serve();
-let metrics = OtelMetrics::builder().build(&*provider);
-metrics.per_slot(slots.stats());
 ```
 
 | Metric | Prometheus | What |
 |---|---|---|
-| `grpc.server.slot.connections` | `grpc_server_slot_connections{grpc_slot}` | connections each slot serves |
-| `grpc.server.slot.calls_in_flight` | `grpc_server_slot_calls_in_flight{grpc_slot}` | calls running on each slot |
-| `grpc.server.slot.routed_in`, `routed_out` | `grpc_server_slot_routed_{in,out}_total{grpc_slot}` | calls handed to and from each slot |
-| `grpc.slot.info` | `grpc_slot_info{grpc_slot, cpu} 1` | the CPU each slot is pinned to; no `cpu` when unpinned |
+| `grpc.server.slot.connections` | `grpc_server_slot_connections{grpc_slots, grpc_slot}` | connections each slot serves |
+| `grpc.server.slot.calls_in_flight` | `grpc_server_slot_calls_in_flight{grpc_slots, grpc_slot}` | calls running on each slot |
+| `grpc.server.slot.routed_in`, `routed_out` | `grpc_server_slot_routed_{in,out}_total{grpc_slots, grpc_slot}` | calls handed to and from each slot |
+| `grpc.slot.info` | `grpc_slot_info{grpc_slots, grpc_slot, cpu} 1` | the CPU each slot is pinned to; no `cpu` when unpinned |
 
-- These always carry `grpc.slot`: n series each. The CPU is named once, in `grpc_slot_info`, not on every metric.
-- `OtelObserver::slot(&slot)` adds `grpc.slot` to the server call metrics too. Each slot records its own series, with no contention between slots; sum them in the query (`sum without (grpc_slot)`) for one series per method.
-- `SlotsHandle::stats()` reads the same counts directly (`stats.slots()`), from any thread, also after the slots end.
+- These always carry `grpc.slots`, the set's name, and `grpc.slot`: n series each, and two sets of one process (`data` and `control`) keep theirs apart. The CPU is named once, in `grpc_slot_info`, not on every metric.
+- One `OtelSlots` registers the metrics once, when its first set starts, and reports every set it is given: clone it onto all the sets. Don't give one set to two of them.
+- They stay registered as long as the provider, whatever happens to the `OtelSlots` value, and keep the counts a set left after it stops (also a set that failed to start: it reads no connection and no call). They use the plain meter, so they work with any SDK.
+- `OtelObserver::slot(&slot)` adds `grpc.slots` and `grpc.slot` to the server call metrics too. Each slot records its own series, with no contention between slots; sum them in the query (`sum without (grpc_slot)`) for one series per method.
+- `handle.stats()` reads the same counts directly (`stats.name()`, `stats.slots()`), from any thread, also after the slots stop. A `SlotsObserver` of your own gets the same `SlotsStats` when the slots start.
 
 ## Channelz and the admin services
 

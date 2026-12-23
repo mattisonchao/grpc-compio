@@ -50,6 +50,7 @@ grpc-compio 0.12 has one way to run servers on several slots, `Slots`, in place 
   | `server::Bridge` | `server::ServerBridge`; `Server::bridge` keeps its name |
   | `bind_http3_per_slot(addr, n)` | `Slots` with `Server::http3(true)`; `Server::http3_socket(socket)` for one socket of your own |
   | otel `OtelObserver::slot(&routing::Slot)` | `OtelObserver::slot(&SlotContext)` |
+  | otel `OtelMetrics::per_slot(server.stats())` | `.observer(OtelSlots::new(&provider))` on `Slots` or `Slot` (one `OtelSlots`, cloned, for every set) |
 
   `server::Slot` is a new type: it starts one slot, and isn't what `routing::Slot` was.
 
@@ -76,6 +77,7 @@ grpc-compio 0.12 has one way to run servers on several slots, `Slots`, in place 
   - Dropping the handle shuts the slots down gracefully, without waiting for them.
   - A shutdown stops the servers one after the other, in `add_server` order, each on every slot. `on_shutdown`, each server and the mailboxes get the grace in turn, so a shutdown takes up to (servers + 2) × grace.
 
+- **Slot metrics name their set.** The five `grpc.server.slot.*` and `grpc.slot.info` metrics (`OtelSlots`, which replaces `OtelMetrics::per_slot`) and the call metrics of `OtelObserver::slot` carry `grpc.slots`, the set's name, next to `grpc.slot`: two sets of one process used to write the same series. Queries that group by `grpc_slot` alone now see one series per set; add `grpc_slots` to tell them apart, or sum over it. `SlotsStats::name()` and `SlotContext::slots_name()` give the name, and a `SlotsObserver` of your own (`Slots::observer`) is told each set as it starts.
 - **grpc-compio-otel's call histograms need an SDK with `MetricProducer`.** The call metrics are now recorded through [nanometer](https://docs.rs/nanometer), per slot, without locks or allocation per call. Its counters export through the official SDK as before, but its histograms are exported only when the app registers `nanometer::Producer` with its reader, which needs the patched SDK (opentelemetry-rust#3802; the crate docs show the `[patch.crates-io]` lines). **With the official SDK alone, an app loses the call and attempt durations, the message sizes, A96's retry histograms, and the status of calls**, since A66 puts `grpc.status` on the histograms only. With Prometheus, register `HistogramCollector` (the new `prometheus` feature, which needs the patched SDK too) next to `opentelemetry-prometheus`, which reads no producer.
 - **grpc-compio-otel needs Rust 1.99 and `opentelemetry` 0.33.1 exactly**, as nanometer does; the other crates stay on 1.95.
 - **grpc-compio-otel takes the `MeterProvider`, not a `Meter`:** `OtelObserver::new(&provider)`, `OtelObserver::client(&provider, target)` and `OtelMetricsBuilder::build(&provider)`, with any provider (`&*opentelemetry::global::meter_provider()` for the global one). Give every observer of a process the same provider: nanometer's metrics are process-wide, and export through the provider that made them first.

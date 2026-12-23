@@ -57,8 +57,9 @@ struct Ended {
 /// One server observer's handles: one slot's.
 pub(crate) struct Instruments {
     meter: nanometer::Meter,
-    /// `grpc.slot`, when the observer records it.
-    slot: Option<KeyValue>,
+    /// `grpc.slots` and `grpc.slot`, when the observer records them: the
+    /// one place the call metrics' slot labels are made.
+    slot: Vec<KeyValue>,
     methods: Interner,
     started: Cache<u32, LocalCounter>,
     ended: Cache<(u32, Code), Ended>,
@@ -75,8 +76,9 @@ impl std::fmt::Debug for Instruments {
 }
 
 impl Instruments {
-    /// The server handles of `meter`, with `slot` as `grpc.slot` when given.
-    pub(crate) fn new(meter: nanometer::Meter, slot: Option<KeyValue>) -> Self {
+    /// The server handles of `meter`, with the slot labels `slot` (none, or
+    /// `grpc.slots` and `grpc.slot`).
+    pub(crate) fn new(meter: nanometer::Meter, slot: Vec<KeyValue>) -> Self {
         Instruments {
             meter,
             slot,
@@ -87,16 +89,16 @@ impl Instruments {
         }
     }
 
-    /// The same meter's handles, recording `slot` as `grpc.slot`.
-    pub(crate) fn with_slot(&self, slot: KeyValue) -> Self {
-        Instruments::new(self.meter.clone(), Some(slot))
+    /// The same meter's handles, recording the slot labels `slot`.
+    pub(crate) fn with_slot(&self, slot: [KeyValue; 2]) -> Self {
+        Instruments::new(self.meter.clone(), slot.to_vec())
     }
 
     /// The attributes of a series: `extra` (or the overflow attribute),
-    /// then `grpc.slot` when recorded.
+    /// then the slot labels when recorded.
     fn attributes(&self, extra: Option<Vec<KeyValue>>) -> Vec<KeyValue> {
         let mut attributes = extra.unwrap_or_else(|| series::overflow().into());
-        attributes.extend(self.slot.clone());
+        attributes.extend(self.slot.iter().cloned());
         attributes
     }
 
