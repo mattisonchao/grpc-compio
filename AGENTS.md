@@ -76,7 +76,7 @@ Our own rules, on top of the guide, are in [Code](#code): per-slot `!Send` types
 
 - User-facing documentation and examples live in `skills/`: one folder per topic with a `SKILL.md` (frontmatter `name` and `description`, then a short guide) and its example code. Prefer a small diagram (Mermaid) over long prose.
 - The README stays short: why, compatibility, features, install, contributing, license.
-- There is no changelog file; each release has a written release page on GitHub Releases.
+- [CHANGELOG.md](CHANGELOG.md) has an entry per release (since 0.8.0), drafted by `just release-notes <milestone>` with hand-written Highlights and Upgrading sections; the release workflow uses it as the release page on GitHub Releases. A change that breaks anything adds its line to the next entry's Upgrading section.
 
 ## Releases
 
