@@ -251,7 +251,8 @@ impl Server {
     ///   other end while holding a slot or a shutdown.
     /// - The crossing counts as one of the call's hand-offs between slots.
     ///   A call that crossed and is routed to `Route::Bridge` again fails
-    ///   `Unavailable`. HTTP/3 calls can't cross: `Unavailable`.
+    ///   `Unavailable`. HTTP/3 and HTTP/1.1 calls cross too: this slot
+    ///   keeps their stream and relays it.
     /// - Stop the end whose calls cross (the data port) before the other,
     ///   so the calls that crossed finish first.
     ///

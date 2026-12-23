@@ -252,7 +252,7 @@ fn route_call<S: ServerStream>(
         let call = (head, stream, content_type, deadline);
         let task = async move {
             let socket = socket.as_ref();
-            serve_relayed(routed, call, &routes, None, socket, "HTTP/1.1").await;
+            serve_relayed(routed, call, &routes, None, socket).await;
         };
         rt::spawn(task.instrument(tracing::Span::current())).detach();
         return;

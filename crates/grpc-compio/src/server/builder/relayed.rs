@@ -11,18 +11,17 @@ pub(in crate::server) type Parts<S> = (http::request::Parts, S, HeaderValue, Opt
 /// a relayed stream while this slot keeps the real one; or refused. A router
 /// that asks for the call's first message
 /// ([`Route::ReadMessage`](crate::routing::Route::ReadMessage)) has it read
-/// first, here. `transport` names the transport in a refusal.
+/// first, here.
 pub(in crate::server) async fn serve_relayed<S: ServerStream>(
     routed: Routed,
     (mut head, mut stream, content_type, deadline): Parts<S>,
     routes: &Rc<SlotRoutes>,
     steered: Option<SlotId>,
     socket: Option<&Rc<SocketCounters>>,
-    transport: &'static str,
 ) {
     let Routed::ReadMessage = routed else {
         let call = (head, stream, content_type, deadline);
-        return serve_placed(routed, call, routes, socket, transport).await;
+        return serve_placed(routed, call, routes, socket).await;
     };
     // The router reads the call's first message first.
     let (ahead, held) = match routes.read_message(&head, &mut stream, deadline).await {
@@ -31,7 +30,7 @@ pub(in crate::server) async fn serve_relayed<S: ServerStream>(
         Ok(None) => {
             let routed = Routed::Placed(Placed::Run { hint: None });
             let call = (head, stream, content_type, deadline);
-            return serve_placed(routed, call, routes, socket, transport).await;
+            return serve_placed(routed, call, routes, socket).await;
         }
         Err(NotRead::Refused(status)) => {
             return refuse_call(head, stream, content_type, status, routes);
@@ -52,7 +51,7 @@ pub(in crate::server) async fn serve_relayed<S: ServerStream>(
     // here or on its owner slot.
     drop(held);
     let call = (head, stream, content_type, deadline);
-    serve_placed(routed, call, routes, socket, transport).await;
+    serve_placed(routed, call, routes, socket).await;
 }
 
 /// As [`serve_relayed`], once the router has what it asks for.
@@ -61,7 +60,6 @@ async fn serve_placed<S: ServerStream>(
     (head, mut stream, content_type, deadline): Parts<S>,
     routes: &Rc<SlotRoutes>,
     socket: Option<&Rc<SocketCounters>>,
-    transport: &'static str,
 ) {
     let placed = match routed {
         Routed::Placed(placed) => placed,
@@ -70,9 +68,27 @@ async fn serve_placed<S: ServerStream>(
             return;
         }
         Routed::Bridge => {
-            // The stream can't leave this thread, so it can't cross.
-            let status = Status::unavailable(format!("an {transport} call can't cross a bridge"));
-            routes.slot.reject(&mut stream, &content_type, &status);
+            // The stream can't leave this thread: the call crosses with a
+            // relayed stream, as a call handed to its owner slot does, and
+            // this slot keeps the real one. A server without a bridge
+            // answers the relayed stream, which the relay passes on.
+            let (relayed, end) = relay::pair();
+            let stop = routes.stop.watch();
+            let _ended = match stream.take_read_ahead() {
+                None => routes
+                    .slot
+                    .bridge_off(head, relayed, &content_type, deadline, stop),
+                Some(ahead) => {
+                    let relayed = Primed {
+                        inner: relayed,
+                        ahead: Some(ahead),
+                    };
+                    routes
+                        .slot
+                        .bridge_off(head, relayed, &content_type, deadline, stop)
+                }
+            };
+            relay::run(end, stream, routes.load.hold(0)).await;
             return;
         }
         Routed::Resolve(resolve) => routes.slot.resolve(resolve, deadline).await,

@@ -31,6 +31,8 @@ mod http3_authenticate;
 #[cfg(feature = "http3")]
 mod http3_both;
 #[cfg(feature = "http3")]
+mod http3_bridge;
+#[cfg(feature = "http3")]
 mod http3_discovery;
 #[cfg(feature = "http3")]
 mod http3_early;

@@ -128,14 +128,12 @@ fn cpus() -> Result<Cpus, Box<dyn std::error::Error>> {
 }
 
 /// The far end of `--routing bridge`'s bridge: one slot on the port after
-/// `--addr`'s, serving the same service.
+/// `--addr`'s, serving the same service. Calls reach it across the bridge
+/// only, over any transport.
 fn bridged_end(
     options: &Options,
     bridge: &ServerBridge,
 ) -> Result<SlotHandle, Box<dyn std::error::Error>> {
-    if options.transport != Transport::H2 {
-        return Err("--routing bridge runs on h2 only: an HTTP/3 call can't cross a bridge".into());
-    }
     let mut addr = options.addr;
     addr.set_port(addr.port() + 1);
     let bridge = bridge.clone();

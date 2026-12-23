@@ -304,5 +304,5 @@ pub(super) async fn start_request(
     let routed = routes.slot.route(&mut head, shared.steered);
     let call = (head, stream, content_type, deadline);
     let socket = shared.socket.as_ref().map(SocketNode::counters_rc);
-    serve_relayed(routed, call, routes, shared.steered, socket, "HTTP/3").await;
+    serve_relayed(routed, call, routes, shared.steered, socket).await;
 }

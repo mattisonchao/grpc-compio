@@ -392,8 +392,8 @@ impl Placement for Unknown {
 
 /// Slot routing over HTTP/3: a call the router rejects is answered with
 /// its status; one whose key the placement must resolve runs once it has;
-/// one it sends across a bridge fails `Unavailable`, since an HTTP/3 stream
-/// can't cross.
+/// one it sends to `Route::Bridge` fails `Unavailable`, since the server
+/// has no bridge.
 #[test]
 fn routing_rejects_and_resolves_http3_calls() {
     let pki = Arc::new(certs::Pki::new());
