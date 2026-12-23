@@ -4,13 +4,89 @@ The notable changes of each release, from 0.8.0 on; older releases are on [GitHu
 
 ## [0.12.0] - Unreleased
 
+### Highlights
+
+grpc-compio 0.12 has one way to run servers on several slots, `Slots`, in place of `PerSlot` and the many `serve*` methods. It changes how every server on slots starts, and how any server is given its address; Upgrading has each change.
+
+- **`Slots` and `Slot`.** `Slots::new("api", 4)` names four slots, `add_server` gives each of them a server, once per port, and `serve()` starts them and returns a handle to await. No server accepts a connection before every slot is ready, and when one slot fails, all stop with its error. `Slot` is the same for a single slot.
+- **Mailboxes.** A slot can have a `Mailbox`: state its servers call directly, and that other slots, or code outside, send typed messages to. A `SlotBridge` joins the mailboxes of two sets of slots, such as a control slot and the data slots, whichever starts first.
+- **`Mailbox::on_shutdown`.** It runs on every slot when a graceful shutdown starts, before any server stops, so an application can end its long streams instead of having its ports wait out their grace.
+- **`Placement::resolve` sees the call.** A placement can place an unknown key for a call that may create it, and not for one that only reads it.
+
 ### Upgrading
+
+- **`PerSlot` is now `Slots`.** The slots have a name, each `add_server` closure returns one server (it runs once on every slot), and the servers' slots are joined by themselves.
+
+  ```rust
+  // Before
+  let server = PerSlot::new(4).serve(move |_slot| {
+      [Server::builder().listen(addr).add_service(svc())]
+  })?;
+  server.join()?;
+
+  // After
+  let slots = Slots::new("api", 4)
+      .add_server(move |_slot| Server::builder().listen(addr).add_service(svc()))
+      .serve();
+  slots.await?;
+  ```
+
+  | Before | After |
+  |---|---|
+  | `PerSlot::new(n).serve(f)`, `start(f).await` | `Slots::new(name, n).add_server(f).serve()`, then `ready().await` for the start's result |
+  | a closure that returns `[server_a, server_b]` | one `add_server` for each |
+  | `PerSlot::serve_with(f)`, for listeners of your own | an async `add_server` closure whose server has a `Server::listener` |
+  | `PerSlot::slot_placement(SlotPlacement)` | `Slots::cpus(Cpus)`; `Slot::cpu(n)` |
+  | `SlotPlacement::{Unpinned, Spread, Pack, Explicit(cpus)}` | `Cpus::{Any, Spread, Pack, List(cpus)}` |
+  | `PerSlot::startup_timeout` | removed (see below) |
+  | `PerSlotServer` | `SlotsHandle` (`SlotHandle` for a `Slot`) |
+  | `PerSlotServer::join()`, `wait().await` | await the handle |
+  | `PerSlotServer::shutdown`, `shutdown_with_grace`, `stats`, `local_addrs` | the same on the handle; `local_addrs` returns a `Vec` |
+  | `PerSlotServer::local_addr()` | `local_addrs().first()` |
+  | `PerSlotServer::cpus()` | `stats().slots()`, each with its `cpu`; on the slot, `SlotContext::cpu()` |
+  | `PerSlotStats` | `SlotsStats` |
+  | `routing::Slot`, passed to the closure | `server::SlotContext`, with the same `id()`, `count()` and `cpu()` |
+  | `Slot::group(n)` and `Server::slot(&slot)`, for slots on threads of your own | removed: `Slots` runs the slots |
+  | `server::Bridge` | `server::ServerBridge`; `Server::bridge` keeps its name |
+  | `bind_http3_per_slot(addr, n)` | `Slots` with `Server::http3(true)`; `Server::http3_socket(socket)` for one socket of your own |
+  | otel `OtelObserver::slot(&routing::Slot)` | `OtelObserver::slot(&SlotContext)` |
+
+  `server::Slot` is a new type: it starts one slot, and isn't what `routing::Slot` was.
+
+- **A server is given its address before it serves.** `Router::serve*` had a method for each kind of listener. Now `Server` (or `Router`) has the address or listener, and two methods serve it on the caller's runtime:
+
+  | Before | After |
+  |---|---|
+  | `router.serve(addr)` | `Server::builder().listen(addr)…serve()` |
+  | `serve_with_shutdown(addr, signal)` | `listen(addr)…serve_with_shutdown(signal)` |
+  | `serve_with_listener(listener, signal)` | `listener(listener)…serve_with_shutdown(signal)` |
+  | `serve_with_incoming(stream)`, `serve_with_incoming_shutdown(stream, signal)` | `listener(Listener::from_incoming(stream))`, then `serve()` or `serve_with_shutdown(signal)` |
+  | `serve_http3(addr)`, `serve_http3_with_shutdown(addr, signal)` | `listen(addr).http3_only(true)`, then as above |
+  | `serve_http3_with_socket(socket, signal)` | `http3_socket(socket)…serve_with_shutdown(signal)` |
+  | `serve_with_http3(addr)`, `serve_with_http3_and_shutdown(addr, signal)` | `listen(addr).http3(true)`, then as above |
+  | `serve_with_http3_listeners(listener, socket, signal)` | `listener(listener).http3_socket(socket)…serve_with_shutdown(signal)` |
+
+- **`Placement::resolve(&self, key)` is now `resolve(&self, key, req: &RouteRequest<'_>)`.** `req` is the call as the router saw it. The future still can't borrow from it: copy what it needs first. `lookup` is as it was.
+
+- **What behaves differently:**
+  - A slot that is slow to start is waited for, and named in a warning every 10 seconds. There is no start-up timeout, and no serving without it: put a limit on `ready()` if you want one, and drop the handle to give up.
+  - The first slot that fails, while starting or serving, stops every slot, and the handle returns its error. Before, the others could serve on.
+  - HTTP/3 without a TLS config on slots fails with `Error::Tls`, as it does without slots; it was `Error::Config`.
+  - The handle must be awaited on a compio runtime, such as under `#[compio::main]`. There is no blocking `join`; on a plain thread, use `rt::block_on(slots)`.
+  - Dropping the handle shuts the slots down gracefully, without waiting for them.
+  - A shutdown stops the servers one after the other, in `add_server` order, each on every slot. `on_shutdown`, each server and the mailboxes get the grace in turn, so a shutdown takes up to (servers + 2) × grace.
 
 - **grpc-compio-otel's `prometheus` feature is removed**, with `MetricsEndpoint`, `MetricsQuery`, `MetricsReader`, `serve_metrics` and `AdminServer`. The crate now only records into the meter the app gives it; exporting is the app's choice. For Prometheus, use the official [`opentelemetry-prometheus`](https://docs.rs/opentelemetry-prometheus) exporter as the `SdkMeterProvider`'s reader, and serve its registry (`prometheus::TextEncoder`, content type `text/plain; version=0.0.4`) from a small `/metrics` HTTP service. The metric names follow the same OpenTelemetry-to-Prometheus rules. What the admin server did on top is up to the app now: `/live` and `/ready`, selecting families with `?name[]=`, and summing the per-slot series (`OtelObserver::slot`) unless `?per_slot=true`; sum them in the query instead (`sum without (grpc_slot)`).
 
+### New in 0.12
+
+- `Server::route(router)`: a router without a placement, for one that answers `Here`, `Reject` or `Bridge`.
+- A server joined by a `ServerBridge` needs no address: it then takes only the calls that cross to it.
+- `Slots` runs under compio-sim as it is, on the simulated process's cores.
+
 ### Fixed
 
-- Calls handed between slots (a `route_by` hop, or across a `Server::bridge`) could deadlock two slots for good under load: one spinning at 100% CPU, the other blocked. h2 wakes a connection's task while it holds the connection's lock, and compio queues at most 64 wakes from other threads by default; the waking slot spun on the full queue while the slot that had to empty it waited for the lock. grpc-compio's runtimes now queue up to 65,536 (1 MiB a runtime). A runtime you build yourself for a slot or a bridge's far end needs `RuntimeBuilder::sync_queue_size(65_536)` too.
+- Calls handed between slots (a `route_by` hop, or across a `Server::bridge`) could deadlock two slots for good under load: one spinning at 100% CPU, the other blocked. h2 wakes a connection's task while it holds the connection's lock, and compio queues at most 64 wakes from other threads by default; the waking slot spun on the full queue while the slot that had to empty it waited for the lock. grpc-compio's runtimes now queue up to 65,536 (1 MiB a runtime). `Slots` runs every slot on such a runtime.
 
 ### Dependencies
 

@@ -189,7 +189,7 @@ slots.mailbox(2).mail(Command::Open(7)).await?;
 
 - gRPC calls don't go through the mailbox: handlers use `slot.local()`. Call `mailbox` before `add_server`, so the closures get a slot that has it.
 - **One at a time, in one order.** A slot handles one message at a time, in the order they went in, whoever sent them. Spawn a task for work the others shouldn't wait for.
-- **Bounded:** a mailbox holds 1,024 messages. `mail` waits for room, `try_mail` doesn't. Both give the message back when the slot has stopped. Two slots that `mail` each other from `on_message`, both full, wait for ever: use `try_mail` there, or a task.
+- **Bounded:** a mailbox holds 1,024 messages. `mail` waits for room, `try_mail` doesn't. Both give the message back when the slot has stopped; `error.kind()` says why. Two slots that `mail` each other from `on_message`, both full, wait for ever: use `try_mail` there, or a task.
 - **There is no reply.** Put a oneshot sender in the message, as `List` does, and await it in a handler or a task, never in `on_message`. A slot that stops drops the messages it didn't handle, so the wait ends with an error.
 - A mailbox starts before its slot's servers and stops after the servers of every slot; `Mailbox::stop` runs last. `Mailbox::on_shutdown` runs first when a graceful shutdown starts ([shutdown](#shutdown)).
 
@@ -224,7 +224,7 @@ slot.bridge().mailbox(0).mail(Event::Opened(7)).await?;
 ```
 
 - A closure may wait for the other set. Mailboxes run while the `add_server` closures do, so the data closures can await what only the control slot can mail them, and its closure their oneshot answers; no port opens before. If one set fails, drop the other's handle: it ends, though its closures still wait.
-- Mail to a side that hasn't started waits for it; to one that has stopped, it fails. The bridge keeps neither side running.
+- Mail to a side that hasn't started waits for it; to one that has stopped, it fails, until another set takes its place: give the same bridge to a new set, and mail across goes to that one. The bridge keeps neither side running.
 - Give the two sets **disjoint CPU lists**. `Pack` and `Spread` can't leave the control slot's CPU out, and grpc-compio doesn't check that two sets' CPUs don't overlap.
 - A control slot among the data slots (the last one, say, reached by a key of its own) is not recommended: its work competes with the data slots' routing, and it shares their port, TLS and limits.
 - To send gRPC calls, not messages, from one set's port to the other's server, use a `ServerBridge` ([slot-routing](../slot-routing/SKILL.md#a-bridge-to-another-server)).
