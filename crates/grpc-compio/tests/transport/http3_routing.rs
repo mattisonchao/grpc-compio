@@ -14,6 +14,7 @@ use futures_util::StreamExt;
 use grpc_compio::BoxError;
 use grpc_compio::client::{Channel, Endpoint, Grpc as Client};
 use grpc_compio::codec::{ProstCodec, Streaming};
+use grpc_compio::routing::{Route, RouteRequest};
 use grpc_compio::rt;
 use grpc_compio::server::Server;
 use grpc_compio::server::{Call, Grpc, NamedService, Service, Slots, SlotsHandle};
@@ -151,6 +152,11 @@ impl Cluster {
     /// Starts `n` slots, each with `early` datagrams already queued on its
     /// socket when it starts serving.
     async fn start_with(n: u32, early: usize) -> Cluster {
+        Cluster::start_routed(n, early, shard_router).await
+    }
+
+    /// As [`start_with`](Self::start_with), routing by `router`.
+    async fn start_routed(n: u32, early: usize, router: fn(&RouteRequest<'_>) -> Route) -> Cluster {
         let pki = certs::Pki::new();
         let started = Log::default();
         let (tx, rx) = std::sync::mpsc::channel();
@@ -167,7 +173,7 @@ impl Cluster {
                         slot,
                         log: log.clone(),
                     })
-                    .route_by(HashPlacement::new(n), shard_router)
+                    .route_by(HashPlacement::new(n), router)
                     .add_service(Shard { slot });
                 Ok::<_, BoxError>(server)
             })
@@ -337,3 +343,5 @@ fn http3_handed_off_calls_are_reported_on_their_owner_slot() {
         cluster.stop().await;
     });
 }
+
+mod by_message;
