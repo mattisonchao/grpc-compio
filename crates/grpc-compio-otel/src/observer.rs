@@ -309,7 +309,7 @@ impl CallSpan for OtelSpan {
     fn on_optional_label(&self, key: &str, value: &str) {
         if let SpanSide::Client(span) = &self.0 {
             span.optional_label(key, value);
-        } // coverage: unreachable (only client attempt spans get optional labels)
+        }
     }
 
     fn on_attempt_end(&self, status: &Status) {

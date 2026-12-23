@@ -23,6 +23,9 @@ fn per_slot_call_metrics_and_slot_metrics() {
             .cpus(Cpus::Pack)
             .add_server(move |slot| {
                 let observer = OtelObserver::new(&provider).slot(&slot);
+                // A client observer ignores its slot.
+                let client = OtelObserver::client(&provider, "per-slot").slot(&slot);
+                assert_eq!(client.target(), Some("dns:///per-slot"));
                 let mut server = Server::builder().listen(any).observer(observer);
                 server.add_service(Svc)
             })
