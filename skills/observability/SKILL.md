@@ -136,7 +136,7 @@ let provider = SdkMeterProvider::builder().with_reader(exporter).build();
 // Build the observers and `OtelMetrics` from `&provider`. nanometer's histograms:
 // the exporter reads no producer, so register the collector (the
 // `prometheus` feature, which needs the patched SDK too).
-registry.register(Box::new(grpc_compio_otel::HistogramCollector::new()))?;
+registry.register(Box::new(grpc_compio_otel::HistogramCollector::default()))?;
 // The /metrics service answers with the registry's text and the content type
 // `text/plain; version=0.0.4`:
 //   prometheus::TextEncoder::new().encode_to_string(&registry.gather())

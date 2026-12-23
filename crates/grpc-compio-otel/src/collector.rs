@@ -18,7 +18,7 @@ use prometheus::proto::{Bucket, Histogram, LabelPair, Metric, MetricFamily, Metr
 /// let registry = prometheus::Registry::new();
 /// let exporter = opentelemetry_prometheus::exporter().with_registry(registry.clone()).build()?;
 /// let provider = SdkMeterProvider::builder().with_reader(exporter).build();
-/// registry.register(Box::new(HistogramCollector::new()))?;
+/// registry.register(Box::new(HistogramCollector::default()))?;
 /// ```
 ///
 /// - It covers every nanometer histogram in the process, whichever library

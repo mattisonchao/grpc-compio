@@ -30,7 +30,7 @@ fn registry() -> (Registry, SdkMeterProvider) {
         .unwrap();
     let provider = SdkMeterProvider::builder().with_reader(exporter).build();
     registry
-        .register(Box::new(HistogramCollector::new()))
+        .register(Box::new(HistogramCollector::default()))
         .unwrap();
     (registry, provider)
 }
