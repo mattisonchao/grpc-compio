@@ -205,3 +205,62 @@ fn a_translated_call_with_a_bad_head_is_refused() {
         server_.shutdown().await;
     });
 }
+
+/// Sets its flag when dropped: a handler holding one learns of its end.
+struct Ended(std::rc::Rc<std::cell::Cell<bool>>);
+
+impl Drop for Ended {
+    fn drop(&mut self) {
+        self.0.set(true);
+    }
+}
+
+/// A handler that holds its call a long time without writing, and the
+/// flag its end sets.
+fn holding() -> (Script, std::rc::Rc<std::cell::Cell<bool>>) {
+    let ended = std::rc::Rc::new(std::cell::Cell::new(false));
+    let flag = ended.clone();
+    let handler = script(move |_call| {
+        let ended = Ended(flag.clone());
+        async move {
+            let _ended = ended;
+            rt::sleep(Duration::from_secs(60)).await;
+            Status::ok("")
+        }
+    });
+    (handler, ended)
+}
+
+/// Waits up to `within` for `flag`.
+async fn soon(flag: &std::cell::Cell<bool>, within: Duration) -> bool {
+    let start = rt::now();
+    while !flag.get() && start.elapsed() < within {
+        rt::sleep(Duration::from_millis(10)).await;
+    }
+    flag.get()
+}
+
+/// A client that sent its whole request, then a few bytes of the next,
+/// then closed: hyper isn't reading while the call runs, yet the call is
+/// cancelled promptly.
+#[test]
+fn a_client_gone_after_pipelined_bytes_cancels_the_call() {
+    rt::test(|| async {
+        let (handler, ended) = holding();
+        let server_ = start(handler, server()).await;
+        let mut tcp = rt::TcpStream::connect(server_.addr).await.unwrap();
+        let body = framed(b"x");
+        let mut request = head(&format!("content-length: {}\r\n", body.len()));
+        request.extend_from_slice(&body);
+        request.extend_from_slice(b"POST /e2e.Slot/x HTTP/1.1\r\nho");
+        send(&mut tcp, &request).await;
+        rt::sleep(Duration::from_millis(100)).await;
+        assert!(!ended.get(), "the call runs");
+        drop(tcp);
+        assert!(
+            soon(&ended, Duration::from_secs(2)).await,
+            "the call is cancelled"
+        );
+        server_.shutdown().await;
+    });
+}

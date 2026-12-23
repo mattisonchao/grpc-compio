@@ -30,16 +30,21 @@ fn wakes(count: &Count) -> usize {
     count.0.load(Ordering::Relaxed)
 }
 
-/// A stream for a request with `method` whose body has already ended.
-fn exchange(method: &Method) -> (ResponseFuture, H1ServerStream) {
+/// A stream for a request with `method` whose body has already ended, in
+/// flight on `exchanges`.
+fn exchange_on(method: &Method, exchanges: &Exchanges) -> (ResponseFuture, H1ServerStream) {
     let state = Rc::new(RefCell::new(State::default()));
     let stream = H1ServerStream {
         state: state.clone(),
         body: None,
-        leftover: Leftover::default(),
+        exchanges: exchanges.clone(),
         head_only: method == Method::HEAD,
     };
-    (ResponseFuture(state), stream)
+    (ResponseFuture(state, Some(exchanges.start())), stream)
+}
+
+fn exchange(method: &Method) -> (ResponseFuture, H1ServerStream) {
+    exchange_on(method, &Exchanges::default())
 }
 
 fn noop() -> Context<'static> {
@@ -322,12 +327,27 @@ fn a_lost_response_resets_the_call() {
     stream.release_capacity(1);
 }
 
-/// With nothing to read past, the connection task waits to be told.
+/// A request is in flight from its head until hyper is done with its
+/// response, or drops it unanswered.
 #[test]
-fn a_leftover_waits_for_a_body() {
-    let leftover = Leftover::default();
-    let (count, conn) = waker();
-    leftover.poll_read_past(&mut Context::from_waker(&conn), 10);
-    assert_eq!(wakes(&count), 0);
-    assert!(leftover.0.borrow().connection.is_some());
+fn a_request_is_in_flight_until_hyper_is_done_with_it() {
+    let exchanges = Exchanges::default();
+    let (mut response, mut stream) = exchange_on(&Method::GET, &exchanges);
+    assert!(exchanges.in_flight());
+    stream
+        .send_response(Response::new(()), Bytes::from_static(b"pong"), false)
+        .unwrap();
+    let Poll::Ready(Ok(got)) = head(&mut response) else {
+        panic!("the head is out");
+    };
+    drop(response);
+    // hyper still has the body.
+    assert!(exchanges.in_flight());
+    drop(got);
+    assert!(!exchanges.in_flight());
+
+    let (response, _stream) = exchange_on(&Method::GET, &exchanges);
+    assert!(exchanges.in_flight());
+    drop(response);
+    assert!(!exchanges.in_flight());
 }

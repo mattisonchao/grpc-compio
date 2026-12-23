@@ -18,6 +18,7 @@ use http::{HeaderMap, HeaderValue, Method, Response};
 use http_body::{Body, Frame, SizeHint};
 use hyper::body::Incoming;
 
+use super::exchanges::{Exchanges, Flight};
 use crate::codec::Chunk;
 use crate::server::adapter::has_no_body;
 use crate::server::stream::{ServerStream, StreamGone};
@@ -103,10 +104,15 @@ impl State {
 }
 
 /// hyper's end of an exchange: the response head, once the call sends it.
-pub(crate) struct ResponseFuture(Rc<RefCell<State>>);
+/// The request is in flight while it or its body lives.
+pub(crate) struct ResponseFuture(Rc<RefCell<State>>, Option<Flight>);
 
-/// The response body hyper writes.
-pub(crate) struct H1Body(Rc<RefCell<State>>);
+/// The response body hyper writes. It holds the request's flight until
+/// hyper is done with it.
+pub(crate) struct H1Body {
+    state: Rc<RefCell<State>>,
+    _flight: Option<Flight>,
+}
 
 /// The call's end of an exchange: the [`ServerStream`] of a call over
 /// HTTP/1.1.
@@ -114,86 +120,42 @@ pub(crate) struct H1ServerStream {
     state: Rc<RefCell<State>>,
     /// The request body, until it ends.
     body: Option<Incoming>,
-    /// Where a body the call leaves unread goes.
-    leftover: Leftover,
+    /// The connection's exchanges, which read past a body the call leaves
+    /// unread.
+    exchanges: Exchanges,
     /// The request was `HEAD`: the response is its head alone.
     head_only: bool,
 }
 
-/// A new exchange for a request with `method` and `body`; what the call
-/// leaves of the body goes to `leftover`.
+/// A new exchange for a request with `method` and `body`, in flight on
+/// the connection whose `exchanges` these are.
 pub(crate) fn pair(
     method: &Method,
     body: Incoming,
-    leftover: &Leftover,
+    exchanges: &Exchanges,
 ) -> (ResponseFuture, H1ServerStream) {
     let state = Rc::new(RefCell::new(State::default()));
     let stream = H1ServerStream {
         state: state.clone(),
         body: Some(body),
-        leftover: leftover.clone(),
+        exchanges: exchanges.clone(),
         head_only: method == Method::HEAD,
     };
-    (ResponseFuture(state), stream)
-}
-
-/// A request body its call left unread: the connection task reads past it,
-/// so that the next request can be read, up to a window; past that, it
-/// gives up and hyper closes the connection.
-#[derive(Clone, Default)]
-pub(crate) struct Leftover(Rc<RefCell<Unread>>);
-
-#[derive(Default)]
-struct Unread {
-    body: Option<Incoming>,
-    /// How much of it was read past.
-    discarded: usize,
-    /// The connection task, waiting for a body to read past.
-    connection: Option<Waker>,
-}
-
-impl Leftover {
-    /// Takes `body` to read past.
-    fn put(&self, body: Incoming) {
-        let mut unread = self.0.borrow_mut();
-        unread.body = Some(body);
-        unread.discarded = 0;
-        if let Some(waker) = unread.connection.take() {
-            waker.wake();
-        }
-    }
-
-    /// Reads past what has come of the body, at most `window` bytes of it.
-    pub(crate) fn poll_read_past(&self, cx: &mut Context<'_>, window: usize) {
-        let mut unread = self.0.borrow_mut();
-        loop {
-            let Some(body) = &mut unread.body else {
-                unread.connection = Some(cx.waker().clone());
-                return;
-            };
-            match Pin::new(body).poll_frame(cx) {
-                Poll::Pending => return,
-                Poll::Ready(Some(Ok(frame))) => {
-                    let len = frame.data_ref().map_or(0, Bytes::len);
-                    unread.discarded += len;
-                    if unread.discarded > window {
-                        tracing::debug!("too much request body nobody reads: connection closing");
-                        unread.body = None;
-                    }
-                }
-                Poll::Ready(_) => unread.body = None,
-            }
-        }
-    }
+    (ResponseFuture(state, Some(exchanges.start())), stream)
 }
 
 impl Future for ResponseFuture {
     type Output = Result<Response<H1Body>, Aborted>;
 
     fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
-        let mut state = self.0.borrow_mut();
+        let this = self.get_mut();
+        let mut state = this.0.borrow_mut();
         if let Some(head) = state.head.take() {
-            return Poll::Ready(Ok(head.map(|()| H1Body(self.0.clone()))));
+            let body = H1Body {
+                state: this.0.clone(),
+                _flight: this.1.take(),
+            };
+            return Poll::Ready(Ok(head.map(|()| body)));
         }
         if state.aborted || state.gone {
             return Poll::Ready(Err(Aborted));
@@ -222,7 +184,7 @@ impl Body for H1Body {
         self: Pin<&mut Self>,
         cx: &mut Context<'_>,
     ) -> Poll<Option<Result<Frame<Bytes>, Aborted>>> {
-        let mut state = self.0.borrow_mut();
+        let mut state = self.state.borrow_mut();
         if state.aborted {
             return Poll::Ready(Some(Err(Aborted)));
         }
@@ -239,12 +201,12 @@ impl Body for H1Body {
     }
 
     fn is_end_stream(&self) -> bool {
-        let state = self.0.borrow();
+        let state = self.state.borrow();
         state.finished && state.out.is_empty()
     }
 
     fn size_hint(&self) -> SizeHint {
-        match self.0.borrow().length {
+        match self.state.borrow().length {
             Some(length) => SizeHint::with_exact(length),
             None => SizeHint::default(),
         }
@@ -253,7 +215,7 @@ impl Body for H1Body {
 
 impl Drop for H1Body {
     fn drop(&mut self) {
-        self.0.borrow_mut().lost();
+        self.state.borrow_mut().lost();
     }
 }
 
@@ -414,7 +376,7 @@ impl Drop for H1ServerStream {
             state.wake_connection();
         }
         if let Some(body) = self.body.take() {
-            self.leftover.put(body);
+            self.exchanges.read_past(body);
         }
     }
 }

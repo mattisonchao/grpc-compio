@@ -5,6 +5,7 @@
 use std::future::{Future, poll_fn};
 use std::pin::pin;
 use std::rc::Rc;
+use std::task::Poll;
 
 use bytes::BytesMut;
 use http::header::HOST;
@@ -13,8 +14,10 @@ use hyper::body::Incoming;
 use hyper::server::conn::http1;
 use tokio::io::{AsyncRead, AsyncWrite};
 
-use super::exchange::{Aborted, H1Body, H1ServerStream, Leftover, ResponseFuture, pair};
+use super::exchange::{Aborted, H1Body, H1ServerStream, ResponseFuture, pair};
+use super::exchanges::Exchanges;
 use super::sniff::Prefixed;
+use super::watched::watched;
 use crate::channelz::SocketNode;
 use crate::request::ConnectInfo;
 use crate::server::CallFilter;
@@ -69,16 +72,16 @@ pub(crate) async fn serve<I>(
         .max_buf_size(limit.max(MIN_BUFFER))
         // The wall clock stays out: the simulator replays runs exactly.
         .auto_date_header(false);
-    let leftover = Leftover::default();
+    let exchanges = Exchanges::default();
     let calls = Calls {
         peer,
         routes,
         config,
-        leftover: leftover.clone(),
+        exchanges: exchanges.clone(),
     };
     let window = config.initial_stream_window_size as usize;
-    let io = HyperIo(Prefixed::new(prefix, io));
-    let mut connection = pin!(builder.serve_connection(io, calls));
+    let (io, lookout) = watched(Prefixed::new(prefix, io));
+    let mut connection = pin!(builder.serve_connection(HyperIo(io), calls));
     let mut closing = false;
     let served = poll_fn(|cx| {
         if !closing && goaway.poll_fired(cx).is_ready() {
@@ -91,7 +94,13 @@ pub(crate) async fn serve<I>(
             closing = true;
             connection.as_mut().graceful_shutdown();
         }
-        leftover.poll_read_past(cx, window);
+        // hyper doesn't read while a call answers; the lookout does, to see
+        // the client go, and the call is reset with the connection.
+        if exchanges.in_flight() && lookout.poll_gone(cx).is_ready() {
+            tracing::debug!("the client closed the connection during a call");
+            return Poll::Ready(Ok(()));
+        }
+        exchanges.poll_read_past(cx, window);
         connection.as_mut().poll(cx)
     })
     .await;
@@ -105,7 +114,7 @@ struct Calls<'a> {
     peer: Peer<'a>,
     routes: &'a Rc<SlotRoutes>,
     config: &'a Config,
-    leftover: Leftover,
+    exchanges: Exchanges,
 }
 
 impl hyper::service::Service<Request<Incoming>> for Calls<'_> {
@@ -116,7 +125,7 @@ impl hyper::service::Service<Request<Incoming>> for Calls<'_> {
     fn call(&self, request: Request<Incoming>) -> ResponseFuture {
         let (mut parts, body) = request.into_parts();
         parts.uri = request_uri(parts.uri, &parts.headers);
-        let (response, stream) = pair(&parts.method, body, &self.leftover);
+        let (response, stream) = pair(&parts.method, body, &self.exchanges);
         start(parts, stream, self.peer, self.routes, self.config);
         response
     }

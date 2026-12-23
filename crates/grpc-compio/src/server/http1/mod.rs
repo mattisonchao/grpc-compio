@@ -7,7 +7,9 @@
 
 mod connection;
 mod exchange;
+mod exchanges;
 mod sniff;
+mod watched;
 
 pub(crate) use self::connection::{Peer, serve};
 pub(crate) use self::sniff::{Prefixed, Protocol, sniff};
