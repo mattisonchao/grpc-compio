@@ -1,15 +1,17 @@
-//! HTTP/3 calls across a `ServerBridge`: the slot that accepted the call
-//! keeps its stream and relays it to the server at the bridge's far end, as
-//! it does for a call handed to another slot.
+//! HTTP/3 calls across a `ServerBridge`, and forwarded to another server
+//! (`Server::remote_calls`): the slot that accepted the call keeps its
+//! stream and relays it, as it does for a call handed to another slot.
 
 use crate::certs;
 
 use futures_util::stream;
 use grpc_compio::client::{Endpoint, Grpc as Client};
 use grpc_compio::codec::{ProstCodec, Streaming};
-use grpc_compio::routing::{Route, RouteRequest};
+use grpc_compio::routing::{Lookup, Placement, RemoteTarget, Route, RouteKey, RouteRequest};
 use grpc_compio::rt;
-use grpc_compio::server::{Call, Grpc, NamedService, Server, ServerBridge, Service, Slot};
+use grpc_compio::server::{
+    Call, Grpc, NamedService, RemoteCalls, Server, ServerBridge, Service, Slot,
+};
 use grpc_compio::{Code, Request, Response, Status};
 
 #[derive(Clone, PartialEq, prost::Message)]
@@ -153,5 +155,76 @@ fn http3_calls_cross_a_bridge() {
         near.await.unwrap();
         far.shutdown();
         far.await.unwrap();
+    });
+}
+
+/// Says the server at its target owns every key.
+#[derive(Clone)]
+struct Elsewhere(RemoteTarget);
+
+impl Placement for Elsewhere {
+    fn lookup(&self, _key: RouteKey) -> Lookup {
+        Lookup::Remote(self.0.clone())
+    }
+}
+
+/// An HTTP/3 call whose key another server owns is forwarded there, over
+/// HTTP/2, both ways.
+#[test]
+fn http3_calls_are_forwarded() {
+    rt::test(|| async move {
+        let pki = certs::Pki::new();
+        let tls = pki.server();
+        let owner = Slot::new("owner")
+            .add_server(|_slot| {
+                Server::builder()
+                    .listen("127.0.0.1:0".parse().unwrap())
+                    .add_service(Side { side: "owner" })
+            })
+            .serve();
+        owner.ready().await.unwrap();
+        let to = RemoteTarget::new(owner.local_addrs()[0].to_string().parse().unwrap());
+        let front = Slot::new("front")
+            .add_server(move |_slot| {
+                Server::builder()
+                    .listen("127.0.0.1:0".parse().unwrap())
+                    .http3_only(true)
+                    .tls_config(tls.clone())
+                    .unwrap()
+                    .route_by(Elsewhere(to.clone()), |_req: &RouteRequest| {
+                        Route::Key(RouteKey::from(1u64))
+                    })
+                    .remote_calls(RemoteCalls::Forward)
+                    .add_service(Side { side: "front" })
+            })
+            .serve();
+        front.ready().await.unwrap();
+        let addr = front.local_addrs()[0];
+        let endpoint = Endpoint::from_shared(format!("https://{addr}"))
+            .unwrap()
+            .http3(true)
+            .tls_config(pki.client())
+            .unwrap();
+        let client = Client::new(endpoint.connect_lazy());
+        let there = client
+            .unary(
+                Request::new(Msg::default()),
+                "/b.Side/Where",
+                Codec::default(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(there.into_inner().text, "owner");
+        let messages = stream::iter((0..4).map(|_| Msg::default()));
+        let counted = client
+            .client_streaming(Request::new(messages), "/b.Side/Count", Codec::default())
+            .await
+            .unwrap();
+        assert_eq!(counted.into_inner().text, "owner 4");
+        client.inner().close();
+        front.shutdown();
+        front.await.unwrap();
+        owner.shutdown();
+        owner.await.unwrap();
     });
 }

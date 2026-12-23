@@ -27,6 +27,8 @@ pub(crate) mod http2;
 #[cfg(feature = "http3")]
 mod http3;
 // hyper over our runtime, for the servers built on it.
+#[cfg(feature = "client")]
+pub(crate) mod forward;
 #[cfg(feature = "http1")]
 mod http_server;
 #[cfg(feature = "http1")]
@@ -69,6 +71,8 @@ pub use self::authenticate::{Authenticate, FromInterceptor, RequestHead};
 pub use self::bridge::ServerBridge;
 pub use self::builder::{HandlerPanics, Router, Server};
 pub(crate) use self::call::{CallState, Outcome, drive, trailers_only};
+#[cfg(feature = "client")]
+pub use self::forward::RemoteCalls;
 pub use self::gate::{
     Admission, CallFilter, ConnectionGate, Drain, IncomingCall, IncomingConnection,
 };

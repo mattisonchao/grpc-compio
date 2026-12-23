@@ -196,8 +196,9 @@ impl<'a> RouteRequest<'a> {
     /// Whether the call's client follows redirects: it sent the request
     /// header `grpc-compio-redirect: 1`. A server answers a call whose key
     /// another server owns ([`Lookup::Remote`](super::Lookup::Remote)) with a
-    /// redirect whatever this says; a router or placement may use it to
-    /// decide how to treat a client that won't follow one.
+    /// redirect whatever this says, unless it forwards such calls
+    /// (`Server::remote_calls`), which by default forwards the calls of
+    /// clients that don't follow redirects.
     pub fn follows_redirects(&self) -> bool {
         let value = self.metadata.get(super::remote::OPT_IN);
         super::remote::opts_in(value.map(|value| value.as_encoded_bytes()))

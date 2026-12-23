@@ -161,6 +161,8 @@ use grpc_compio::server::ListenerOptions as _;
 use grpc_compio::server::LoadShed as _;
 #[cfg(feature = "server")]
 use grpc_compio::server::NamedService as _;
+#[cfg(all(feature = "server", feature = "client"))]
+use grpc_compio::server::RemoteCalls as _;
 #[cfg(feature = "server")]
 use grpc_compio::server::RequestSettings as _;
 #[cfg(feature = "server")]

@@ -91,6 +91,13 @@ async fn serve_placed<S: ServerStream>(
             relay::run(end, stream, routes.load.hold(0)).await;
             return;
         }
+        Routed::Forward(forward) => {
+            let stop = routes.stop.watch();
+            forward
+                .run(head, stream, &content_type, deadline, stop)
+                .await;
+            return;
+        }
         Routed::Resolve(resolve) => routes.slot.resolve(resolve, deadline).await,
         // coverage: unreachable (a router asks for the message once: `route_read` answers a second ask)
         Routed::ReadMessage => {

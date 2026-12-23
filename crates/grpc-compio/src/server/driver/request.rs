@@ -170,6 +170,20 @@ fn serve_routed<S: ServerStream + Send, G: 'static>(
             }
             return;
         }
+        Routed::Forward(forward) => {
+            // The call runs at another server, but its stream is open on
+            // this connection, which relays it, until it ends there.
+            let open = open();
+            let stop = routes.stop.watch();
+            let task = async move {
+                forward
+                    .run(head, stream, &content_type, deadline, stop)
+                    .await;
+                drop(open);
+            };
+            rt::spawn(task.instrument(tracing::Span::current())).detach();
+            return;
+        }
         Routed::Resolve(resolve) => {
             // The call is open on its connection while the placement
             // answers, then runs as any other.

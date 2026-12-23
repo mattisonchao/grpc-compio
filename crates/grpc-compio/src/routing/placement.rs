@@ -96,6 +96,8 @@ pub enum Lookup {
     ///
     /// A slot that was handed a call, or that a call reached across a
     /// bridge, answers the same when its own lookup names another server.
+    /// A server with `Server::remote_calls` may forward the call to the
+    /// target instead, and relay its answer.
     Remote(RemoteTarget),
 }
 

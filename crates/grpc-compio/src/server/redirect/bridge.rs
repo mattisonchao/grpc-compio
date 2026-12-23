@@ -31,6 +31,9 @@ pub(crate) struct Warned {
     /// A router that asked for a request message it had already
     /// (`Route::ReadMessage`).
     pub(super) read_again: Cell<bool>,
+    /// A forwarded call whose key another server owns again.
+    #[cfg_attr(not(feature = "client"), allow(dead_code))]
+    pub(super) forwarded: Cell<bool>,
 }
 
 impl Warned {
@@ -211,11 +214,7 @@ impl SlotRouting {
                 let resolve = route.resolve(key, None, &mut moving.head, ahead);
                 Arrival::Resolve(parcel, resolve)
             }
-            Lookup::Remote(target) => {
-                let status = redirect(&target, &moving.head.headers);
-                parcel.refuse(status);
-                Arrival::Gone
-            }
+            Lookup::Remote(target) => self.arrive_remote(parcel, target),
         }
     }
 }

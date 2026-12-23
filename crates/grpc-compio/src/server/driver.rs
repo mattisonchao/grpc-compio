@@ -179,6 +179,20 @@ fn take_arrival<G: 'static>(arrival: Arrival, routes: &Rc<SlotRoutes>, running: 
     match arrival {
         Arrival::Run(call, hint) => run_handed(call, hint, routes, running),
         Arrival::Gone => {}
+        Arrival::Forward(call, forward) => {
+            // Forwarded from here, so its stream is relayed on this slot.
+            let stop = routes.stop.watch();
+            let span = call.span.clone();
+            let task = async move {
+                let ended = call.ended;
+                let (head, stream) = (call.head, call.stream);
+                forward
+                    .run(head, stream, &call.content_type, call.deadline, stop)
+                    .await;
+                drop((ended, running));
+            };
+            rt::spawn(task.instrument(span)).detach();
+        }
         Arrival::Resolve(parcel, resolve) => {
             // What was read of it for a router counts on this slot's budget
             // while the placement answers.

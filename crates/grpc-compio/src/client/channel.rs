@@ -422,12 +422,16 @@ impl Unsent {
 }
 
 mod driver;
+#[cfg(feature = "server")]
+mod forward;
 mod open;
 mod pick;
 mod request;
 mod tally;
 
 use self::driver::*;
+#[cfg(feature = "server")]
+pub(crate) use self::forward::Forwarded;
 use self::pick::*;
 pub(super) use self::request::*;
 use self::tally::*;

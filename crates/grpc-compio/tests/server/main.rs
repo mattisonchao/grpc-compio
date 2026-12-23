@@ -21,6 +21,7 @@ mod common;
 mod connection_scaling;
 mod decode_errors;
 mod fence;
+mod forward;
 mod gate;
 mod handler_panic;
 mod host_services;

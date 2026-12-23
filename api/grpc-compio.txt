@@ -2719,6 +2719,21 @@ impl core::fmt::Debug for grpc_compio::server::MailErrorKind
 pub fn grpc_compio::server::MailErrorKind::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl core::marker::Copy for grpc_compio::server::MailErrorKind
 impl core::marker::StructuralPartialEq for grpc_compio::server::MailErrorKind
+#[non_exhaustive] pub enum grpc_compio::server::RemoteCalls
+pub grpc_compio::server::RemoteCalls::Auto
+pub grpc_compio::server::RemoteCalls::Forward
+pub grpc_compio::server::RemoteCalls::Redirect
+impl core::clone::Clone for grpc_compio::server::RemoteCalls
+pub fn grpc_compio::server::RemoteCalls::clone(&self) -> Self
+impl core::cmp::Eq for grpc_compio::server::RemoteCalls
+impl core::cmp::PartialEq for grpc_compio::server::RemoteCalls
+pub fn grpc_compio::server::RemoteCalls::eq(&self, &Self) -> bool
+impl core::default::Default for grpc_compio::server::RemoteCalls
+pub fn grpc_compio::server::RemoteCalls::default() -> Self
+impl core::fmt::Debug for grpc_compio::server::RemoteCalls
+pub fn grpc_compio::server::RemoteCalls::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for grpc_compio::server::RemoteCalls
+impl core::marker::StructuralPartialEq for grpc_compio::server::RemoteCalls
 pub struct grpc_compio::server::Accepted
 impl grpc_compio::server::Accepted
 pub fn grpc_compio::server::Accepted::from_std(std::net::tcp::TcpStream) -> core::io::error::Result<Self>
@@ -3078,6 +3093,9 @@ pub fn grpc_compio::server::Server::route(self, impl grpc_compio::routing::Route
 pub fn grpc_compio::server::Server::route_by(self, impl grpc_compio::routing::Placement, impl grpc_compio::routing::Router) -> Self
 impl grpc_compio::server::Server
 pub fn grpc_compio::server::Server::builder() -> Self
+impl grpc_compio::server::Server
+pub fn grpc_compio::server::Server::forward_endpoint(self, impl core::ops::function::Fn(&http::uri::authority::Authority) -> grpc_compio::client::Endpoint + 'static) -> Self
+pub fn grpc_compio::server::Server::remote_calls(self, grpc_compio::server::RemoteCalls) -> Self
 impl grpc_compio::server::Server
 pub fn grpc_compio::server::Server::handshake_timeout(self, impl core::convert::Into<core::option::Option<core::time::Duration>>) -> Self
 pub fn grpc_compio::server::Server::http2_adaptive_window(self, impl core::convert::Into<core::option::Option<bool>>) -> Self
@@ -3515,6 +3533,21 @@ impl core::fmt::Debug for grpc_compio::server::MailErrorKind
 pub fn grpc_compio::server::MailErrorKind::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl core::marker::Copy for grpc_compio::server::MailErrorKind
 impl core::marker::StructuralPartialEq for grpc_compio::server::MailErrorKind
+#[non_exhaustive] pub enum grpc_compio::transport::server::RemoteCalls
+pub grpc_compio::transport::server::RemoteCalls::Auto
+pub grpc_compio::transport::server::RemoteCalls::Forward
+pub grpc_compio::transport::server::RemoteCalls::Redirect
+impl core::clone::Clone for grpc_compio::server::RemoteCalls
+pub fn grpc_compio::server::RemoteCalls::clone(&self) -> Self
+impl core::cmp::Eq for grpc_compio::server::RemoteCalls
+impl core::cmp::PartialEq for grpc_compio::server::RemoteCalls
+pub fn grpc_compio::server::RemoteCalls::eq(&self, &Self) -> bool
+impl core::default::Default for grpc_compio::server::RemoteCalls
+pub fn grpc_compio::server::RemoteCalls::default() -> Self
+impl core::fmt::Debug for grpc_compio::server::RemoteCalls
+pub fn grpc_compio::server::RemoteCalls::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for grpc_compio::server::RemoteCalls
+impl core::marker::StructuralPartialEq for grpc_compio::server::RemoteCalls
 pub struct grpc_compio::transport::server::Accepted
 impl grpc_compio::server::Accepted
 pub fn grpc_compio::server::Accepted::from_std(std::net::tcp::TcpStream) -> core::io::error::Result<Self>
@@ -3874,6 +3907,9 @@ pub fn grpc_compio::server::Server::route(self, impl grpc_compio::routing::Route
 pub fn grpc_compio::server::Server::route_by(self, impl grpc_compio::routing::Placement, impl grpc_compio::routing::Router) -> Self
 impl grpc_compio::server::Server
 pub fn grpc_compio::server::Server::builder() -> Self
+impl grpc_compio::server::Server
+pub fn grpc_compio::server::Server::forward_endpoint(self, impl core::ops::function::Fn(&http::uri::authority::Authority) -> grpc_compio::client::Endpoint + 'static) -> Self
+pub fn grpc_compio::server::Server::remote_calls(self, grpc_compio::server::RemoteCalls) -> Self
 impl grpc_compio::server::Server
 pub fn grpc_compio::server::Server::handshake_timeout(self, impl core::convert::Into<core::option::Option<core::time::Duration>>) -> Self
 pub fn grpc_compio::server::Server::http2_adaptive_window(self, impl core::convert::Into<core::option::Option<bool>>) -> Self
@@ -4434,6 +4470,9 @@ pub fn grpc_compio::server::Server::route(self, impl grpc_compio::routing::Route
 pub fn grpc_compio::server::Server::route_by(self, impl grpc_compio::routing::Placement, impl grpc_compio::routing::Router) -> Self
 impl grpc_compio::server::Server
 pub fn grpc_compio::server::Server::builder() -> Self
+impl grpc_compio::server::Server
+pub fn grpc_compio::server::Server::forward_endpoint(self, impl core::ops::function::Fn(&http::uri::authority::Authority) -> grpc_compio::client::Endpoint + 'static) -> Self
+pub fn grpc_compio::server::Server::remote_calls(self, grpc_compio::server::RemoteCalls) -> Self
 impl grpc_compio::server::Server
 pub fn grpc_compio::server::Server::handshake_timeout(self, impl core::convert::Into<core::option::Option<core::time::Duration>>) -> Self
 pub fn grpc_compio::server::Server::http2_adaptive_window(self, impl core::convert::Into<core::option::Option<bool>>) -> Self

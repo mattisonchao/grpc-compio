@@ -54,6 +54,8 @@ pub use self::balance_channel::{BalanceSender, Change, SendError};
 pub use self::balanced::Balanced;
 pub(crate) use self::call::ResponseSource;
 pub use self::call::{ClientStream, RetryStats};
+#[cfg(feature = "server")]
+pub(crate) use self::channel::Forwarded;
 pub use self::config_selector::{
     CallConfig, ConfigSelector, FilterRequest, FilterStart, RouteFilter, RouteFilterCall,
 };
@@ -64,6 +66,10 @@ pub use self::grpc::Grpc;
 pub use self::handle::Channel;
 pub use self::proxy::{Proxy, ProxyError};
 pub use self::slot_aware::SlotAwareChannel;
+#[cfg(feature = "server")]
+pub(crate) use self::steering::{STEERED_IDLE, SteerTo};
+#[cfg(feature = "server")]
+pub(crate) use self::transport::Reset as StreamReset;
 use crate::{Request, Status};
 
 /// Something calls can be made on: a [`Channel`], or a channel wrapped by

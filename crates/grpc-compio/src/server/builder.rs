@@ -385,6 +385,8 @@ mod prepare;
 mod read_message;
 #[cfg(any(feature = "http1", feature = "http3"))]
 mod relayed;
+#[cfg(feature = "client")]
+mod remote;
 mod router;
 mod serve;
 mod services;

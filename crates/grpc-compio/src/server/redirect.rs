@@ -86,6 +86,9 @@ pub(crate) struct SlotRouting {
     bridges: u8,
     /// What this server has warned about once already.
     warned: Rc<Warned>,
+    /// What it does with calls whose key another server owns.
+    #[cfg_attr(not(feature = "client"), allow(dead_code))]
+    remote: Remote,
 }
 
 struct RouteBy {
@@ -163,6 +166,8 @@ pub(crate) enum Routed {
     Placed(Placed),
     /// The router sends it across the server's bridge.
     Bridge,
+    /// It is forwarded to the server that owns its key.
+    Forward(Forward),
     /// The router refused it with this status.
     Reject(Status),
     /// The placement must be asked first.
@@ -209,6 +214,8 @@ pub(crate) enum Arrival {
     Run(Moving, Option<SlotId>),
     /// It went on to another slot, or was answered.
     Gone,
+    /// It is forwarded to the server that owns its key.
+    Forward(Moving, Forward),
     /// The placement must be asked first.
     Resolve(Parcel, Resolve),
     /// The router of the server at this end of a bridge reads the call's
@@ -296,7 +303,7 @@ impl SlotRouting {
             Route::Bridge => return Routed::Bridge,
             Route::ReadMessage => return Routed::ReadMessage,
         };
-        place_key(route, slot, key, steered, head, None)
+        place_key(self, route, slot, key, steered, head, None)
     }
 
     /// Routes a call again, on the slot that accepted it, once its first
@@ -312,7 +319,7 @@ impl SlotRouting {
             return Routed::Placed(Placed::Run { hint: None }); // coverage: unreachable (only a router asks for the message)
         };
         match self.ask_read(route, head, ahead) {
-            Ok(Route::Key(key)) => place_key(route, slot, key, steered, head, Some(ahead)),
+            Ok(Route::Key(key)) => place_key(self, route, slot, key, steered, head, Some(ahead)),
             Ok(Route::Bridge) => Routed::Bridge,
             Ok(Route::Reject(status)) | Err(status) => Routed::Reject(status),
             Ok(_) => Routed::Placed(Placed::Run { hint: None }),
@@ -369,6 +376,7 @@ impl SlotRouting {
 /// Where a call for `key` goes from `slot`, as `route`'s placement says;
 /// `ahead` is its first request message, if it was read.
 fn place_key(
+    routing: &SlotRouting,
     route: &RouteBy,
     slot: &Slot,
     key: RouteKey,
@@ -380,19 +388,8 @@ fn place_key(
         Lookup::Slot(owner) => Routed::Placed(place(slot.id(), key, owner, steered)),
         Lookup::Here => Routed::Placed(Placed::Run { hint: None }),
         Lookup::Miss => Routed::Resolve(route.resolve(key, steered, head, ahead)),
-        Lookup::Remote(target) => Routed::Reject(redirect(&target, &head.headers)),
+        Lookup::Remote(target) => routing.route_remote(target, head),
     }
-}
-
-/// The answer to a call, with request `headers`, whose key the server at
-/// `target` owns: a redirect there. The call never runs here.
-///
-/// Every client gets the redirect, whether or not it says it follows
-/// redirects ([`follows_redirects`]): one that doesn't sees an ordinary
-/// `UNAVAILABLE`, and its retry policy decides.
-fn redirect(target: &RemoteTarget, headers: &HeaderMap) -> Status {
-    let _follows = follows_redirects(headers);
-    target.to_status()
 }
 
 /// Where a call for `key`, whose owner is `owner`, goes from slot `me`.
@@ -453,7 +450,7 @@ impl Parcel {
 }
 
 /// Answers a call that will not run with `status`, in one header block.
-fn refuse<S: ServerStream>(stream: &mut S, content_type: &HeaderValue, status: &Status) {
+pub(crate) fn refuse<S: ServerStream>(stream: &mut S, content_type: &HeaderValue, status: &Status) {
     let answer = trailers_only(
         StatusCode::OK,
         content_type.clone(),
@@ -474,11 +471,14 @@ impl Drop for Parcel {
 mod bridge;
 mod hand_off;
 mod read_ahead;
+mod remote;
 mod stream;
 
 use self::bridge::{Crossing, Warned};
 pub(crate) use self::hand_off::InboxHold;
 pub(crate) use self::read_ahead::*;
+pub(crate) use self::remote::Forward;
+use self::remote::Remote;
 pub(crate) use self::stream::*;
 
 #[cfg(test)]
