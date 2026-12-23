@@ -297,104 +297,12 @@ pub(super) async fn start_request(
             return;
         }
     }
-    let routes = &shared.routes;
-    let routed = routes.slot.route(&mut head, shared.steered);
-    if let Routed::ReadMessage = routed {
-        // The router reads the call's first message first.
-        let (ahead, held) = match routes.read_message(&head, &mut stream, deadline).await {
-            Ok(Some(read)) => read,
-            // No service serves the path: answered as any such call.
-            Ok(None) => {
-                let routed = Routed::Placed(Placed::Run { hint: None });
-                return serve_routed(routed, (head, stream, content_type, deadline), &shared).await;
-            }
-            Err(NotRead::Refused(status)) => {
-                return refuse_call(head, stream, content_type, status, routes);
-            }
-            Err(NotRead::Gone) => return,
-        };
-        let routed = routes.slot.route_read(&mut head, &ahead, shared.steered);
-        let stream = Primed {
-            inner: stream,
-            ahead: Some(ahead),
-        };
-        // The call counts its own bytes from here on (`CallState::preload`).
-        drop(held);
-        return serve_routed(routed, (head, stream, content_type, deadline), &shared).await;
-    }
-    serve_routed(routed, (head, stream, content_type, deadline), &shared).await;
-}
-
-/// Starts a call as `routed` says: here, or on its owner slot, relayed
-/// there; or refuses it.
-async fn serve_routed<S: ServerStream>(
-    routed: Routed,
-    (head, mut stream, content_type, deadline): (
-        http::request::Parts,
-        S,
-        http::HeaderValue,
-        Option<std::time::Instant>,
-    ),
-    shared: &Rc<Shared>,
-) {
     // Slot routing: a call whose key another slot owns goes there. Its h3
     // stream isn't `Send`, so this slot keeps it and relays it to the
     // owner's stream.
     let routes = &shared.routes;
-    let placed = match routed {
-        Routed::Placed(placed) => placed,
-        Routed::Reject(status) => {
-            routes.slot.reject(&mut stream, &content_type, &status);
-            return;
-        }
-        Routed::Bridge => {
-            // An HTTP/3 stream can't leave this thread, so it can't cross.
-            let status = crate::Status::unavailable("an HTTP/3 call can't cross a bridge");
-            routes.slot.reject(&mut stream, &content_type, &status);
-            return;
-        }
-        Routed::Resolve(resolve) => routes.slot.resolve(resolve, deadline).await,
-        // coverage: unreachable (a router asks for the message once: `route_read` answers a second ask)
-        Routed::ReadMessage => {
-            let status =
-                crate::Status::internal("the server's router asked for the request message twice");
-            routes.slot.reject(&mut stream, &content_type, &status);
-            return;
-        }
-    };
-    let hint = match placed {
-        Placed::Run { hint } => hint,
-        Placed::Move(owner) => {
-            let (relayed, end) = relay::pair();
-            // What was read for the router goes with the call.
-            let _ended = match stream.take_read_ahead() {
-                None => routes
-                    .slot
-                    .hand_off(head, relayed, &content_type, deadline, owner),
-                Some(ahead) => {
-                    let relayed = Primed {
-                        inner: relayed,
-                        ahead: Some(ahead),
-                    };
-                    routes
-                        .slot
-                        .hand_off(head, relayed, &content_type, deadline, owner)
-                }
-            };
-            relay::run(end, stream).await;
-            return;
-        }
-    };
-    start_call(
-        head,
-        Hinted::new(stream, hint),
-        content_type,
-        deadline,
-        &shared.routes,
-        CallSource {
-            parent: None,
-            socket: shared.socket.as_ref().map(SocketNode::counters_rc),
-        },
-        || (),
-    );
+    let routed = routes.slot.route(&mut head, shared.steered);
+    let call = (head, stream, content_type, deadline);
+    let socket = shared.socket.as_ref().map(SocketNode::counters_rc);
+    serve_relayed(routed, call, routes, shared.steered, socket, "HTTP/3").await;
 }

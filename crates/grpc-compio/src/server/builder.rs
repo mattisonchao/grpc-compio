@@ -380,6 +380,8 @@ mod dispatch;
 mod policy;
 mod prepare;
 mod read_message;
+#[cfg(any(feature = "http1", feature = "http3"))]
+mod relayed;
 mod router;
 mod serve;
 mod services;
@@ -388,6 +390,8 @@ mod transport;
 pub(super) use self::dispatch::*;
 pub(super) use self::prepare::*;
 pub(super) use self::read_message::*;
+#[cfg(any(feature = "http1", feature = "http3"))]
+pub(super) use self::relayed::*;
 #[cfg(feature = "http1")]
 pub(in crate::server) use self::serve::Handover;
 

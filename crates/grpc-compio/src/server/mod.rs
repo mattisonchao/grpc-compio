@@ -42,7 +42,7 @@ pub(crate) mod redirect;
 // Moves a call's stream between slots for transports whose streams aren't
 // `Send` (HTTP/3).
 mod call_handle;
-#[cfg_attr(not(feature = "http3"), allow(dead_code))]
+#[cfg_attr(not(any(feature = "http1", feature = "http3")), allow(dead_code))]
 pub(crate) mod relay;
 mod request_settings;
 mod requests;
