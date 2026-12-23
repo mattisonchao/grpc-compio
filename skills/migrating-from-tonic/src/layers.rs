@@ -6,8 +6,8 @@
 //! | `Server::builder().layer(ServiceBuilder::new().layer(..))` | `Server::builder().layer(l)`, once per layer, in order |
 //! | a `tower::Layer` + `tower::Service` pair, `poll_ready`, boxed `Send` futures | one `Layer` trait: `async fn call(&self, call, next) -> Status` |
 //! | wrapping the response body to see the end of a stream | `call.hook(h)`: `CallHook::on_end` runs once, however the call ends |
-//! | `tonic::service::interceptor(f)` / `InterceptorLayer` | `Intercept(f)` as a layer, or `XServer::with_interceptor` |
-//! | `XClient::with_interceptor(channel, f)` | the same; or `channel.layer(Intercept(f))` for every client of the channel |
+//! | `tonic::service::interceptor(f)` / `InterceptorLayer` | the same names: a layer, or `XServer::with_interceptor` |
+//! | `XClient::with_interceptor(channel, f)` | the same; or `channel.layer(InterceptorLayer::new(f))` for every client of the channel |
 //! | `ServiceBuilder` over a `Channel` | `channel.layer(l)` with a `ClientLayer` |
 //!
 //! See the [interceptors-and-observers skill] for every hook.
@@ -20,7 +20,7 @@ use std::rc::Rc;
 use grpc_compio::client::Endpoint;
 use grpc_compio::metadata::MetadataValue;
 use grpc_compio::server::{Call, Server};
-use grpc_compio::service::{CallHook, Intercept, Layer, Next};
+use grpc_compio::service::{CallHook, InterceptorLayer, Layer, Next};
 use grpc_compio::{Code, Request, Status};
 
 use crate::echo::EchoService;
@@ -115,7 +115,7 @@ pub async fn run() -> crate::Result {
 
         // The interceptor as a layer of the channel: every client made from
         // it sends the token.
-        let channel = channel.layer(Intercept(|mut req: Request<()>| {
+        let channel = channel.layer(InterceptorLayer::new(|mut req: Request<()>| {
             req.metadata_mut()
                 .insert("authorization", MetadataValue::from_static("Bearer secret"));
             Ok(req)

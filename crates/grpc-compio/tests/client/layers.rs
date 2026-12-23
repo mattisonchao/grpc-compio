@@ -528,7 +528,9 @@ fn an_interceptor_as_a_layer_adds_metadata() {
     }
     rt::test(|| async {
         let server = start(Svc(Rc::default()), Server::builder()).await;
-        let c = Client::new(channel(server.addr).layer(grpc_compio::service::Intercept(user)));
+        let c = Client::new(
+            channel(server.addr).layer(grpc_compio::service::InterceptorLayer::new(user)),
+        );
         let reply = echo(&c, "1", "hi").await.unwrap();
         assert_eq!(reply.metadata().get("x-user").unwrap(), "bob");
         server.shutdown().await;

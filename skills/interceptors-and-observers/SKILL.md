@@ -12,7 +12,7 @@ grpc-compio has no tower. Its hooks, all in `grpc_compio::service`, are `!Send` 
 | Sees | the whole call: metadata, each message (through a `CallHook`), response headers, the final status | metadata, extensions and deadline, no message | start, each message, end with the final status and duration |
 | Can change the call | yes: metadata, messages, status; end it early; retry an opening (client) | yes: metadata, extensions, reject with a `Status` | no, it only records |
 | Sync or async | async around the call; its hooks are sync | async (a plain closure works too) | sync, inline with the call |
-| Where | every call of a server (`Server::layer`, `Router::layer`) or of a channel (`Channel::layer`); one service with `Layered` | one service or channel; every call with `.layer(Intercept(i))` | every call of a server, also refused ones |
+| Where | every call of a server (`Server::layer`, `Router::layer`) or of a channel (`Channel::layer`); one service with `Layered` | one service or channel; every call with `.layer(InterceptorLayer::new(i))` | every call of a server, also refused ones |
 
 Use a layer for anything that wraps the call. The other hooks are narrower and cheaper: an interceptor for a metadata check, an observer for metrics that must also see refused calls, a `CallFilter` (`Server::call_filter`) for refusing a call before anything is spent on it.
 
@@ -230,7 +230,7 @@ Server::builder()
 let user = request.extensions().get::<User>().map(|u| u.0);
 ```
 
-`GreeterServer::with_interceptor(inner, i)` is `InterceptedService::new(GreeterServer::new(inner), i)`; use the latter to wrap any `Service`. To check every service of a server instead, add it as a layer: `Server::builder().layer(Intercept(auth))`; on a channel, `channel.layer(Intercept(add_token))`. The interceptor runs inside the call, so the deadline and a client reset cut it short like the handler. `request.deadline()` gives the call's deadline.
+`GreeterServer::with_interceptor(inner, i)` is `InterceptedService::new(GreeterServer::new(inner), i)`; use the latter to wrap any `Service`. To check every service of a server instead, add it as a layer: `Server::builder().layer(InterceptorLayer::new(auth))`; on a channel, `channel.layer(InterceptorLayer::new(add_token))`. The interceptor runs inside the call, so the deadline and a client reset cut it short like the handler. `request.deadline()` gives the call's deadline.
 
 Client side: every outgoing call goes through it before it is sent; a rejection fails the call locally.
 

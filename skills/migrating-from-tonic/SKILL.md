@@ -187,7 +187,7 @@ To keep related calls on one slot (a shard, a session), see [slot-routing](../sl
 
 ## Layers instead of a tower stack
 
-grpc-compio isn't built on tower or hyper. A tower `Layer` + `Service` pair, with its `poll_ready` and boxed `Send` future, becomes one `Layer` with `async fn call(&self, call, next) -> Status`. A layer can end a call before the handler runs, change headers, or hook the call's end with `call.hook(..)`, which runs once however the call ends. On the client, `channel.layer(..)` takes a `ClientLayer`, and `Intercept(f)` turns a tonic-style interceptor closure into a layer for every client of the channel. [`layers.rs`](src/layers.rs) ports a token check and an outcome recorder. [interceptors-and-observers](../interceptors-and-observers/SKILL.md) covers every hook.
+grpc-compio isn't built on tower or hyper. A tower `Layer` + `Service` pair, with its `poll_ready` and boxed `Send` future, becomes one `Layer` with `async fn call(&self, call, next) -> Status`. A layer can end a call before the handler runs, change headers, or hook the call's end with `call.hook(..)`, which runs once however the call ends. On the client, `channel.layer(..)` takes a `ClientLayer`, and `InterceptorLayer::new(f)` turns a tonic-style interceptor closure into a layer for every client of the channel. [`layers.rs`](src/layers.rs) ports a token check and an outcome recorder. [interceptors-and-observers](../interceptors-and-observers/SKILL.md) covers every hook.
 
 | tonic + tower | grpc-compio |
 |---|---|
@@ -195,6 +195,7 @@ grpc-compio isn't built on tower or hyper. A tower `Layer` + `Service` pair, wit
 | `tower::limit::ConcurrencyLimitLayer`, `LoadShedLayer` | `concurrency_limit_per_connection`, `load_shed` on the server builder |
 | `tower_http::trace::TraceLayer` | the [tracing](../tracing/SKILL.md) spans, built in |
 | `XServer::with_interceptor(svc, f)`, `XClient::with_interceptor(ch, f)` | the same |
+| `tonic::service::interceptor(f)`, `InterceptorLayer::new(f)` | the same, in `grpc_compio::service`: a layer for a server or a channel |
 
 ## Runtime
 

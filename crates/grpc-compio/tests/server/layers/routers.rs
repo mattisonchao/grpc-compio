@@ -52,7 +52,7 @@ fn an_interceptor_as_a_layer_checks_every_service() {
     }
     rt::test(|| async {
         let router = Server::builder()
-            .layer(grpc_compio::service::Intercept(check))
+            .layer(grpc_compio::service::InterceptorLayer::new(check))
             .add_service(Svc(Log::default()))
             .add_service(Other);
         let server = serve(router).await;

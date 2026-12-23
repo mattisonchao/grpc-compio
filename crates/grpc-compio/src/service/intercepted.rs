@@ -146,7 +146,7 @@ impl<S: GrpcService, I: Interceptor> GrpcService for InterceptedService<S, I> {
 /// checks every call the channel makes.
 ///
 /// ```
-/// use grpc_compio::service::Intercept;
+/// use grpc_compio::service::InterceptorLayer;
 /// use grpc_compio::{Request, Status};
 ///
 /// fn check(request: Request<()>) -> Result<Request<()>, Status> {
@@ -156,13 +156,37 @@ impl<S: GrpcService, I: Interceptor> GrpcService for InterceptedService<S, I> {
 ///     }
 /// }
 ///
-/// let server = grpc_compio::server::Server::builder().layer(Intercept(check));
+/// let server = grpc_compio::server::Server::builder().layer(InterceptorLayer::new(check));
 /// ```
 #[derive(Debug, Clone, Copy, Default)]
-pub struct Intercept<I>(pub I);
+pub struct InterceptorLayer<I>(pub I);
+
+impl<I> InterceptorLayer<I> {
+    /// A layer that runs `interceptor` on every call.
+    pub fn new(interceptor: I) -> Self {
+        InterceptorLayer(interceptor)
+    }
+}
+
+/// A layer that runs `interceptor` on every call:
+/// [`InterceptorLayer::new`], as tonic's `service::interceptor`.
+pub fn interceptor<I>(interceptor: I) -> InterceptorLayer<I> {
+    InterceptorLayer(interceptor)
+}
+
+/// The old name of [`InterceptorLayer`].
+#[deprecated(since = "0.13.0", note = "renamed to `InterceptorLayer`, tonic's name")]
+pub type Intercept<I> = InterceptorLayer<I>;
+
+/// The old constructor of [`InterceptorLayer`], for `Intercept(f)`.
+#[deprecated(since = "0.13.0", note = "use `InterceptorLayer::new`, tonic's name")]
+#[allow(non_snake_case)]
+pub fn Intercept<I>(interceptor: I) -> InterceptorLayer<I> {
+    InterceptorLayer(interceptor)
+}
 
 #[cfg(feature = "server")]
-impl<I: Interceptor> super::Layer for Intercept<I> {
+impl<I: Interceptor> super::Layer for InterceptorLayer<I> {
     async fn call(&self, mut call: Call, next: super::Next<'_>) -> Status {
         match intercept(&self.0, &mut call).await {
             Ok(()) => next.run(call).await,
@@ -172,7 +196,7 @@ impl<I: Interceptor> super::Layer for Intercept<I> {
 }
 
 #[cfg(feature = "client")]
-impl<I: Interceptor> super::ClientLayer for Intercept<I> {
+impl<I: Interceptor> super::ClientLayer for InterceptorLayer<I> {
     async fn call(
         &self,
         path: &str,

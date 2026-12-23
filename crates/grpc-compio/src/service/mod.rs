@@ -24,7 +24,8 @@ pub(crate) use self::client_layer::{CallTarget, ClientLayers};
 pub use self::client_layer::{ClientLayer, ClientNext};
 pub use self::hook::CallHook;
 pub(crate) use self::hook::{HANDLER_PANICKED, Hooks, panic_message};
-pub use self::intercepted::{Intercept, InterceptedService};
+#[allow(deprecated)]
+pub use self::intercepted::{Intercept, InterceptedService, InterceptorLayer, interceptor};
 pub use self::interceptor::Interceptor;
 #[cfg(feature = "server")]
 pub(crate) use self::layer::{DynLayer, ServerLayers};
