@@ -9,7 +9,7 @@ use prost::Message;
 use super::*;
 
 /// The key is the `value` of the first message.
-fn by_message(req: &RouteRequest<'_>) -> Route {
+pub(super) fn by_message(req: &RouteRequest<'_>) -> Route {
     match req.message() {
         None => Route::ReadMessage,
         Some(_) if req.message_missing() => Route::Here,
@@ -20,7 +20,7 @@ fn by_message(req: &RouteRequest<'_>) -> Route {
     }
 }
 
-fn valued(value: i64) -> Msg {
+pub(super) fn valued(value: i64) -> Msg {
     Msg {
         value,
         ..Msg::default()

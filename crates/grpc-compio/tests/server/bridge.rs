@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use bytes::Bytes;
-use grpc_compio::routing::{Lookup, Placement, Route, RouteKey, RouteRequest, SlotId};
+use grpc_compio::routing::{KeyRange, Lookup, Placement, Route, RouteKey, RouteRequest, SlotId};
 use grpc_compio::server::{
     Call, Cpus, Router, Server, ServerBridge, Service, Slot, Slots, SlotsHandle,
 };
@@ -18,7 +18,7 @@ use grpc_compio::{Code, Request, Status, rt};
 
 use super::slot_lanes::{h2_on, steer};
 use super::slots::{any, expect_config};
-use crate::common::placements::{HashPlacement, shard_router};
+use crate::common::placements::{HashPlacement, RemotePlacement, shard_router};
 use crate::common::{Answer, call, on_slots, request, stop_slots};
 
 /// The control service's name: the data port's router sends it across.
@@ -209,6 +209,38 @@ fn a_call_that_crossed_cannot_cross_again() {
         // Warned once, answered every time.
         let again = ask(ends.data_port, 1, "/test.Control/Do", None).await;
         assert_eq!(again.code(), Code::Unavailable, "{:?}", again.status());
+        ends.stop().await;
+    });
+}
+
+#[test]
+fn a_call_that_crossed_is_redirected_by_the_far_ends_placement() {
+    rt::test(|| async {
+        let link = ServerBridge::new();
+        let mut ends = Ends::data_only(&link).await;
+        // The control end sends keys 1000..2000 to another server.
+        let far = link.clone();
+        ends.start_control_with(move |server| {
+            let range = KeyRange::new(RouteKey::from(1000), RouteKey::from(2000));
+            let placement = RemotePlacement::new(1, "owner.example:7000", 0, range);
+            server
+                .route_by(placement, shard_router)
+                .bridge(&far)
+                .fallback(Labeled("control".to_owned()))
+        })
+        .await;
+        let answer = ask(ends.data_port, 0, "/test.Control/Do", Some(1500)).await;
+        assert_eq!(answer.code(), Code::Unavailable, "{:?}", answer.status());
+        let trailer = |name| answer.headers.get(name).map(|v| v.to_str().unwrap());
+        assert_eq!(
+            trailer("grpc-compio-redirect-to"),
+            Some("owner.example:7000")
+        );
+        assert_eq!(trailer("grpc-compio-redirect-slot"), Some("0"));
+        assert_eq!(trailer("grpc-compio-redirect-range"), Some("3e8..7d0"));
+        // A key it keeps runs there.
+        let answer = ask(ends.data_port, 1, "/test.Control/Do", Some(5)).await;
+        assert_eq!(answer.status().message(), "control");
         ends.stop().await;
     });
 }

@@ -35,6 +35,7 @@ mod hops;
 mod load;
 
 mod placement;
+mod remote;
 mod route_request;
 mod shared_port;
 

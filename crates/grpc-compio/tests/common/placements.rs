@@ -9,7 +9,9 @@ use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use grpc_compio::routing::{Lookup, Placement, Route, RouteKey, RouteRequest, SlotId};
+use grpc_compio::routing::{
+    KeyRange, Lookup, Placement, RemoteTarget, Route, RouteKey, RouteRequest, SlotId,
+};
 use grpc_compio::rt;
 
 /// The `shard-id` header is the key; a call without one has none, and a
@@ -57,6 +59,44 @@ impl HashPlacement {
 impl Placement for HashPlacement {
     fn lookup(&self, key: RouteKey) -> Lookup {
         Lookup::Slot(self.owner(key.get()))
+    }
+}
+
+/// Sends the keys in `target`'s range to that other server, and spreads
+/// the rest over this server's slots by hash.
+#[derive(Debug, Clone)]
+pub struct RemotePlacement {
+    local: HashPlacement,
+    target: RemoteTarget,
+}
+
+impl RemotePlacement {
+    /// `slots` local slots; the keys in `range` live at `addr`, on its
+    /// slot `slot`.
+    pub fn new(slots: u32, addr: &str, slot: u32, range: KeyRange) -> Self {
+        let target = RemoteTarget::new(addr.parse().expect("host:port"))
+            .with_slot(SlotId::new(slot))
+            .with_range(range);
+        RemotePlacement {
+            local: HashPlacement::new(slots),
+            target,
+        }
+    }
+
+    /// Where the keys in its range go.
+    pub fn target(&self) -> &RemoteTarget {
+        &self.target
+    }
+}
+
+impl Placement for RemotePlacement {
+    fn lookup(&self, key: RouteKey) -> Lookup {
+        let remote = self.target.range().is_some_and(|range| range.contains(key));
+        if remote {
+            Lookup::Remote(self.target.clone())
+        } else {
+            self.local.lookup(key)
+        }
     }
 }
 
