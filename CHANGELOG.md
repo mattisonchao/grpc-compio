@@ -4,6 +4,10 @@ The notable changes of each release, from 0.8.0 on; older releases are on [GitHu
 
 ## [0.12.0] - Unreleased
 
+### Upgrading
+
+- **grpc-compio-otel's `prometheus` feature is removed**, with `MetricsEndpoint`, `MetricsQuery`, `MetricsReader`, `serve_metrics` and `AdminServer`. The crate now only records into the meter the app gives it; exporting is the app's choice. For Prometheus, use the official [`opentelemetry-prometheus`](https://docs.rs/opentelemetry-prometheus) exporter as the `SdkMeterProvider`'s reader, and serve its registry (`prometheus::TextEncoder`, content type `text/plain; version=0.0.4`) from a small `/metrics` HTTP service. The metric names follow the same OpenTelemetry-to-Prometheus rules. What the admin server did on top is up to the app now: `/live` and `/ready`, selecting families with `?name[]=`, and summing the per-slot series (`OtelObserver::slot`) unless `?per_slot=true`; sum them in the query instead (`sum without (grpc_slot)`).
+
 ### Fixed
 
 - Calls handed between slots (a `route_by` hop, or across a `Server::bridge`) could deadlock two slots for good under load: one spinning at 100% CPU, the other blocked. h2 wakes a connection's task while it holds the connection's lock, and compio queues at most 64 wakes from other threads by default; the waking slot spun on the full queue while the slot that had to empty it waited for the lock. grpc-compio's runtimes now queue up to 65,536 (1 MiB a runtime). A runtime you build yourself for a slot or a bridge's far end needs `RuntimeBuilder::sync_queue_size(65_536)` too.

@@ -23,7 +23,7 @@ impl OtelMetrics {
     /// `grpc.slot.info` names each slot's CPU once, instead of a `cpu`
     /// attribute on every metric. In Prometheus these are
     /// `grpc_server_slot_*` and `grpc_slot_info{grpc_slot, cpu}`, and they
-    /// keep their `grpc_slot` label in every scrape. Call it once per
+    /// carry their `grpc_slot` label. Call it once per
     /// server.
     pub fn per_slot(&self, stats: PerSlotStats) -> &Self {
         let meter = &self.meter;

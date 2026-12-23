@@ -14,17 +14,9 @@ categories.workspace = true
 all-features = true
 rustdoc-args = ["--cfg", "docsrs"]
 
-[features]
-# Prometheus scraping and health probes: MetricsEndpoint and serve_metrics,
-# an admin server with /metrics, /live and /ready. Off by default.
-prometheus = ["dep:opentelemetry_sdk"]
-
 [dependencies]
 grpc-compio = { workspace = true, features = ["client", "server"] }
 opentelemetry = { workspace = true, features = ["metrics", "trace"] }
-# Under `prometheus`: the SDK's manual reader, which the endpoint collects
-# through on each scrape.
-opentelemetry_sdk = { workspace = true, optional = true, features = ["metrics", "experimental_metrics_custom_reader"] }
 tracing.workspace = true
 tracing-opentelemetry.workspace = true
 

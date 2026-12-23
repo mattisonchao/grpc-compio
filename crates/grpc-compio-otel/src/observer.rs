@@ -198,8 +198,8 @@ impl OtelObserver {
     /// Records `slot` as the `grpc.slot` attribute of a server's call
     /// metrics (`grpc.server.call.started` and the duration and size
     /// histograms), for the observer of one slot of a per-slot server:
-    /// one series per slot, which a Prometheus scrape sums unless it asks
-    /// `?per_slot=true`. Off by default. A client observer ignores it.
+    /// one series per slot (sum them in the query for one per method).
+    /// Off by default. A client observer ignores it.
     pub fn slot(mut self, slot: &Slot) -> Self {
         self.slot = Some(slot_attribute(slot.id()));
         self

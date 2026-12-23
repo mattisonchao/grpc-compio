@@ -117,32 +117,26 @@ let channel = channel.observer(
 - **Gauges per slot.** The xDS client's gauges are callback gauges (gRFC A79), read when the meter collects; each slot's client reports its own view.
 - **Other plugins.** Any `grpc_compio::metrics::MetricsRecorder` works; `grpc_compio::metrics::registry()` lists every metric with its unit and labels. A component can add its own metric with `metrics::register_metric` before plugins are built, and `metrics::register_recorder` gives every channel a recorder (`is_enabled_for_channel` picks which).
 
-### Prometheus scraping and health probes
+### Exporting to Prometheus
 
-With the `prometheus` feature, grpc-compio-otel serves the metrics for Prometheus, and liveness and readiness probes, from a small admin server:
+grpc-compio-otel only records into the meter you give it; the app picks the OpenTelemetry SDK and the exporter. For Prometheus, use the official [`opentelemetry-prometheus`](https://docs.rs/opentelemetry-prometheus) exporter as the provider's reader, and serve its registry from a small `/metrics` HTTP service of your own:
 
 ```rust
-use grpc_compio_otel::{MetricsEndpoint, serve_metrics};
+use opentelemetry::metrics::MeterProvider;
 use opentelemetry_sdk::metrics::SdkMeterProvider;
 
-let endpoint = MetricsEndpoint::new();
-let provider = SdkMeterProvider::builder().with_reader(endpoint.reader()).build();
-let admin = serve_metrics("127.0.0.1:9464".parse()?, endpoint.clone())?;
-// build the observers from provider.meter(..), start the servers, then:
-endpoint.set_ready(true);
+let registry = prometheus::Registry::new();
+let exporter = opentelemetry_prometheus::exporter().with_registry(registry.clone()).build()?;
+let provider = SdkMeterProvider::builder().with_reader(exporter).build();
+let meter = provider.meter("grpc-compio");
+// The /metrics service answers with the registry's text and the content type
+// `text/plain; version=0.0.4`:
+//   prometheus::TextEncoder::new().encode_to_string(&registry.gather())
 ```
 
-| Path | Answer |
-|---|---|
-| `/metrics` | Prometheus text (0.0.4). `?name[]=grpc_server_call_started_total` selects families; `?per_slot=true` keeps the `grpc_slot` label on every series |
-| `/live` | 200 while the process runs |
-| `/ready` | 503 until `endpoint.set_ready(true)`, then 200 |
-
-- Nothing listens until you call `serve_metrics` (gRFC A38), and it binds only the address you give. Keep it on loopback or a private address: the examples use `127.0.0.1`, never `0.0.0.0`.
-- It runs on one thread of its own, never on a serving slot. `GET` and `HEAD` are answered; other methods get 405, other paths 404.
-- Names follow OpenTelemetry's Prometheus rules: dots become underscores, the unit is appended (`grpc.server.call.duration` in seconds becomes `grpc_server_call_duration_seconds`), and counters end in `_total`. The output is sorted, so two scrapes of the same state are byte for byte equal.
+- Serve `/metrics` on loopback or a private address, never on `0.0.0.0` by default.
+- Names follow OpenTelemetry's Prometheus rules: dots become underscores, the unit is appended (`grpc.server.call.duration` in seconds becomes `grpc_server_call_duration_seconds`), and counters end in `_total`.
 - Methods the server doesn't register are labelled `other` (gRFC A66), so a client can't create series at will.
-- An HTTP server of your own can serve the same text with `endpoint.render(&MetricsQuery::new())`.
 
 ### Per-slot metrics
 
@@ -167,7 +161,7 @@ metrics.per_slot(server.stats());
 | `grpc.slot.info` | `grpc_slot_info{grpc_slot, cpu} 1` | the CPU each slot is pinned to; no `cpu` when unpinned |
 
 - These always carry `grpc.slot`: n series each. The CPU is named once, in `grpc_slot_info`, not on every metric.
-- `OtelObserver::slot(&slot)` adds `grpc.slot` to the server call metrics too. Each slot records its own series, with no contention between slots. A scrape sums them into one series unless it asks `/metrics?per_slot=true`.
+- `OtelObserver::slot(&slot)` adds `grpc.slot` to the server call metrics too. Each slot records its own series, with no contention between slots; sum them in the query (`sum without (grpc_slot)`) for one series per method.
 - `PerSlotServer::stats()` reads the same counts directly (`stats.slots()`), from any thread, also after the server stops.
 
 ## Channelz and the admin services

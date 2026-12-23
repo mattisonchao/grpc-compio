@@ -24,6 +24,11 @@ let channel = channel.observer(OtelObserver::client(&meter, "dns:///greeter:5005
 let client = GreeterClient::new(channel);
 ```
 
+The crate only records into the meter it is given: the app picks the
+OpenTelemetry SDK and the exporter. For Prometheus, use the official
+[`opentelemetry-prometheus`](https://docs.rs/opentelemetry-prometheus)
+exporter behind a small `/metrics` HTTP service.
+
 Tracing ([A72](https://github.com/grpc/proposal/blob/master/A72-open-telemetry-tracing.md)):
 grpc-compio's `tracing` spans become OpenTelemetry spans through
 `tracing-opentelemetry`, and `OtelPropagator` links client and server across
