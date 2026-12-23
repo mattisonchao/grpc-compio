@@ -144,7 +144,7 @@ fn by_shard(req: &RouteRequest<'_>) -> Route {
 - **Empty or missing:** a request that ends without a message gives an empty `message()`, as an empty message does (a message with every field at its default encodes to no bytes); `message_missing()` tells them apart.
 - **Streams:** the first message routes the whole stream.
 - **Asking twice** (`ReadMessage` again once the message is there) fails the call `Internal`, with a warning in the log.
-- **Cost:** calls whose router doesn't ask take exactly the path they took before. A call that is read first waits for its first message before it moves, so a header key stays the cheaper choice for clients you control.
+- **Cost:** calls whose router doesn't ask take the path they took before, with no extra allocation or wrapper around their stream; a call's message deframer is about 40 bytes larger, and an HTTP/2 stream one `usize`. A call that is read first waits for its first message before it moves, so a header key stays the cheaper choice for clients you control.
 - **On a `SlotAwareChannel`**, which routes a call before any message goes out, `ReadMessage` means no key: the call takes the ordinary connection and the server routes it.
 - HTTP/2, HTTP/3, and grpc-web over HTTP/2 and HTTP/1.1.
 - The example crate's [`by_header_or_message`](src/lib.rs) is this router in general form, with a [test](tests/routing.rs).
