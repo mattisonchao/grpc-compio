@@ -253,7 +253,7 @@ impl ChildManager {
         self.absorb(name, out)
     }
 
-    /// Keeps child `name` out of use, and removes it after [`CHILD_RETENTION`]
+    /// Keeps child `name` out of use, and removes it after 15 minutes
     /// unless it is used again.
     pub fn deactivate(&mut self, name: &str, now: Instant) {
         if let Some(child) = self.map.get_mut(name) {

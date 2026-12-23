@@ -20,6 +20,9 @@ fn a_child_per_endpoint_taken_in_turn() {
     // Every pick_first child connects its endpoint.
     assert_eq!(h.connects(), [1, 2, 3]);
     assert_eq!(h.state(), S::Connecting);
+    // The state of an endpoint no child has changes nothing.
+    h.set(9, SubchannelState::Ready);
+    assert_eq!(h.state(), S::Connecting);
     h.ready([1, 3]);
     let s = h.spread(100);
     assert_eq!((s[&1], s[&3]), (50, 50));

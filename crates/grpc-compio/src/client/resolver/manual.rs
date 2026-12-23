@@ -109,3 +109,6 @@ impl Resolver for ManualResolver {
         self.shared.borrow_mut().resolve_now += 1;
     }
 }
+
+#[cfg(test)]
+mod tests;
