@@ -206,6 +206,7 @@ fn a_slow_reader_holds_the_response_back() {
         let n = 4_000_000;
         let mut h1 = H1::connect(server.addr).await;
         let before = PRODUCED.with(std::cell::Cell::get);
+        let produced = || PRODUCED.with(std::cell::Cell::get) - before;
         h1.send(&web_request(
             "/test.Echo/Tally",
             "application/grpc-web",
@@ -213,10 +214,27 @@ fn a_slow_reader_holds_the_response_back() {
             "",
         ))
         .await;
+        // Filling the buffers takes a while (under a second and about
+        // 320,000 messages on a dev machine; seconds under a sanitizer,
+        // which slows the server, not the kernel): it has stopped once half
+        // a second adds nothing. Without backpressure it would produce all
+        // `n`, or still be producing at the deadline.
+        let deadline = rt::now() + Duration::from_secs(30);
+        let mut first = produced();
+        loop {
+            rt::sleep(Duration::from_millis(500)).await;
+            let now = produced();
+            if now == first && now > 0 {
+                break;
+            }
+            assert!(
+                rt::now() < deadline,
+                "it went on producing for a client not reading: {now}"
+            );
+            first = now;
+        }
         rt::sleep(Duration::from_millis(500)).await;
-        let first = PRODUCED.with(std::cell::Cell::get) - before;
-        rt::sleep(Duration::from_millis(500)).await;
-        let then = PRODUCED.with(std::cell::Cell::get) - before;
+        let then = produced();
         assert!(first > 0, "the call streams");
         assert_eq!(then, first, "it went on producing for a client not reading");
         assert!(first < n as usize, "{first} of {n}");
