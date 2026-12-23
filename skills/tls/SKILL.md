@@ -8,7 +8,7 @@ description: Serve and call over TLS and mutual TLS with rustls, choose the clie
 TLS is the opt-in `tls` cargo feature: rustls with the ring provider, TLS 1.2 and 1.3. `tls-aws-lc` uses aws-lc-rs instead, for post-quantum key exchange and FIPS (see [crypto provider](#crypto-provider-ring-or-aws-lc-rs)).
 
 ```toml
-grpc-compio = { version = "0.8", features = ["tls"] }
+grpc-compio = { version = "0.11", features = ["tls"] }
 ```
 
 Add `tls-webpki-roots` to bundle Mozilla's root certificates (see [trust roots](#trust-roots)).

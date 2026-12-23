@@ -160,7 +160,7 @@ Off Google Cloud, ALTS needs a handshaker service named with `handshaker_service
 HTTP/3 (gRFC G2) is supported with the opt-in `http3` feature, which also turns on `tls`.
 
 ```toml
-grpc-compio = { version = "0.8", features = ["http3"] }
+grpc-compio = { version = "0.11", features = ["http3"] }
 ```
 
 ```rust
