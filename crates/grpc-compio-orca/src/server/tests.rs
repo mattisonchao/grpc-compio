@@ -109,7 +109,8 @@ fn local_copy_follows_updates_from_other_threads() {
     assert_eq!(first.cpu_utilization, 0.0);
 }
 
-/// A service that takes request messages of up to 10 bytes.
+/// A service that takes request messages of up to 10 bytes, and calls
+/// `/pkg.Svc/Get` idempotent.
 struct Small;
 
 impl Service for Small {
@@ -119,6 +120,10 @@ impl Service for Small {
 
     fn request_settings(&self) -> RequestSettings {
         RequestSettings::new().max_decoding_message_size(10)
+    }
+
+    fn is_idempotent(&self, method: &str) -> bool {
+        method == "/pkg.Svc/Get"
     }
 }
 
@@ -130,4 +135,13 @@ fn the_wrapped_services_request_settings_pass_through() {
         format!("{:?}", Small.request_settings()),
     );
     assert!(format!("{:?}", wrapped.request_settings()).contains("max_decoding_message_size: 10"));
+}
+
+/// HTTP/3 0-RTT asks the wrapper whether a method is safe to repeat; it
+/// answers as the wrapped service does.
+#[test]
+fn the_wrapped_services_idempotency_passes_through() {
+    let wrapped = BackendMetrics::new(Small);
+    assert!(wrapped.is_idempotent("/pkg.Svc/Get"));
+    assert!(!wrapped.is_idempotent("/pkg.Svc/Put"));
 }
