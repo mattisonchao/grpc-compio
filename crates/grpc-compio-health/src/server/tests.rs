@@ -144,3 +144,54 @@ fn debug_lists_statuses() {
     assert!(text.contains(r#""echo.Echo": NotServing"#), "{text}");
     assert_eq!(ServingStatus::NotServing.to_string(), "NotServing");
 }
+
+/// Records the thread that woke it.
+#[derive(Default)]
+struct WokenOn(Mutex<Option<std::thread::ThreadId>>);
+
+impl std::task::Wake for WokenOn {
+    fn wake(self: Arc<Self>) {
+        self.wake_by_ref();
+    }
+
+    fn wake_by_ref(self: &Arc<Self>) {
+        *self.0.lock().expect("not poisoned") = Some(std::thread::current().id());
+    }
+}
+
+// A slot's pump waits for the reporter, which may be used from any thread:
+// a status set there wakes the pump from that thread. Through the wake
+// gate, the pump is woken from its own slot's thread, never through
+// compio's bounded queue from the other.
+#[test]
+fn a_reporter_on_another_thread_wakes_the_pump_through_the_gate() {
+    rt::test(|| async {
+        let reporter = HealthReporter::new();
+        let woken_on = Arc::new(WokenOn::default());
+        let waker = Waker::from(woken_on.clone());
+        let (mut since, mut remote) = (0, None);
+        assert!(
+            reporter
+                .registry
+                .poll_moved(&mut since, &mut remote, &mut Context::from_waker(&waker))
+                .is_pending()
+        );
+        let other = reporter.clone();
+        std::thread::spawn(move || other.set_service_status("svc", ServingStatus::NotServing))
+            .join()
+            .expect("the reporter's thread ran");
+        let mut woken = None;
+        for _ in 0..10_000 {
+            woken = *woken_on.0.lock().expect("not poisoned");
+            if woken.is_some() {
+                break;
+            }
+            rt::sleep(std::time::Duration::from_millis(1)).await;
+        }
+        assert_eq!(
+            woken,
+            Some(std::thread::current().id()),
+            "woken from the reporter's thread, through compio's queue",
+        );
+    });
+}

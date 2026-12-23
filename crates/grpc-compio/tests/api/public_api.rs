@@ -135,6 +135,9 @@ use grpc_compio::routing::RouteKey as _;
 use grpc_compio::routing::RouteRequest as _;
 use grpc_compio::routing::Router as _;
 use grpc_compio::routing::SlotId as _;
+// Hidden, for grpc-compio's own crates (grpc-compio-health's pumps).
+use grpc_compio::rt::RemoteWaker as _;
+use grpc_compio::rt::remote_waker as _;
 #[cfg(feature = "server")]
 use grpc_compio::server::__internal::Admission as _;
 #[cfg(feature = "server")]

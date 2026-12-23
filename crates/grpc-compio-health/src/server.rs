@@ -58,7 +58,9 @@ struct Registry {
     state: RwLock<State>,
     /// Advanced, with `state` write-locked, on every effective change.
     epoch: AtomicU64,
-    /// Pump tasks (at most one per slot) waiting for the epoch to move.
+    /// Pump tasks (at most one per slot) waiting for the epoch to move,
+    /// woken by a reporter on any thread: through the wake gate
+    /// ([`rt::remote_waker`]).
     pumps: Mutex<Vec<Waker>>,
 }
 
@@ -88,7 +90,13 @@ impl Registry {
     }
 
     /// Resolves once the epoch is no longer `*last`, storing the new value.
-    fn poll_moved(&self, last: &mut u64, cx: &mut Context<'_>) -> Poll<()> {
+    /// The pump's waker for other threads is kept in `remote`.
+    fn poll_moved(
+        &self,
+        last: &mut u64,
+        remote: &mut Option<rt::RemoteWaker>,
+        cx: &mut Context<'_>,
+    ) -> Poll<()> {
         // `edit` advances the epoch before it takes this lock, so checking
         // under the lock can't miss a change.
         let mut pumps = self.pumps.lock().unwrap_or_else(PoisonError::into_inner);
@@ -97,8 +105,10 @@ impl Registry {
             *last = now;
             return Poll::Ready(());
         }
-        if !pumps.iter().any(|w| w.will_wake(cx.waker())) {
-            pumps.push(cx.waker().clone());
+        rt::RemoteWaker::store(remote, cx.waker());
+        let waker = remote.as_ref().expect("stored just above").waker();
+        if !pumps.iter().any(|w| w.will_wake(waker)) {
+            pumps.push(waker.clone());
         } // coverage: unreachable (a pump is polled only after a wake, which empties this list)
         Poll::Pending
     }
@@ -295,8 +305,9 @@ impl Local {
 }
 
 async fn run_pump(registry: Arc<Registry>, local: Weak<Local>, mut since: u64) {
+    let mut remote = None;
     loop {
-        poll_fn(|cx| registry.poll_moved(&mut since, cx)).await;
+        poll_fn(|cx| registry.poll_moved(&mut since, &mut remote, cx)).await;
         let Some(local) = local.upgrade() else {
             // coverage: unreachable (Local owns the pump task; dropping it cancels the pump)
             break;

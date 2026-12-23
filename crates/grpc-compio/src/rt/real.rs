@@ -286,7 +286,7 @@ mod wake_gate;
 pub use tcp::*;
 #[cfg(feature = "server")]
 pub(crate) use wake_gate::wake_all;
-pub(crate) use wake_gate::{RemoteWaker, remote_waker};
+pub use wake_gate::{RemoteWaker, remote_waker};
 
 /// A UDP socket on this slot; the simulated machine's on compio-sim.
 #[derive(Debug)]

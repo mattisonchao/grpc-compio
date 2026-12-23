@@ -147,7 +147,12 @@ fn wake_from_another_thread(waker: &Waker, gate: &Arc<Gate>) {
 
 /// `waker`, for another thread to wake: through the gate of this thread's
 /// runtime when [`block_on`](super::block_on) made it, else as it is.
-pub(crate) fn remote_waker(waker: &Waker) -> Waker {
+///
+/// Every waker a task leaves where another thread (another slot) wakes it
+/// goes through here, or through [`RemoteWaker`]. Public for grpc-compio's
+/// own crates (the health service's reporter wakes its pumps on every
+/// slot); hidden and unstable, like the rest of `rt`.
+pub fn remote_waker(waker: &Waker) -> Waker {
     GATE.with(|gate| match &*gate.borrow() {
         Some(gate) => Waker::from(Arc::new(Gated {
             waker: waker.clone(),
@@ -188,8 +193,9 @@ pub(crate) fn wake_all(wakers: impl IntoIterator<Item = Waker>) {
 
 /// A task's waker for another thread to wake ([`remote_waker`]), kept as
 /// long as the task's waker stays the same, so a task polled again and
-/// again doesn't make a new one each time.
-pub(crate) struct RemoteWaker {
+/// again doesn't make a new one each time. Hidden and unstable, as
+/// [`remote_waker`] is.
+pub struct RemoteWaker {
     task: Waker,
     remote: Waker,
 }
@@ -197,7 +203,7 @@ pub(crate) struct RemoteWaker {
 impl RemoteWaker {
     /// Stores `waker`, for another thread to wake, in `slot`: what is there
     /// stays when it wakes the same task.
-    pub(crate) fn store(slot: &mut Option<Self>, waker: &Waker) {
+    pub fn store(slot: &mut Option<Self>, waker: &Waker) {
         if !slot.as_ref().is_some_and(|kept| kept.task.will_wake(waker)) {
             *slot = Some(RemoteWaker {
                 task: waker.clone(),
@@ -207,7 +213,7 @@ impl RemoteWaker {
     }
 
     /// The waker for the other thread.
-    pub(crate) fn waker(&self) -> &Waker {
+    pub fn waker(&self) -> &Waker {
         &self.remote
     }
 }
