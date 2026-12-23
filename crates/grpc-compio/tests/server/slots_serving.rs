@@ -280,10 +280,11 @@ fn shutdown_with_grace_reaches_servers_on_own_listeners() {
 #[test]
 fn impossible_cpus_fail_before_binding() {
     rt::test(|| async {
-        let addr = {
-            let probe = std::net::TcpListener::bind(any()).unwrap();
-            probe.local_addr().unwrap()
-        };
+        // Held throughout, so no other test takes it: a bind would fail
+        // with `Error::Bind`, never the configuration error, and nothing
+        // can have bound it.
+        let held = std::net::TcpListener::bind(any()).unwrap();
+        let addr = held.local_addr().unwrap();
         let too_many = Slots::new("api", 100_000)
             .cpus(Cpus::Spread)
             .add_server(move |slot| who_am_i(&slot, addr))
@@ -296,8 +297,7 @@ fn impossible_cpus_fail_before_binding() {
             .serve();
         let ended = no_such.await;
         assert!(matches!(ended, Err(Error::Config(_))), "{ended:?}");
-        // Nothing bound the port.
-        drop(std::net::TcpListener::bind(addr).expect("the port is still free"));
+        drop(held);
     });
 }
 
