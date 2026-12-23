@@ -19,6 +19,7 @@ use grpc_compio::{Code, Request, Status, rt};
 
 use crate::common::script::{Seen, forever, path, script};
 use crate::common::{Refusing, Running, start};
+use grpc_compio::client::lb::Policy;
 
 /// A server: `Flaky` fails its first call UNAVAILABLE and answers the
 /// next; `Hold` never answers; anything else answers at once.
@@ -270,8 +271,11 @@ fn a_resolvers_config_selector_configures_calls() {
     rt::test(|| async {
         let seen = Seen::default();
         let server = server(&seen).await;
-        let channel =
-            Channel::balanced(endpoint(server.addr), WithSelector(Some(server.addr))).build();
+        let channel = Channel::balance_with(
+            endpoint(server.addr),
+            WithSelector(Some(server.addr)),
+            Policy::default(),
+        );
         // The first call waits for the resolver; the next sees its selector.
         call(&channel, "Hello").await.unwrap();
         let status = call(&channel, "Denied").await.unwrap_err();

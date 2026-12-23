@@ -17,12 +17,11 @@ use grpc_compio::client::resolver::DnsResolver;
 let policy = Policy::from_json(
     r#"[{"least_request_experimental": {"choiceCount": 3}}, {"round_robin": {}}]"#,
 )?;
-let channel = Channel::balanced(
+let channel = Channel::balance_with(
     Endpoint::from_static("http://store:50051"),
     DnsResolver::new("store", 50051),
-)
-.policy(policy)
-.build();
+    policy,
+);
 ```
 
 - `Policy::from_json` takes a `loadBalancingConfig` list and uses the first policy it knows; an invalid config of that policy is an error. `Policy::from_service_config(&config)` reads it from a service config (more on service configs in [retries-and-service-config](../retries-and-service-config/SKILL.md)).
@@ -89,15 +88,13 @@ sequenceDiagram
 - **`PolicyBuilder` and `LbConfig`**: the builder names the policy and parses its JSON (report bad fields with `errors.add(..)`); the config builds the policy from a `BuildContext`. Work the policy runs on its own (a lookup) calls `ctx.waker().wake()` when done, and the channel runs the policy's timer.
 - **Children**: `ChildManager` runs children by endpoint path, `GracefulSwitch` swaps a child's policy, and `EndpointShardingConfig` and `LazyConfig` build a child per endpoint, or a child that connects on the first call.
 
-Register the policy and give the registry to the channel; configs can then name it, including one the resolver sends:
+Register the policy and give the registry to the channel through its resolver (`__internal::WithRegistry`); configs can then name it, including one the resolver sends:
 
 ```rust
 let mut registry = Registry::default();
 registry.register(MyPolicy);
-let channel = Channel::balanced(template, resolver)
-    .policy(Policy::from_json_with(&registry, r#"[{"my_policy": {}}]"#)?)
-    .registry(registry)
-    .build();
+let policy = Policy::from_json_with(&registry, r#"[{"my_policy": {}}]"#)?;
+let channel = Channel::balance_with(template, WithRegistry::new(resolver, registry), policy);
 ```
 
 A complete minimal policy is in the [`lb` module documentation](https://docs.rs/grpc-compio/latest/grpc_compio/client/lb/).

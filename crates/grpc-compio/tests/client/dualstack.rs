@@ -17,6 +17,7 @@ use std::time::Duration;
 
 use common::Trigger;
 use grpc_compio::client::__internal::{NameResolver, ResolvedEndpoint, ResolverUpdate};
+use grpc_compio::client::lb::Policy;
 use grpc_compio::client::{Channel, Endpoint, Grpc as Client};
 use grpc_compio::codec::ProstCodec;
 use grpc_compio::rt;
@@ -175,7 +176,7 @@ fn template() -> Endpoint {
 fn channel(endpoints: Vec<ResolvedEndpoint>) -> Channel {
     let feed = Feed::default();
     feed.push(endpoints);
-    Channel::balanced(template(), feed).build()
+    Channel::balance_with(template(), feed, Policy::default())
 }
 
 async fn who(c: &Client<Channel>) -> Result<i64, Status> {
@@ -239,7 +240,11 @@ fn pick_first_races_its_endpoints() {
 fn channel_with_delay(endpoints: Vec<ResolvedEndpoint>, delay: Duration) -> Channel {
     let feed = Feed::default();
     feed.push(endpoints);
-    Channel::balanced(template().happy_eyeballs_delay(delay), feed).build()
+    Channel::balance_with(
+        template().happy_eyeballs_delay(delay),
+        feed,
+        Policy::default(),
+    )
 }
 
 #[test]
@@ -360,7 +365,7 @@ fn reordered_addresses_keep_the_connection() {
         let server = backend(12, Family::V4).await.unwrap();
         let quiet_addr = quiet.addr;
         let feed = Feed::default();
-        let channel = Channel::balanced(template(), feed.clone()).build();
+        let channel = Channel::balance_with(template(), feed.clone(), Policy::default());
         feed.push(vec![ResolvedEndpoint::new([server.addr, quiet_addr])]);
         let (id, took) = timed_call(&channel).await;
         assert_eq!(id, 12);

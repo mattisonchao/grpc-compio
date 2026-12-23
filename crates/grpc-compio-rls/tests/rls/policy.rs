@@ -3,6 +3,7 @@ use super::*;
 // --- The rls_experimental policy --------------------------------------------
 
 use grpc_compio::client::__internal::Registry;
+use grpc_compio::client::__internal::WithRegistry;
 use grpc_compio::client::__internal::{NameResolver, ResolvedEndpoint, ResolverUpdate};
 use grpc_compio::client::lb::Policy;
 use grpc_compio::client::{Channel, Endpoint};
@@ -73,13 +74,11 @@ impl World {
             .backends
             .iter()
             .map(|(name, addr)| ResolvedEndpoint::new([*addr]).with_path(vec![Rc::from(*name)]));
-        let channel = Channel::balanced(
+        let channel = Channel::balance_with(
             Endpoint::from_static("http://service.example.com"),
-            OneUpdate(Some(ResolverUpdate::new(endpoints))),
-        )
-        .policy(policy)
-        .registry(registry)
-        .build();
+            WithRegistry::new(OneUpdate(Some(ResolverUpdate::new(endpoints))), registry),
+            policy,
+        );
         Client::new(channel)
     }
 }

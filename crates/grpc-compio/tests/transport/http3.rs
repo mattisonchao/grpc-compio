@@ -13,6 +13,7 @@ use bytes::Bytes;
 use common::Trigger;
 use futures_util::StreamExt;
 use grpc_compio::client::__internal::{NameResolver, ResolvedEndpoint, ResolverUpdate};
+use grpc_compio::client::lb::Policy;
 use grpc_compio::client::{Channel, ClientStream, Endpoint, Grpc as Client, GrpcService};
 use grpc_compio::codec::{ProstCodec, Streaming};
 use grpc_compio::metadata::MetadataValue;
@@ -437,7 +438,11 @@ fn a_silent_first_address_doesnt_hold_up_the_next() {
         let silent = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
         let addresses = [silent.local_addr().unwrap(), server.addr];
         let update = ResolverUpdate::new(vec![ResolvedEndpoint::new(addresses)]);
-        let channel = Channel::balanced(server.endpoint(), OneUpdate(Some(update))).build();
+        let channel = Channel::balance_with(
+            server.endpoint(),
+            OneUpdate(Some(update)),
+            Policy::default(),
+        );
         let started = rt::now();
         let reply = Client::new(channel.clone())
             .unary(Request::new(num(7)), "/test.Svc/Echo", Codec::default())
@@ -490,7 +495,7 @@ fn a_dial_whose_every_address_fails_ends_unavailable() {
         let (b, stop_b, serving_b) = stranger();
         let update = ResolverUpdate::new(vec![ResolvedEndpoint::new([a, b])]);
         let endpoint = server.endpoint().connect_timeout(Duration::from_secs(10));
-        let channel = Channel::balanced(endpoint, OneUpdate(Some(update))).build();
+        let channel = Channel::balance_with(endpoint, OneUpdate(Some(update)), Policy::default());
         let error = Client::new(channel.clone())
             .unary(Request::new(num(7)), "/test.Svc/Echo", Codec::default())
             .await

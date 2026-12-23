@@ -357,7 +357,6 @@ use grpc_compio::client::__internal::fixed_picker as _;
 #[cfg(feature = "client")]
 use grpc_compio::client::BalanceSender as _;
 #[cfg(feature = "client")]
-use grpc_compio::client::Balanced as _;
 #[cfg(feature = "client")]
 use grpc_compio::client::Change as _;
 #[cfg(feature = "client")]

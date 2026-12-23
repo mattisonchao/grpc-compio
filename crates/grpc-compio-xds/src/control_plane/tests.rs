@@ -27,6 +27,8 @@ use crate::resolver::XdsResolver;
 use crate::resource::ResourceType;
 use crate::testing::{FakeAds, FakeLrs, Queue, WAIT, client_builder};
 use futures_core::Stream as _;
+use grpc_compio::client::__internal::WithRegistry;
+use grpc_compio::client::lb::Policy;
 
 /// The items of a queue, as a request stream.
 struct Iter<T>(std::collections::VecDeque<T>);
@@ -136,12 +138,14 @@ fn ads_and_lrs_servers_serve_an_xds_channel() {
         let client = client_builder(cp).build();
         let loads = Rc::new(LoadStore::default());
         let _reporting = LrsClient::start(&client, loads.clone());
-        let channel = Channel::balanced(
+        let channel = Channel::balance_with(
             Endpoint::from_static("http://svc"),
-            XdsResolver::new(&client, "xds:///svc").unwrap(),
-        )
-        .registry(lb::registry(loads))
-        .build();
+            WithRegistry::new(
+                XdsResolver::new(&client, "xds:///svc").unwrap(),
+                lb::registry(loads),
+            ),
+            Policy::default(),
+        );
         let health = HealthClient::new(channel);
         let check = || async {
             let reply = rt::timeout(

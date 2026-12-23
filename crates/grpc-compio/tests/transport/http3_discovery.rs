@@ -17,6 +17,8 @@ use compio::net::UdpSocket;
 use common::Trigger;
 #[cfg(not(compio_sim))]
 use grpc_compio::client::__internal::{NameResolver, ResolvedEndpoint, ResolverUpdate};
+#[cfg(not(compio_sim))]
+use grpc_compio::client::lb::Policy;
 use grpc_compio::client::{Channel, Endpoint, Grpc as Client};
 use grpc_compio::codec::ProstCodec;
 use grpc_compio::rt;
@@ -316,7 +318,7 @@ fn the_move_to_http3_tries_every_address() {
             .tls_config(servers.client_tls.clone())
             .unwrap();
         let update = ResolverUpdate::new(vec![ResolvedEndpoint::new([silent, servers.h2])]);
-        let channel = Channel::balanced(endpoint, OneUpdate(Some(update))).build();
+        let channel = Channel::balance_with(endpoint, OneUpdate(Some(update)), Policy::default());
         let c = Client::new(channel.clone());
         assert_eq!(who(&c).await, "h2", "learns of HTTP/3 over h2");
         assert_eq!(who(&c).await, "h3", "then moves to it");

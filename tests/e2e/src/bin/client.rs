@@ -44,6 +44,7 @@ use std::time::Instant;
 use grpc_compio::client::Channel;
 use grpc_compio::client::Endpoint;
 use grpc_compio::client::SlotAwareChannel;
+use grpc_compio::client::lb::Policy;
 use grpc_compio::metadata::MetadataMap;
 use grpc_compio::routing::Route;
 use grpc_compio::routing::RouteKey;
@@ -397,10 +398,12 @@ async fn xds(flags: &Flags) -> Result<(), Error> {
     let calls: u32 = flags.parse_or("calls", 60)?;
     let client = XdsClient::new(Bootstrap::from_env()?);
     let resolver = XdsResolver::new(&client, target)?;
-    let registry = resolver.registry(Rc::new(LoadStore::default()));
-    let channel = Channel::balanced(Endpoint::from_static("http://xds.invalid"), resolver)
-        .registry(registry)
-        .build();
+    let resolver = resolver.load_store(Rc::new(LoadStore::default()));
+    let channel = Channel::balance_with(
+        Endpoint::from_static("http://xds.invalid"),
+        resolver,
+        Policy::default(),
+    );
     let echo = EchoClient::new(channel);
     // Warm up until every expected server has answered: round robin picks
     // only the backends whose connections are ready, so until then the

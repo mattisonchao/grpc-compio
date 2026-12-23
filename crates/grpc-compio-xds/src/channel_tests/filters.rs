@@ -2,6 +2,8 @@
 
 #[allow(clippy::wildcard_imports)]
 use super::*;
+use grpc_compio::client::__internal::WithRegistry;
+use grpc_compio::client::lb::Policy;
 
 /// gRFC A103: a client's composite filter runs the filters its matcher
 /// picks by request header (here a fault that aborts), skips them, or fails
@@ -113,12 +115,14 @@ fn a_composite_filter_picks_filters_by_header() {
         );
         let fake = Fake::serving(store).await;
         let client = fake.client();
-        let channel = Channel::balanced(
+        let channel = Channel::balance_with(
             Endpoint::from_static("http://svc"),
-            XdsResolver::new(&client, "xds:///svc").unwrap(),
-        )
-        .registry(lb::registry(Rc::new(LoadStore::default())))
-        .build();
+            WithRegistry::new(
+                XdsResolver::new(&client, "xds:///svc").unwrap(),
+                lb::registry(Rc::new(LoadStore::default())),
+            ),
+            Policy::default(),
+        );
         let health = HealthClient::new(channel);
         assert_eq!(who(&health, &[("x-mode", "skip")]).await, Ok("a"));
         assert_eq!(
@@ -162,12 +166,14 @@ fn drops_fail_wait_for_ready_calls() {
         .unwrap();
         let fake = Fake::serving(Store::from_scenario(&scenario)).await;
         let client = fake.client();
-        let channel = Channel::balanced(
+        let channel = Channel::balance_with(
             Endpoint::from_static("http://svc"),
-            XdsResolver::new(&client, "xds:///svc").unwrap(),
-        )
-        .registry(lb::registry(Rc::new(LoadStore::default())))
-        .build();
+            WithRegistry::new(
+                XdsResolver::new(&client, "xds:///svc").unwrap(),
+                lb::registry(Rc::new(LoadStore::default())),
+            ),
+            Policy::default(),
+        );
         let health = HealthClient::new(channel);
         let mut req = Request::new(HealthCheckRequest {
             service: "who".into(),
@@ -283,14 +289,16 @@ fn the_gcp_authn_filter_attaches_the_clusters_audience() {
         );
         let fake = Fake::serving(store).await;
         let client = fake.client();
-        let channel = Channel::balanced(
+        let channel = Channel::balance_with(
             Endpoint::from_static("http://svc"),
-            XdsResolver::new(&client, "xds:///svc")
-                .unwrap()
-                .gcp_metadata_server(http::Uri::from_static("http://127.0.0.1:1")),
-        )
-        .registry(lb::registry(Rc::new(LoadStore::default())))
-        .build();
+            WithRegistry::new(
+                XdsResolver::new(&client, "xds:///svc")
+                    .unwrap()
+                    .gcp_metadata_server(http::Uri::from_static("http://127.0.0.1:1")),
+                lb::registry(Rc::new(LoadStore::default())),
+            ),
+            Policy::default(),
+        );
         let health = HealthClient::new(channel);
         assert_eq!(who(&health, &[("x-route", "plain")]).await, Ok("a"));
         assert_eq!(who(&health, &[]).await, Err(Code::Unauthenticated));

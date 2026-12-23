@@ -14,6 +14,7 @@ use std::task::{Context, Poll, Waker};
 use std::time::Duration;
 
 use futures_core::Stream;
+use grpc_compio::client::__internal::WithRegistry;
 use grpc_compio::client::__internal::{GrpclbBalancer, GrpclbBalancers, Registry};
 use grpc_compio::client::__internal::{NameResolver, ResolvedEndpoint, ResolverUpdate};
 use grpc_compio::client::lb::Policy;
@@ -406,13 +407,11 @@ impl World {
         registry.register(policy);
         let list = json!([{ "grpclb": config }]);
         let policy = Policy::from_json_with(&registry, &list.to_string()).unwrap();
-        let channel = Channel::balanced(
+        let channel = Channel::balance_with(
             Endpoint::from_static("http://service.example.com"),
-            updates.clone(),
-        )
-        .policy(policy)
-        .registry(registry)
-        .build();
+            WithRegistry::new(updates.clone(), registry),
+            policy,
+        );
         Client::new(channel)
     }
 

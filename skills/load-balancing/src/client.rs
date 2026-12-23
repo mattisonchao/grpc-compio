@@ -35,12 +35,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let policy = Policy::from_json(&config)?;
     println!("policy: {policy:?}");
     let backends = [50061, 50062, 50063].map(|port| ([127, 0, 0, 1], port).into());
-    let channel = Channel::balanced(
+    let channel = Channel::balance_with(
         Endpoint::from_static("http://lb-backends"),
         StaticResolver::new(backends),
-    )
-    .policy(policy)
-    .build();
+        policy,
+    );
     let client = WhoClient::new(channel);
     let mut took = BTreeMap::<String, usize>::new();
     for _ in 0..30 {

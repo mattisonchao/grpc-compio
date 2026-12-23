@@ -109,21 +109,6 @@ fn user_agents() {
     assert!(bad.to_string().starts_with("invalid endpoint: "), "{bad}");
 }
 
-/// A balanced channel being built shows its policy.
-#[test]
-fn a_balanced_builder_shows_its_policy() {
-    let builder = Channel::balanced(
-        Endpoint::from_static("http://10.0.0.1:1"),
-        StaticResolver::new([]),
-    )
-    .policy(Policy::RoundRobin);
-    let debug = format!("{builder:?}");
-    assert!(
-        debug.starts_with("Balanced { policy: RoundRobin"),
-        "{debug}"
-    );
-}
-
 struct NoConfig;
 
 impl ConfigSelector for NoConfig {

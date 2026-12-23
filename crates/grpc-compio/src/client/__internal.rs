@@ -74,7 +74,7 @@
 //! [`LbConfig`] (the parsed config, which builds the policy) and the
 //! [`LoadBalancer`] itself. Register the builder in a [`Registry`] and give
 //! the registry to the channel
-//! ([`Balanced::registry`](super::Balanced::registry)); configs
+//! (a resolver's registry ([`WithRegistry`], or the resolver's own)); configs
 //! then name it in `loadBalancingConfig`, and parents (priority,
 //! weighted_target, ...) can run it as a child. A parent of its own runs
 //! its children with [`ChildManager`] or [`GracefulSwitch`].
@@ -190,5 +190,5 @@ pub use super::config_selector::{
 };
 pub use super::lb::{LoadReport, SubchannelState};
 pub use super::registry::{ResolverBuilder, TargetUri};
-pub use super::resolver::update::{NameResolver, ResolvedEndpoint, ResolverUpdate};
+pub use super::resolver::update::{NameResolver, ResolvedEndpoint, ResolverUpdate, WithRegistry};
 pub use super::service_config::FieldErrors;

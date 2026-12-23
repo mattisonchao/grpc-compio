@@ -1,6 +1,7 @@
 //! Service configs, resolver updates and the built-in policies: a registered policy, invalid configs, resolver errors, address order, wrr_locality and ring_hash.
 
 use super::*;
+use grpc_compio::client::__internal::WithRegistry;
 
 #[test]
 fn a_registered_policy_routes_by_attributes_and_extensions() {
@@ -9,9 +10,11 @@ fn a_registered_policy_routes_by_attributes_and_extensions() {
         let mut registry = Registry::default();
         registry.register(ByTag);
         let feed = Feed::default();
-        let channel = Channel::balanced(template(), feed.clone())
-            .registry(registry)
-            .build();
+        let channel = Channel::balance_with(
+            template(),
+            WithRegistry::new(feed.clone(), registry),
+            Policy::default(),
+        );
         // The resolver's service config picks the policy; the first
         // known entry wins.
         feed.push(Ok(ResolverUpdate::new(tagged(&servers))
@@ -37,9 +40,11 @@ fn an_invalid_service_config_keeps_the_last_valid_one() {
         let mut registry = Registry::default();
         registry.register(ByTag);
         let feed = Feed::default();
-        let channel = Channel::balanced(template(), feed.clone())
-            .registry(registry)
-            .build();
+        let channel = Channel::balance_with(
+            template(),
+            WithRegistry::new(feed.clone(), registry),
+            Policy::default(),
+        );
         let c = Client::new(channel.clone());
         // Invalid before any valid one: calls fail with why.
         feed.push(Ok(ResolverUpdate::new(tagged(&servers))
@@ -73,7 +78,7 @@ fn resolver_errors_keep_endpoints_and_config() {
     rt::test(|| async {
         let servers = backends(2).await;
         let feed = Feed::default();
-        let channel = Channel::balanced(template(), feed.clone()).build();
+        let channel = Channel::balance_with(template(), feed.clone(), Policy::default());
         let endpoints = servers.iter().map(|s| ResolvedEndpoint::new([s.addr]));
         feed.push(Ok(ResolverUpdate::new(endpoints)
             .with_service_config(r#"{"loadBalancingPolicy": "round_robin"}"#)));
@@ -93,7 +98,7 @@ fn an_endpoint_dials_its_addresses_in_turn() {
         let servers = backends(1).await;
         let dead = rt::nothing_listens();
         let feed = Feed::default();
-        let channel = Channel::balanced(template(), feed.clone()).build();
+        let channel = Channel::balance_with(template(), feed.clone(), Policy::default());
         feed.push(Ok(ResolverUpdate::new([ResolvedEndpoint::new([
             dead,
             servers[0].addr,
@@ -113,9 +118,7 @@ fn wrr_locality_spreads_over_localities_by_weight() {
             r#"[{"wrr_locality_experimental": {"childPolicy": [{"round_robin": {}}]}}]"#,
         )
         .unwrap();
-        let channel = Channel::balanced(template(), feed.clone())
-            .policy(policy)
-            .build();
+        let channel = Channel::balance_with(template(), feed.clone(), policy);
         let in_locality = |s: &TestServer, name: &str, weight| {
             ResolvedEndpoint::new([s.addr]).with_attribute(Locality::new(name, weight))
         };
@@ -143,9 +146,7 @@ fn ring_hash_uses_the_request_hash_extension() {
         let servers = backends(3).await;
         let feed = Feed::default();
         let policy = Policy::from_json(r#"[{"ring_hash_experimental": {}}]"#).unwrap();
-        let channel = Channel::balanced(template(), feed.clone())
-            .policy(policy)
-            .build();
+        let channel = Channel::balance_with(template(), feed.clone(), policy);
         feed.push(Ok(ResolverUpdate::new(
             servers.iter().map(|s| ResolvedEndpoint::new([s.addr])),
         )));

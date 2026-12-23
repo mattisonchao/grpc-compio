@@ -21,9 +21,7 @@ fn priority_fails_over_and_back() {
                 "priorities": ["high", "low"]}}]"#,
         )
         .unwrap();
-        let channel = Channel::balanced(template(), feed.clone())
-            .policy(policy)
-            .build();
+        let channel = Channel::balance_with(template(), feed.clone(), policy);
         feed.push(Ok(ResolverUpdate::new([
             ResolvedEndpoint::new([dead.addr]).with_path(["high"]),
             at_path(&low, &["low"]),
@@ -61,9 +59,7 @@ fn weighted_target_spreads_by_target_weight() {
                 "b": {"weight": 3, "childPolicy": [{"round_robin": {}}]}}}}]"#,
         )
         .unwrap();
-        let channel = Channel::balanced(template(), feed.clone())
-            .policy(policy)
-            .build();
+        let channel = Channel::balance_with(template(), feed.clone(), policy);
         feed.push(Ok(ResolverUpdate::new([
             at_path(&servers[0], &["a"]),
             at_path(&servers[1], &["b"]),
@@ -88,7 +84,7 @@ fn a_new_policy_from_the_resolver_takes_over_without_failing_calls() {
     rt::test(|| async {
         let servers = backends(2).await;
         let feed = Feed::default();
-        let channel = Channel::balanced(template(), feed.clone()).build();
+        let channel = Channel::balance_with(template(), feed.clone(), Policy::default());
         let endpoints = || servers.iter().map(|s| ResolvedEndpoint::new([s.addr]));
         feed.push(Ok(ResolverUpdate::new(endpoints()).with_service_config(
             r#"{"loadBalancingConfig": [{"pick_first": {}}]}"#,

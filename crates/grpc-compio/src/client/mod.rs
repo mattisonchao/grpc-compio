@@ -14,7 +14,6 @@ mod alt_svc;
 mod attempts;
 mod balance;
 mod balance_channel;
-mod balanced;
 mod call;
 mod channel;
 mod config_selector;
@@ -54,7 +53,6 @@ mod transport;
 use std::future::Future;
 
 pub use self::balance_channel::{BalanceSender, Change, SendError};
-pub use self::balanced::Balanced;
 pub(crate) use self::call::ResponseSource;
 pub use self::call::{ClientStream, RetryStats};
 #[allow(deprecated)]

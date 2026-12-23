@@ -21,6 +21,8 @@ use crate::control_plane::{Scenario, Store};
 use crate::lb::{self, LoadStore};
 use crate::resolver::XdsResolver;
 use crate::testing::*;
+use grpc_compio::client::__internal::WithRegistry;
+use grpc_compio::client::lb::Policy;
 
 type Codec = ProstCodec<Text, Text>;
 
@@ -140,12 +142,14 @@ async fn answers(scenario: &Scenario, trusted: bool, calls: usize) -> Vec<String
     } else {
         fake.client()
     };
-    let channel = Channel::balanced(
+    let channel = Channel::balance_with(
         Endpoint::from_static("http://svc"),
-        XdsResolver::new(&client, "xds:///svc").unwrap(),
-    )
-    .registry(lb::registry(Rc::new(LoadStore::default())))
-    .build();
+        WithRegistry::new(
+            XdsResolver::new(&client, "xds:///svc").unwrap(),
+            lb::registry(Rc::new(LoadStore::default())),
+        ),
+        Policy::default(),
+    );
     let who = Client::new(channel.clone());
     let mut out = Vec::new();
     for _ in 0..calls {

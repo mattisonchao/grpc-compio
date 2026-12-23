@@ -27,6 +27,7 @@ use grpc_compio_xds::lrs::LrsClient;
 use grpc_compio_xds::resolver::XdsResolver;
 
 use crate::pb;
+use grpc_compio::client::lb::Policy;
 use pb::load_balancer_stats_service_server::{
     LoadBalancerStatsService, LoadBalancerStatsServiceServer,
 };
@@ -171,10 +172,12 @@ pub(crate) async fn run(a: &BTreeMap<String, String>) -> Result<(), Box<dyn std:
     let resolver = XdsResolver::new(&client, &target)?.xds_credentials(secure);
     // Routes to a route lookup (RLS) cluster specifier plugin need the
     // rls_experimental policy, which subscribes the clusters RLS names.
-    let registry = resolver.registry(loads);
-    let channel = Channel::balanced(Endpoint::from_static("http://xds.invalid"), resolver)
-        .registry(registry)
-        .build();
+    let resolver = resolver.load_store(loads);
+    let channel = Channel::balance_with(
+        Endpoint::from_static("http://xds.invalid"),
+        resolver,
+        Policy::default(),
+    );
     let test = TestServiceClient::new(channel);
 
     let stats = Rc::new(RefCell::new(Stats::default()));

@@ -532,6 +532,7 @@ impl grpc_compio::client::config_selector::ConfigSelector for grpc_compio_xds::r
 pub fn grpc_compio_xds::resolver::XdsConfigSelector::select(&self, &str, &grpc_compio::metadata::map::MetadataMap) -> core::result::Result<grpc_compio::client::config_selector::CallConfig, grpc_compio::status::Status>
 pub struct grpc_compio_xds::resolver::XdsResolver
 impl grpc_compio_xds::resolver::XdsResolver
+pub fn grpc_compio_xds::resolver::XdsResolver::load_store(self, alloc::rcs::rc::Rc<grpc_compio_xds::lb::LoadStore>) -> Self
 pub fn grpc_compio_xds::resolver::XdsResolver::new(&grpc_compio_xds::client::XdsClient, &str) -> core::result::Result<Self, grpc_compio_xds::resolver::TargetError>
 pub fn grpc_compio_xds::resolver::XdsResolver::registry(&self, alloc::rcs::rc::Rc<grpc_compio_xds::lb::LoadStore>) -> grpc_compio::client::balance::policies::registry::Registry
 pub fn grpc_compio_xds::resolver::XdsResolver::with_authority(&grpc_compio_xds::client::XdsClient, &str, &str) -> core::result::Result<Self, grpc_compio_xds::resolver::TargetError>

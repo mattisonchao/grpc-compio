@@ -7,6 +7,7 @@ use std::fmt;
 use std::net::SocketAddr;
 use std::rc::Rc;
 
+use grpc_compio::client::lb::Policy;
 use grpc_compio::client::{Channel, Endpoint};
 use grpc_compio::rt::sim::{Cluster, ClusterError, Node};
 use grpc_compio::server::Server;
@@ -15,7 +16,6 @@ use serde_json::{Value, json};
 use crate::bootstrap::Bootstrap;
 use crate::client::XdsClient;
 use crate::control_plane::{AdsServer, Scenario, Store};
-use crate::lb::{self, LoadStore};
 use crate::resolver::{TargetError, XdsResolver};
 
 /// The port the control plane serves ADS on.
@@ -267,8 +267,6 @@ impl ControlPlane {
         let resolver = XdsResolver::new(&client, &format!("xds:///{service}"))?;
         let template = Endpoint::try_from(format!("http://{service}"))
             .expect("a service name makes an endpoint");
-        Ok(Channel::balanced(template, resolver)
-            .registry(lb::registry(Rc::new(LoadStore::default())))
-            .build())
+        Ok(Channel::balance_with(template, resolver, Policy::default()))
     }
 }

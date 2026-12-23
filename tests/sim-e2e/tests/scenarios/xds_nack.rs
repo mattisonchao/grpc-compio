@@ -4,6 +4,7 @@
 use std::rc::Rc;
 use std::time::Duration;
 
+use grpc_compio::client::lb::Policy;
 use grpc_compio::client::{Channel, Endpoint};
 use grpc_compio::rt::sim::Cluster;
 use grpc_compio::rt::sim::fault::{self, Fault, Rule, Site};
@@ -77,10 +78,12 @@ fn a_rejected_update_keeps_the_old_endpoints_until_the_next() {
         .unwrap();
         let client = XdsClient::new(bootstrap);
         let resolver = XdsResolver::new(&client, "xds:///svc").unwrap();
-        let registry = resolver.registry(Rc::new(LoadStore::default()));
-        let channel = Channel::balanced(Endpoint::from_static("http://xds.invalid"), resolver)
-            .registry(registry)
-            .build();
+        let resolver = resolver.load_store(Rc::new(LoadStore::default()));
+        let channel = Channel::balance_with(
+            Endpoint::from_static("http://xds.invalid"),
+            resolver,
+            Policy::default(),
+        );
         assert_eq!(answering(&channel).await, 0);
 
         // The next update, cluster `a` moving to node 1, is rejected: every

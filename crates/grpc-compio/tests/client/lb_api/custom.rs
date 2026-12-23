@@ -1,6 +1,7 @@
 //! Custom policies: waking the channel, adding metadata to a call, and the locality and optional labels a pick hands to the call's events.
 
 use super::*;
+use grpc_compio::client::__internal::WithRegistry;
 
 // A policy with work of its own outside the channel (as RLS has): it waits
 // for a lookup task to finish before it connects, and wakes the channel
@@ -130,10 +131,11 @@ fn a_policy_wakes_the_channel_when_its_own_work_is_done() {
         registry.register(Gated);
         let policy = Policy::from_json_with(&registry, r#"[{"gated": {}}]"#).unwrap();
         let feed = Feed::default();
-        let channel = Channel::balanced(template(), feed.clone())
-            .policy(policy)
-            .registry(registry)
-            .build();
+        let channel = Channel::balance_with(
+            template(),
+            WithRegistry::new(feed.clone(), registry),
+            policy,
+        );
         feed.push(Ok(ResolverUpdate::new([ResolvedEndpoint::new([servers
             [0]
         .addr])])));
@@ -231,10 +233,11 @@ fn a_picker_adds_metadata_to_the_call() {
         registry.register(Tagging);
         let policy = Policy::from_json_with(&registry, r#"[{"tagging": {}}]"#).unwrap();
         let feed = Feed::default();
-        let channel = Channel::balanced(template(), feed.clone())
-            .policy(policy)
-            .registry(registry)
-            .build();
+        let channel = Channel::balance_with(
+            template(),
+            WithRegistry::new(feed.clone(), registry),
+            policy,
+        );
         feed.push(Ok(ResolverUpdate::new([ResolvedEndpoint::new([servers
             [0]
         .addr])])));
@@ -282,9 +285,11 @@ fn a_picks_locality_reaches_the_calls_events() {
         let mut registry = Registry::default();
         registry.register(ByTag);
         let feed = Feed::default();
-        let channel = Channel::balanced(template(), feed.clone())
-            .registry(registry)
-            .build();
+        let channel = Channel::balance_with(
+            template(),
+            WithRegistry::new(feed.clone(), registry),
+            Policy::default(),
+        );
         feed.push(Ok(ResolverUpdate::new(tagged(&servers))
             .with_service_config(
                 r#"{"loadBalancingConfig": [{"by_tag": {}}]}"#,
@@ -335,9 +340,11 @@ fn a_picks_optional_labels_reach_the_calls_events_in_order() {
         let mut registry = Registry::default();
         registry.register(ByTag);
         let feed = Feed::default();
-        let channel = Channel::balanced(template(), feed.clone())
-            .registry(registry)
-            .build();
+        let channel = Channel::balance_with(
+            template(),
+            WithRegistry::new(feed.clone(), registry),
+            Policy::default(),
+        );
         feed.push(Ok(ResolverUpdate::new(tagged(&servers))
             .with_service_config(
                 r#"{"loadBalancingConfig": [{"by_tag": {}}]}"#,
@@ -441,10 +448,11 @@ fn a_retried_attempt_carries_its_picks_metadata() {
         registry.register(Tagging);
         let policy = Policy::from_json_with(&registry, r#"[{"tagging": {}}]"#).unwrap();
         let feed = Feed::default();
-        let channel = Channel::balanced(template(), feed.clone())
-            .policy(policy)
-            .registry(registry)
-            .build();
+        let channel = Channel::balance_with(
+            template(),
+            WithRegistry::new(feed.clone(), registry),
+            policy,
+        );
         feed.push(Ok(ResolverUpdate::new([ResolvedEndpoint::new([addr])])));
         let c = Client::new(channel.clone());
         let mut req = Request::new(Num { value: 0 });

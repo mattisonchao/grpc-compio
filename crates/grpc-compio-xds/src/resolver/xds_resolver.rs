@@ -57,6 +57,8 @@ pub struct XdsResolver {
     /// (gRFC A83).
     #[cfg(feature = "gcp-authn")]
     gcp_authn: Rc<crate::gcp_authn::GcpAuthnState>,
+    /// Where the channel's clusters report their load (gRFC A27's LRS).
+    loads: Rc<crate::lb::LoadStore>,
 }
 
 impl std::fmt::Debug for XdsResolver {
@@ -85,6 +87,15 @@ impl XdsResolver {
             &self.service,
         ));
         registry
+    }
+
+    /// Has the clusters of this resolver's channel report their load to
+    /// `loads` (an [`LrsClient`](crate::lrs::LrsClient) sends it to the
+    /// management server). Without it, their load goes to a store nothing
+    /// reads.
+    pub fn load_store(mut self, loads: Rc<crate::lb::LoadStore>) -> Self {
+        self.loads = loads;
+        self
     }
 
     /// A resolver for `target` (`xds:///service` or
@@ -132,6 +143,7 @@ impl XdsResolver {
             .listener_resource_name_for(authority, service)
             .map_err(|e| err(&e.to_string()))?;
         Ok(XdsResolver {
+            loads: Rc::default(),
             watcher: ConfigWatcher::new(client, &listener, data_plane_authority.unwrap_or(service)),
             service: service.to_owned(),
             namers: BTreeMap::new(),
@@ -399,6 +411,10 @@ enum Next {
 }
 
 impl NameResolver for XdsResolver {
+    fn lb_registry(&self) -> Option<Registry> {
+        Some(self.registry(self.loads.clone()))
+    }
+
     async fn next(&mut self) -> Result<ResolverUpdate, Status> {
         let next = poll_fn(|cx| {
             if let Poll::Ready(c) = self.watcher.poll_next(cx) {

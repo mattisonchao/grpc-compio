@@ -9,7 +9,7 @@ use super::endpoint::Endpoint;
 use super::lb::Policy;
 use super::observe::ClientObservers;
 use super::resolver::{NameResolver, Resolution, ResolverRegistry};
-use super::{BalanceSender, Balanced, GrpcService, registry};
+use super::{BalanceSender, GrpcService, registry};
 use crate::ConnectivityState;
 use crate::service::{CallTarget, ClientLayers, ClientNext};
 use crate::{Request, Status};
@@ -139,7 +139,9 @@ impl Channel {
 
     /// A channel to the servers `resolver` finds, balanced by `policy`.
     /// Connections to them use the settings of `template`, and its host as
-    /// their authority.
+    /// their authority. `policy` is what the channel uses unless its
+    /// resolver's service config names another; a resolver that brings its
+    /// own policies, such as xDS's, makes them available to those configs.
     ///
     /// Nothing happens until the first call: then the resolver starts, on
     /// its own task, and the policy connects to the addresses it finds and
@@ -156,40 +158,12 @@ impl Channel {
     /// );
     /// ```
     pub fn balance_with(template: Endpoint, resolver: impl NameResolver, policy: Policy) -> Self {
-        Self::balanced(template, resolver).policy(policy).build()
-    }
-
-    /// Starts a balanced channel to the endpoints `resolver` finds, dialed
-    /// with the settings of `template`: set its policy and the registry
-    /// its resolver's service configs find policies in, then
-    /// [`build`](Balanced::build) it.
-    ///
-    /// ```
-    /// # use grpc_compio::client::{Channel, Endpoint};
-    /// # use grpc_compio::client::lb::Policy;
-    /// # use grpc_compio::client::resolver::StaticResolver;
-    /// # use grpc_compio::client::__internal::Registry;
-    /// let registry = Registry::default(); // and register more policies
-    /// let policy = Policy::from_json_with(&registry, r#"[{"round_robin": {}}]"#).unwrap();
-    /// let channel = Channel::balanced(
-    ///     Endpoint::from_static("http://backends:50051"),
-    ///     StaticResolver::new(["10.0.0.1:50051".parse().unwrap()]),
-    /// )
-    /// .policy(policy)
-    /// .registry(registry)
-    /// .build();
-    /// ```
-    pub fn balanced(template: Endpoint, resolver: impl NameResolver) -> Balanced {
-        let credentials = Some(template.call_credentials_binding());
-        let observers = ClientObservers::from_endpoint(template.observers_value());
-        Balanced {
-            credentials,
-            observers,
-            make: Box::new(move |policy, registry| {
-                ChannelShared::from_resolver(template, resolver, policy, registry)
-            }),
-            policy: Policy::default(),
-            registry: None,
+        let registry = Rc::new(resolver.lb_registry().unwrap_or_default());
+        Channel {
+            credentials: Some(template.call_credentials_binding()),
+            observers: ClientObservers::from_endpoint(template.observers_value()),
+            shared: ChannelShared::from_resolver(template, resolver, policy, registry),
+            layers: ClientLayers::default(),
         }
     }
 

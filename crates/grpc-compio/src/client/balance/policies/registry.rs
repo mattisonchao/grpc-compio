@@ -50,7 +50,7 @@ pub trait PolicyBuilder {
 ///
 /// [`Registry::default`] has every policy grpc-compio implements. Other
 /// crates [`register`](Registry::register) theirs, and give the registry to
-/// a channel with [`Balanced::registry`](crate::client::Balanced::registry).
+/// a channel through its resolver ([`WithRegistry`](crate::client::__internal::WithRegistry)).
 #[derive(Clone)]
 pub struct Registry {
     builders: HashMap<&'static str, Rc<dyn PolicyBuilder>>,

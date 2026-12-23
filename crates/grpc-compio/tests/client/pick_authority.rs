@@ -13,6 +13,7 @@ use std::time::Instant;
 
 use common::*;
 use grpc_compio::client::__internal::FieldErrors;
+use grpc_compio::client::__internal::WithRegistry;
 use grpc_compio::client::__internal::{
     BuildContext, EndpointId, EndpointPicker, Hostname, LbConfig, LoadBalancer, Output, PickArgs,
     PickResult, Picked, PolicyBuilder, Registry, Update,
@@ -199,10 +200,11 @@ fn channel_with(endpoints: Vec<ResolvedEndpoint>, template: Endpoint) -> Channel
     let update = ResolverUpdate::new(endpoints);
     let policy = Policy::from_json_with(&lb, r#"[{"rewriting": {}}]"#).unwrap();
     let template = template.service_config(RETRY.parse::<ServiceConfig>().unwrap());
-    Channel::balanced(template, StaticResolver(Some(update)))
-        .policy(policy)
-        .registry(lb)
-        .build()
+    Channel::balance_with(
+        template,
+        WithRegistry::new(StaticResolver(Some(update)), lb),
+        policy,
+    )
 }
 
 /// A resolver that gives one update.

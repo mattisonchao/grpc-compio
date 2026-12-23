@@ -2,6 +2,8 @@
 
 #[allow(clippy::wildcard_imports)]
 use super::*;
+use grpc_compio::client::__internal::WithRegistry;
+use grpc_compio::client::lb::Policy;
 
 #[test]
 fn calls_follow_the_xds_routes() {
@@ -11,13 +13,16 @@ fn calls_follow_the_xds_routes() {
         let store = Store::from_scenario(&scenario(a.addr, b.addr));
         let fake = Fake::serving(store).await;
         let client = fake.client();
+        // The resolver brings the xDS policies, and reports load to `loads`.
         let loads = Rc::new(LoadStore::default());
-        let channel = Channel::balanced(
+        let resolver = XdsResolver::new(&client, "xds:///svc")
+            .unwrap()
+            .load_store(loads);
+        let channel = Channel::balance_with(
             Endpoint::from_static("http://svc"),
-            XdsResolver::new(&client, "xds:///svc").unwrap(),
-        )
-        .registry(lb::registry(loads))
-        .build();
+            resolver,
+            Policy::default(),
+        );
         let health = HealthClient::new(channel);
 
         // A route by header, and the default route.
@@ -119,12 +124,14 @@ fn stateful_sessions_stick_to_their_endpoint() {
         .unwrap();
         let fake = Fake::serving(Store::from_scenario(&scenario)).await;
         let client = fake.client();
-        let channel = Channel::balanced(
+        let channel = Channel::balance_with(
             Endpoint::from_static("http://svc"),
-            XdsResolver::new(&client, "xds:///svc").unwrap(),
-        )
-        .registry(lb::registry(Rc::new(LoadStore::default())))
-        .build();
+            WithRegistry::new(
+                XdsResolver::new(&client, "xds:///svc").unwrap(),
+                lb::registry(Rc::new(LoadStore::default())),
+            ),
+            Policy::default(),
+        );
         let health = HealthClient::new(channel);
 
         // Without a cookie, round robin picks, and the response sets one.
@@ -209,12 +216,14 @@ fn an_eds_endpoint_answers_at_its_additional_address() {
         .unwrap();
         let fake = Fake::serving(Store::from_scenario(&scenario)).await;
         let client = fake.client();
-        let channel = Channel::balanced(
+        let channel = Channel::balance_with(
             Endpoint::from_static("http://svc"),
-            XdsResolver::new(&client, "xds:///svc").unwrap(),
-        )
-        .registry(lb::registry(Rc::new(LoadStore::default())))
-        .build();
+            WithRegistry::new(
+                XdsResolver::new(&client, "xds:///svc").unwrap(),
+                lb::registry(Rc::new(LoadStore::default())),
+            ),
+            Policy::default(),
+        );
         let health = HealthClient::new(channel);
         // One endpoint: the second address takes over after the 250 ms
         // attempt delay, well before the 20 s connect timeout.
@@ -252,9 +261,11 @@ fn virtual_hosts_match_the_channel_default_authority() {
         let fake = Fake::serving(Store::from_scenario(&scenario)).await;
         let client = fake.client();
         let channel = |endpoint: Endpoint, resolver: XdsResolver| {
-            let channel = Channel::balanced(endpoint, resolver)
-                .registry(lb::registry(Rc::new(LoadStore::default())))
-                .build();
+            let channel = Channel::balance_with(
+                endpoint,
+                WithRegistry::new(resolver, lb::registry(Rc::new(LoadStore::default()))),
+                Policy::default(),
+            );
             HealthClient::new(channel)
         };
 
@@ -292,12 +303,14 @@ fn calls_keep_working_while_the_management_server_is_unreachable() {
         let fake = Fake::serving(Store::from_scenario(&scenario(a.addr, b.addr))).await;
         let gate = Gate::start(fake.addr(), GateMode::Pass).await;
         let channel = |client: &crate::client::XdsClient| {
-            let channel = Channel::balanced(
+            let channel = Channel::balance_with(
                 Endpoint::from_static("http://svc"),
-                XdsResolver::new(client, "xds:///svc").unwrap(),
-            )
-            .registry(lb::registry(Rc::new(LoadStore::default())))
-            .build();
+                WithRegistry::new(
+                    XdsResolver::new(client, "xds:///svc").unwrap(),
+                    lb::registry(Rc::new(LoadStore::default())),
+                ),
+                Policy::default(),
+            );
             HealthClient::new(channel)
         };
         let client = client_builder(gate.addr()).build();

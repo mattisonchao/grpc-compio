@@ -2,6 +2,8 @@
 
 #[allow(clippy::wildcard_imports)]
 use super::*;
+use grpc_compio::client::__internal::WithRegistry;
+use grpc_compio::client::lb::Policy;
 
 /// Two clusters whose endpoints share a backend address both reach it: the
 /// channel shares the connection, and each cluster's policy gets its own
@@ -25,12 +27,14 @@ fn clusters_sharing_a_backend_address_both_reach_it() {
         .unwrap();
         let fake = Fake::serving(Store::from_scenario(&scenario)).await;
         let client = fake.client();
-        let channel = Channel::balanced(
+        let channel = Channel::balance_with(
             Endpoint::from_static("http://svc"),
-            XdsResolver::new(&client, "xds:///svc").unwrap(),
-        )
-        .registry(lb::registry(Rc::new(LoadStore::default())))
-        .build();
+            WithRegistry::new(
+                XdsResolver::new(&client, "xds:///svc").unwrap(),
+                lb::registry(Rc::new(LoadStore::default())),
+            ),
+            Policy::default(),
+        );
         let health = HealthClient::new(channel);
         for _ in 0..3 {
             assert_eq!(who(&health, &[]).await, Ok("a"));
@@ -153,12 +157,14 @@ fn an_eds_endpoint_is_reached_through_its_proxy() {
         );
         let fake = Fake::serving(store).await;
         let client = fake.client();
-        let channel = Channel::balanced(
+        let channel = Channel::balance_with(
             Endpoint::from_static("http://svc").proxy(None),
-            XdsResolver::new(&client, "xds:///svc").unwrap(),
-        )
-        .registry(lb::registry(Rc::new(LoadStore::default())))
-        .build();
+            WithRegistry::new(
+                XdsResolver::new(&client, "xds:///svc").unwrap(),
+                lb::registry(Rc::new(LoadStore::default())),
+            ),
+            Policy::default(),
+        );
         let health = HealthClient::new(channel);
         for _ in 0..3 {
             assert_eq!(who(&health, &[]).await, Ok("a"));

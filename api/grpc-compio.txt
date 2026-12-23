@@ -824,19 +824,11 @@ impl<K> core::clone::Clone for grpc_compio::client::BalanceSender<K>
 pub fn grpc_compio::client::BalanceSender<K>::clone(&self) -> Self
 impl<K> core::fmt::Debug for grpc_compio::client::BalanceSender<K>
 pub fn grpc_compio::client::BalanceSender<K>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-pub struct grpc_compio::client::Balanced
-impl grpc_compio::client::Balanced
-pub fn grpc_compio::client::Balanced::build(self) -> grpc_compio::client::Channel
-pub fn grpc_compio::client::Balanced::policy(self, grpc_compio::client::lb::Policy) -> Self
-pub fn grpc_compio::client::Balanced::registry(self, grpc_compio::client::balance::policies::registry::Registry) -> Self
-impl core::fmt::Debug for grpc_compio::client::Balanced
-pub fn grpc_compio::client::Balanced::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub struct grpc_compio::client::Channel
 impl grpc_compio::client::Channel
 pub fn grpc_compio::client::Channel::balance_channel<K: core::cmp::PartialEq + 'static>(usize) -> (Self, grpc_compio::client::BalanceSender<K>)
 pub fn grpc_compio::client::Channel::balance_list(impl core::iter::traits::collect::IntoIterator<Item = grpc_compio::client::Endpoint>) -> Self
 pub fn grpc_compio::client::Channel::balance_with(grpc_compio::client::Endpoint, impl grpc_compio::client::resolver::update::NameResolver, grpc_compio::client::lb::Policy) -> Self
-pub fn grpc_compio::client::Channel::balanced(grpc_compio::client::Endpoint, impl grpc_compio::client::resolver::update::NameResolver) -> grpc_compio::client::Balanced
 pub fn grpc_compio::client::Channel::builder(http::uri::Uri) -> core::result::Result<grpc_compio::client::Endpoint, grpc_compio::transport::Error>
 pub fn grpc_compio::client::Channel::close(&self)
 pub fn grpc_compio::client::Channel::from_endpoint(grpc_compio::client::Endpoint) -> Self

@@ -12,6 +12,7 @@ use std::time::Duration;
 use bytes::Bytes;
 use common::script::*;
 use common::*;
+use grpc_compio::client::lb::Policy;
 use grpc_compio::client::service_config::ServiceConfig;
 use grpc_compio::client::{
     Channel, ClientStream, Endpoint, Grpc as Client, GrpcService, RetryStats,
@@ -620,7 +621,8 @@ impl grpc_compio::client::__internal::NameResolver for OneUpdate {
 fn resolved_with(running: &Running, config: Option<String>, own: &str) -> Channel {
     let template = Endpoint::from_static("http://backends:50051")
         .service_config(own.parse::<ServiceConfig>().unwrap());
-    Channel::balanced(template, OneUpdate(Some((running.addr, config)))).build()
+    let resolver = OneUpdate(Some((running.addr, config)));
+    Channel::balance_with(template, resolver, Policy::default())
 }
 
 /// #131: a resolver's service config applies whole, as in gRPC C++
@@ -752,7 +754,7 @@ fn a_resolvers_selector_wins_and_a_config_that_goes_away_leaves_the_channels_own
         let (server, attempts) = serve(|_| Answer::Fail(Code::Unavailable)).await;
         let feed = Feed::default();
         let template = Endpoint::from_static("http://backends:50051");
-        let channel = Channel::balanced(template, feed.clone()).build();
+        let channel = Channel::balance_with(template, feed.clone(), Policy::default());
         let retrying = format!(
             r#"{{"methodConfig": [{{"name": [{{"service": "e2e.Slot"}}], {RETRY}}}],
                 "retryThrottling": {{"maxTokens": 100, "tokenRatio": 1}}}}"#

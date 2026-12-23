@@ -2,6 +2,7 @@
 
 #[allow(clippy::wildcard_imports)]
 use super::*;
+use grpc_compio::client::__internal::WithRegistry;
 
 /// Makes the clients of a run, all recording into one provider under one
 /// target.
@@ -392,13 +393,11 @@ pub(super) async fn lb_grpclb_case(flags: &Flags) -> CaseResult {
             balancer,
             "lb-interop-balancer",
         )]));
-    let channel = Channel::balanced(
+    let channel = Channel::balance_with(
         Endpoint::from_static("http://lb-interop"),
-        BalancerOnly(Some(update)),
-    )
-    .policy(policy)
-    .registry(registry)
-    .build();
+        WithRegistry::new(BalancerOnly(Some(update)), registry),
+        policy,
+    );
     let c = TestServiceClient::new(channel);
     lb_warm_up(&c, &addrs, lb_request).await?;
     let counts = lb_count(&c, 30 * addrs.len(), lb_request).await;

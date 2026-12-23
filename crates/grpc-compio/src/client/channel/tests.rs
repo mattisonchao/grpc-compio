@@ -9,10 +9,13 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use super::Unsent;
+#[cfg(feature = "server")]
+use crate::client::__internal::WithRegistry;
 use crate::client::__internal::{NameResolver, ResolverUpdate};
 use crate::client::config_selector::{
     CallConfig, ConfigSelector, FilterRequest, FilterStart, RouteFilter, RouteFilterCall,
 };
+use crate::client::lb::Policy;
 use crate::client::{Channel, Endpoint};
 use crate::credentials::{CallCredentials, CredentialsRequest};
 use crate::metadata::{BinaryMetadataValue, MetadataMap};
@@ -202,7 +205,7 @@ impl NameResolver for Once {
 fn a_call_that_times_out_waiting_for_its_resolver_hands_its_request_back() {
     rt::test(|| async {
         let template = Endpoint::from_static("http://nowhere:50051");
-        let channel = Channel::balanced(template, Once(None)).build();
+        let channel = Channel::balance_with(template, Once(None), Policy::default());
         let timed = || {
             let mut request = request();
             request.set_timeout(Duration::from_millis(20));
@@ -434,10 +437,11 @@ mod served {
             let policy = Policy::from_json_with(&registry, r#"[{"tagging": {}}]"#).unwrap();
             let update = ResolverUpdate::new([ResolvedEndpoint::new([addr])]);
             let template = Endpoint::from_static("http://strict:50051");
-            let channel = Channel::balanced(template, Once(Some(update)))
-                .policy(policy)
-                .registry(registry)
-                .build();
+            let channel = Channel::balance_with(
+                template,
+                WithRegistry::new(Once(Some(update)), registry),
+                policy,
+            );
             channel.ready().await.unwrap();
             // The pick replaced the call's `x-many`; the call's come back.
             let unsent = refused(&channel, request).await;

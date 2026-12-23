@@ -36,6 +36,7 @@ flowchart LR
 ```rust
 use std::rc::Rc;
 
+use grpc_compio::client::lb::Policy;
 use grpc_compio::client::{Channel, Endpoint};
 use grpc_compio_xds::bootstrap::Bootstrap;
 use grpc_compio_xds::client::XdsClient;
@@ -53,11 +54,12 @@ let _lrs = LrsClient::start(&client, loads.clone());
 
 // The resolver gives the policies its channel needs: the xDS ones, and RLS
 // for routes to a route lookup plugin.
-let resolver = XdsResolver::new(&client, "xds:///my-service")?;
-let policies = resolver.registry(loads);
-let channel = Channel::balanced(Endpoint::from_static("http://my-service"), resolver)
-    .registry(policies)
-    .build();
+let resolver = XdsResolver::new(&client, "xds:///my-service")?.load_store(loads);
+let channel = Channel::balance_with(
+    Endpoint::from_static("http://my-service"),
+    resolver,
+    Policy::default(), // the resolver's service config picks the policies
+);
 # let _ = channel;
 # Ok(())
 # }

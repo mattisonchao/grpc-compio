@@ -1,4 +1,5 @@
 use super::*;
+use crate::client::balance::policies::Registry;
 
 /// What a [`NameResolver`] found: the endpoints, and optionally a service
 /// config and a config selector for the channel.
@@ -141,6 +142,43 @@ pub trait NameResolver: 'static {
 
     /// A connection failed: look again soon if the resolver can.
     fn resolve_now(&mut self) {}
+
+    /// The load-balancing policies the configs this resolver sends may
+    /// name, read once when the channel is made; `None`: the built-in ones.
+    /// xDS's resolver brings its own (`cds_experimental`, ...).
+    #[doc(hidden)]
+    fn lb_registry(&self) -> Option<Registry> {
+        None
+    }
+}
+
+/// A resolver whose channel finds policies in `registry`: for a resolver
+/// that doesn't bring the registry its configs need.
+#[derive(Debug)]
+pub struct WithRegistry<R> {
+    resolver: R,
+    registry: Registry,
+}
+
+impl<R: NameResolver> WithRegistry<R> {
+    /// `resolver`, with `registry` for its channel.
+    pub fn new(resolver: R, registry: Registry) -> Self {
+        WithRegistry { resolver, registry }
+    }
+}
+
+impl<R: NameResolver> NameResolver for WithRegistry<R> {
+    fn next(&mut self) -> impl Future<Output = Result<ResolverUpdate, Status>> {
+        self.resolver.next()
+    }
+
+    fn resolve_now(&mut self) {
+        self.resolver.resolve_now();
+    }
+
+    fn lb_registry(&self) -> Option<Registry> {
+        Some(self.registry.clone())
+    }
 }
 
 impl<R: Resolver> NameResolver for R {
@@ -157,3 +195,6 @@ impl<R: Resolver> NameResolver for R {
         Resolver::resolve_now(self);
     }
 }
+
+#[cfg(test)]
+mod tests;

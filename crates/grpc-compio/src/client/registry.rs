@@ -322,6 +322,7 @@ type NextFuture<'a> = Pin<Box<dyn Future<Output = Result<ResolverUpdate, Status>
 trait ErasedResolver {
     fn next_boxed(&mut self) -> NextFuture<'_>;
     fn resolve_now_erased(&mut self);
+    fn lb_registry_erased(&self) -> Option<crate::client::balance::policies::Registry>;
 }
 
 impl<R: NameResolver> ErasedResolver for R {
@@ -332,6 +333,10 @@ impl<R: NameResolver> ErasedResolver for R {
     fn resolve_now_erased(&mut self) {
         NameResolver::resolve_now(self);
     }
+
+    fn lb_registry_erased(&self) -> Option<crate::client::balance::policies::Registry> {
+        NameResolver::lb_registry(self)
+    }
 }
 
 impl NameResolver for BoxResolver {
@@ -341,6 +346,10 @@ impl NameResolver for BoxResolver {
 
     fn resolve_now(&mut self) {
         self.0.resolve_now_erased();
+    }
+
+    fn lb_registry(&self) -> Option<crate::client::balance::policies::Registry> {
+        self.0.lb_registry_erased()
     }
 }
 
