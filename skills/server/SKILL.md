@@ -86,6 +86,7 @@ let router = Server::builder().add_routes(builder.routes());
 | `max_connection_idle` | off | GOAWAY after this long with no open calls |
 | `max_connection_age` | off | GOAWAY once the connection is this old, ±10% jitter |
 | `max_connection_age_grace` | unlimited | After the age GOAWAY, how long calls get before the connection closes |
+| `authenticate` | none | Async check of who calls, before routing ([interceptors-and-observers](../interceptors-and-observers/SKILL.md#who-sends-a-call-authenticate)) |
 | `max_connections` | no limit | Most connections each slot serves; past it, new ones are closed at accept ([overload](#overload-protection)) |
 | `concurrency_limit_per_connection` | no limit | Most calls each connection runs; the rest wait, deadlines running |
 | `queue_limit_per_connection` | the limit | Most calls waiting on one connection; past it, calls are shed |

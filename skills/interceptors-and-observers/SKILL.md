@@ -26,7 +26,8 @@ flowchart LR
     cc --> chk["server: header checks"]
     chk --> cf["call filters<br/>(connection's, then server's)"]
     cf --> q["connection queue<br/>(wait or shed)"]
-    q --> rt["slot routing"]
+    q --> au["Server::authenticate<br/>(may wait)"]
+    au --> rt["slot routing"]
     rt --> ls["slot load shed"]
     ls --> ob["observer on_start"]
     ob --> az["authorization policy"]
@@ -39,6 +40,7 @@ flowchart LR
 On the server:
 
 - The call filters (`Admission::call_filter`, then `Server::call_filter`) run on the slot that accepted the connection, before the call is handed to another slot. The observer sees a call they refuse start and end, on that slot. The observer, the authorization policies, the layers and the handler run on the slot that runs the call (see [slot-routing](../slot-routing/SKILL.md)).
+- `Server::authenticate` runs next on that slot, before the router and the placement, and before any of the body is read ([below](#who-sends-a-call-authenticate)).
 - The observer starts before the service is looked up, so it also sees calls to an unknown service (ending `Unimplemented`), calls the authorization policy denies, and calls a layer ends early. A request the header checks reject (wrong method or content-type, bad `grpc-timeout`) is answered before the observer sees it.
 - Layers run in the order added: `Server::layer` layers first, then `Router::layer` layers, then a `Layered` service's own layer. Calls the call filters, the header checks or the authorization policy refuse, and unknown methods, never reach a layer.
 - Overload protection acts before the layers. A call past `concurrency_limit_per_connection` waits on its connection, before slot routing; it reaches the layers only once it runs, and one whose deadline passes while it waits never does. A shed call (the connection's queue or the slot's `LoadShed` is full) ends `RESOURCE_EXHAUSTED` right away and never reaches a layer: the observer sees it start and end, and `CallObserver::on_overload` hears `CallShed` (`CallOverMemoryBudget` when the slot holds its memory budget). So a layer can't count shed calls; an observer can.
@@ -147,6 +149,43 @@ let client = GreeterClient::new(channel); // still a GreeterClient<Channel>
 
 - A layer or hook that panics ends its call `Unknown` ("Unexpected error in RPC handling"), as a panicking handler does. The panic is logged, and the connection and the slot go on. With `HandlerPanics::Propagate`, a server panic resumes on the serving slot after the call is answered.
 - With no layer, a call pays one branch, and each message one check of an empty list. Each layer costs one boxed future per call, and each hook one allocation per call. Nothing is allocated per message.
+
+## Who sends a call: `authenticate`
+
+A check that may wait (to fetch the keys of a token, say) and says who the caller is, before the call goes anywhere:
+
+```rust
+use grpc_compio::server::{Authenticate, RequestHead, Server};
+
+#[derive(Clone, Debug)]
+struct User(String);
+
+#[derive(Clone)]
+struct Tokens(Arc<Keys>);
+
+impl Authenticate for Tokens {
+    async fn authenticate(&self, request: &mut RequestHead<'_>) -> Result<(), Status> {
+        let user: User = self.0.verify(request.headers()).await?; // Err(Status::unauthenticated(..))
+        request.extensions_mut().insert(user);
+        Ok(())
+    }
+}
+
+Server::builder().listen(addr).authenticate(tokens.clone()).add_service(svc);
+// In the handler, on whichever slot it runs:
+let user = request.extensions().get::<User>();
+```
+
+| Use | When |
+|---|---|
+| `Server::call_filter` | To turn calls away at once, from the head: a header, a quota, the peer. Sync, adds nothing, runs first. |
+| `Server::authenticate` | To find out who calls. Async, adds an identity, runs before routing: a refused caller makes the server read, place and hand over nothing. |
+| An interceptor | For one service, for the owner slot's state, or to change metadata. Runs last, on the slot that handles the call. |
+
+- **An existing interceptor moves there with one line:** `.authenticate(FromInterceptor(my_interceptor))`. What it changes in the metadata still reaches the handler. An `async` closure or function is a check too.
+- **It holds up only its own call,** and waits no longer than the call: the deadline, a client that gives up and the end of a shutdown's grace drop it.
+- **Once per call.** The identity goes with a call to another slot and across a `ServerBridge`, and isn't checked again there. A call from a server without a check is checked by the far server, if that one has a check.
+- **One per server.** A second `authenticate` is `Error::Config` when the server starts. The trait has no gRPC types but `Status`.
 
 ## Interceptor
 

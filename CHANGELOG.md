@@ -98,12 +98,14 @@ grpc-compio 0.12 has one way to run servers on several slots, `Slots`, in place 
 
 ### New in 0.12
 
+- `Server::authenticate(check)`: an async check of who sends each call, before the call is routed or any of its body is read, so a refused caller costs no placement and no hand-off. It takes an `Authenticate`, which reads a `RequestHead` and adds the caller's identity to the call's extensions; the handler finds it there, also on another slot and across a `ServerBridge`. `FromInterceptor(i)` makes an existing interceptor one.
 - `Server::route(router)`: a router without a placement, for one that answers `Here`, `Reject` or `Bridge`.
 - A server joined by a `ServerBridge` needs no address: it then takes only the calls that cross to it.
 - `Slots` runs under compio-sim as it is, on the simulated process's cores.
 
 ### Fixed
 
+- channelz: a call whose placement had to wait (`Placement::resolve`) counts on its connection's socket.
 - Calls handed between slots (a `route_by` hop, or across a `Server::bridge`) could deadlock two slots for good under load: one spinning at 100% CPU, the other blocked. h2 wakes a connection's task while it holds the connection's lock, and compio queues at most 64 wakes from other threads by default; the waking slot spun on the full queue while the slot that had to empty it waited for the lock. grpc-compio's runtimes now queue up to 65,536 (1 MiB a runtime). `Slots` runs every slot on such a runtime.
 - server: an HTTP adapter's answer (`Adapt::Respond`) to a `HEAD` request is the head alone, on HTTP/1.0, 1.1, 2 and 3. It sent the body, which a kept-alive HTTP/1.1 client read as the next response and an HTTP/2 client reset as a protocol error. The head carries the length a `GET` would get: the body's, or the adapter's own `content-length` when it answers with an empty body. A call answering `HEAD` over HTTP/1.x sends its head alone too.
 - server: an adapter's answer with a body says its `content-length` on every transport, and over HTTP/1.x is framed by it instead of chunked (or, on HTTP/1.0, instead of closing the connection): an HTTP/1.0 client that asked for keep-alive keeps the connection, and is told so with `connection: keep-alive`. Bodies that stream stay chunked.
