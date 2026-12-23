@@ -377,14 +377,15 @@ fn many_keys_from_many_slots_each_run_once_on_their_owner() {
 }
 
 #[test]
-fn a_slot_aware_channel_leaves_message_keys_to_the_server() {
+fn a_slot_aware_channel_finds_message_keys_too() {
     rt::test(|| async {
         let n = 3;
         let cluster = cluster(n, plain).await;
         let placement = HashPlacement::new(n);
         let endpoint = Endpoint::from_shared(format!("http://{}", cluster.addrs[0])).unwrap();
-        // The same router as the server's: on the client, `ReadMessage`
-        // means no key, and the call takes the ordinary connection.
+        // The same router as the server's: on the client, a unary call's
+        // message is at hand, so the channel finds the key and learns its
+        // owner slot from the answer.
         let channel = SlotAwareChannel::new(endpoint).route_by(by_message);
         let c = Client::new(channel.clone());
         for owner in 0..n {
@@ -398,7 +399,8 @@ fn a_slot_aware_channel_leaves_message_keys_to_the_server() {
                 .await
                 .unwrap();
             assert_from(&reply.into_inner().text, owner);
-            assert_eq!(channel.cached_slot(RouteKey::from(key)), None);
+            let learned = channel.cached_slot(RouteKey::from(key));
+            assert_eq!(learned, Some(SlotId::new(owner)));
         }
         drop(c);
         channel.shutdown();

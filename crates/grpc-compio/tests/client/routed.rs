@@ -118,6 +118,25 @@ struct Counts {
     messages: AtomicUsize,
 }
 
+/// The cluster's router, on servers and clients alike: the `shard-id`
+/// header is the key; with `by-message` instead, the request message's
+/// value is.
+fn route(req: &RouteRequest<'_>) -> Route {
+    if let Some(key) = shard(req.metadata()) {
+        return Route::Key(RouteKey::from(key));
+    }
+    if req.metadata().get("by-message").is_none() {
+        return Route::Here;
+    }
+    match req.message() {
+        None => Route::ReadMessage,
+        Some(bytes) => match <Msg as prost::Message>::decode(bytes) {
+            Ok(message) => Route::Key(RouteKey::from(message.value as u64)),
+            Err(_) => Route::Here,
+        },
+    }
+}
+
 /// The `shard-id` header is the key.
 fn shard(metadata: &MetadataMap) -> Option<u64> {
     metadata.get("shard-id")?.to_str().ok()?.parse().ok()
@@ -234,14 +253,15 @@ impl Cluster {
             let (handle, addr) = common::on_slots(1, move |_slot, server: Server| {
                 let counted = count_.clone();
                 let router = move |req: &RouteRequest<'_>| {
-                    counted.arrived.fetch_add(1, Ordering::SeqCst);
-                    if req.follows_redirects() {
+                    // Once per call: a router that reads the message is
+                    // asked again with it.
+                    if req.message().is_none() {
+                        counted.arrived.fetch_add(1, Ordering::SeqCst);
+                    }
+                    if req.message().is_none() && req.follows_redirects() {
                         counted.following.fetch_add(1, Ordering::SeqCst);
                     }
-                    match shard(req.metadata()) {
-                        Some(key) => Route::Key(RouteKey::from(key)),
-                        None => Route::Here,
-                    }
+                    route(req)
                 };
                 let placement = Owners {
                     table: table_.clone(),
@@ -300,12 +320,7 @@ impl Cluster {
         let more = seeds[1..]
             .iter()
             .map(|&s| self.addr(s).to_string().parse().unwrap());
-        SlotAwareChannel::new(endpoint)
-            .seeds(more)
-            .route_by(|req: &RouteRequest<'_>| match shard(req.metadata()) {
-                Some(key) => Route::Key(RouteKey::from(key)),
-                None => Route::Here,
-            })
+        SlotAwareChannel::new(endpoint).seeds(more).route_by(route)
     }
 
     /// Stops `server`.
@@ -429,6 +444,32 @@ fn a_call_without_a_key_goes_to_a_seed() {
             .unwrap();
         assert_eq!(reply.into_inner().value, 1);
         assert_eq!(cluster.arrived(), [0, 1]);
+        channel.shutdown();
+        cluster.stop().await;
+    });
+}
+
+/// A unary call whose key is its message: the server that answered.
+async fn by_message(c: &Client<SlotAwareChannel>, key: u64) -> Result<i64, Status> {
+    let mut req = Request::new(Msg { value: key as i64 });
+    req.metadata_mut()
+        .insert("by-message", "1".parse().unwrap());
+    let reply = c.unary(req, "/test.Where/Unary", Codec::default()).await?;
+    Ok(reply.into_inner().value)
+}
+
+#[test]
+fn a_key_in_the_message_is_found_on_the_client() {
+    grpc_compio::rt::test(|| async {
+        let cluster = Cluster::start(3).await;
+        cluster.place(150, 2);
+        let channel = cluster.channel(&[0]);
+        let c = Client::new(channel.clone());
+        assert_eq!(by_message(&c, 150).await.unwrap(), 2);
+        assert_eq!(cluster.arrived(), [1, 0, 1], "through the seed");
+        // The channel knew the key, so it learned the range.
+        assert_eq!(by_message(&c, 160).await.unwrap(), 2);
+        assert_eq!(cluster.arrived(), [1, 0, 2], "straight there");
         channel.shutdown();
         cluster.stop().await;
     });

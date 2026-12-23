@@ -283,13 +283,17 @@ impl SlotAwareChannel {
     /// ([`RouteRequest::authority`](crate::routing::RouteRequest::authority)).
     ///
     /// The channel runs the router when it opens a call, before any message
-    /// goes out, so [`RouteRequest::message`](crate::routing::RouteRequest::message)
-    /// is always `None` here. A call routed
-    /// [`Route::ReadMessage`](crate::routing::Route::ReadMessage) has no key
-    /// either: it goes on a seed's ordinary connection, and the server reads
-    /// its message and routes it, redirecting it if need be. Such a call
-    /// learns nothing from the owner slot its response names, as the
-    /// channel never knew its key.
+    /// goes out. A router that answers
+    /// [`Route::ReadMessage`](crate::routing::Route::ReadMessage) is asked
+    /// again with the call's message
+    /// ([`RouteRequest::message`](crate::routing::RouteRequest::message)),
+    /// as on a server, for a unary or server-streaming call made through
+    /// [`Grpc`](super::Grpc) (as generated clients make them), so such calls
+    /// go straight to their key's server too. A client- or bidi-streaming
+    /// call has no message yet when it opens: it has no key here, goes to a
+    /// seed, and the server reads its message and routes it, redirecting it
+    /// if need be; it learns nothing from the owner slot its response
+    /// names, as the channel never knew its key.
     pub fn route_by(mut self, router: impl Router) -> Self {
         self.router = Some(Rc::new(move |req: &crate::routing::RouteRequest<'_>| {
             router.route(req)

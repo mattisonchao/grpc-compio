@@ -48,7 +48,6 @@ pub use self::range::KeyRange;
 pub use self::remote::RemoteTarget;
 #[cfg(feature = "server")]
 pub(crate) use self::remote::follows_redirects;
-#[cfg(feature = "server")]
 pub(crate) use self::route::FirstMessage;
 pub(crate) use self::route::OWNER_SLOT;
 pub use self::route::{Route, RouteKey, RouteRequest, Router};

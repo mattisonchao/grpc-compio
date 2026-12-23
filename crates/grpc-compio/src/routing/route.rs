@@ -99,8 +99,10 @@ pub enum Route {
     /// handler never ran and nothing past that message was read, so the
     /// client may still resend the call, whatever the method.
     ///
-    /// A [`SlotAwareChannel`](crate::client::SlotAwareChannel) reads it as
-    /// no key: the call goes on its ordinary connection, and the server
+    /// A [`SlotAwareChannel`](crate::client::SlotAwareChannel) asks its
+    /// router again with the message of a unary or server-streaming call;
+    /// a client- or bidi-streaming call has no message when it opens, so
+    /// it reads that as no key: the call goes to a seed, and the server
     /// routes it by its message.
     ReadMessage,
 }
@@ -145,7 +147,6 @@ impl<'a> RouteRequest<'a> {
 
     /// The same call, with its first request message read (`None`: not
     /// read).
-    #[cfg(feature = "server")]
     pub(crate) fn with_message(mut self, message: Option<FirstMessage<'a>>) -> Self {
         self.message = message;
         self

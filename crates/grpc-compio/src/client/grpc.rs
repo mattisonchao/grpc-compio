@@ -186,6 +186,7 @@ impl<T: GrpcService> Grpc<T> {
                 WriteOptions::new(),
                 &mut BytesMut::new(),
             )?;
+            let request = with_first_request(request, &bytes);
             let stream = self
                 .open(path, request, CallType::Unary, sender, &mut trace)
                 .await?;
@@ -275,6 +276,7 @@ impl<T: GrpcService> Grpc<T> {
                 WriteOptions::new(),
                 &mut BytesMut::new(),
             )?;
+            let request = with_first_request(request, &bytes);
             let stream = self
                 .open(path, request, CallType::ServerStreaming, sender, &mut trace)
                 .await?;
@@ -487,3 +489,8 @@ fn response_streaming<C: Codec>(
         codec.decoder(),
     )
 }
+
+mod first_request;
+
+pub(crate) use self::first_request::FirstRequest;
+use self::first_request::with_first_request;

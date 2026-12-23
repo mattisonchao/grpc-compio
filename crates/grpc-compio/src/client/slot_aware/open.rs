@@ -8,8 +8,9 @@ use http::uri::Authority;
 use super::*;
 use crate::Code;
 use crate::client::channel::{NoWaitForReady, Unsent};
+use crate::client::grpc::FirstRequest;
 use crate::client::owner::channel::shut_down;
-use crate::routing::{Route, RouteRequest};
+use crate::routing::{FirstMessage, Route, RouteRequest};
 
 /// A call's key, in its extensions: what a redirect it follows teaches the
 /// channel about.
@@ -25,7 +26,22 @@ impl SlotAwareChannel {
             .endpoint
             .authority_value()
             .map(Authority::as_str);
-        match router(&RouteRequest::new(authority, path, request.metadata())) {
+        let asked = RouteRequest::new(authority, path, request.metadata());
+        let route = match router(&asked) {
+            // A call made with its one message at hand (unary and
+            // server-streaming calls) shows it to the router, as a server
+            // does.
+            Route::ReadMessage => {
+                let message = request.extensions().get::<FirstRequest>()?;
+                let message = FirstMessage {
+                    bytes: &message.0,
+                    missing: false,
+                };
+                router(&asked.with_message(Some(message)))
+            }
+            route => route,
+        };
+        match route {
             Route::Key(key) => Some(key),
             // The server rejects, reads or runs it where it arrives.
             _ => None,
