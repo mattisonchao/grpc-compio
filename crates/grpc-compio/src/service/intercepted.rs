@@ -11,7 +11,7 @@ use crate::client::{ClientStream, GrpcService};
 #[cfg(feature = "server")]
 use crate::metadata::MetadataMap;
 #[cfg(feature = "server")]
-use crate::server::{Call, NamedService, Service};
+use crate::server::{Call, NamedService, RequestSettings, Service};
 use crate::{Request, Status};
 
 /// A service (server side) or a channel (client side) whose calls go
@@ -112,6 +112,10 @@ impl<S: Service, I: Interceptor> Service for InterceptedService<S, I> {
 
     fn is_idempotent(&self, method: &str) -> bool {
         self.inner.is_idempotent(method)
+    }
+
+    fn request_settings(&self) -> RequestSettings {
+        self.inner.request_settings()
     }
 
     async fn call(&self, mut call: Call) -> Status {

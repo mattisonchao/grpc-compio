@@ -159,6 +159,12 @@ pub(crate) fn generate<S: Service>(service: &S, settings: &Settings<'_>) -> Toke
 
                 #is_idempotent
 
+                fn request_settings(&self) -> grpc_compio::server::RequestSettings {
+                    grpc_compio::server::RequestSettings::new()
+                        .accept_compressed_encodings(self.accept_compression_encodings)
+                        .max_decoding_message_size(self.max_decoding_message_size)
+                }
+
                 async fn call(&self, call: grpc_compio::server::Call) -> grpc_compio::Status {
                     match call.path() {
                         #(#dispatch)*

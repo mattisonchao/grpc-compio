@@ -166,4 +166,8 @@ impl<S: Service> DynService for S {
     fn is_idempotent(&self, method: &str) -> bool {
         Service::is_idempotent(self, method)
     }
+
+    fn request_settings(&self) -> super::RequestSettings {
+        Service::request_settings(self)
+    }
 }

@@ -6,7 +6,7 @@ use std::pin::Pin;
 use std::rc::Rc;
 
 use crate::Status;
-use crate::server::{Call, DynService, NamedService, Service};
+use crate::server::{Call, DynService, NamedService, RequestSettings, Service};
 use crate::service::CallType;
 
 /// Wraps every call a server serves: async code around the call that can
@@ -210,6 +210,10 @@ impl<S: Service, L: Layer> Service for Layered<S, L> {
 
     fn is_idempotent(&self, method: &str) -> bool {
         self.inner.is_idempotent(method)
+    }
+
+    fn request_settings(&self) -> RequestSettings {
+        self.inner.request_settings()
     }
 
     fn call<'a>(&'a self, call: Call) -> impl Future<Output = Status> + 'a {

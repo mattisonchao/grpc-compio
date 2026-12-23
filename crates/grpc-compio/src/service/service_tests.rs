@@ -180,6 +180,10 @@ mod server {
         fn is_idempotent(&self, _: &str) -> bool {
             false
         }
+
+        fn request_settings(&self) -> crate::server::RequestSettings {
+            crate::server::RequestSettings::default()
+        }
     }
 
     /// Passes every call on.

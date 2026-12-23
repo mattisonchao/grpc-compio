@@ -44,6 +44,7 @@ pub(crate) mod redirect;
 mod call_handle;
 #[cfg_attr(not(feature = "http3"), allow(dead_code))]
 pub(crate) mod relay;
+mod request_settings;
 mod requests;
 mod responses;
 mod routes;
@@ -77,6 +78,7 @@ pub use self::http_server::{HttpBody, HttpBodyError, HttpRequestExt, HttpServer,
 pub use self::incoming::{Accepted, ExternalAcceptor, HandOverError};
 pub use self::listener::{Listener, ListenerOptions};
 pub use self::load::LoadShed;
+pub use self::request_settings::RequestSettings;
 pub use self::requests::Requests;
 pub use self::responses::Responses;
 pub use self::routes::{Routes, RoutesBuilder};
@@ -128,6 +130,18 @@ pub trait Service: 'static {
         let _ = method;
         false
     }
+
+    /// How the service reads its request messages: its size limit and the
+    /// encodings it accepts. The server checks a call's first message with
+    /// it when a router reads that message to route the call
+    /// ([`Route::ReadMessage`](crate::routing::Route::ReadMessage)), so
+    /// the call fails there as its handler would fail it. Generated
+    /// services answer with their `max_decoding_message_size` and
+    /// `accept_compressed` options; the default is
+    /// [`RequestSettings::default`], which matches [`Grpc::new`].
+    fn request_settings(&self) -> RequestSettings {
+        RequestSettings::default()
+    }
 }
 
 /// The calls a handle can make on a running call: object-safe, so `Call`
@@ -160,4 +174,5 @@ pub(crate) trait DynService {
     fn call_type(&self, method: &str) -> Option<CallType>;
     #[cfg(feature = "http3")]
     fn is_idempotent(&self, method: &str) -> bool;
+    fn request_settings(&self) -> RequestSettings;
 }
