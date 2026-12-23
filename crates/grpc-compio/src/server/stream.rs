@@ -54,12 +54,7 @@ pub(crate) trait ServerStream: 'static {
         body: Bytes,
         head_only: bool,
     ) -> Result<(), StreamGone> {
-        if head_only || body.is_empty() {
-            return self.send_headers(head, true);
-        }
-        self.send_headers(head, false)?;
-        self.send_data(Chunk::raw(body))?;
-        self.finish_body()
+        send_in_parts(self, head, body, head_only)
     }
 
     /// Ends the response after its data, without trailers: for responses
@@ -112,4 +107,21 @@ pub(crate) trait ServerStream: 'static {
     fn take_read_ahead(&mut self) -> Option<ReadAhead> {
         None
     }
+}
+
+/// Sends a whole response on `stream` as a call's: its head, then `body`
+/// as one data chunk, then the end of the body ([`ServerStream::send_response`]
+/// for streams with nothing better).
+pub(crate) fn send_in_parts<S: ServerStream + ?Sized>(
+    stream: &mut S,
+    head: Response<()>,
+    body: Bytes,
+    head_only: bool,
+) -> Result<(), StreamGone> {
+    if head_only || body.is_empty() {
+        return stream.send_headers(head, true);
+    }
+    stream.send_headers(head, false)?;
+    stream.send_data(Chunk::raw(body))?;
+    stream.finish_body()
 }

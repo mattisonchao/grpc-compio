@@ -8,6 +8,8 @@ use http::{HeaderMap, HeaderValue, Response, StatusCode};
 
 use super::*;
 use crate::Code;
+use crate::routing::SlotId;
+use crate::server::redirect::{Hinted, Primed};
 
 /// What the fake stream saw, in order.
 #[derive(Debug, PartialEq, Eq)]
@@ -26,12 +28,21 @@ enum Sent {
     Released(usize),
     #[cfg_attr(not(compio_sim), allow(dead_code))]
     Reset(u32),
+    /// A whole response, from a stream that takes one whole.
+    Whole {
+        status: StatusCode,
+        owner: Option<String>,
+        body: Bytes,
+        head_only: bool,
+    },
 }
 
 #[derive(Default)]
 struct FakeState {
     request: VecDeque<Result<Bytes, StreamGone>>,
     sent: Vec<Sent>,
+    /// Takes a whole response whole, as HTTP/1 does, instead of in parts.
+    whole: bool,
 }
 
 #[derive(Clone, Default)]
@@ -41,6 +52,13 @@ impl Fake {
     fn with_request(pieces: impl IntoIterator<Item = Result<Bytes, StreamGone>>) -> Self {
         let fake = Fake::default();
         fake.0.borrow_mut().request.extend(pieces);
+        fake
+    }
+
+    /// A fake that takes a whole response whole.
+    fn whole() -> Self {
+        let fake = Fake::default();
+        fake.0.borrow_mut().whole = true;
         fake
     }
 
@@ -105,6 +123,24 @@ impl ServerStream for Fake {
 
     fn finish_body(&mut self) -> Result<(), StreamGone> {
         self.push(Sent::Finished);
+        Ok(())
+    }
+
+    fn send_response(
+        &mut self,
+        head: Response<()>,
+        body: Bytes,
+        head_only: bool,
+    ) -> Result<(), StreamGone> {
+        if !self.0.borrow().whole {
+            return send_in_parts(self, head, body, head_only);
+        }
+        self.push(Sent::Whole {
+            status: head.status(),
+            owner: header(head.headers(), "compio-owner-slot"),
+            body,
+            head_only,
+        });
         Ok(())
     }
 
@@ -576,4 +612,78 @@ fn a_reset_goes_through_with_its_code() {
         assert_eq!(fake.sent(), [Sent::Reset(0x2)]);
         assert!(stream.send_trailers(HeaderMap::new()).is_err());
     }
+}
+
+/// A stream that frames a whole response better than in parts (HTTP/1, by
+/// its length) gets it whole through every wrapper; a translated body still
+/// goes out in parts, through the translator.
+#[test]
+fn wrappers_hand_a_whole_response_on() {
+    fn send(stream: &mut dyn ServerStream) {
+        let mut head = Response::new(());
+        *head.status_mut() = StatusCode::NOT_FOUND;
+        stream
+            .send_response(head, Bytes::from_static(b"no"), false)
+            .unwrap();
+    }
+    let whole = |owner: Option<&str>| {
+        vec![Sent::Whole {
+            status: StatusCode::NOT_FOUND,
+            owner: owner.map(str::to_owned),
+            body: Bytes::from_static(b"no"),
+            head_only: false,
+        }]
+    };
+
+    let fake = Fake::whole();
+    let mut plain = adapted("/x", &fake).expect("passed");
+    send(&mut plain);
+    assert_eq!(fake.sent(), whole(None));
+    // Once ended, nothing more goes out.
+    assert!(plain.send_data(Chunk::raw(Bytes::new())).is_err());
+
+    let fake = Fake::whole();
+    send(&mut Primed {
+        inner: fake.clone(),
+        ahead: None,
+    });
+    assert_eq!(fake.sent(), whole(None));
+
+    let fake = Fake::whole();
+    send(&mut Hinted::new(fake.clone(), Some(SlotId::new(3))));
+    assert_eq!(fake.sent(), whole(Some("3")));
+
+    let fake = Fake::whole();
+    send(&mut adapted("/translate", &fake).expect("translated"));
+    assert!(
+        !fake
+            .sent()
+            .iter()
+            .any(|sent| matches!(sent, Sent::Whole { .. })),
+        "a translated body goes through the translator"
+    );
+}
+
+/// What a router read ahead of the handler reaches the call's engine
+/// through the adapter.
+#[test]
+fn the_adapter_hands_on_what_was_read_ahead() {
+    let primed = Primed {
+        inner: Fake::default(),
+        ahead: Some(ReadAhead {
+            read: vec![Bytes::from_static(b"abc")],
+            released: 0,
+            message: Bytes::new(),
+            encoding: None,
+            missing: true,
+            ended: true,
+            authorized: false,
+        }),
+    };
+    let mut stream = AdaptedStream::plain(primed);
+    assert_eq!(stream.read_ahead().map(ReadAhead::len), Some(3));
+    stream.read_ahead_mut().expect("read ahead").released = 3;
+    let ahead = stream.take_read_ahead().expect("read ahead");
+    assert_eq!(ahead.released, 3);
+    assert!(stream.read_ahead().is_none());
 }

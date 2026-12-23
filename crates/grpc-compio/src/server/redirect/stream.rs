@@ -15,6 +15,14 @@ impl<S> Hinted<S> {
     pub(crate) fn new(inner: S, hint: Option<SlotId>) -> Self {
         Hinted { inner, hint }
     }
+
+    /// Names the owner slot in `head`, if this is the first header block.
+    fn add_hint(&mut self, head: &mut Response<()>) {
+        if let Some(owner) = self.hint.take() {
+            head.headers_mut()
+                .insert(OWNER_SLOT, HeaderValue::from(owner.get()));
+        }
+    }
 }
 
 impl<S: ServerStream> ServerStream for Hinted<S> {
@@ -31,11 +39,18 @@ impl<S: ServerStream> ServerStream for Hinted<S> {
     }
 
     fn send_headers(&mut self, mut head: Response<()>, end: bool) -> Result<(), StreamGone> {
-        if let Some(owner) = self.hint.take() {
-            head.headers_mut()
-                .insert(OWNER_SLOT, HeaderValue::from(owner.get()));
-        }
+        self.add_hint(&mut head);
         self.inner.send_headers(head, end)
+    }
+
+    fn send_response(
+        &mut self,
+        mut head: Response<()>,
+        body: Bytes,
+        head_only: bool,
+    ) -> Result<(), StreamGone> {
+        self.add_hint(&mut head);
+        self.inner.send_response(head, body, head_only)
     }
 
     fn poll_capacity(&mut self, cx: &mut Context<'_>, len: usize) -> Poll<Result<(), StreamGone>> {
@@ -110,6 +125,15 @@ impl ServerStream for Box<dyn ServerStream + Send> {
 
     fn send_trailers(&mut self, trailers: HeaderMap) -> Result<(), StreamGone> {
         (**self).send_trailers(trailers)
+    }
+
+    fn send_response(
+        &mut self,
+        head: Response<()>,
+        body: Bytes,
+        head_only: bool,
+    ) -> Result<(), StreamGone> {
+        (**self).send_response(head, body, head_only)
     }
 
     // coverage: unreachable (`finish_body` is called only by the HTTP adapter, whose calls aren't handed across slots)

@@ -12,9 +12,10 @@ use bytes::{Buf, Bytes};
 use http::header::CONTENT_LENGTH;
 use http::{HeaderMap, HeaderValue, Method, Response, StatusCode};
 
-use super::stream::{ServerStream, StreamGone};
+use super::stream::{ServerStream, StreamGone, send_in_parts};
 use crate::Status;
 use crate::codec::Chunk;
+use crate::server::redirect::ReadAhead;
 
 /// Looks at each request before the server checks it as gRPC, and can turn
 /// a request in another HTTP shape into a gRPC call, or answer it itself.
@@ -327,6 +328,24 @@ impl<S: ServerStream> ServerStream for AdaptedStream<S> {
         }
     }
 
+    fn send_response(
+        &mut self,
+        head: Response<()>,
+        body: Bytes,
+        head_only: bool,
+    ) -> Result<(), StreamGone> {
+        if self.done {
+            return Err(StreamGone);
+        }
+        if self.translator.is_some() {
+            // Translated bodies go out piece by piece, as a call's do.
+            return send_in_parts(self, head, body, head_only);
+        }
+        self.head_sent = true;
+        self.done = true;
+        self.inner.send_response(head, body, head_only)
+    }
+
     fn finish_body(&mut self) -> Result<(), StreamGone> {
         self.done = true;
         self.inner.finish_body()
@@ -348,6 +367,18 @@ impl<S: ServerStream> ServerStream for AdaptedStream<S> {
             Some(_) => 0,
             None => self.inner.receive_window(),
         }
+    }
+
+    fn read_ahead(&self) -> Option<&ReadAhead> {
+        self.inner.read_ahead()
+    }
+
+    fn read_ahead_mut(&mut self) -> Option<&mut ReadAhead> {
+        self.inner.read_ahead_mut()
+    }
+
+    fn take_read_ahead(&mut self) -> Option<ReadAhead> {
+        self.inner.take_read_ahead()
     }
 }
 

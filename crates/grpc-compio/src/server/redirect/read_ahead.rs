@@ -323,6 +323,15 @@ impl<S: ServerStream> ServerStream for Primed<S> {
         self.inner.send_trailers(trailers)
     }
 
+    fn send_response(
+        &mut self,
+        head: Response<()>,
+        body: Bytes,
+        head_only: bool,
+    ) -> Result<(), StreamGone> {
+        self.inner.send_response(head, body, head_only)
+    }
+
     // coverage: unreachable (`finish_body` is called only by the HTTP adapter, which a primed stream wraps, never the other way round)
     fn finish_body(&mut self) -> Result<(), StreamGone> {
         self.inner.finish_body()
