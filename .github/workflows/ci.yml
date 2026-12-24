@@ -129,6 +129,10 @@ jobs:
       - run: just lint-default
       # TLS, mutual TLS, compression and HTTP/3 have code behind features.
       - run: just lint
+      # The fuzz targets, built as `cargo fuzz` builds them (`--cfg fuzzing`),
+      # so a change to what they reach fails here, not in the nightly (#243).
+      - name: fuzz targets build
+        run: RUSTFLAGS="--cfg fuzzing" cargo check --manifest-path fuzz/Cargo.toml --bins
 
   docs:
     name: docs
