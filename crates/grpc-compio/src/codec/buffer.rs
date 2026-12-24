@@ -4,12 +4,14 @@ use bytes::{Buf, BufMut, Bytes, BytesMut};
 /// The bytes of one received message, handed to a [`Decoder`].
 ///
 /// It reads as a [`Buf`] that ends where the message ends, even if more
-/// data follows in the connection's buffer.
+/// data follows in the buffer it reads from. It reads the message where
+/// it is: [`Buf::copy_to_bytes`] gives a slice of the received bytes, not
+/// a copy, so a decoder that keeps `bytes` fields as [`Bytes`] shares them.
 ///
 /// [`Decoder`]: super::Decoder
 #[derive(Debug)]
 pub struct DecodeBuf<'a> {
-    source: &'a mut BytesMut,
+    source: &'a mut Bytes,
     left: usize,
 }
 
@@ -26,7 +28,7 @@ pub struct EncodeBuf<'a> {
 impl<'a> DecodeBuf<'a> {
     /// Exposes the first `len` bytes of `source`. Bytes the decoder reads
     /// are removed from `source`.
-    pub(crate) fn new(source: &'a mut BytesMut, len: usize) -> Self {
+    pub(crate) fn new(source: &'a mut Bytes, len: usize) -> Self {
         debug_assert!(len <= source.len(), "message is longer than its buffer");
         DecodeBuf { source, left: len }
     }
@@ -63,7 +65,7 @@ impl Buf for DecodeBuf<'_> {
     fn copy_to_bytes(&mut self, len: usize) -> Bytes {
         self.check(len);
         self.left -= len;
-        self.source.split_to(len).freeze()
+        self.source.split_to(len)
     }
 }
 
