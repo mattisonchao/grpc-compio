@@ -1,13 +1,19 @@
 //! The channels one server, on one slot, forwards calls on: one per target
-//! server, and, per slot a target names, one steered to that slot.
+//! server, and, per slot a target names, one steered to that slot. A target
+//! with no call for [`FORWARD_IDLE`] is dropped, its channels shut down, so
+//! targets that come and go (servers restarted on new addresses) don't pile
+//! up (#247).
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
+use std::rc::Rc;
+use std::time::{Duration, Instant};
 
 use http::uri::{Authority, Scheme};
 
 use crate::client::{Channel, Endpoint, STEERED_IDLE, SteerTo};
 use crate::routing::{RemoteTarget, SlotId};
+use crate::rt;
 
 /// Makes the endpoint a server forwards calls to the target at an address
 /// on (`Server::forward_endpoint`).
@@ -17,12 +23,18 @@ pub(crate) type EndpointFn = dyn Fn(&Authority) -> Endpoint;
 /// others take the target's ordinary channel.
 const MAX_STEERED_SLOTS: usize = 64;
 
+/// How long a target with no call in flight keeps its channels.
+pub(crate) const FORWARD_IDLE: Duration = Duration::from_secs(300);
+
 /// The forwarding channels of one server on one slot, by target address.
 /// Each opens its connection on the first call and closes it when idle, as
 /// any channel does; dropped, the pool shuts them all down.
-#[derive(Default)]
 pub(crate) struct Pool {
     targets: RefCell<HashMap<Authority, Target>>,
+    /// How long a target with no call in flight is kept.
+    idle: Duration,
+    /// When the pool next looks for idle targets.
+    next_sweep: Cell<Option<Instant>>,
 }
 
 /// One target server's channels.
@@ -31,6 +43,14 @@ struct Target {
     scheme: Scheme,
     base: Channel,
     steered: HashMap<SlotId, Steered>,
+    /// Its calls in flight, and when the last one ended.
+    usage: Rc<Usage>,
+}
+
+#[derive(Debug)]
+struct Usage {
+    in_flight: Cell<usize>,
+    last: Cell<Instant>,
 }
 
 struct Steered {
@@ -43,23 +63,82 @@ struct Steered {
 pub(crate) struct Channels {
     pub(crate) scheme: Scheme,
     pub(crate) channel: Channel,
+    /// Keeps the target, and its channels, while the call is in flight.
+    pub(crate) held: Held,
+}
+
+/// One call in flight to a target; dropped as the call ends.
+#[derive(Debug)]
+pub(crate) struct Held(Rc<Usage>);
+
+impl Drop for Held {
+    fn drop(&mut self) {
+        self.0.in_flight.set(self.0.in_flight.get() - 1);
+        self.0.last.set(rt::now());
+    }
+}
+
+impl Default for Pool {
+    fn default() -> Self {
+        Pool::with_idle(FORWARD_IDLE)
+    }
 }
 
 impl Pool {
+    /// A pool that drops a target after `idle` with no call in flight.
+    pub(crate) fn with_idle(idle: Duration) -> Self {
+        Pool {
+            targets: RefCell::default(),
+            idle,
+            next_sweep: Cell::new(None),
+        }
+    }
+
     /// The channel for a call to `target`: the one steered to the slot it
     /// names, when that is ready, else its ordinary one. The target's
     /// channels are made with `endpoint` (or plain `http://` to its address)
     /// the first time.
     pub(crate) fn channel(&self, target: &RemoteTarget, endpoint: Option<&EndpointFn>) -> Channels {
+        let now = rt::now();
+        self.sweep(now);
         let mut targets = self.targets.borrow_mut();
         let addr = target.addr();
         let known = targets
             .entry(addr.clone())
             .or_insert_with(|| Target::new(addr, endpoint));
         let steered = target.slot().and_then(|slot| known.steered(slot));
+        let usage = &known.usage;
+        usage.in_flight.set(usage.in_flight.get() + 1);
+        usage.last.set(now);
         Channels {
             scheme: known.scheme.clone(),
             channel: steered.unwrap_or_else(|| known.base.clone()),
+            held: Held(usage.clone()),
+        }
+    }
+
+    /// Drops the targets with no call in flight for the idle period, at
+    /// most once a quarter of that period: a target that got a call within
+    /// it, or has one in flight, stays.
+    fn sweep(&self, now: Instant) {
+        if self.next_sweep.get().is_some_and(|at| now < at) {
+            return;
+        }
+        self.next_sweep.set(Some(now + self.idle / 4));
+        let mut gone = Vec::new();
+        self.targets.borrow_mut().retain(|_, target| {
+            let usage = &target.usage;
+            let keep = usage.in_flight.get() > 0 || now < usage.last.get() + self.idle;
+            if !keep {
+                gone.push(target.channels());
+            }
+            keep
+        });
+        // Shut down outside the borrow of the targets.
+        for channels in gone {
+            for channel in channels {
+                channel.shutdown();
+            }
         }
     }
 }
@@ -67,9 +146,8 @@ impl Pool {
 impl Drop for Pool {
     fn drop(&mut self) {
         for target in self.targets.get_mut().values() {
-            target.base.shutdown();
-            for steered in target.steered.values() {
-                steered.channel.shutdown();
+            for channel in target.channels() {
+                channel.shutdown();
             }
         }
     }
@@ -89,7 +167,17 @@ impl Target {
             scheme: endpoint.call_scheme(),
             endpoint,
             steered: HashMap::new(),
+            usage: Rc::new(Usage {
+                in_flight: Cell::new(0),
+                last: Cell::new(rt::now()),
+            }),
         }
+    }
+
+    /// Its channels, the ordinary one first.
+    fn channels(&self) -> Vec<Channel> {
+        let steered = self.steered.values().map(|s| s.channel.clone());
+        std::iter::once(self.base.clone()).chain(steered).collect()
     }
 
     /// The channel steered to `slot`, when it is ready and reaches that
