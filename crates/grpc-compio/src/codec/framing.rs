@@ -93,7 +93,9 @@ where
     D: Decoder<Error = Status>,
 {
     let len = message.len();
-    let mut buf = BytesMut::from(message);
+    // Read in place: a message that came in one piece shares the
+    // connection's buffer, and copying it out would cost a copy per message.
+    let mut buf = message;
     match decoder.decode(&mut DecodeBuf::new(&mut buf, len))? {
         Some(item) => Ok(item),
         None => Err(Status::internal("the decoder gave no item for a message")),
