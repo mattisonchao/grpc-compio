@@ -317,7 +317,7 @@ where
                     }
                 }
                 Poll::Ready(Some(Err(error))) => {
-                    tracing::debug!(reason = %error, "connection closed");
+                    crate::server::ended::h2(peer.info.remote, &error);
                     state.handle(conn::Event::Ended, now, &mut actions);
                     return Poll::Ready(());
                 }

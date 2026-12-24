@@ -20,6 +20,7 @@ mod call;
 mod commands;
 mod conn;
 mod driver;
+mod ended;
 pub(crate) mod gate;
 mod grpc;
 pub(crate) mod head;

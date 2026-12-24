@@ -9,7 +9,8 @@ use tracing::field::{Field, Visit};
 use tracing::span::{Attributes, Id, Record};
 use tracing::{Event, Metadata, Subscriber};
 
-/// Every event, each as its fields (`name=value`, the message first).
+/// Every event, each as its level (`level=WARN`), then its fields
+/// (`name=value`, the message first).
 #[derive(Default, Clone)]
 pub struct Events(Arc<Mutex<Vec<String>>>);
 
@@ -24,6 +25,17 @@ impl Events {
         self.lines()
             .iter()
             .any(|event| parts.iter().all(|part| event.contains(part)))
+    }
+
+    /// Waits, up to 10 s, until one event has all of `parts`: what a
+    /// connection logs as it ends may come after the client sees it end.
+    pub async fn until_logged(&self, parts: &[&str]) {
+        for _ in 0..1000 {
+            if self.logged(parts) {
+                return;
+            }
+            grpc_compio::rt::sleep(std::time::Duration::from_millis(10)).await;
+        }
     }
 }
 
@@ -62,7 +74,7 @@ impl Subscriber for Events {
     fn record_follows_from(&self, _: &Id, _: &Id) {}
 
     fn event(&self, event: &Event<'_>) {
-        let mut line = Line::default();
+        let mut line = Line(format!("level={}", event.metadata().level()));
         event.record(&mut line);
         self.0
             .lock()
@@ -78,6 +90,10 @@ impl Subscriber for Events {
 /// Whether `capture` sees the events of a test body under `rt::test`.
 /// compio-sim runs the body on threads of its own, which the capture,
 /// a thread's default, doesn't cover.
+#[allow(
+    dead_code,
+    reason = "not every test binary that includes this module reads it"
+)]
 pub const RUNTIME_EVENTS: bool = !cfg!(compio_sim);
 
 /// Runs `f` with a subscriber that takes every event at every level, so

@@ -707,3 +707,65 @@ fn a_handshake_that_never_finishes_times_out() {
         events.lines()
     );
 }
+
+/// RFC 9114 §6.2.1: a control stream must start with SETTINGS. A client
+/// whose control stream starts with DATA breaks the protocol, and the
+/// server closes the connection with an error code, which it logs as a
+/// warning naming the client (#244).
+#[test]
+fn a_protocol_error_that_ends_a_connection_is_a_warning() {
+    let pki = Arc::new(certs::Pki::new());
+    let ((), events) = crate::events::capture(|events| {
+        let events = events.clone();
+        rt::test(move || {
+            let pki = pki.clone();
+            let events = events.clone();
+            async move {
+                let server = Server::builder().tls_config(pki.server()).unwrap();
+                let server = start(Svc::default(), server).await;
+                let client =
+                    compio::quic::ClientBuilder::new_with_rustls_client_config(pki.rustls_client())
+                        .with_alpn_protocols(&["h3"])
+                        .bind("127.0.0.1:0")
+                        .await
+                        .unwrap();
+                let conn = client
+                    .connect(server.addr, "localhost", None)
+                    .unwrap()
+                    .await
+                    .unwrap();
+                // Stream type 0 (control), then an empty DATA frame.
+                let mut control = conn.open_uni().unwrap();
+                let frame = Bytes::from_static(&[0x00, 0x00, 0x00]);
+                control.write_all_chunks(&mut [frame]).await.unwrap();
+                let closed = conn.closed().await;
+                assert!(
+                    matches!(closed, compio::quic::ConnectionError::ApplicationClosed(_)),
+                    "{closed:?}"
+                );
+                drop(control);
+                drop(client);
+                if crate::events::RUNTIME_EVENTS {
+                    events.until_logged(&["level=WARN"]).await;
+                }
+                server.shutdown().await;
+            }
+        });
+    });
+    if !crate::events::RUNTIME_EVENTS {
+        return;
+    }
+    let lines = events.lines();
+    let warnings: Vec<_> = lines
+        .iter()
+        .filter(|l| l.starts_with("level=WARN"))
+        .collect();
+    assert_eq!(warnings.len(), 1, "{lines:?}");
+    for part in [
+        "peer=127.0.0.1:",
+        "HTTP/3 connection closed for an error",
+        "code=H3_",
+    ] {
+        assert!(warnings[0].contains(part), "{part} in {warnings:?}");
+    }
+}
