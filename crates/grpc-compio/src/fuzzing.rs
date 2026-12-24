@@ -113,3 +113,34 @@ impl Steering {
         (taken, steered)
     }
 }
+
+/// The message deframer of one call's stream.
+#[derive(Debug)]
+pub struct MessageDeframer(crate::codec::MessageDeframer);
+
+impl MessageDeframer {
+    /// A deframer that takes messages of at most `max_len` bytes.
+    pub fn new(max_len: usize) -> Self {
+        MessageDeframer(crate::codec::MessageDeframer::new(max_len))
+    }
+
+    /// The encoding of compressed messages; `None` refuses them.
+    pub fn set_encoding(&mut self, encoding: Option<crate::codec::CompressionEncoding>) {
+        self.0.set_encoding(encoding);
+    }
+
+    /// Adds bytes that arrived.
+    pub fn push(&mut self, bytes: bytes::Bytes) {
+        self.0.push(bytes);
+    }
+
+    /// The next message once all of it is here, `None` before.
+    pub fn take_message(&mut self) -> Result<Option<bytes::Bytes>, crate::Status> {
+        self.0.take_message()
+    }
+
+    /// The bytes that arrived and were not taken.
+    pub fn buffered(&self) -> usize {
+        self.0.buffered()
+    }
+}
