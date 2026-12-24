@@ -1,12 +1,12 @@
 # Benchmark results
 
-Written by `benches/run.sh` on 2026-12-23 09:37 UTC, commit `ad9875b9`.
+Written by `benches/run.sh` on 2026-12-24 09:26 UTC, commit `d3ecbaca`.
 
-- CPUs: 4 (AuthenticAMD AMD EPYC 9V45 96-Core Processor), x86_64
+- CPUs: 4 (AuthenticAMD AMD EPYC 9V74 80-Core Processor), x86_64
 - Kernel: Linux 7.0.0-1024-azure
 - Memory: 15.6 GiB
 - Rust: rustc 1.100.1 (20ddd0171 2026-11-25)
-- Load average when the run ended: 3.14 2.42 1.12
+- Load average when the run ended: 3.18 2.67 1.27
 - Server and client on the same machine over loopback, 2 cores each:
   grpc-compio with one compio runtime and `SO_REUSEPORT` listener per slot,
   tonic 0.14 on a tokio multi-thread runtime with 2 workers.
@@ -20,97 +20,97 @@ Written by `benches/run.sh` on 2026-12-23 09:37 UTC, commit `ad9875b9`.
 
 | RPC | Size (B) | Concurrency | grpc-compio QPS | tonic QPS | grpc-compio / tonic |
 |---|--:|--:|--:|--:|--:|
-| unary | 0 | 1 | 17538 | 17472 | 1.00 |
-| unary | 0 | 16 | 100478 | 118059 | 0.85 |
-| unary | 0 | 256 | 130240 | 141764 | 0.92 |
-| unary | 1024 | 1 | 14534 | 14143 | 1.03 |
-| unary | 1024 | 16 | 62322 | 83141 | 0.75 |
-| unary | 1024 | 256 | 48604 | 100480 | 0.48 |
-| unary | 65536 | 1 | 6362 | 5848 | 1.09 |
-| unary | 65536 | 16 | 10244 | 21196 | 0.48 |
-| unary | 65536 | 256 | 8614 | 20629 | 0.42 |
-| server-stream | 0 | 1 | 7664440 | 10587274 | 0.72 |
-| server-stream | 0 | 16 | 13841022 | 20997008 | 0.66 |
-| server-stream | 0 | 256 | 13876682 | 21680173 | 0.64 |
-| server-stream | 1024 | 1 | 1592564 | 1131920 | 1.41 |
-| server-stream | 1024 | 16 | 1938551 | 1892513 | 1.02 |
-| server-stream | 1024 | 256 | 963852 | 1761960 | 0.55 |
-| server-stream | 65536 | 1 | 28400 | 24194 | 1.17 |
-| server-stream | 65536 | 16 | 19824 | 40450 | 0.49 |
-| server-stream | 65536 | 256 | 32495 | 36238 | 0.90 |
-| ping-pong | 0 | 1 | 29282 | 26236 | 1.12 |
-| ping-pong | 0 | 16 | 307952 | 226846 | 1.36 |
-| ping-pong | 0 | 256 | 944896 | 619613 | 1.52 |
-| ping-pong | 1024 | 1 | 28245 | 26793 | 1.05 |
-| ping-pong | 1024 | 16 | 96436 | 193598 | 0.50 |
-| ping-pong | 1024 | 256 | 80330 | 206136 | 0.39 |
-| ping-pong | 65536 | 1 | 6272 | 9226 | 0.68 |
-| ping-pong | 65536 | 16 | 8920 | 29607 | 0.30 |
-| ping-pong | 65536 | 256 | 14200 | 25105 | 0.57 |
+| unary | 0 | 1 | 10991 | 11582 | 0.95 |
+| unary | 0 | 16 | 62212 | 79914 | 0.78 |
+| unary | 0 | 256 | 125355 | 112948 | 1.11 |
+| unary | 1024 | 1 | 9044 | 10004 | 0.90 |
+| unary | 1024 | 16 | 55916 | 61723 | 0.91 |
+| unary | 1024 | 256 | 54795 | 78798 | 0.70 |
+| unary | 65536 | 1 | 4853 | 4772 | 1.02 |
+| unary | 65536 | 16 | 7848 | 15967 | 0.49 |
+| unary | 65536 | 256 | 7936 | 17660 | 0.45 |
+| server-stream | 0 | 1 | 6481068 | 9472502 | 0.68 |
+| server-stream | 0 | 16 | 11398207 | 18427442 | 0.62 |
+| server-stream | 0 | 256 | 9953348 | 18373928 | 0.54 |
+| server-stream | 1024 | 1 | 1047772 | 965256 | 1.09 |
+| server-stream | 1024 | 16 | 1718762 | 1672369 | 1.03 |
+| server-stream | 1024 | 256 | 898642 | 1551050 | 0.58 |
+| server-stream | 65536 | 1 | 22029 | 19934 | 1.11 |
+| server-stream | 65536 | 16 | 25092 | 33136 | 0.76 |
+| server-stream | 65536 | 256 | 14492 | 29897 | 0.48 |
+| ping-pong | 0 | 1 | 23358 | 22257 | 1.05 |
+| ping-pong | 0 | 16 | 226604 | 183416 | 1.24 |
+| ping-pong | 0 | 256 | 705566 | 532638 | 1.32 |
+| ping-pong | 1024 | 1 | 20202 | 21396 | 0.94 |
+| ping-pong | 1024 | 16 | 118334 | 149348 | 0.79 |
+| ping-pong | 1024 | 256 | 73800 | 173204 | 0.43 |
+| ping-pong | 65536 | 1 | 4821 | 7366 | 0.65 |
+| ping-pong | 65536 | 16 | 8052 | 24280 | 0.33 |
+| ping-pong | 65536 | 256 | 12323 | 20824 | 0.59 |
 
 ## Latency and server memory
 
 | RPC | Size (B) | Concurrency | Framework | QPS | p50 µs | p99 µs | p999 µs | Errors | Server peak RSS (MiB) | Note |
 |---|--:|--:|---|--:|--:|--:|--:|--:|--:|---|
-| unary | 0 | 1 | grpc-compio | 17538 | 51.8 | 97.7 | 772.6 | 0 | 11 |  |
-| unary | 0 | 1 | tonic | 17472 | 50.8 | 196.2 | 865.3 | 0 | 4 |  |
-| unary | 0 | 16 | grpc-compio | 100478 | 157.3 | 306.4 | 1894.4 | 0 | 11 |  |
-| unary | 0 | 16 | tonic | 118059 | 129.7 | 270.3 | 683.5 | 0 | 5 |  |
-| unary | 0 | 256 | grpc-compio | 130240 | 1856.5 | 3983.4 | 5074.9 | 0 | 13 |  |
-| unary | 0 | 256 | tonic | 141764 | 1732.6 | 3557.4 | 6209.5 | 0 | 7 |  |
-| unary | 1024 | 1 | grpc-compio | 14534 | 65.4 | 117.6 | 1660.9 | 0 | 10 |  |
-| unary | 1024 | 1 | tonic | 14143 | 65.9 | 118.3 | 1443.8 | 0 | 4 |  |
-| unary | 1024 | 16 | grpc-compio | 62322 | 238.3 | 415.7 | 1404.9 | 0 | 11 |  |
-| unary | 1024 | 16 | tonic | 83141 | 192.1 | 298.0 | 453.9 | 0 | 5 |  |
-| unary | 1024 | 256 | grpc-compio | 48604 | 5242.9 | 9470.0 | 14581.8 | 0 | 14 |  |
-| unary | 1024 | 256 | tonic | 100480 | 2453.5 | 5333.0 | 7888.9 | 0 | 8 |  |
-| unary | 65536 | 1 | grpc-compio | 6362 | 145.2 | 204.7 | 1022.5 | 0 | 11 |  |
-| unary | 65536 | 1 | tonic | 5848 | 154.5 | 359.4 | 1623.0 | 0 | 4 |  |
-| unary | 65536 | 16 | grpc-compio | 10244 | 1520.6 | 3270.7 | 6840.3 | 0 | 12 |  |
-| unary | 65536 | 16 | tonic | 21196 | 717.8 | 1651.7 | 3037.2 | 0 | 6 |  |
-| unary | 65536 | 256 | grpc-compio | 8614 | 28983.3 | 47251.5 | 48988.2 | 0 | 31 |  |
-| unary | 65536 | 256 | tonic | 20629 | 11894.8 | 20086.8 | 24887.3 | 0 | 15 |  |
-| server-stream | 0 | 1 | grpc-compio | 7664440 | 0.1 | 0.1 | 0.2 | 0 | 11 |  |
-| server-stream | 0 | 1 | tonic | 10587274 | 0.1 | 0.1 | 0.1 | 0 | 6 |  |
-| server-stream | 0 | 16 | grpc-compio | 13841022 | 0.1 | 0.1 | 0.2 | 0 | 23 |  |
-| server-stream | 0 | 16 | tonic | 20997008 | 0.1 | 0.1 | 0.1 | 0 | 13 |  |
-| server-stream | 0 | 256 | grpc-compio | 13876682 | 0.1 | 0.1 | 0.2 | 0 | 79 |  |
-| server-stream | 0 | 256 | tonic | 21680173 | 0.1 | 0.1 | 0.1 | 0 | 43 |  |
-| server-stream | 1024 | 1 | grpc-compio | 1592564 | 0.2 | 9.2 | 14.1 | 0 | 11 |  |
-| server-stream | 1024 | 1 | tonic | 1131920 | 0.1 | 19.4 | 50.4 | 0 | 6 |  |
-| server-stream | 1024 | 16 | grpc-compio | 1938551 | 0.2 | 142.3 | 253.6 | 0 | 23 |  |
-| server-stream | 1024 | 16 | tonic | 1892513 | 0.1 | 105.5 | 557.1 | 0 | 22 |  |
-| server-stream | 1024 | 256 | grpc-compio | 963852 | 0.2 | 5931.0 | 7655.4 | 0 | 82 |  |
-| server-stream | 1024 | 256 | tonic | 1761960 | 0.1 | 1920.0 | 4218.9 | 0 | 61 |  |
-| server-stream | 65536 | 1 | grpc-compio | 28400 | 30.2 | 77.0 | 119.7 | 0 | 10 |  |
-| server-stream | 65536 | 1 | tonic | 24194 | 36.6 | 120.3 | 237.4 | 0 | 6 |  |
-| server-stream | 65536 | 16 | grpc-compio | 19824 | 751.6 | 1053.7 | 1264.6 | 0 | 22 |  |
-| server-stream | 65536 | 16 | tonic | 40450 | 263.4 | 2498.6 | 4472.8 | 0 | 17 |  |
-| server-stream | 65536 | 256 | grpc-compio | 32495 | 7876.6 | 12476.4 | 15253.5 | 0 | 103 |  |
-| server-stream | 65536 | 256 | tonic | 36238 | 6860.8 | 11927.6 | 14352.4 | 0 | 83 |  |
-| ping-pong | 0 | 1 | grpc-compio | 29282 | 33.6 | 48.2 | 60.4 | 0 | 11 |  |
-| ping-pong | 0 | 1 | tonic | 26236 | 35.6 | 57.3 | 371.7 | 0 | 4 |  |
-| ping-pong | 0 | 16 | grpc-compio | 307952 | 49.0 | 75.0 | 101.2 | 0 | 10 |  |
-| ping-pong | 0 | 16 | tonic | 226846 | 70.9 | 114.9 | 179.1 | 0 | 5 |  |
-| ping-pong | 0 | 256 | grpc-compio | 944896 | 262.9 | 361.5 | 449.8 | 0 | 16 |  |
-| ping-pong | 0 | 256 | tonic | 619613 | 395.3 | 857.6 | 1328.1 | 0 | 9 |  |
-| ping-pong | 1024 | 1 | grpc-compio | 28245 | 34.4 | 50.7 | 79.4 | 0 | 10 |  |
-| ping-pong | 1024 | 1 | tonic | 26793 | 36.6 | 50.9 | 75.0 | 0 | 4 |  |
-| ping-pong | 1024 | 16 | grpc-compio | 96436 | 163.8 | 216.7 | 246.1 | 0 | 10 |  |
-| ping-pong | 1024 | 16 | tonic | 193598 | 85.6 | 136.6 | 234.9 | 0 | 5 |  |
-| ping-pong | 1024 | 256 | grpc-compio | 80330 | 3035.1 | 4235.3 | 10461.2 | 0 | 16 |  |
-| ping-pong | 1024 | 256 | tonic | 206136 | 1208.3 | 1957.9 | 3704.8 | 0 | 9 |  |
-| ping-pong | 65536 | 1 | grpc-compio | 6272 | 142.7 | 458.2 | 808.4 | 0 | 10 |  |
-| ping-pong | 65536 | 1 | tonic | 9226 | 105.9 | 149.4 | 544.3 | 0 | 5 |  |
-| ping-pong | 65536 | 16 | grpc-compio | 8920 | 1675.3 | 4571.1 | 5316.6 | 0 | 13 |  |
-| ping-pong | 65536 | 16 | tonic | 29607 | 536.6 | 1069.1 | 1860.6 | 0 | 8 |  |
-| ping-pong | 65536 | 256 | grpc-compio | 14200 | 18120.7 | 19513.3 | 21692.4 | 0 | 46 |  |
-| ping-pong | 65536 | 256 | tonic | 25105 | 9764.9 | 15851.5 | 19087.4 | 0 | 57 |  |
+| unary | 0 | 1 | grpc-compio | 10991 | 82.5 | 149.6 | 166.8 | 0 | 13 |  |
+| unary | 0 | 1 | tonic | 11582 | 84.9 | 118.5 | 141.2 | 0 | 4 |  |
+| unary | 0 | 16 | grpc-compio | 62212 | 238.1 | 329.5 | 379.4 | 0 | 13 |  |
+| unary | 0 | 16 | tonic | 79914 | 192.3 | 345.1 | 540.7 | 0 | 5 |  |
+| unary | 0 | 256 | grpc-compio | 125355 | 1902.6 | 3061.8 | 3620.9 | 0 | 17 |  |
+| unary | 0 | 256 | tonic | 112948 | 2215.9 | 3907.6 | 4694.0 | 0 | 8 |  |
+| unary | 1024 | 1 | grpc-compio | 9044 | 93.2 | 165.4 | 177.2 | 0 | 13 |  |
+| unary | 1024 | 1 | tonic | 10004 | 100.4 | 130.7 | 145.5 | 0 | 4 |  |
+| unary | 1024 | 16 | grpc-compio | 55916 | 279.0 | 397.8 | 544.3 | 0 | 13 |  |
+| unary | 1024 | 16 | tonic | 61723 | 256.9 | 407.3 | 662.5 | 0 | 5 |  |
+| unary | 1024 | 256 | grpc-compio | 54795 | 4456.4 | 8478.7 | 12165.1 | 0 | 17 |  |
+| unary | 1024 | 256 | tonic | 78798 | 3184.6 | 5316.6 | 6639.6 | 0 | 8 |  |
+| unary | 65536 | 1 | grpc-compio | 4853 | 190.5 | 283.4 | 325.6 | 0 | 13 |  |
+| unary | 65536 | 1 | tonic | 4772 | 204.9 | 255.7 | 290.8 | 0 | 4 |  |
+| unary | 65536 | 16 | grpc-compio | 7848 | 2013.2 | 2431.0 | 2654.2 | 0 | 15 |  |
+| unary | 65536 | 16 | tonic | 15967 | 971.3 | 1986.6 | 2891.8 | 0 | 6 |  |
+| unary | 65536 | 256 | grpc-compio | 7936 | 34766.8 | 49250.3 | 50757.6 | 0 | 34 |  |
+| unary | 65536 | 256 | tonic | 17660 | 13926.4 | 22757.4 | 26787.8 | 0 | 15 |  |
+| server-stream | 0 | 1 | grpc-compio | 6481068 | 0.1 | 0.1 | 0.2 | 0 | 13 |  |
+| server-stream | 0 | 1 | tonic | 9472502 | 0.1 | 0.1 | 0.2 | 0 | 5 |  |
+| server-stream | 0 | 16 | grpc-compio | 11398207 | 0.1 | 0.2 | 0.2 | 0 | 26 |  |
+| server-stream | 0 | 16 | tonic | 18427442 | 0.1 | 0.1 | 0.1 | 0 | 14 |  |
+| server-stream | 0 | 256 | grpc-compio | 9953348 | 0.1 | 0.2 | 0.2 | 0 | 81 |  |
+| server-stream | 0 | 256 | tonic | 18373928 | 0.1 | 0.1 | 0.1 | 0 | 42 |  |
+| server-stream | 1024 | 1 | grpc-compio | 1047772 | 0.2 | 13.8 | 20.3 | 0 | 14 |  |
+| server-stream | 1024 | 1 | tonic | 965256 | 0.1 | 23.6 | 54.7 | 0 | 6 |  |
+| server-stream | 1024 | 16 | grpc-compio | 1718762 | 0.3 | 171.4 | 222.7 | 0 | 26 |  |
+| server-stream | 1024 | 16 | tonic | 1672369 | 0.2 | 136.1 | 601.6 | 0 | 21 |  |
+| server-stream | 1024 | 256 | grpc-compio | 898642 | 0.3 | 6455.3 | 8986.6 | 0 | 84 |  |
+| server-stream | 1024 | 256 | tonic | 1551050 | 0.2 | 2103.3 | 3967.0 | 0 | 59 |  |
+| server-stream | 65536 | 1 | grpc-compio | 22029 | 40.9 | 92.9 | 115.5 | 0 | 13 |  |
+| server-stream | 65536 | 1 | tonic | 19934 | 43.0 | 222.8 | 262.7 | 0 | 6 |  |
+| server-stream | 65536 | 16 | grpc-compio | 25092 | 625.2 | 923.6 | 1599.5 | 0 | 24 |  |
+| server-stream | 65536 | 16 | tonic | 33136 | 337.4 | 2881.5 | 3741.7 | 0 | 17 |  |
+| server-stream | 65536 | 256 | grpc-compio | 14492 | 16375.8 | 24526.8 | 29769.7 | 0 | 105 |  |
+| server-stream | 65536 | 256 | tonic | 29897 | 8359.9 | 14139.4 | 16908.3 | 0 | 81 |  |
+| ping-pong | 0 | 1 | grpc-compio | 23358 | 37.7 | 67.6 | 79.9 | 0 | 12 |  |
+| ping-pong | 0 | 1 | tonic | 22257 | 43.4 | 69.2 | 87.7 | 0 | 4 |  |
+| ping-pong | 0 | 16 | grpc-compio | 226604 | 67.6 | 99.5 | 118.1 | 0 | 13 |  |
+| ping-pong | 0 | 16 | tonic | 183416 | 87.6 | 140.5 | 217.1 | 0 | 5 |  |
+| ping-pong | 0 | 256 | grpc-compio | 705566 | 345.3 | 481.8 | 686.1 | 0 | 17 |  |
+| ping-pong | 0 | 256 | tonic | 532638 | 455.7 | 999.9 | 1522.7 | 0 | 9 |  |
+| ping-pong | 1024 | 1 | grpc-compio | 20202 | 53.5 | 80.3 | 153.3 | 0 | 12 |  |
+| ping-pong | 1024 | 1 | tonic | 21396 | 45.4 | 68.2 | 112.6 | 0 | 4 |  |
+| ping-pong | 1024 | 16 | grpc-compio | 118334 | 130.4 | 197.4 | 503.6 | 0 | 14 |  |
+| ping-pong | 1024 | 16 | tonic | 149348 | 109.1 | 242.4 | 525.8 | 0 | 5 |  |
+| ping-pong | 1024 | 256 | grpc-compio | 73800 | 3065.9 | 5799.9 | 5910.5 | 0 | 19 |  |
+| ping-pong | 1024 | 256 | tonic | 173204 | 1407.0 | 2789.4 | 4268.0 | 0 | 10 |  |
+| ping-pong | 65536 | 1 | grpc-compio | 4821 | 187.9 | 265.2 | 280.3 | 0 | 13 |  |
+| ping-pong | 65536 | 1 | tonic | 7366 | 131.5 | 177.2 | 208.6 | 0 | 4 |  |
+| ping-pong | 65536 | 16 | grpc-compio | 8052 | 2014.2 | 2383.9 | 2918.4 | 0 | 15 |  |
+| ping-pong | 65536 | 16 | tonic | 24280 | 667.1 | 1103.9 | 1673.2 | 0 | 8 |  |
+| ping-pong | 65536 | 256 | grpc-compio | 12323 | 20742.1 | 22315.0 | 22478.8 | 0 | 48 |  |
+| ping-pong | 65536 | 256 | tonic | 20824 | 11706.4 | 19169.3 | 22429.7 | 0 | 58 |  |
 
 <!-- qps:start -->
 ## gRPC benchmark scenarios (C++'s qps driver)
 
-Written by `benches/qps/run.sh` on 2026-12-23 09:42 UTC, commit `ad9875b9`.
+Written by `benches/qps/run.sh` on 2026-12-24 09:30 UTC, commit `d3ecbaca`.
 gRPC C++ v1.86.1's `qps_json_driver` runs each scenario of `benches/qps/scenarios.json` with
 grpc-compio's worker (`qps-worker`) and with C++'s own `qps_worker` as the baseline, server and
 client on one machine (4 CPUs, x86_64) over loopback. 3 rounds, each running every
@@ -118,14 +118,14 @@ scenario once per side with the order alternating, so load on the shared machine
 the table gives medians over the rounds and the median of the per-round QPS ratio. C++'s worker
 runs in Docker (host network) and both share the machine with other work, which may weigh more on
 C++'s thread pools than on grpc-compio's slots; confirm on a quiet, dedicated machine before
-quoting the ratios. Load average when the run ended: 8.33 5.33 2.63.
+quoting the ratios. Load average when the run ended: 8.53 5.78 2.90.
 
 | Scenario | grpc-compio: QPS | p50 / p99 µs | cpp: QPS | p50 / p99 µs | grpc-compio / cpp QPS (paired median) | rounds grpc-compio faster |
 | --- | --- | --- | --- | --- | --- | --- |
-| unary_ping_pong | 20035 | 46 / 74 | 10933 | 88 / 128 | 1.83 | 3 of 3 |
-| unary_qps | 226563 | 1061 / 2811 | 81542 | 2939 / 7389 | 2.85 | 3 of 3 |
-| streaming_ping_pong | 30349 | 32 / 46 | 13422 | 73 / 97 | 2.27 | 3 of 3 |
-| streaming_qps | 944569 | 265 / 627 | 141722 | 1720 / 3900 | 6.62 | 3 of 3 |
-| unary_qps_1KiB | 111657 | 2203 / 5588 | 74443 | 3249 / 8021 | 1.50 | 3 of 3 |
-| streaming_qps_64KiB | 21627 | 695 / 1373 | 30513 | 485 / 1246 | 0.72 | 0 of 3 |
+| unary_ping_pong | 10344 | 81 / 150 | 6627 | 148 / 190 | 1.56 | 3 of 3 |
+| unary_qps | 147349 | 1673 / 3745 | 58373 | 4143 / 9868 | 2.52 | 3 of 3 |
+| streaming_ping_pong | 24536 | 36 / 66 | 9883 | 98 / 140 | 2.48 | 3 of 3 |
+| streaming_qps | 656223 | 374 / 899 | 100748 | 2400 / 5648 | 6.37 | 3 of 3 |
+| unary_qps_1KiB | 70455 | 3280 / 8493 | 49302 | 4884 / 11730 | 1.40 | 3 of 3 |
+| streaming_qps_64KiB | 15213 | 952 / 1874 | 22595 | 674 / 1410 | 0.67 | 0 of 3 |
 <!-- qps:end -->
