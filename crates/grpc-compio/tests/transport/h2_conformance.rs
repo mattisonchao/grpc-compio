@@ -342,3 +342,78 @@ fn a_content_length_mismatch_resets_a_request_that_is_not_grpc() {
         server.shutdown().await;
     });
 }
+
+/// The warnings `events` holds. The capture is the test thread's, which
+/// runs the server too, so they are this test's.
+fn warnings(events: &crate::events::Events) -> Vec<String> {
+    let lines = events.lines().into_iter();
+    lines
+        .filter(|line| line.starts_with("level=WARN"))
+        .collect()
+}
+
+/// RFC 9113 §6.4: RST_STREAM on an idle stream is a connection error of
+/// type PROTOCOL_ERROR. The server's GOAWAY carries no reason, so the
+/// server says why in one warning naming the client (#244).
+#[test]
+fn a_protocol_error_that_ends_a_connection_is_a_warning() {
+    let ((), events) = crate::events::capture(|events| {
+        let events = events.clone();
+        rt::test(move || {
+            let events = events.clone();
+            async move {
+                let server = start(Svc, Server::builder()).await;
+                let mut io = raw_client(server.addr, &[]).await;
+                let cancel = RST_STREAM_CANCEL.to_be_bytes();
+                send(&mut io, &frame(RST_STREAM, 0, 5, &cancel)).await;
+                let code = loop {
+                    let (kind, _, _, payload) = read_frame(&mut io).await.expect("a GOAWAY");
+                    if kind == GOAWAY {
+                        break u32::from_be_bytes(payload[4..8].try_into().unwrap());
+                    }
+                };
+                assert_eq!(code, PROTOCOL_ERROR);
+                // The connection closes after its GOAWAY.
+                while read_frame(&mut io).await.is_some() {}
+                drop(io);
+                events.until_logged(&["level=WARN"]).await;
+                server.shutdown().await;
+            }
+        })
+    });
+    let warnings = warnings(&events);
+    assert_eq!(warnings.len(), 1, "{:?}", events.lines());
+    for part in [
+        "peer=127.0.0.1:",
+        "PROTOCOL_ERROR",
+        "connection error detected",
+    ] {
+        assert!(warnings[0].contains(part), "{part} in {warnings:?}");
+    }
+}
+
+/// A client that just goes away leaves no warning.
+#[test]
+fn a_client_that_goes_away_is_no_warning() {
+    let ((), events) = crate::events::capture(|events| {
+        let events = events.clone();
+        rt::test(move || {
+            let events = events.clone();
+            async move {
+                let server = start(Svc, Server::builder()).await;
+                let mut io = raw_client(server.addr, &[]).await;
+                still_serves(&mut io, 1).await;
+                drop(io);
+                // The server sees the client go before it stops.
+                events.until_logged(&["connection closed"]).await;
+                server.shutdown().await;
+            }
+        })
+    });
+    assert!(
+        events.logged(&["connection closed"]),
+        "{:?}",
+        events.lines()
+    );
+    assert_eq!(warnings(&events), Vec::<String>::new());
+}

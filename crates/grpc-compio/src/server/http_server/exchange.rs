@@ -39,13 +39,14 @@ pub(in crate::server) async fn serve_connection<I>(
         .http
         .as_ref()
         .expect("only an HttpServer's connections come here");
+    let remote = peer.info.remote;
     let make = |exchanges| Requests {
         peer,
         routes,
         http,
         exchanges,
     };
-    http1::serve_with(io, BytesMut::new(), routes, config, goaway, make).await;
+    http1::serve_with(io, BytesMut::new(), remote, routes, config, goaway, make).await;
 }
 
 /// Why a request got no answer: the shutdown's grace passed while its

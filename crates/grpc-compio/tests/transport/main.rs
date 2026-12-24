@@ -14,7 +14,6 @@ mod compression_client;
 mod compression_levels;
 mod compression_server;
 mod custom;
-#[cfg(any(feature = "tls", feature = "http3"))]
 mod events;
 mod h2_conformance;
 mod h2_limits;

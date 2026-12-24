@@ -135,7 +135,7 @@ pub(super) async fn serve_connection(
             }
             Some(Ok(None)) => break,
             Some(Err(error)) => {
-                tracing::debug!(%remote, %error, "HTTP/3 connection ended");
+                crate::server::ended::h3(remote, &error);
                 break;
             }
         }
