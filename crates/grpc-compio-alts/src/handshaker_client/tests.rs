@@ -424,7 +424,7 @@ fn slots_go_to_waiters_in_order_and_survive_cancellation() {
     rt::test(|| async {
         let first = Permit::acquire(Role::Client, 1).await;
         let mut second = Box::pin(Permit::acquire(Role::Client, 1));
-        let mut third = Box::pin(Permit::acquire(Role::Client, 1));
+        let mut third = std::pin::pin!(Permit::acquire(Role::Client, 1));
         assert!(poll_once(second.as_mut()).is_pending());
         assert!(poll_once(third.as_mut()).is_pending());
 
