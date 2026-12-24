@@ -7,7 +7,8 @@
 #![no_main]
 
 use bytes::Bytes;
-use grpc_compio::codec::{CompressionEncoding, MessageDeframer};
+use grpc_compio::codec::CompressionEncoding;
+use grpc_compio::fuzzing::MessageDeframer;
 use libfuzzer_sys::fuzz_target;
 
 const LIMITS: [usize; 8] = [0, 1, 5, 16, 255, 4096, 65_536, 4 << 20];
