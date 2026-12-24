@@ -132,3 +132,37 @@ fn settings_and_a_gates_filter() {
         server.shutdown().await;
     });
 }
+
+/// A request that doesn't parse is answered 400 and its connection closed,
+/// which the server logs as a warning naming the client (#244); a client
+/// that goes after its answer leaves none.
+#[test]
+fn a_request_that_does_not_parse_is_a_warning() {
+    let ((), events) = crate::events::capture(|events| {
+        let events = events.clone();
+        rt::test(move || {
+            let events = events.clone();
+            async move {
+                let server = start(HttpServer::builder().add_service("/whole", whole)).await;
+                let answer = exchange(server.addr, &get("/whole")).await;
+                assert_eq!(answer.status(), 200, "{answer:?}");
+                let answer = exchange(server.addr, "NOT A REQUEST\r\n\r\n").await;
+                assert_eq!(answer.status(), 400, "{answer:?}");
+                events.until_logged(&["level=WARN"]).await;
+                server.shutdown().await;
+            }
+        })
+    });
+    let lines = events.lines();
+    assert!(
+        events.logged(&[
+            "level=WARN",
+            "peer=127.0.0.1:",
+            "HTTP/1.1 connection closed for an error"
+        ]),
+        "{lines:?}"
+    );
+    // The well-formed request before it left none.
+    let warnings = lines.iter().filter(|l| l.starts_with("level=WARN"));
+    assert_eq!(warnings.count(), 1, "{lines:?}");
+}
