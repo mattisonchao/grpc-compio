@@ -60,3 +60,42 @@ fn steered_channels_per_target_are_bounded() {
         assert_eq!(targets[&addr].steered.len(), MAX_STEERED_SLOTS);
     });
 }
+
+/// Targets that come and go don't pile up: one with no call for the idle
+/// period is dropped at the next call to another (#247).
+#[test]
+fn a_target_idle_past_the_period_is_dropped() {
+    rt::test(|| async {
+        let idle = std::time::Duration::from_millis(40);
+        let pool = Pool::with_idle(idle);
+        for port in 1..=10 {
+            let target = RemoteTarget::new(authority(&format!("127.0.0.1:{port}")));
+            drop(pool.channel(&target, None));
+            rt::sleep(idle * 2).await;
+        }
+        let targets = pool.targets.borrow();
+        let kept: Vec<_> = targets.keys().map(Authority::as_str).collect();
+        assert_eq!(kept, ["127.0.0.1:10"]);
+    });
+}
+
+/// A target with a call in flight is never dropped, however long the call
+/// runs; it is once the call has ended and the period has passed.
+#[test]
+fn a_target_with_a_call_in_flight_stays() {
+    rt::test(|| async {
+        let idle = std::time::Duration::from_millis(40);
+        let pool = Pool::with_idle(idle);
+        let long = RemoteTarget::new(authority("127.0.0.1:1"));
+        let other = RemoteTarget::new(authority("127.0.0.1:2"));
+        let call = pool.channel(&long, None);
+        rt::sleep(idle * 2).await;
+        drop(pool.channel(&other, None));
+        assert!(pool.targets.borrow().contains_key(long.addr()));
+        drop(call);
+        rt::sleep(idle * 2).await;
+        drop(pool.channel(&other, None));
+        assert!(!pool.targets.borrow().contains_key(long.addr()));
+        assert!(pool.targets.borrow().contains_key(other.addr()));
+    });
+}
