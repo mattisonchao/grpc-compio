@@ -84,7 +84,12 @@ pub(crate) async fn forward<S: ServerStream>(
     target: RemoteTarget,
     stop: Watch,
 ) {
-    let Channels { scheme, channel } = pool.channel(&target, endpoint);
+    // `_held` keeps the target in the pool until the call ends.
+    let Channels {
+        scheme,
+        channel,
+        held: _held,
+    } = pool.channel(&target, endpoint);
     let request = forwarded_head(&head, target.addr(), scheme);
     let opening = channel.open_forwarded(request, deadline);
     let opened = relay::until_gone(&mut stream, &stop, opening).await;
