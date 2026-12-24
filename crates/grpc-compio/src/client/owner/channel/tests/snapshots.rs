@@ -131,7 +131,7 @@ fn publishing_wakes_queued_calls_once() {
     let count = Arc::new(Count(AtomicUsize::new(0)));
     let waker = Waker::from(count.clone());
     let mut cx = Context::from_waker(&waker);
-    let mut waiting = Box::pin(board.changed(version));
+    let mut waiting = std::pin::pin!(board.changed(version));
     assert!(waiting.as_mut().poll(&mut cx).is_pending());
     assert!(
         waiting.as_mut().poll(&mut cx).is_pending(),

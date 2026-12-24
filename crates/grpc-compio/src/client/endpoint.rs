@@ -373,6 +373,11 @@ impl Endpoint {
     }
 }
 
+#[allow(
+    unknown_lints,
+    clippy::try_from_instead_of_from_str,
+    reason = "public API, as tonic's Endpoint: a FromStr would be a new API"
+)]
 impl TryFrom<&'static str> for Endpoint {
     type Error = Error;
 

@@ -45,7 +45,7 @@ fn drained_waits_for_every_watch() {
     let mut cx = Context::from_waker(&waker);
     let a = shutdown.watch();
     let b = shutdown.watch();
-    let mut drained = Box::pin(shutdown.drained());
+    let mut drained = std::pin::pin!(shutdown.drained());
     assert!(drained.as_mut().poll(&mut cx).is_pending());
     drop(a);
     assert_eq!(count.0.load(Ordering::Relaxed), 0);

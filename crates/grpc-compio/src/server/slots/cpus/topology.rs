@@ -95,5 +95,5 @@ pub(super) fn parse_cpu_max(text: &str) -> Option<f64> {
     let period = fields
         .next()
         .map_or(Some(100_000.0), |period| period.parse::<f64>().ok())?;
-    (period > 0.0).then(|| quota / period)
+    (period > 0.0).then_some(quota / period)
 }
