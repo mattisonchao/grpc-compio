@@ -116,12 +116,15 @@ fn build(builder: &compio::runtime::RuntimeBuilder) -> compio::runtime::Runtime 
 /// before the runtime is dropped.
 fn run<F: Future>(runtime: &compio::runtime::Runtime, future: F) -> F::Output {
     let gate = wake_gate::open();
-    let output = runtime.block_on(async {
-        // Detached: it ends with the runtime. (Cancelling it while a
-        // panic unwinds through `block_on` aborts in compio.)
-        spawn(gate.wake_listed()).detach();
-        future.await
-    });
+    let output = {
+        let future = std::pin::pin!(async {
+            // Detached: it ends with the runtime. (Cancelling it while a
+            // panic unwinds through `block_on` aborts in compio.)
+            spawn(gate.wake_listed()).detach();
+            future.await
+        });
+        runtime.block_on(ticks::TickWhileHot::new(runtime, future))
+    };
     runtime.block_on(gate.drain());
     output
 }
@@ -282,6 +285,7 @@ impl Future for YieldOnce {
 }
 
 mod tcp;
+mod ticks;
 mod wake_gate;
 pub use tcp::*;
 #[cfg(feature = "server")]

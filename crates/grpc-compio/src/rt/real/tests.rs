@@ -317,3 +317,88 @@ fn wake_costs() {
         );
     }
 }
+
+// Two tasks that wake each other forever leave tasks woken after every
+// round: `TickWhileHot` polls the driver after each of its rounds and hands
+// back to `block_on` after `MAX_ROUNDS`, so a socket read and a timer still
+// complete while the pair spins.
+#[test]
+fn tasks_that_wake_each_other_forever_do_not_hold_off_io_or_timers() {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+    use std::task::Waker;
+    use tokio::io::AsyncReadExt;
+
+    block_on(async {
+        let wakers: Rc<RefCell<[Option<Waker>; 2]>> = Rc::default();
+        let polls = Rc::new(Cell::new(0u64));
+        let spinners: Vec<_> = (0..2)
+            .map(|me| {
+                let (wakers, polls) = (wakers.clone(), polls.clone());
+                spawn(std::future::poll_fn(move |cx| {
+                    polls.set(polls.get() + 1);
+                    let mut wakers = wakers.borrow_mut();
+                    wakers[me] = Some(cx.waker().clone());
+                    match &wakers[1 - me] {
+                        Some(other) => other.wake_by_ref(),
+                        None => cx.waker().wake_by_ref(),
+                    }
+                    Poll::<()>::Pending
+                }))
+            })
+            .collect();
+
+        let listener = TcpListener::bind("127.0.0.1:0".parse().expect("an address"))
+            .await
+            .expect("bind");
+        let addr = listener.local_addr().expect("an address");
+        let peer = std::thread::spawn(move || {
+            use std::io::Write;
+            let mut socket = std::net::TcpStream::connect(addr).expect("connect");
+            std::thread::sleep(Duration::from_millis(20));
+            socket.write_all(b"ping").expect("write");
+        });
+        let (mut stream, _) = listener.accept().await.expect("accept");
+        let mut read = [0u8; 4];
+        let started = now();
+        stream
+            .read_exact(&mut read)
+            .await
+            .expect("the read completes");
+        assert_eq!(&read, b"ping");
+        sleep(Duration::from_millis(5)).await;
+        assert!(
+            now() - started >= Duration::from_millis(5),
+            "the timer fired"
+        );
+        assert!(
+            polls.get() > 2 * ticks::MAX_ROUNDS as u64,
+            "the pair kept spinning"
+        );
+        peer.join().expect("the peer wrote");
+        drop(spinners);
+    });
+}
+
+// The future `block_on` runs is woken by a task that ends in a round that
+// left another task woken: the driver poll after that round takes the
+// notification the wake made, and `block_on` must still poll the future
+// again instead of waiting for I/O that never comes.
+#[test]
+fn a_wake_of_the_main_future_during_the_rounds_is_not_lost() {
+    block_on(async {
+        for _ in 0..100 {
+            let longer = spawn(async {
+                for _ in 0..3 {
+                    yield_now().await;
+                }
+            });
+            let shorter = spawn(async {
+                yield_now().await;
+                7
+            });
+            assert_eq!(shorter.await.expect("the shorter task ends"), 7);
+            longer.await.expect("the longer task ends");
+        }
+    });
+}
