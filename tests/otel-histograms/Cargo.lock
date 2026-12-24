@@ -551,7 +551,7 @@ dependencies = [
 
 [[package]]
 name = "grpc-compio"
-version = "0.13.0"
+version = "0.13.1"
 dependencies = [
  "base64",
  "bytes",
@@ -583,7 +583,7 @@ dependencies = [
 
 [[package]]
 name = "grpc-compio-otel"
-version = "0.13.0"
+version = "0.13.1"
 dependencies = [
  "grpc-compio",
  "nanometer",
