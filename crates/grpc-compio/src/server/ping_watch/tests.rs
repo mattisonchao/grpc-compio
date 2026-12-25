@@ -20,7 +20,11 @@ impl AsyncRead for Mem {
         buf: &mut ReadBuf<'_>,
     ) -> Poll<io::Result<()>> {
         if !self.reads.is_empty() {
-            let chunk = self.reads.remove(0);
+            let mut chunk = self.reads.remove(0);
+            if chunk.len() > buf.remaining() {
+                let rest = chunk.split_off(buf.remaining());
+                self.reads.insert(0, rest);
+            }
             buf.put_slice(&chunk);
         }
         Poll::Ready(Ok(()))
@@ -231,4 +235,120 @@ fn an_empty_write_takes_nothing() {
     let written = Pin::new(&mut watch).poll_write(&mut cx(), &[]);
     assert!(matches!(written, Poll::Ready(Ok(0))));
     assert!(watch.io.written.is_empty());
+}
+
+const RST_STREAM: u8 = 0x3;
+
+/// The client's preface and SETTINGS, then a reset stream 1 with DATA
+/// right behind its RST_STREAM.
+fn late_data() -> Vec<u8> {
+    let mut bytes = b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n".to_vec();
+    bytes.extend(frame(0x4, 0, 0, &[]));
+    bytes.extend(frame(HEADERS, 0x4, 1, &[0x82; 4]));
+    bytes.extend(frame(RST_STREAM, 0, 1, &8u32.to_be_bytes()));
+    bytes.extend(frame(DATA, 0x1, 1, &[5; 10]));
+    bytes
+}
+
+/// What h2 reads, until the end.
+fn read_to_end(watch: &mut PingWatch<Mem>, room: usize) -> Vec<u8> {
+    let mut cx = cx();
+    let mut read = Vec::new();
+    loop {
+        let mut storage = vec![0u8; room];
+        let mut buf = ReadBuf::new(&mut storage);
+        let ready = Pin::new(&mut *watch).poll_read(&mut cx, &mut buf);
+        assert!(matches!(ready, Poll::Ready(Ok(()))));
+        if buf.filled().is_empty() {
+            return read;
+        }
+        read.extend_from_slice(buf.filled());
+    }
+}
+
+/// The late DATA reaches h2 hidden, whatever the reads and the room h2
+/// gives them, and the server answers it.
+#[test]
+fn hides_late_data_from_h2_and_answers_it() {
+    let bytes = late_data();
+    let mut hidden = bytes.clone();
+    let at = hidden.len() - 19;
+    hidden[at + 3] = late_data::HIDDEN;
+    let mut answer = frame(RST_STREAM, 0, 1, &5u32.to_be_bytes());
+    answer.extend(frame(0x8, 0, 0, &10u32.to_be_bytes()));
+    for size in [1, 4, 9, 10, 30, bytes.len()] {
+        for room in [1, 3, 9, 64] {
+            let reads = bytes.chunks(size).map(<[u8]>::to_vec).collect();
+            let (mut watch, _) = PingWatch::new(mem(reads, usize::MAX));
+            assert_eq!(
+                read_to_end(&mut watch, room),
+                hidden,
+                "reads of {size}, room {room}"
+            );
+            assert_eq!(watch.io.written, answer, "reads of {size}, room {room}");
+        }
+    }
+}
+
+/// The client's bytes end inside a frame header: h2 gets them as they
+/// came, and finds the end itself.
+#[test]
+fn passes_on_a_header_cut_short() {
+    let mut bytes = frame(0x4, 0, 0, &[]);
+    bytes.extend(&frame(PING, 0, 0, &[1; 8])[..5]);
+    let reads = vec![bytes.clone()];
+    let (mut watch, _) = PingWatch::new(mem(reads, usize::MAX));
+    watch.late = LateData::new(0, late_data::MIN_REMEMBERED);
+    assert_eq!(read_to_end(&mut watch, 64), bytes);
+}
+
+/// The answer waits for the frame h2 is writing to end, so it never
+/// splits one.
+#[test]
+fn answers_between_the_frames_h2_writes() {
+    let response = frame(HEADERS, 0x4, 3, &[0x88; 6]);
+    let (mut watch, _) = PingWatch::new(mem(vec![late_data()], usize::MAX));
+    let mut cx = cx();
+    // h2 is in the middle of a frame when the late DATA is read.
+    let written = Pin::new(&mut watch).poll_write(&mut cx, &response[..7]);
+    assert!(matches!(written, Poll::Ready(Ok(7))));
+    read_to_end(&mut watch, 64);
+    assert_eq!(watch.io.written, &response[..7]);
+    write_all(&mut watch, &response[7..]);
+    let mut expected = response.clone();
+    expected.extend(frame(RST_STREAM, 0, 1, &5u32.to_be_bytes()));
+    expected.extend(frame(0x8, 0, 0, &10u32.to_be_bytes()));
+    assert_eq!(watch.io.written, expected);
+}
+
+/// A socket that takes none of the answer fails the read that wrote it,
+/// or the next one.
+#[test]
+fn an_answer_the_socket_takes_none_of_fails_the_read() {
+    let mut cx = cx();
+    let mut storage = [0u8; 256];
+    let (mut watch, _) = PingWatch::new(mem(vec![late_data()], 0));
+    let mut buf = ReadBuf::new(&mut storage);
+    let Poll::Ready(Err(error)) = Pin::new(&mut watch).poll_read(&mut cx, &mut buf) else {
+        panic!("the read that hid the DATA fails");
+    };
+    assert_eq!(error.kind(), io::ErrorKind::WriteZero);
+
+    // Mid-frame, the answer waits; the read after the frame ends fails.
+    let (mut watch, _) = PingWatch::new(mem(vec![late_data()], usize::MAX));
+    let written = Pin::new(&mut watch).poll_write(&mut cx, &[0, 0, 1]);
+    assert!(matches!(written, Poll::Ready(Ok(3))));
+    let mut buf = ReadBuf::new(&mut storage);
+    assert!(matches!(
+        Pin::new(&mut watch).poll_read(&mut cx, &mut buf),
+        Poll::Ready(Ok(()))
+    ));
+    let written = Pin::new(&mut watch).poll_write(&mut cx, &[0x8, 0, 0, 0, 0, 0, 0]);
+    assert!(matches!(written, Poll::Ready(Ok(7))));
+    watch.io.max_write = 0;
+    let mut buf = ReadBuf::new(&mut storage);
+    let Poll::Ready(Err(error)) = Pin::new(&mut watch).poll_read(&mut cx, &mut buf) else {
+        panic!("the next read fails");
+    };
+    assert_eq!(error.kind(), io::ErrorKind::WriteZero);
 }
