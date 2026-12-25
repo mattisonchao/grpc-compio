@@ -99,7 +99,20 @@ pub const RUNTIME_EVENTS: bool = !cfg!(compio_sim);
 /// Runs `f` with a subscriber that takes every event at every level, so
 /// the fields of `tracing` macros are evaluated and formatted.
 pub fn capture<T>(f: impl FnOnce(&Events) -> T) -> (T, Events) {
+    keep_a_second_dispatcher();
     let events = Events::default();
     let out = tracing::subscriber::with_default(events.clone(), || f(&events));
     (out, events)
+}
+
+/// Keeps a second, never-dropped dispatcher alive, as grpc-compio's unit
+/// tests do (#182). tracing-core caches each callsite's interest, and
+/// while only one dispatcher is alive it asks the registering thread's own
+/// default: a test thread without a capture can then cache `never` for a
+/// callsite a capture on another thread is using, and the capture misses
+/// that event. With a second dispatcher alive, every rebuild asks all live
+/// dispatchers.
+fn keep_a_second_dispatcher() {
+    static KEEP: std::sync::OnceLock<tracing::Dispatch> = std::sync::OnceLock::new();
+    KEEP.get_or_init(|| tracing::Dispatch::new(tracing::subscriber::NoSubscriber::default()));
 }
