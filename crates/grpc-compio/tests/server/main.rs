@@ -21,6 +21,9 @@ mod certs;
 mod common;
 mod connection_scaling;
 mod decode_errors;
+#[cfg(feature = "http1")]
+#[path = "../transport/events.rs"]
+mod events;
 mod fence;
 mod forward;
 mod gate;

@@ -70,7 +70,8 @@ pub(crate) async fn serve<I>(
         config,
         exchanges,
     };
-    serve_with(io, prefix, routes, config, goaway, make).await;
+    let remote = peer.info.remote;
+    serve_with(io, prefix, remote, routes, config, goaway, make).await;
 }
 
 /// Serves HTTP/1.1 on `io` as [`serve`] does, with the requests going to
@@ -84,6 +85,7 @@ pub(crate) async fn serve<I>(
 pub(crate) async fn serve_with<I, S, B>(
     io: I,
     prefix: BytesMut,
+    remote: Option<std::net::SocketAddr>,
     routes: &SlotRoutes,
     config: &Config,
     goaway: &Watch,
@@ -148,7 +150,7 @@ pub(crate) async fn serve_with<I, S, B>(
     })
     .await;
     if let Err(error) = served {
-        tracing::debug!(%error, "HTTP/1.1 connection ended");
+        crate::server::ended::http1(remote, &error);
     }
 }
 
