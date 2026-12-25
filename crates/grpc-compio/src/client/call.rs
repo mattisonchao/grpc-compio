@@ -81,7 +81,9 @@ pub(crate) type HeadersHook = Box<dyn FnMut(&mut MetadataMap) -> Result<(), Stat
 /// on the channel. Dropping it before the response ends cancels the call
 /// (`RST_STREAM` with `CANCEL`).
 pub struct ClientStream {
-    call: RefCell<Call>,
+    // Boxed: the stream is returned through every layer of a call's
+    // opening, and moved each time; the call's state stays put (#259).
+    call: Box<RefCell<Call>>,
     deadline: Option<Instant>,
 }
 
@@ -191,7 +193,7 @@ impl ClientStream {
         let retrying = options.retry.map(Retrying::new);
         ClientStream {
             deadline: options.deadline,
-            call: RefCell::new(Call {
+            call: Box::new(RefCell::new(Call {
                 stream,
                 outbox: Outbox::default(),
                 sending: Sending::Open,
@@ -221,7 +223,7 @@ impl ClientStream {
                 faults: None,
                 #[cfg(compio_sim)]
                 timing: None,
-            }),
+            })),
         }
     }
 
