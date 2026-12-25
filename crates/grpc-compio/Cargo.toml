@@ -19,8 +19,8 @@ default = ["client", "server", "prost", "io-uring", "polling"]
 # The client (channels, endpoints, balancing, generated clients) and the
 # server (listeners, the server builder, generated servers). Shared types
 # (Status, metadata, codecs, Request and Response) build with either.
-client = ["dep:serde_json"]
-server = ["dep:serde_json"]
+client = ["dep:serde_json", "dep:pin-project-lite"]
+server = ["dep:serde_json", "dep:pin-project-lite"]
 # DNS records beyond addresses, through grpc-compio's own DNS client:
 # `dns://<server>/host` targets, and SRV lookups for grpclb (gRFC A5).
 dns-records = ["client", "dep:hickory-proto"]
@@ -86,6 +86,7 @@ socket2 = { workspace = true, features = ["all"] }
 thiserror.workspace = true
 tokio.workspace = true
 tokio-rustls = { workspace = true, optional = true }
+pin-project-lite = { workspace = true, optional = true }
 tracing.workspace = true
 x509-parser = { workspace = true, optional = true }
 # RouteKey::from_bytes (XXH3-64).
