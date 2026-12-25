@@ -6,6 +6,9 @@
 //! GOAWAY without debug data, and clients slow their pings only when it
 //! says `too_many_pings` (gRFC A8). Once asked, [`PingWatch`] rewrites the
 //! next ENHANCE_YOUR_CALM GOAWAY h2 writes to carry it.
+//!
+//! And it keeps DATA the client sends after its own RST_STREAM from h2, which
+//! would close the connection over it (see [`late_data`]).
 
 use std::cell::Cell;
 use std::io;
@@ -16,6 +19,8 @@ use std::task::{Context, Poll, ready};
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 
 use crate::transport::frames::{Frames, HEADER_LEN, payload_len};
+
+use self::late_data::LateData;
 
 /// The client connection preface, which comes before the client's frames.
 const PREFACE_LEN: usize = 24;
@@ -69,6 +74,12 @@ pub(crate) struct PingWatch<I> {
     /// Rewritten bytes not yet written, and how many are.
     out: Vec<u8>,
     out_done: usize,
+    /// DATA the client sends after its own RST_STREAM, kept from h2.
+    late: LateData,
+    /// Bytes read that start a frame header not yet whole.
+    unread: Vec<u8>,
+    /// Bytes read and looked at, to go on to h2.
+    passing: Vec<u8>,
 }
 
 impl<I> PingWatch<I> {
@@ -83,9 +94,19 @@ impl<I> PingWatch<I> {
                 held: None,
                 out: Vec::new(),
                 out_done: 0,
+                late: LateData::new(PREFACE_LEN, late_data::MIN_REMEMBERED),
+                unread: Vec::new(),
+                passing: Vec::new(),
             },
             seen,
         )
+    }
+
+    /// Remembers up to `resets` streams the client reset (at least
+    /// [`late_data::MIN_REMEMBERED`]), to keep their late DATA from h2.
+    pub(crate) fn remembering(mut self, resets: usize) -> Self {
+        self.late = LateData::new(PREFACE_LEN, resets.max(late_data::MIN_REMEMBERED));
+        self
     }
 
     /// Takes bytes h2 wrote, returning how many it took. While a GOAWAY is
@@ -185,17 +206,73 @@ fn with_reason(frame: &[u8]) -> Vec<u8> {
     out
 }
 
-impl<I: AsyncRead + Unpin> AsyncRead for PingWatch<I> {
+impl<I: AsyncRead + AsyncWrite + Unpin> AsyncRead for PingWatch<I> {
     fn poll_read(
         mut self: Pin<&mut Self>,
         cx: &mut Context<'_>,
         buf: &mut ReadBuf<'_>,
     ) -> Poll<io::Result<()>> {
-        let before = buf.filled().len();
-        ready!(Pin::new(&mut self.io).poll_read(cx, buf))?;
         let this = &mut *self;
-        let seen = &this.seen;
-        this.read.scan(&buf.filled()[before..], |ty, flags, _| {
+        // Answers late DATA now if the writes allow it; otherwise the next
+        // write or flush does.
+        if let Poll::Ready(Err(e)) = this.poll_answer(cx) {
+            return Poll::Ready(Err(e));
+        }
+        loop {
+            if !this.passing.is_empty() {
+                let before = buf.filled().len();
+                let n = this.passing.len().min(buf.remaining());
+                buf.put_slice(&this.passing[..n]);
+                this.count_read(before, buf);
+                this.passing.drain(..n);
+                break;
+            }
+            let before = buf.filled().len();
+            if this.unread.is_empty() {
+                ready!(Pin::new(&mut this.io).poll_read(cx, buf))?;
+                let read = &mut buf.filled_mut()[before..];
+                if read.is_empty() {
+                    return Poll::Ready(Ok(())); // the end
+                }
+                let pass = this.late.filter(read);
+                this.unread.extend_from_slice(&read[pass..]);
+                buf.set_filled(before + pass);
+                this.count_read(before, buf);
+                if pass > 0 {
+                    break;
+                }
+            } else {
+                // A frame header started in the last read: the rest of it
+                // comes into a buffer of our own, so that it is whole
+                // before it goes on, whatever room `buf` has.
+                let mut more = [0u8; 64];
+                let mut small = ReadBuf::new(&mut more);
+                ready!(Pin::new(&mut this.io).poll_read(cx, &mut small))?;
+                let mut bytes = std::mem::take(&mut this.unread);
+                if small.filled().is_empty() {
+                    // The end, inside a header: h2 sees it as it came.
+                    this.passing = bytes;
+                    continue;
+                }
+                bytes.extend_from_slice(small.filled());
+                let pass = this.late.filter(&mut bytes);
+                this.unread = bytes.split_off(pass);
+                this.passing = bytes;
+            }
+        }
+        if let Poll::Ready(Err(e)) = this.poll_answer(cx) {
+            return Poll::Ready(Err(e));
+        }
+        Poll::Ready(Ok(()))
+    }
+}
+
+impl<I> PingWatch<I> {
+    /// Counts the client's PINGs among the bytes of `buf` from `before` on,
+    /// which go on to h2.
+    fn count_read(&mut self, before: usize, buf: &ReadBuf<'_>) {
+        let seen = &self.seen;
+        self.read.scan(&buf.filled()[before..], |ty, flags, _| {
             if ty == PING && flags & ACK == 0 {
                 seen.pings.set(seen.pings.get() + 1);
                 #[cfg(compio_sim)]
@@ -205,11 +282,27 @@ impl<I: AsyncRead + Unpin> AsyncRead for PingWatch<I> {
                 }
             }
         });
-        Poll::Ready(Ok(()))
     }
 }
 
 impl<I: AsyncWrite + Unpin> PingWatch<I> {
+    /// Writes the answer to late DATA (see [`late_data`]) once the bytes
+    /// written are at a frame boundary, and what is left of an earlier one;
+    /// ready at once if there is nothing to write yet.
+    fn poll_answer(&mut self, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        let answer = self.late.has_answer() && self.held.is_none() && self.written.at_boundary();
+        if !answer && self.out.is_empty() {
+            return Poll::Ready(Ok(()));
+        }
+        ready!(self.poll_out(cx))?;
+        if answer {
+            self.late.answer(&mut self.out);
+            ready!(self.poll_out(cx))?;
+        }
+        // h2 may have nothing to write for a while: the answer goes out now.
+        Pin::new(&mut self.io).poll_flush(cx)
+    }
+
     /// Writes out what a rewrite left; ready once nothing is left.
     fn poll_out(&mut self, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
         while self.out_done < self.out.len() {
@@ -233,6 +326,7 @@ impl<I: AsyncWrite + Unpin> AsyncWrite for PingWatch<I> {
     ) -> Poll<io::Result<usize>> {
         let this = &mut *self;
         ready!(this.poll_out(cx))?;
+        ready!(this.poll_answer(cx))?;
         if buf.is_empty() {
             return Poll::Ready(Ok(0));
         }
@@ -248,6 +342,7 @@ impl<I: AsyncWrite + Unpin> AsyncWrite for PingWatch<I> {
 
     fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
         ready!(self.poll_out(cx))?;
+        ready!(self.poll_answer(cx))?;
         Pin::new(&mut self.io).poll_flush(cx)
     }
 
@@ -256,6 +351,8 @@ impl<I: AsyncWrite + Unpin> AsyncWrite for PingWatch<I> {
         Pin::new(&mut self.io).poll_shutdown(cx)
     }
 }
+
+mod late_data;
 
 #[cfg(test)]
 mod tests;

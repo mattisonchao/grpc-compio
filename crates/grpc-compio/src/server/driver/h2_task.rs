@@ -57,6 +57,8 @@ where
     // PingWatch reads the raw frames; TrackedIo (and its settings) sits on
     // top, as h2 sees it.
     let (io, seen) = PingWatch::new(io);
+    // As many reset streams as h2 lets the client reset before accept.
+    let io = io.remembering(config.max_pending_accept_reset_streams.unwrap_or(0));
     let (io, last_read) = TrackedIo::new(io, theirs, ours);
     let client_header_limit = io.max_header_list_size();
     let bytes_read = io.bytes_read();
