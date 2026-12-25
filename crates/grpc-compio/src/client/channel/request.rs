@@ -101,33 +101,67 @@ impl Drop for Filters {
     }
 }
 
+pin_project_lite::pin_project! {
+    /// Runs `work`, failing when `cancel` fires or at `deadline`: what
+    /// [`bounded`] makes.
+    ///
+    /// A struct rather than an `async fn`: an `async fn` keeps the space of
+    /// its arguments in every state, so `work` would be stored twice, and
+    /// every layer of a call's opening holds one of these (#259).
+    pub(super) struct Bounded<'a, W> {
+        #[pin]
+        work: W,
+        deadline: Option<Instant>,
+        cancel: Option<&'a CancellationHandle>,
+        // Made only if `work` has to wait.
+        timer: Option<Pin<Box<dyn Future<Output = ()>>>>,
+    }
+}
+
 /// Runs `work`, failing when `cancel` fires or at `deadline`. The timer is
 /// made only if `work` has to wait.
-pub(super) async fn bounded<T>(
+pub(super) fn bounded<'a, T, W>(
     deadline: Option<Instant>,
-    cancel: Option<&CancellationHandle>,
-    work: impl Future<Output = Result<T, Status>>,
-) -> Result<T, Status> {
-    let mut work = pin!(work);
-    let mut timer: Option<Pin<Box<dyn Future<Output = ()>>>> = None;
-    poll_fn(|cx| {
-        if let Some(cancel) = cancel
+    cancel: Option<&'a CancellationHandle>,
+    work: W,
+) -> Bounded<'a, W>
+where
+    W: Future<Output = Result<T, Status>>,
+{
+    Bounded {
+        work,
+        deadline,
+        cancel,
+        timer: None,
+    }
+}
+
+impl<T, W> Future for Bounded<'_, W>
+where
+    W: Future<Output = Result<T, Status>>,
+{
+    type Output = Result<T, Status>;
+
+    fn poll(self: Pin<&mut Self>, cx: &mut std::task::Context<'_>) -> Poll<Self::Output> {
+        let this = self.project();
+        if let Some(cancel) = this.cancel
             && pin!(cancel.cancelled()).poll(cx).is_ready()
         {
             return Poll::Ready(Err(Status::cancelled("the call was cancelled")));
         }
-        if let Poll::Ready(result) = work.as_mut().poll(cx) {
+        if let Poll::Ready(result) = this.work.poll(cx) {
             return Poll::Ready(result);
         }
-        if let Some(deadline) = deadline {
-            let timer = timer.get_or_insert_with(|| Box::pin(rt::sleep_until(deadline)));
+        if let Some(deadline) = *this.deadline {
+            let timer = this
+                .timer
+                .get_or_insert_with(|| Box::pin(rt::sleep_until(deadline)));
             if timer.as_mut().poll(cx).is_ready() {
                 return Poll::Ready(Err(deadline_exceeded()));
             }
         }
         Poll::Pending
-    })
-    .await
+    }
 }
 
 /// The call's deadline: from `grpc-timeout` in its metadata (written by
