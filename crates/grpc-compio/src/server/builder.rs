@@ -29,8 +29,8 @@ use crate::routing::{Gauge, Placement, Router as RouteRouter};
 use crate::rt::sim::fault::Act;
 use crate::server::redirect::SlotRouting;
 use crate::server::{
-    Call, CallFilter, CallHandle, CallState, DynService, NamedService, Outcome, Routes, Service,
-    drive, head, trailers_only,
+    Call, CallFilter, CallHandle, CallState, Drive, DynService, NamedService, Outcome, Routes,
+    Service, drive, head, trailers_only,
 };
 use crate::service::{
     CallObserver, CallType, Layer, Next, Observer, OverloadEvent, ServerLayers, panic_message,

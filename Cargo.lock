@@ -1205,6 +1205,7 @@ dependencies = [
  "libc",
  "nix",
  "percent-encoding",
+ "pin-project-lite",
  "prost",
  "quinn-proto",
  "rcgen",

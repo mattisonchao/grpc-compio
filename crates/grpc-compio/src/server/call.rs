@@ -23,10 +23,11 @@
 //! [`LoadShed::max_buffered_bytes`]: crate::server::LoadShed::max_buffered_bytes
 
 use std::cell::RefCell;
-use std::future::{Future, poll_fn};
+use std::future::Future;
 use std::net::SocketAddr;
-use std::pin::{Pin, pin};
-use std::task::{Context, Poll, Waker};
+use std::pin::Pin;
+use std::rc::Rc;
+use std::task::{Context, Poll, Waker, ready};
 use std::time::Instant;
 
 use bytes::Bytes;
@@ -216,29 +217,73 @@ pub(crate) struct CallState<S: ServerStream> {
     faults: Option<crate::rt::sim::fault::MessageFaults>,
 }
 
-/// Runs `handler` for the call in `state` until the call ends, polling in
-/// turn the request frames, a reset, the deadline, the handler and the
-/// outgoing messages.
-pub(crate) async fn drive<S, H>(
-    state: &RefCell<CallState<S>>,
+pin_project_lite::pin_project! {
+    /// Runs `handler` for the call in `state` until the call ends, polling in
+    /// turn the request frames, a reset, the deadline, the handler and the
+    /// outgoing messages.
+    ///
+    /// A struct rather than an `async fn`: an `async fn` keeps the space of
+    /// its arguments in every state, so the handler would be stored twice,
+    /// and the call's task is moved several times when it is spawned (#256).
+    pub(crate) struct Drive<S, D, H>
+    where
+        S: ServerStream,
+    {
+        state: Rc<RefCell<CallState<S>>>,
+        cancel: Watch,
+        // The deadline and the handler are dropped (`None`) as soon as the
+        // call ends, as an `async fn` would drop them.
+        #[pin]
+        deadline: Option<D>,
+        #[pin]
+        handler: Option<H>,
+    }
+}
+
+/// A [`Drive`] for `handler`, which runs the call in `state` until its
+/// deadline, the server's shutdown (`cancel`) or its end.
+pub(crate) fn drive<S: ServerStream, H>(
+    state: Rc<RefCell<CallState<S>>>,
     deadline: Option<Instant>,
-    cancel: &Watch,
+    cancel: Watch,
     handler: H,
-) -> Outcome
+) -> Drive<S, impl Future<Output = ()>, H> {
+    Drive {
+        state,
+        cancel,
+        deadline: deadline.map(crate::rt::sleep_until),
+        handler: Some(handler),
+    }
+}
+
+impl<S, D, H> Future for Drive<S, D, H>
 where
     S: ServerStream,
+    D: Future<Output = ()>,
     H: Future<Output = Status>,
 {
-    let mut handler = pin!(handler);
-    let mut deadline = pin!(deadline.map(crate::rt::sleep_until));
-    poll_fn(|cx| {
+    type Output = Outcome;
+
+    fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Outcome> {
+        let mut this = self.project();
+        let Some(handler) = this.handler.as_mut().as_pin_mut() else {
+            panic!("a call's Drive polled after it ended"); // coverage: unreachable (a task is never polled after it ended)
+        };
         // The server's shutdown outranks everything else.
-        if cancel.poll_fired(cx).is_ready() {
-            return Poll::Ready(Outcome::Cancelled);
-        }
-        step(cx, state, deadline.as_mut().as_pin_mut(), handler.as_mut())
-    })
-    .await
+        let outcome = if this.cancel.poll_fired(cx).is_ready() {
+            Outcome::Cancelled
+        } else {
+            ready!(step(
+                cx,
+                &**this.state,
+                this.deadline.as_mut().as_pin_mut(),
+                handler
+            ))
+        };
+        this.handler.set(None);
+        this.deadline.set(None);
+        Poll::Ready(outcome)
+    }
 }
 
 fn step<S: ServerStream>(
