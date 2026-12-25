@@ -55,6 +55,7 @@ mod method_path;
 mod observer;
 mod per_call_credentials_filters;
 mod pick_authority;
+mod pick_wait;
 mod propagation;
 mod proxy;
 mod proxy_env_invalid;
