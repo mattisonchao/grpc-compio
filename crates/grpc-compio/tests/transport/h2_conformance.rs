@@ -417,3 +417,5 @@ fn a_client_that_goes_away_is_no_warning() {
     );
     assert_eq!(warnings(&events), Vec::<String>::new());
 }
+
+mod reset_race;
