@@ -1,4 +1,6 @@
 use super::*;
+use std::pin::Pin;
+use std::task::{Context, Poll, ready};
 
 /// Where a call came from, as far as the server knows: the span of the
 /// hand-off it came through, and its connection in channelz.
@@ -221,24 +223,46 @@ impl Drop for CancelChildren {
     }
 }
 
-/// One call, from the handler's start to the status going out, or until
-/// `cancel` fires (the shutdown's grace passed). `_open` lives as long as
-/// the call. A handler that panics ends the call
-/// `Unknown`; then `panics` says what becomes of the panic.
-pub(super) async fn run_call<S: ServerStream, G>(
+pin_project_lite::pin_project! {
+    /// One call, from the handler's start to the status going out, or until
+    /// `cancel` fires (the shutdown's grace passed). `_open` lives as long as
+    /// the call. A handler that panics ends the call `Unknown`; then `panics`
+    /// says what becomes of the panic.
+    ///
+    /// A struct rather than an `async fn`, so each part is stored once: an
+    /// `async fn` keeps the space of its arguments in every state, and the
+    /// call's task is moved several times when it is spawned (#256).
+    pub(super) struct RunCall<S, D, H, G>
+    where
+        S: ServerStream,
+    {
+        #[pin]
+        drive: Drive<S, D, H>,
+        // Dropped in this order when the task ends: the call's state, then
+        // what the call kept open.
+        state: Rc<RefCell<CallState<S>>>,
+        method: http::Uri,
+        cancels_children: CancelChildren,
+        panics: (HandlerPanics, Rc<PanicSlot>),
+        _open: G,
+    }
+}
+
+/// The [`RunCall`] for a call to `route`.
+pub(super) fn run_call<S: ServerStream, G>(
     route: Route,
     mut head: http::request::Parts,
     state: CallState<S>,
     (deadline, cancel): (Option<Instant>, Watch),
     panics: (HandlerPanics, Rc<PanicSlot>),
-    _open: G,
-) {
+    open: G,
+) -> RunCall<S, impl Future<Output = ()>, impl Future<Output = Status>, G> {
     let method = head.uri.clone();
     // Children the handler propagates from its request are cancelled
     // with the call, also when this task is dropped (the server stops).
     let parent = ParentCall::default();
     head.extensions.insert(parent.clone());
-    let mut cancels_children = CancelChildren(Some(parent));
+    let cancels_children = CancelChildren(Some(parent));
     let state = Rc::new(RefCell::new(state));
     let Route {
         service,
@@ -258,42 +282,66 @@ pub(super) async fn run_call<S: ServerStream, G>(
             Some(layers) => Next::new(layers, &*service).run(call).await,
         }
     };
-    let outcome = drive(&state, deadline, &cancel, handler).await;
-    if matches!(outcome, Outcome::Done(_) | Outcome::Panicked(_)) {
-        // A call that ends normally cancels nothing, as gRPC C++.
-        cancels_children.0 = None;
+    RunCall {
+        drive: drive(state.clone(), deadline, cancel, handler),
+        state,
+        method,
+        cancels_children,
+        panics,
+        _open: open,
     }
-    drop(cancels_children);
-    let payload = match outcome {
-        Outcome::Panicked(payload) => {
-            state.borrow_mut().finish(Outcome::Panicked(Box::new(())));
-            payload
+}
+
+impl<S, D, H, G> Future for RunCall<S, D, H, G>
+where
+    S: ServerStream,
+    D: Future<Output = ()>,
+    H: Future<Output = Status>,
+{
+    type Output = ();
+
+    fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<()> {
+        let this = self.project();
+        let outcome = ready!(this.drive.poll(cx));
+        let mut children = std::mem::replace(this.cancels_children, CancelChildren(None));
+        if matches!(outcome, Outcome::Done(_) | Outcome::Panicked(_)) {
+            // A call that ends normally cancels nothing, as gRPC C++.
+            children.0 = None;
         }
-        outcome => {
-            // The handler may keep its request stream; from now on it reads
-            // an ended call.
-            let mut state = state.borrow_mut();
-            state.finish(outcome);
-            // A hook that panicked ended the call `Unknown` and was logged;
-            // its panic goes where a handler's would.
-            let (mode, slot) = panics;
-            if let Some(payload) = state.take_hook_panic()
-                && mode == HandlerPanics::Propagate
-            {
-                slot.put(payload);
+        drop(children);
+        let (mode, slot) = &*this.panics;
+        let payload = match outcome {
+            Outcome::Panicked(payload) => {
+                this.state
+                    .borrow_mut()
+                    .finish(Outcome::Panicked(Box::new(())));
+                payload
             }
-            return;
+            outcome => {
+                // The handler may keep its request stream; from now on it reads
+                // an ended call.
+                let mut state = this.state.borrow_mut();
+                state.finish(outcome);
+                // A hook that panicked ended the call `Unknown` and was logged;
+                // its panic goes where a handler's would.
+                if let Some(payload) = state.take_hook_panic()
+                    && *mode == HandlerPanics::Propagate
+                {
+                    slot.put(payload);
+                }
+                return Poll::Ready(());
+            }
+        };
+        tracing::error!(
+            method = this.method.path(),
+            panic = panic_message(payload.as_ref()),
+            propagate = *mode == HandlerPanics::Propagate,
+            "a handler panicked; the call ended UNKNOWN",
+        );
+        if *mode == HandlerPanics::Propagate {
+            slot.put(payload);
         }
-    };
-    let (mode, slot) = panics;
-    tracing::error!(
-        method = method.path(),
-        panic = panic_message(payload.as_ref()),
-        propagate = mode == HandlerPanics::Propagate,
-        "a handler panicked; the call ended UNKNOWN",
-    );
-    if mode == HandlerPanics::Propagate {
-        slot.put(payload);
+        Poll::Ready(())
     }
 }
 
