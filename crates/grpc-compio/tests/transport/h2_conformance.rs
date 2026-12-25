@@ -342,3 +342,5 @@ fn a_content_length_mismatch_resets_a_request_that_is_not_grpc() {
         server.shutdown().await;
     });
 }
+
+mod reset_race;
