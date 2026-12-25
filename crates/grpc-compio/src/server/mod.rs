@@ -72,7 +72,7 @@ pub use self::adapter::{Adapt, BodyTranslator, HttpAdapter};
 pub use self::authenticate::{Authenticate, RequestHead};
 pub use self::bridge::ServerBridge;
 pub use self::builder::{HandlerPanics, Router, Server};
-pub(crate) use self::call::{CallState, Outcome, drive, trailers_only};
+pub(crate) use self::call::{CallState, Drive, Outcome, drive, trailers_only};
 #[cfg(feature = "client")]
 pub use self::forward::RemoteCalls;
 pub(crate) use self::gate::CallFilter;
