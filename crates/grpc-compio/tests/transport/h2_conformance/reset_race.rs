@@ -265,3 +265,45 @@ fn a_burst_of_resets_then_their_late_data_keeps_the_connection() {
         server.shutdown().await;
     });
 }
+
+/// Late DATA past the stream's window is not hidden: a client that resets
+/// a stream and then overruns the flow-control window on it still loses
+/// the connection.
+#[test]
+fn late_data_past_the_window_closes_the_connection() {
+    const PING: u8 = 0x6;
+    const WINDOW: usize = 65_535;
+    rt::test(|| async {
+        let builder = Server::builder()
+            .initial_connection_window_size(WINDOW as u32)
+            .initial_stream_window_size(WINDOW as u32)
+            .http2_adaptive_window(false)
+            .max_frame_size(1 << 20);
+        let server = start(Early, builder).await;
+        let mut io = raw_client(server.addr, &[]).await;
+        // A whole window of late DATA, which is hidden, then more than a
+        // window in one frame, sent without waiting for any WINDOW_UPDATE.
+        let mut frames = frame(HEADERS, END_HEADERS, 1, &upload_block(true));
+        frames.extend(frame(RST_STREAM, 0, 1, &RST_STREAM_CANCEL.to_be_bytes()));
+        frames.extend(frame(DATA, 0, 1, &vec![0; WINDOW]));
+        frames.extend(frame(DATA, END_STREAM, 1, &vec![0; WINDOW + 1]));
+        frames.extend(frame(PING, 0, 0, &[1; 8]));
+        send(&mut io, &frames).await;
+        let code = loop {
+            let (kind, flags, _, payload) = read_frame(&mut io).await.expect("a GOAWAY");
+            match kind {
+                GOAWAY => break u32::from_be_bytes(payload[4..8].try_into().unwrap()),
+                PING if flags & ACK != 0 => panic!("the overrun was let through"),
+                _ => {}
+            }
+        };
+        // FLOW_CONTROL_ERROR, or PROTOCOL_ERROR when h2 still holds the
+        // stream: either way the overrun ends the connection.
+        assert!(
+            code == FLOW_CONTROL_ERROR || code == PROTOCOL_ERROR,
+            "GOAWAY code {code}"
+        );
+        drop(io);
+        server.shutdown().await;
+    });
+}
