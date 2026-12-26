@@ -15,6 +15,14 @@
 //! in the other orders: RST_STREAM(STREAM_CLOSED) for the stream, once, and
 //! a WINDOW_UPDATE giving its bytes back to the connection window. All of
 //! this can go once h2 treats DATA after a remote reset as a stream error.
+//!
+//! Hidden DATA skips h2's flow-control check, so each reset stream may hide
+//! at most the largest stream window the server grants. After the reset the
+//! client gets no more window for the stream, so a client within the rules
+//! stays under that. DATA past it is no longer hidden: h2 gets it and
+//! judges it as any DATA (FLOW_CONTROL_ERROR past the connection window).
+
+use std::collections::VecDeque;
 
 use super::HEADER_LEN;
 
@@ -29,9 +37,13 @@ pub(super) const HIDDEN: u8 = 0xfa;
 
 /// How many reset streams are remembered at least, whatever the server's
 /// limit on resets before accept says: a client may reset this many calls
-/// in a burst and send their late DATA after all the resets. Each takes 8
+/// in a burst and send their late DATA after all the resets. Each takes 16
 /// bytes, and only until its END_STREAM comes.
 pub(crate) const MIN_REMEMBERED: usize = 1024;
+
+/// How many reset streams are remembered at most, however high the
+/// server's limit on resets before accept is: 64 KiB a connection.
+pub(crate) const MAX_REMEMBERED: usize = 4096;
 
 /// The largest WINDOW_UPDATE increment.
 const MAX_INCREMENT: u64 = 0x7fff_ffff;
@@ -40,6 +52,9 @@ const MAX_INCREMENT: u64 = 0x7fff_ffff;
 #[derive(Clone, Copy, Debug)]
 struct Reset {
     stream: u32,
+    /// Bytes of DATA hidden on it, padding included, as flow control
+    /// counts them.
+    hidden: u64,
     /// Whether DATA came on it after the reset, which a STREAM_CLOSED
     /// answers (once).
     late: Late,
@@ -67,12 +82,16 @@ pub(super) struct LateData {
     skip: usize,
     /// Payload bytes left in the current frame.
     payload_left: usize,
-    /// The streams the client reset, by stream id. Ids only grow, so the
-    /// first is the oldest.
-    resets: Vec<Reset>,
-    /// How many of them are remembered at most. Past it, the oldest is
-    /// forgotten: DATA on it then reaches h2 as before.
+    /// The streams the client reset, sorted by stream id. The client opens
+    /// streams in id order but may reset them in any order, so the first
+    /// is the earliest opened, not always the earliest reset.
+    resets: VecDeque<Reset>,
+    /// How many of them are remembered at most. Past it, the lowest stream
+    /// id is forgotten: DATA on it then reaches h2 as before.
     remembered: usize,
+    /// The most DATA hidden on one reset stream: the largest stream window
+    /// the server grants.
+    window: u64,
     /// Whether a STREAM_CLOSED is to be sent.
     unanswered: bool,
     /// Bytes of hidden DATA not yet given back.
@@ -81,13 +100,14 @@ pub(super) struct LateData {
 
 impl LateData {
     /// After `skip` bytes of preface, remembering up to `remembered` reset
-    /// streams.
-    pub(super) fn new(skip: usize, remembered: usize) -> Self {
+    /// streams, and hiding up to `window` bytes on each.
+    pub(super) fn new(skip: usize, remembered: usize, window: u32) -> Self {
         LateData {
             skip,
             payload_left: 0,
-            resets: Vec::new(),
+            resets: VecDeque::new(),
             remembered: remembered.max(1),
+            window: u64::from(window),
             unanswered: false,
             owed: 0,
         }
@@ -129,6 +149,14 @@ impl LateData {
             DATA if !self.resets.is_empty() => {
                 if let Ok(i) = self.resets.binary_search_by_key(&stream, |r| r.stream) {
                     let reset = &mut self.resets[i];
+                    let hidden = reset.hidden + len as u64;
+                    if hidden > self.window {
+                        // Past any window the stream had: not late DATA but
+                        // a flow-control error, which h2 judges from now on.
+                        self.resets.remove(i);
+                        return len;
+                    }
+                    reset.hidden = hidden;
                     header[3] = HIDDEN;
                     self.owed += len as u64;
                     if reset.late == Late::None {
@@ -147,22 +175,24 @@ impl LateData {
         len
     }
 
-    /// Remembers a stream the client reset, forgetting the oldest one if
-    /// it must.
+    /// Remembers a stream the client reset, forgetting the lowest stream id
+    /// if it must. Resets come mostly in id order, so this is mostly a push
+    /// at the back and, when full, a pop at the front.
     fn remember(&mut self, stream: u32) {
         let Err(i) = self.resets.binary_search_by_key(&stream, |r| r.stream) else {
             return; // already remembered
         };
         let reset = Reset {
             stream,
+            hidden: 0,
             late: Late::None,
             ended: false,
         };
         if self.resets.len() < self.remembered {
             self.resets.insert(i, reset);
         } else if i > 0 {
-            // Full: the oldest makes room, unless this one is older still.
-            self.resets.remove(0);
+            // Full: the lowest id makes room, unless this one is lower still.
+            self.resets.pop_front();
             self.resets.insert(i - 1, reset);
         }
     }

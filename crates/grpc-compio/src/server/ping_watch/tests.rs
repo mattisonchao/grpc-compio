@@ -298,7 +298,7 @@ fn passes_on_a_header_cut_short() {
     bytes.extend(&frame(PING, 0, 0, &[1; 8])[..5]);
     let reads = vec![bytes.clone()];
     let (mut watch, _) = PingWatch::new(mem(reads, usize::MAX));
-    watch.late = LateData::new(0, late_data::MIN_REMEMBERED);
+    watch.late = LateData::new(0, late_data::MIN_REMEMBERED, DEFAULT_WINDOW);
     assert_eq!(read_to_end(&mut watch, 64), bytes);
 }
 

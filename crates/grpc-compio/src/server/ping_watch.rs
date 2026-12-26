@@ -25,6 +25,9 @@ use self::late_data::LateData;
 /// The client connection preface, which comes before the client's frames.
 const PREFACE_LEN: usize = 24;
 
+/// HTTP/2's initial stream window, until [`PingWatch::late_data_limits`].
+const DEFAULT_WINDOW: u32 = 65_535;
+
 const DATA: u8 = 0x0;
 const HEADERS: u8 = 0x1;
 const PING: u8 = 0x6;
@@ -94,7 +97,7 @@ impl<I> PingWatch<I> {
                 held: None,
                 out: Vec::new(),
                 out_done: 0,
-                late: LateData::new(PREFACE_LEN, late_data::MIN_REMEMBERED),
+                late: LateData::new(PREFACE_LEN, late_data::MIN_REMEMBERED, DEFAULT_WINDOW),
                 unread: Vec::new(),
                 passing: Vec::new(),
             },
@@ -102,10 +105,13 @@ impl<I> PingWatch<I> {
         )
     }
 
-    /// Remembers up to `resets` streams the client reset (at least
-    /// [`late_data::MIN_REMEMBERED`]), to keep their late DATA from h2.
-    pub(crate) fn remembering(mut self, resets: usize) -> Self {
-        self.late = LateData::new(PREFACE_LEN, resets.max(late_data::MIN_REMEMBERED));
+    /// Keeps the late DATA of up to `resets` streams the client reset from
+    /// h2 (at least [`late_data::MIN_REMEMBERED`], at most
+    /// [`late_data::MAX_REMEMBERED`]), up to `window` bytes on each: the
+    /// largest stream window the server grants.
+    pub(crate) fn late_data_limits(mut self, resets: usize, window: u32) -> Self {
+        let resets = resets.clamp(late_data::MIN_REMEMBERED, late_data::MAX_REMEMBERED);
+        self.late = LateData::new(PREFACE_LEN, resets, window);
         self
     }
 

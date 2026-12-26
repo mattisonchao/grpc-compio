@@ -3,6 +3,8 @@ use super::*;
 const HEADERS: u8 = 0x1;
 const PADDED: u8 = 0x8;
 const CANCEL: u32 = 0x8;
+/// HTTP/2's initial stream window.
+const WINDOW: u32 = 65_535;
 
 fn frame(ty: u8, flags: u8, stream: u32, payload: &[u8]) -> Vec<u8> {
     let len = payload.len();
@@ -51,7 +53,7 @@ fn hides_data_after_the_clients_reset_and_answers_it() {
     let mut answer = Vec::new();
     push_frame(&mut answer, RST_STREAM, 1, STREAM_CLOSED);
     for size in [1, 2, 8, 9, 10, 13, 24, bytes.len()] {
-        let mut late = LateData::new(0, MIN_REMEMBERED);
+        let mut late = LateData::new(0, MIN_REMEMBERED, WINDOW);
         assert_eq!(
             through(&mut late, &bytes, size),
             (expected.clone(), answer.clone()),
@@ -71,7 +73,7 @@ fn gives_back_padded_data_once_and_answers_each_stream_once() {
     let mut bytes = reset(3);
     bytes.extend(frame(DATA, PADDED, 3, &padded));
     bytes.extend(frame(DATA, 0, 3, &[1; 20]));
-    let mut late = LateData::new(0, MIN_REMEMBERED);
+    let mut late = LateData::new(0, MIN_REMEMBERED, WINDOW);
     late.filter(&mut bytes);
     assert!(late.has_answer());
     let mut answer = Vec::new();
@@ -109,7 +111,7 @@ fn leaves_everything_else_as_it_is() {
     bytes.extend(frame(RST_STREAM, 0, 0, &CANCEL.to_be_bytes()));
     bytes.extend(frame(DATA, 0, 0, &[1]));
     for size in [1, 5, 9, 24, 25, bytes.len()] {
-        let mut late = LateData::new(24, MIN_REMEMBERED);
+        let mut late = LateData::new(24, MIN_REMEMBERED, WINDOW);
         assert_eq!(
             through(&mut late, &bytes, size),
             (bytes.clone(), Vec::new()),
@@ -121,7 +123,7 @@ fn leaves_everything_else_as_it_is() {
 #[test]
 fn remembers_a_bounded_number_of_resets() {
     const REMEMBERED: usize = 16;
-    let mut late = LateData::new(0, REMEMBERED);
+    let mut late = LateData::new(0, REMEMBERED, WINDOW);
     let streams: Vec<u32> = (0..100).map(|i| 2 * i + 1).collect();
     for &stream in &streams {
         late.filter(&mut reset(stream));
@@ -129,7 +131,7 @@ fn remembers_a_bounded_number_of_resets() {
         late.filter(&mut reset(stream));
     }
     assert_eq!(late.resets.len(), REMEMBERED);
-    // The oldest is forgotten: its DATA goes to h2 as it came.
+    // The lowest stream ids are forgotten: their DATA goes to h2 as it came.
     let mut old = frame(DATA, 0, streams[0], &[1]);
     late.filter(&mut old);
     assert_eq!(old[3], DATA);
@@ -137,15 +139,20 @@ fn remembers_a_bounded_number_of_resets() {
     let mut recent = frame(DATA, 0, last, &[1]);
     late.filter(&mut recent);
     assert_eq!(recent[3], HIDDEN);
-    // A reset older than all those remembered isn't remembered.
+    // A reset of a lower id than all those remembered isn't remembered.
     late.filter(&mut reset(streams[1]));
     assert_eq!(late.resets.len(), REMEMBERED);
     assert_eq!(late.resets[0].stream, streams[streams.len() - REMEMBERED]);
+    // One between them, reset late, still makes the lowest id go.
+    let lowest = late.resets[0].stream;
+    late.filter(&mut reset(lowest + 1));
+    assert_eq!(late.resets.len(), REMEMBERED);
+    assert_eq!(late.resets[0].stream, lowest + 1);
 }
 
 #[test]
 fn splits_a_large_debt_into_window_updates() {
-    let mut late = LateData::new(0, MIN_REMEMBERED);
+    let mut late = LateData::new(0, MIN_REMEMBERED, WINDOW);
     late.owed = MAX_INCREMENT + 5;
     let mut answer = Vec::new();
     late.answer(&mut answer);
@@ -159,7 +166,7 @@ fn splits_a_large_debt_into_window_updates() {
 /// DATA, in any order: each stream's DATA is still hidden and answered.
 #[test]
 fn a_burst_of_resets_before_their_late_data() {
-    let mut late = LateData::new(0, MIN_REMEMBERED);
+    let mut late = LateData::new(0, MIN_REMEMBERED, WINDOW);
     let streams: Vec<u32> = (0..64).map(|i| 2 * i + 1).rev().collect();
     let mut bytes = Vec::new();
     for &stream in &streams {
@@ -187,7 +194,7 @@ fn a_burst_of_resets_before_their_late_data() {
 /// An END_STREAM DATA after the answer lets the stream go at once.
 #[test]
 fn forgets_a_stream_that_ends_after_its_answer() {
-    let mut late = LateData::new(0, MIN_REMEMBERED);
+    let mut late = LateData::new(0, MIN_REMEMBERED, WINDOW);
     let mut bytes = reset(5);
     // Stream 7 is reset too, with no DATA after it: it stays.
     bytes.extend(reset(7));
@@ -199,4 +206,40 @@ fn forgets_a_stream_that_ends_after_its_answer() {
     assert_eq!(late.resets.len(), 1);
     assert_eq!(late.resets[0].stream, 7);
     assert!(!late.has_answer(), "an empty DATA owes nothing");
+}
+
+/// Each reset stream hides at most a stream window of DATA: past it, the
+/// DATA and everything after it on the stream go to h2 as they came, for
+/// h2's flow control to judge.
+#[test]
+fn hides_at_most_a_window_on_each_stream() {
+    const SMALL: u32 = 100;
+    let mut late = LateData::new(0, MIN_REMEMBERED, SMALL);
+    let mut bytes = reset(1);
+    bytes.extend(reset(3));
+    // Exactly the window on stream 1, in two frames, is hidden.
+    let within = [frame(DATA, 0, 1, &[1; 60]), frame(DATA, 0, 1, &[1; 40])];
+    for f in &within {
+        bytes.extend(f);
+    }
+    let over = frame(DATA, 0, 1, &[1]);
+    let after = frame(DATA, END_STREAM, 1, &[]);
+    bytes.extend(&over);
+    bytes.extend(&after);
+    // Stream 3 keeps its own window.
+    let other = frame(DATA, END_STREAM, 3, &[2; 100]);
+    bytes.extend(&other);
+    let mut expected = reset(1);
+    expected.extend(reset(3));
+    for f in &within {
+        expected.extend(hidden(f.clone()));
+    }
+    expected.extend(over);
+    expected.extend(after);
+    expected.extend(hidden(other));
+    let mut answer = Vec::new();
+    push_frame(&mut answer, RST_STREAM, 3, STREAM_CLOSED);
+    push_frame(&mut answer, WINDOW_UPDATE, 0, 200);
+    assert_eq!(through(&mut late, &bytes, bytes.len()), (expected, answer));
+    assert!(late.resets.is_empty(), "stream 1 forgotten, stream 3 ended");
 }
