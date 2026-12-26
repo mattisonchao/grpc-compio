@@ -7,6 +7,8 @@ use bytes::{Buf, BufMut, Bytes, BytesMut};
 /// data follows in the buffer it reads from. It reads the message where
 /// it is: [`Buf::copy_to_bytes`] gives a slice of the received bytes, not
 /// a copy, so a decoder that keeps `bytes` fields as [`Bytes`] shares them.
+/// Such a field keeps the whole received buffer alive while it lives, as
+/// in tonic: copy it (`Bytes::copy_from_slice`) before keeping it for long.
 ///
 /// [`Decoder`]: super::Decoder
 #[derive(Debug)]
