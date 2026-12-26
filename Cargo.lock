@@ -329,7 +329,7 @@ version = "0.19.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c19d81c636b0f47aa50041d25b02d9d8289a3319727a8051209f71bea10e89d6"
 dependencies = [
- "compio-buf",
+ "compio-buf 0.8.3",
  "compio-driver",
  "compio-io",
  "compio-log",
@@ -353,6 +353,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "compio-buf"
+version = "0.9.0-beta.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3b29552af7a7865d9a44f42ffd617ac5cb992296c47f8eb4754eee5d78d5d7f3"
+dependencies = [
+ "arrayvec",
+ "bytes",
+]
+
+[[package]]
 name = "compio-driver"
 version = "0.12.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -360,7 +370,7 @@ checksum = "9fce3d143e0e4ffc605b686337664610502ae3415675e796141b946324b06f26"
 dependencies = [
  "bitflags",
  "cfg_aliases",
- "compio-buf",
+ "compio-buf 0.8.3",
  "compio-log",
  "compio-send-wrapper",
  "crossbeam-queue",
@@ -387,10 +397,10 @@ version = "0.19.2-dst.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "39d509ff1fa7b18a8139d8b5c112864fde881817e0908d853b8dc0f14eb701e9"
 dependencies = [
- "compio-buf",
+ "compio-buf 0.8.3",
  "compio-dst-driver",
  "compio-dst-fs",
- "compio-dst-io",
+ "compio-dst-io 0.10.1-dst.5",
  "compio-dst-macros",
  "compio-dst-net",
  "compio-dst-quic",
@@ -408,7 +418,7 @@ checksum = "2af81110ad19a181917d49dfa9d94d061084ed2410908dd154188722dc52bc96"
 dependencies = [
  "bitflags",
  "cfg_aliases",
- "compio-buf",
+ "compio-buf 0.8.3",
  "compio-log",
  "compio-send-wrapper",
  "crossbeam-queue",
@@ -449,9 +459,9 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8bb23cd55e041e01671a8a0dc7ace2b0f89ab61898f9f40af7dfc26f342b9810"
 dependencies = [
  "cfg_aliases",
- "compio-buf",
+ "compio-buf 0.8.3",
  "compio-dst-driver",
- "compio-dst-io",
+ "compio-dst-io 0.10.1-dst.5",
  "compio-dst-runtime",
  "futures-util",
  "libc",
@@ -468,7 +478,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "fd462f4dc4316c2051b4e07993beb598e4cfea9f3a9594cf4ccd512dc5196ad7"
 dependencies = [
  "bytemuck",
- "compio-buf",
+ "compio-buf 0.8.3",
  "futures-util",
  "libc",
  "pastey",
@@ -476,6 +486,19 @@ dependencies = [
  "rustix",
  "synchrony",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "compio-dst-io"
+version = "0.11.0-beta.2-dst.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "71ba3b13643418602e13889e1ac05c6f8e7b5e13d1d373f299de4b074733f9cc"
+dependencies = [
+ "compio-buf 0.9.0-beta.2",
+ "futures-util",
+ "pastey",
+ "pin-project-lite",
+ "synchrony",
 ]
 
 [[package]]
@@ -497,9 +520,9 @@ version = "0.12.5-dst.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "bb59aa3b49406be22b87c84d136a3de842f61da6e63cb255f126f9374cd8e759"
 dependencies = [
- "compio-buf",
+ "compio-buf 0.8.3",
  "compio-dst-driver",
- "compio-dst-io",
+ "compio-dst-io 0.10.1-dst.5",
  "compio-dst-runtime",
  "either",
  "futures-util",
@@ -519,8 +542,8 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8cd4c6d2e66ea203e463e232eb867f6463a58d8b005fbd4e11c050238aff0f8f"
 dependencies = [
  "cfg_aliases",
- "compio-buf",
- "compio-dst-io",
+ "compio-buf 0.8.3",
+ "compio-dst-io 0.10.1-dst.5",
  "compio-dst-net",
  "compio-dst-runtime",
  "compio-log",
@@ -543,10 +566,10 @@ version = "0.12.6-dst.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "53618a733ef7ba530b0f19175c66333aeb0ed03c87c2d8d86f9f311f07141c19"
 dependencies = [
- "compio-buf",
+ "compio-buf 0.8.3",
  "compio-dst-driver",
  "compio-dst-executor",
- "compio-dst-io",
+ "compio-dst-io 0.10.1-dst.5",
  "compio-log",
  "compio-send-wrapper",
  "futures-util",
@@ -563,8 +586,8 @@ version = "0.10.0-dst.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8e9dd5febb9317cdcc232ac815e1a4136316ef9feeb220f6fa05eec054701d73"
 dependencies = [
- "compio-buf",
- "compio-dst-io",
+ "compio-buf 0.8.3",
+ "compio-dst-io 0.10.1-dst.5",
  "futures-rustls",
  "futures-util",
  "rustls",
@@ -577,8 +600,8 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ec19620e3dad3c47434216c76e324313345f09cf7832d76ae5d3f1e389540f4e"
 dependencies = [
  "async-tungstenite",
- "compio-buf",
- "compio-dst-io",
+ "compio-buf 0.8.3",
+ "compio-dst-io 0.10.1-dst.5",
  "compio-dst-net",
  "compio-dst-tls",
  "compio-log",
@@ -607,7 +630,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c3a354e085c4046dd8d2d9d514cf8c15c615eb8adf6c5f41dbf7899420457e9b"
 dependencies = [
  "bytemuck",
- "compio-buf",
+ "compio-buf 0.8.3",
  "futures-util",
  "libc",
  "pastey",
@@ -645,7 +668,7 @@ version = "0.12.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "31737ec57865d2b46284def673cd21fe478c592ca05c1e040e10d457aac6c2a8"
 dependencies = [
- "compio-buf",
+ "compio-buf 0.8.3",
  "compio-driver",
  "compio-io",
  "compio-runtime",
@@ -667,7 +690,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "65b1501ba168bfd2cf63ffc120d81a015a1d78cc853bbd9b4f2a7cb85cd2ab9a"
 dependencies = [
  "cfg_aliases",
- "compio-buf",
+ "compio-buf 0.8.3",
  "compio-io",
  "compio-log",
  "compio-net",
@@ -691,7 +714,7 @@ version = "0.12.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "20406f0a4e69cdd0c0a58c4a7cf51bcc965a543fb5da2fe931e970354e291ded"
 dependencies = [
- "compio-buf",
+ "compio-buf 0.8.3",
  "compio-driver",
  "compio-executor",
  "compio-io",
@@ -740,7 +763,7 @@ version = "0.10.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0177c2684878d0712ccfcf22113a198f5ddf74f0bf323801488dbb47f801a471"
 dependencies = [
- "compio-buf",
+ "compio-buf 0.8.3",
  "compio-io",
  "futures-rustls",
  "futures-util",
@@ -754,7 +777,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c0a9e5cbacce3ff2594cfd7321fd946d5f7afcf2dbc7537f6de7b42d798efb3a"
 dependencies = [
  "async-tungstenite",
- "compio-buf",
+ "compio-buf 0.8.3",
  "compio-io",
  "compio-log",
  "compio-net",
@@ -1188,7 +1211,7 @@ dependencies = [
  "bytes",
  "compio",
  "compio-dst",
- "compio-dst-io",
+ "compio-dst-io 0.11.0-beta.2-dst.1",
  "compio-io",
  "compio-sim",
  "fastrand",
