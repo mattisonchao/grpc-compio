@@ -13,15 +13,12 @@ use futures_core::Stream;
 
 use super::conn::Conn;
 use super::incoming::{Accepted, BoxIncoming, ExternalAcceptor};
+use super::listen_defaults;
 #[cfg(feature = "client")]
 use crate::client::Endpoint;
 use crate::request::ConnectInfo;
 use crate::rt;
 use crate::transport::tcp::TcpOptions;
-
-/// The backlog of a listening socket: large, as Go's is, so bursts of
-/// connections aren't refused while a slot is busy.
-const BACKLOG: i32 = 4096;
 
 type Configure = Box<dyn FnOnce(&socket2::Socket) -> io::Result<()>>;
 
@@ -203,11 +200,13 @@ impl Listener {
         if options.reuse_port {
             socket.set_reuse_port(true)?;
         }
+        // Before `configure`, which may turn IPv6 only back on.
+        listen_defaults::set_dual_stack(&socket, addr);
         if let Some(configure) = options.configure {
             configure(&socket)?;
         }
         socket.bind(&addr.into())?;
-        socket.listen(BACKLOG)?;
+        socket.listen(listen_defaults::backlog())?;
         socket.set_nonblocking(true)?;
         rt::TcpListener::from_std(socket.into())
     }

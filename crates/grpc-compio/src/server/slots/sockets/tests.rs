@@ -120,3 +120,29 @@ fn a_port_asked_for_with_http3_is_kept() {
         }
     }
 }
+
+/// A wildcard IPv6 address takes IPv4 clients on every slot's socket, whatever
+/// `net.ipv6.bindv6only` says (#267).
+#[test]
+fn every_slot_on_the_ipv6_wildcard_takes_ipv4() {
+    use crate::server::listen_defaults::tests::accepts_ipv4;
+    use crate::server::listen_defaults::tests::no_ipv6;
+
+    if no_ipv6() {
+        return;
+    }
+    let sockets = reuse_port_sockets("[::]:0".parse().unwrap(), 2).unwrap();
+    for socket in &sockets {
+        assert!(!socket2::SockRef::from(socket).only_v6().unwrap());
+    }
+    // The kernel picks a socket of the group for each connection: a
+    // refused one would fail here.
+    let port = sockets[0].local_addr().unwrap().port();
+    for _ in 0..8 {
+        std::net::TcpStream::connect((std::net::Ipv4Addr::LOCALHOST, port))
+            .unwrap_or_else(|error| panic!("IPv4 connect to [::]:{port}: {error}"));
+    }
+    drop(sockets);
+    let alone = reuse_port_sockets("[::]:0".parse().unwrap(), 1).unwrap();
+    accepts_ipv4(&alone[0]);
+}
