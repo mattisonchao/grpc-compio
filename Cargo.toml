@@ -93,7 +93,7 @@ rustls-pki-types = { version = "1.16", features = ["std"] }
 # A Unix socket peer's credentials, and CPU affinity (per-slot CPU placement), without `unsafe`: rustix on Linux and
 # Android, nix (getpeereid) on macOS and the BSDs.
 rustix = { version = "1.1", default-features = false, features = ["std", "net", "thread"] }
-nix = { version = "0.31", default-features = false, features = ["socket", "user"] }
+nix = { version = "0.32", default-features = false, features = ["socket", "user"] }
 pin-project-lite = "0.2"
 webpki-roots = "1"
 serde = "1"
