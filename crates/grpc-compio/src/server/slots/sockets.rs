@@ -3,8 +3,11 @@
 use std::io;
 use std::net::SocketAddr;
 
+use crate::server::listen_defaults;
+
 /// A listening socket with `SO_REUSEADDR` (so it binds a port that still has
-/// connections from an earlier listener) and `SO_REUSEPORT`.
+/// connections from an earlier listener) and `SO_REUSEPORT`, dual stack on
+/// IPv6 and with the system's largest backlog ([`listen_defaults`]).
 pub(super) fn reuse_port_socket(addr: SocketAddr) -> io::Result<std::net::TcpListener> {
     let socket = socket2::Socket::new(
         socket2::Domain::for_address(addr),
@@ -14,8 +17,9 @@ pub(super) fn reuse_port_socket(addr: SocketAddr) -> io::Result<std::net::TcpLis
     #[cfg(not(windows))]
     socket.set_reuse_address(true)?;
     socket.set_reuse_port(true)?;
+    listen_defaults::set_dual_stack(&socket, addr);
     socket.bind(&addr.into())?;
-    socket.listen(4096)?;
+    socket.listen(listen_defaults::backlog())?;
     socket.set_nonblocking(true)?;
     Ok(socket.into())
 }
@@ -101,6 +105,8 @@ pub(super) fn free_tcp_port(addr: SocketAddr) -> io::Result<u16> {
         socket2::Type::STREAM,
         Some(socket2::Protocol::TCP),
     )?;
+    // Free for both IP versions, as the slots bind it.
+    listen_defaults::set_dual_stack(&probe, addr);
     probe.bind(&SocketAddr::new(addr.ip(), 0).into())?;
     // Bound to an IP address, it has one.
     Ok(probe
