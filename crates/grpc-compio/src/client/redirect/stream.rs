@@ -13,6 +13,8 @@ use crate::client::transport::{CallStream, Head, Peer, Reset, StreamClosed};
 use crate::codec::Chunk;
 use crate::routing::RemoteTarget;
 
+mod fail_over;
+
 /// The stream underneath.
 enum Inner {
     Open(Box<dyn CallStream>),
@@ -86,6 +88,17 @@ impl Redirecting {
         head: AttemptHead,
     ) -> Box<dyn CallStream> {
         let server = call.server;
+        Self::wrap_on(stream, call, head, server)
+    }
+
+    /// [`wrap`](Self::wrap), for a stream on `server` rather than on the
+    /// server of the call's first attempt.
+    pub(crate) fn wrap_on(
+        stream: Box<dyn CallStream>,
+        call: Rc<RedirectedCall>,
+        head: AttemptHead,
+        server: ServerRef,
+    ) -> Box<dyn CallStream> {
         Box::new(Redirecting {
             inner: Inner::Open(stream),
             call,
@@ -148,11 +161,15 @@ impl Redirecting {
                 .is_some_and(|follow| self.hops < follow.max_redirects())
     }
 
-    /// Tells the channel the stream's server may be gone.
-    fn lost(&self) {
+    /// Tells the channel the stream's server may be gone, and the call's
+    /// later attempts to go elsewhere: whether the call lost no server
+    /// before.
+    fn lost(&self) -> bool {
+        let first = self.call.lost.replace(Some(self.server)).is_none();
         if let Some(follow) = self.call.follow.upgrade() {
             follow.lost(self.server);
         }
+        first
     }
 
     /// Reopens the call at `to`, leaving the old stream.
@@ -338,9 +355,15 @@ impl CallStream for Redirecting {
                 Ok(head) => head,
                 Err(status) => {
                     // No answer at all: the server may be gone. A stream
-                    // it refused unread was never there.
-                    if status.code() == crate::Code::Unavailable && !stream.refused() {
-                        self.lost();
+                    // it refused unread was never there. A call that may
+                    // run twice goes to another server, once.
+                    if status.code() == crate::Code::Unavailable
+                        && !stream.refused()
+                        && self.lost()
+                        && self.may_fail_over()
+                    {
+                        self.fail_over();
+                        continue;
                     }
                     return Poll::Ready(Err(status));
                 }

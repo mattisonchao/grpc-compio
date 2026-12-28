@@ -75,6 +75,17 @@ const DEFAULT_MAX_REDIRECTS: u32 = 3;
 /// as the call asks). When no server answers, the call fails
 /// `UNAVAILABLE`.
 ///
+/// A server lost after the call went out (its connection fails before the
+/// response headers) is forgotten too, but the call may have run there. A
+/// call marked idempotent ([`Request::set_idempotent`], as generated
+/// clients do for `NO_SIDE_EFFECTS` and `IDEMPOTENT` methods) is sent again
+/// on another server once, as a redirect is (its whole request kept, one of
+/// [`max_redirects`](Self::max_redirects)); a second loss fails it, as any
+/// other call fails `UNAVAILABLE`. An attempt its retry policy then makes
+/// tries the other servers first, then its own. A server cut off without
+/// its connections closing is found only by keep-alive
+/// ([`Endpoint::http2_keep_alive_interval`]); until then its calls wait.
+///
 /// Every server's connections take `endpoint`'s settings, with the
 /// server's own address in place of its host and port (its
 /// [`origin`](Endpoint::origin), if set, stays). Redirects are

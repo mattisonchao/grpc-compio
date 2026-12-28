@@ -2,7 +2,7 @@
 //! connections (see [`redirect`](crate::client::redirect)).
 
 use super::*;
-use crate::client::redirect::{AttemptHead, Following, Redirecting};
+use crate::client::redirect::{AttemptHead, Follow, Following, Redirecting, ServerRef};
 use crate::routing::remote::{OPT_IN, OPT_IN_YES};
 
 impl ChannelShared {
@@ -46,7 +46,50 @@ impl ChannelShared {
             follow: follow.follow,
             server: follow.server,
             buffer_limit: self.per_call_buffer,
+            lost: Cell::new(None),
         }))
+    }
+}
+
+impl Retry {
+    /// Another attempt of `call` (a retry or a hedge, as its policy
+    /// decided) after an attempt lost server `lost`: opened with `head` on
+    /// another server first, as `follow`, the call's channel, fails over.
+    /// When no other server takes it, it is opened here as any attempt,
+    /// waiting for a ready connection if the call does: the lost server
+    /// may be back.
+    pub(super) fn reopen_elsewhere(
+        &self,
+        call: &Rc<RedirectedCall>,
+        lost: ServerRef,
+        follow: &dyn Follow,
+        head: Request<()>,
+    ) -> OpenFuture {
+        let attempt = AttemptHead {
+            uri: head.uri().clone(),
+            headers: head.headers().clone(),
+        };
+        let elsewhere = follow.fail_over(call, lost, head);
+        let call = call.clone();
+        // The filters saw this attempt already.
+        let here = Retry {
+            channel: self.channel.clone(),
+            path: self.path.clone(),
+            wait_for_ready: self.wait_for_ready,
+            extensions: self.extensions.clone(),
+            filters: None,
+            deadline: self.deadline,
+            redirects: self.redirects.clone(),
+        };
+        Box::pin(async move {
+            match elsewhere.await {
+                Ok((stream, server)) => Ok(Redirecting::wrap_on(stream, call, attempt, server)),
+                Err(status) => {
+                    tracing::debug!(%status, "no other server took the attempt; opening it here");
+                    here.reopen_here(attempt.request()).await
+                }
+            }
+        })
     }
 }
 

@@ -22,6 +22,8 @@ struct Wire {
     head: Option<Result<Head, Status>>,
     body: VecDeque<Bytes>,
     body_ends: bool,
+    /// What the body fails with once its messages are read, if it does.
+    body_fails: Option<Status>,
     trailers: Option<Option<HeaderMap>>,
     closed_for_sending: bool,
     sent: Vec<Bytes>,
@@ -118,14 +120,17 @@ impl CallStream for FakeStream {
     }
 
     fn poll_data(&mut self, cx: &mut Context<'_>, _: bool) -> Poll<Option<Result<Bytes, Status>>> {
-        let (data, ends) = {
+        let (data, ends, fails) = {
             let mut wire = self.0.0.borrow_mut();
-            (wire.body.pop_front(), wire.body_ends)
+            let data = wire.body.pop_front();
+            let fails = data.is_none().then(|| wire.body_fails.take()).flatten();
+            (data, wire.body_ends, fails)
         };
-        match data {
-            Some(data) => Poll::Ready(Some(Ok(data))),
-            None if ends => Poll::Ready(None),
-            None => self.pending(cx),
+        match (data, fails) {
+            (Some(data), _) => Poll::Ready(Some(Ok(data))),
+            (None, Some(status)) => Poll::Ready(Some(Err(status))),
+            (None, None) if ends => Poll::Ready(None),
+            (None, None) => self.pending(cx),
         }
     }
 
@@ -171,11 +176,14 @@ fn redirect(addr: &'static str) -> HeaderMap {
     headers
 }
 
-/// A channel whose redirects open the scripted streams in turn, or fail
-/// with `fail` once there are none.
+/// A channel whose redirects and fail-overs open the scripted streams in
+/// turn, or fail once there are none. The servers they open on are
+/// numbered from 1, in the order they were opened.
 struct Channel {
     streams: RefCell<VecDeque<Fake>>,
     followed: RefCell<Vec<RemoteTarget>>,
+    /// The lost servers it was asked to fail over from.
+    failed_over: RefCell<Vec<ServerRef>>,
     /// The servers it was told it lost.
     lost: RefCell<Vec<ServerRef>>,
     max: u32,
@@ -183,15 +191,16 @@ struct Channel {
     hold: Rc<std::cell::Cell<bool>>,
 }
 
-impl Follow for Channel {
-    fn follow(&self, to: RemoteTarget, _: &Rc<RedirectedCall>, head: Request<()>) -> FollowFuture {
+impl Channel {
+    /// Opens the next scripted stream, with `head`.
+    fn open(&self, head: &Request<()>) -> FollowFuture {
         assert_eq!(
             head.uri(),
             "http://a:1/s/M",
             "reopened with the attempt's head"
         );
-        self.followed.borrow_mut().push(to);
-        let server = u32::try_from(self.followed.borrow().len()).expect("few");
+        let opened = self.followed.borrow().len() + self.failed_over.borrow().len();
+        let server = u32::try_from(opened).expect("few");
         let next = self.streams.borrow_mut().pop_front();
         let hold = self.hold.clone();
         Box::pin(async move {
@@ -205,6 +214,23 @@ impl Follow for Channel {
                 None => Err(Status::unavailable("out of reach")),
             }
         })
+    }
+}
+
+impl Follow for Channel {
+    fn follow(&self, to: RemoteTarget, _: &Rc<RedirectedCall>, head: Request<()>) -> FollowFuture {
+        self.followed.borrow_mut().push(to);
+        self.open(&head)
+    }
+
+    fn fail_over(
+        &self,
+        _: &Rc<RedirectedCall>,
+        lost: ServerRef,
+        head: Request<()>,
+    ) -> FollowFuture {
+        self.failed_over.borrow_mut().push(lost);
+        self.open(&head)
     }
 
     fn max_redirects(&self) -> u32 {
@@ -222,9 +248,15 @@ struct Setup {
 }
 
 fn setup(first: &Fake, next: &[&Fake], limit: usize) -> Setup {
+    setup_call(first, next, limit, http::Extensions::new())
+}
+
+/// [`setup`], for a call with `extensions`.
+fn setup_call(first: &Fake, next: &[&Fake], limit: usize, extensions: http::Extensions) -> Setup {
     let channel = Rc::new(Channel {
         streams: RefCell::new(next.iter().map(|f| (*f).clone()).collect()),
         followed: RefCell::default(),
+        failed_over: RefCell::default(),
         lost: RefCell::default(),
         max: 3,
         hold: Rc::default(),
@@ -232,11 +264,12 @@ fn setup(first: &Fake, next: &[&Fake], limit: usize) -> Setup {
     let follow: Rc<dyn Follow> = channel.clone();
     let call = Rc::new(RedirectedCall {
         path: "/s/M".into(),
-        extensions: Rc::default(),
+        extensions: Rc::new(extensions),
         deadline: None,
         follow: Rc::downgrade(&follow),
         buffer_limit: limit,
         server: 0,
+        lost: std::cell::Cell::default(),
     });
     let head = AttemptHead {
         uri: "http://a:1/s/M".parse().expect("a uri"),
@@ -684,3 +717,5 @@ fn a_last_message_the_answered_stream_refuses_is_kept() {
     assert_eq!(b.sent(), [&b"last"[..]]);
     assert!(b.ended());
 }
+
+mod fail_over;
