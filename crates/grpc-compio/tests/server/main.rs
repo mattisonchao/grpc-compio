@@ -21,6 +21,7 @@ mod certs;
 mod common;
 mod connection_scaling;
 mod decode_errors;
+mod end_on_shutdown;
 #[cfg(feature = "http1")]
 #[path = "../transport/events.rs"]
 mod events;

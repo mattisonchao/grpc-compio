@@ -261,6 +261,41 @@ fn many_watchers_on_one_slot() {
     });
 }
 
+/// A graceful shutdown with `Watch` streams open ends them `CANCELLED` as it
+/// starts, and completes at once: this server has no grace, so a stream that
+/// held the shutdown up would hold it for good.
+#[test]
+fn a_graceful_shutdown_ends_open_watches() {
+    rt::test(|| async {
+        let reporter = HealthReporter::new();
+        let server = start(&reporter).await;
+        let client = server.client();
+
+        let mut overall = client.watch(req("")).await.unwrap().into_inner();
+        assert_eq!(next(&mut overall).await, Wire::Serving);
+        let mut unknown = client.watch(req("svc")).await.unwrap().into_inner();
+        assert_eq!(next(&mut unknown).await, Wire::ServiceUnknown);
+        // As a server going away does: watchers hear NOT_SERVING first.
+        reporter.shutdown();
+        assert_eq!(next(&mut overall).await, Wire::NotServing);
+
+        server.stop.fire();
+        rt::timeout(Duration::from_secs(5), server.serving)
+            .await
+            .expect("the shutdown doesn't wait for the watches")
+            .unwrap()
+            .unwrap();
+        for watch in [&mut overall, &mut unknown] {
+            let ended = rt::timeout(Duration::from_secs(5), watch.message())
+                .await
+                .expect("the watch ends")
+                .expect_err("with a status");
+            assert_eq!(ended.code(), Code::Cancelled, "{ended:?}");
+            assert_eq!(ended.message(), "the server is shutting down");
+        }
+    });
+}
+
 #[test]
 fn update_from_another_thread() {
     rt::test(|| async {

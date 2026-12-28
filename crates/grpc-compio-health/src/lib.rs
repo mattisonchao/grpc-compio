@@ -27,7 +27,10 @@
 //!   `NOT_FOUND` when the reporter has never heard of it.
 //! - `Watch` streams the status straight away, then again every time it
 //!   changes. A service the reporter doesn't know is reported as
-//!   `SERVICE_UNKNOWN` and the stream stays open.
+//!   `SERVICE_UNKNOWN` and the stream stays open. When the server's
+//!   graceful shutdown starts, the stream ends with `CANCELLED`, so open
+//!   watches don't hold the shutdown up; [`HealthReporter::shutdown`]
+//!   before it tells them `NOT_SERVING` first.
 //! - `List` returns the status of every known service.
 //!
 //! [gRPC health checking protocol]: https://github.com/grpc/grpc/blob/master/doc/health-checking.md

@@ -5,6 +5,8 @@ use std::time::Instant;
 
 use http::{Extensions, HeaderMap, request};
 
+use super::shutdown::Watch;
+use super::stop::CallStop;
 use super::{CallHandle, DynService, Requests, Responses, Service};
 use crate::Status;
 use crate::request::Connection;
@@ -16,6 +18,8 @@ pub struct Call {
     head: request::Parts,
     deadline: Option<Instant>,
     call_type: Option<CallType>,
+    /// How the shutdown of the call's server ends its calls.
+    stop: Rc<CallStop>,
     /// The request messages.
     pub requests: Requests,
     /// The response messages.
@@ -36,12 +40,14 @@ impl Call {
         head: request::Parts,
         deadline: Option<Instant>,
         call_type: Option<CallType>,
+        stop: Rc<CallStop>,
         state: Rc<dyn CallHandle>,
     ) -> Self {
         Call {
             head,
             deadline,
             call_type,
+            stop,
             requests: Requests {
                 call: state.clone(),
             },
@@ -154,6 +160,12 @@ impl Call {
     pub(crate) fn set_parts(&mut self, headers: HeaderMap, extensions: Extensions) {
         self.head.headers = headers;
         self.head.extensions = extensions;
+    }
+
+    /// A watch fired once the graceful shutdown of the call's server has
+    /// started.
+    pub(crate) fn shutdown_started(&self) -> Watch {
+        self.stop.watch_start()
     }
 }
 
