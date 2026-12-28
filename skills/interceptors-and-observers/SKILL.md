@@ -112,7 +112,7 @@ let client = GreeterClient::new(channel); // still a GreeterClient<Channel>
 
 - Write the types of the closure's arguments (`call: &mut Call`; `_: &str, request: &mut Request<()>`): the compiler can't infer them.
 - A closure is shared by the calls running at once, so it is an `AsyncFn`, not an `AsyncFnMut`: keep state in a `Cell` or `RefCell`, never borrowed across an `.await`. No `Send` bound.
-- It runs inside the call: on the server, the deadline and a client reset cut it short, as they cut the handler.
+- It runs inside the call: on the server, the deadline and a client reset cut it short, as they cut the handler. Around a shielded service it runs on with the handler, though the call has ended (see [server](../server/SKILL.md)).
 
 What the `Call` tells and takes:
 
@@ -150,7 +150,7 @@ let metrics = CallMetrics::default();
 Server::builder().listen(addr).interceptor(metrics.clone()).add_service(svc).serve().await?;
 ```
 
-The clock stops in `CallHook::on_end`, not after `next.run(call).await`. The deadline, a client reset and a broken connection cut the interceptor's future short, as they cut the handler, but `on_end` runs exactly once on every path, also when the handler panics.
+The clock stops in `CallHook::on_end`, not after `next.run(call).await`. The deadline, a client reset and a broken connection cut the interceptor's future short, as they cut the handler (around a shielded service both run on), but `on_end` runs exactly once on every path, also when the handler panics.
 
 - Return a `Status` without calling `next.run(call)` to end the call early. The handler never runs.
 - `call.hook(h)` attaches a `CallHook`:
