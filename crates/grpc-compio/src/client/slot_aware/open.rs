@@ -209,3 +209,79 @@ pub(super) fn next_server(back: Unsent) -> Result<(Request<()>, bool), Status> {
         _ => Err(back.status),
     }
 }
+
+impl SlotAwareChannel {
+    /// Opens a call past the interceptors.
+    async fn open(
+        &self,
+        path: &str,
+        request: Request<()>,
+        max_response_size: usize,
+    ) -> Result<ClientStream, Status> {
+        self.observers
+            .open(request, |request| {
+                self.open_unobserved(path, request, max_response_size)
+            })
+            .await
+    }
+}
+
+impl CallTarget for SlotAwareChannel {
+    fn open<'a>(
+        &'a self,
+        path: &'a str,
+        request: Request<()>,
+        max_response_size: usize,
+    ) -> Pin<Box<dyn Future<Output = Result<ClientStream, Status>> + 'a>> {
+        Box::pin(SlotAwareChannel::open(
+            self,
+            path,
+            request,
+            max_response_size,
+        ))
+    }
+}
+
+impl GrpcService for SlotAwareChannel {
+    async fn call(
+        &self,
+        path: &str,
+        request: Request<()>,
+        max_response_size: usize,
+    ) -> Result<ClientStream, Status> {
+        let deadline = |request: &Request<()>| self.shared.deadline_of(request);
+        self.observers
+            .call(path, request, deadline, |request| {
+                self.call_interceptors(path, request, max_response_size)
+            })
+            .await
+    }
+}
+
+impl SlotAwareChannel {
+    /// Runs a call through the interceptors, then opens it.
+    async fn call_interceptors(
+        &self,
+        path: &str,
+        request: Request<()>,
+        max_response_size: usize,
+    ) -> Result<ClientStream, Status> {
+        // The endpoint's limits cover every call, whichever connection
+        // takes it.
+        let place = self
+            .shared
+            .limits
+            .admit_if_any(|| self.shared.deadline_of(&request))
+            .await?;
+        let stream = match self.interceptors.get() {
+            None => self.open(path, request, max_response_size).await,
+            Some(interceptors) => {
+                ClientNext::new(interceptors, self, max_response_size)
+                    .run(path, request)
+                    .await
+            }
+        }?;
+        crate::client::limit::hold(&stream, place);
+        Ok(stream)
+    }
+}
