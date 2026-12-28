@@ -5,8 +5,11 @@ name: CI – macOS retry
 # reports such a run as `failure`, not `cancelled` (run 51328380395: its one
 # job cancelled with 0 steps, the run a failure), so both run conclusions
 # are looked at, and the job check below decides. A run whose jobs started
-# (a test failure, a newer push) is left alone. macos.yml says why this
-# exists.
+# (a test failure, a newer push) is left alone. So is one that a newer push
+# or another run of the same commit replaced while it waited: all runs of a
+# branch share a concurrency group, so its rerun would cancel the run that
+# replaced it (seen on 2026-12-28: an outdated commit and the current one
+# cancelled each other in turn). macos.yml says why this exists.
 on:
   workflow_run:
     workflows: ["CI – macOS"]
@@ -14,6 +17,7 @@ on:
 
 permissions:
   actions: write
+  contents: read
 
 jobs:
   retry:
@@ -28,6 +32,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           RUN_ID: ${{ github.event.workflow_run.id }}
+          HEAD_REPO: ${{ github.event.workflow_run.head_repository.full_name }}
+          HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+          EVENT: ${{ github.event.workflow_run.event }}
           ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
         run: |
           # The jobs of the attempt that just ended: cancelled ones that ran
@@ -36,6 +44,21 @@ jobs:
             --jq '[.jobs[] | select(.conclusion == "cancelled" and (.steps | length) == 0)] | length')
           if [ "${unassigned}" -eq 0 ]; then
             echo "run ${RUN_ID} attempt ${ATTEMPT}: every cancelled job had started; not rerunning"
+            exit 0
+          fi
+          # The branch may have moved on, or be gone (a merged pull request).
+          current=$(gh api "repos/${HEAD_REPO}/git/ref/heads/${HEAD_BRANCH}" --jq .object.sha 2>/dev/null) || current=
+          if [ "${current}" != "${HEAD_SHA}" ]; then
+            echo "run ${RUN_ID} is for ${HEAD_SHA}, and ${HEAD_BRANCH} is at ${current:-nothing}; not rerunning"
+            exit 0
+          fi
+          # Opening a pull request with the label starts two runs of one
+          # commit, and the second cancels the first. Of the same event only:
+          # a release needs the push run of its commit, whatever a nightly says.
+          others=$(gh api "repos/${GH_REPO}/actions/workflows/macos.yml/runs?head_sha=${HEAD_SHA}&event=${EVENT}" \
+            --jq "[.workflow_runs[] | select(.id != ${RUN_ID} and (.status != \"completed\" or .conclusion == \"success\"))] | length")
+          if [ "${others}" -ne 0 ]; then
+            echo "run ${RUN_ID}: another run of ${HEAD_SHA} is under way or passed; not rerunning"
             exit 0
           fi
           echo "run ${RUN_ID} attempt ${ATTEMPT}: ${unassigned} job(s) got no runner; rerunning"
