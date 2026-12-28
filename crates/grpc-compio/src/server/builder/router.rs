@@ -87,6 +87,11 @@ impl Router {
     /// name is known only at runtime, or one type serving several names. A
     /// later service with the same name replaces an earlier one.
     ///
+    /// A generated server answers its methods under any name it is added
+    /// under, such as an old name kept for clients that still use it: it
+    /// matches a call by the method alone, once the router has chosen it by
+    /// the service (`/<name>/Method`).
+    ///
     /// ```
     /// use grpc_compio::Status;
     /// use grpc_compio::server::{Call, Service};

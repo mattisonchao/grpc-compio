@@ -16,30 +16,33 @@ pub(crate) fn generate<S: Service>(service: &S, settings: &Settings<'_>) -> Toke
     let server = format_ident!("{}Server", service.name());
 
     let handler_trait = handler_trait(service, settings, &names, &handler);
+    // The server matches a call by its method alone: the router chose it by
+    // the service, under its own name or the one it was added under
+    // (`add_service_named`).
     let call_types = service.methods().iter().map(|m| {
-        let path = names.path(m);
+        let method = m.identifier();
         let kind = Shape::of(m).call_type();
-        quote!(#path => Some(grpc_compio::service::CallType::#kind),)
+        quote!(#method => Some(grpc_compio::service::CallType::#kind),)
     });
-    let idempotent_paths: Vec<_> = service
+    let idempotent_methods: Vec<&str> = service
         .methods()
         .iter()
         .filter(|m| m.idempotent())
-        .map(|m| names.path(m))
+        .map(Method::identifier)
         .collect();
-    let is_idempotent = if idempotent_paths.is_empty() {
+    let is_idempotent = if idempotent_methods.is_empty() {
         TokenStream::new()
     } else {
         quote! {
             fn is_idempotent(&self, method: &str) -> bool {
-                matches!(method, #(#idempotent_paths)|*)
+                matches!(method_of(method), #(#idempotent_methods)|*)
             }
         }
     };
     let dispatch = service
         .methods()
         .iter()
-        .map(|m| dispatch_arm(m, settings, &names, &handler));
+        .map(|m| dispatch_arm(m, settings, &handler));
 
     let module_attrs = settings.attributes.for_mod(&names.package);
     let server_attrs = settings.attributes.for_struct(&names.service);
@@ -151,7 +154,7 @@ pub(crate) fn generate<S: Service>(service: &S, settings: &Settings<'_>) -> Toke
 
             impl<T: #handler> grpc_compio::server::Service for #server<T> {
                 fn call_type(&self, method: &str) -> Option<grpc_compio::service::CallType> {
-                    match method {
+                    match method_of(method) {
                         #(#call_types)*
                         _ => None,
                     }
@@ -166,7 +169,7 @@ pub(crate) fn generate<S: Service>(service: &S, settings: &Settings<'_>) -> Toke
                 }
 
                 async fn call(&self, call: grpc_compio::server::Call) -> grpc_compio::Status {
-                    match call.path() {
+                    match method_of(call.path()) {
                         #(#dispatch)*
                         _ => grpc_compio::Status::unimplemented(""),
                     }
@@ -178,6 +181,13 @@ pub(crate) fn generate<S: Service>(service: &S, settings: &Settings<'_>) -> Toke
 
             impl<T> grpc_compio::server::NamedService for #server<T> {
                 const NAME: &'static str = SERVICE_NAME;
+            }
+
+            /// The method of `path` (`/package.Service/Method`). The router
+            /// chose this server by the service, under its own name or the
+            /// one it was added under, so the method alone picks the RPC.
+            fn method_of(path: &str) -> &str {
+                path.rsplit_once('/').map_or(path, |(_, method)| method)
             }
         }
     }
@@ -285,13 +295,8 @@ fn handler_method<M: Method>(
 }
 
 /// The arm of `Service::call` that runs one RPC through `server::Grpc`.
-fn dispatch_arm<M: Method>(
-    method: &M,
-    settings: &Settings<'_>,
-    names: &WireNames,
-    handler: &Ident,
-) -> TokenStream {
-    let path = names.path(method);
+fn dispatch_arm<M: Method>(method: &M, settings: &Settings<'_>, handler: &Ident) -> TokenStream {
+    let identifier = method.identifier();
     let codec = rust_path(method.codec_path());
     let (req, resp) = settings.messages(method);
     let runner = Shape::of(method).runner();
@@ -304,7 +309,7 @@ fn dispatch_arm<M: Method>(
     // The codec names its message types: a response stream of `Outgoing`
     // items alone would leave them open.
     quote! {
-        #path => {
+        #identifier => {
             let codec = grpc_compio::codegen::codec_for::<_, #resp, #req>(#codec::default());
             let mut grpc = grpc_compio::server::Grpc::new(codec)
                 .accept_compressed_encodings(self.accept_compression_encodings)
