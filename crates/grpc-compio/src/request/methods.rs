@@ -248,7 +248,8 @@ impl<T> Request<T> {
     /// [`set_authority`](Request::set_authority), if any. Server side: the
     /// authority the client named, as `server::Call::authority` reads it
     /// (`:authority`, or the `Host` header over HTTP/1.1), unless
-    /// `set_authority` replaced it.
+    /// `set_authority` replaced it; `None` for a `Host` that is no valid
+    /// authority, which `Call::authority` returns as sent.
     ///
     /// A request a server received and passes on to a client still goes
     /// out with the channel's authority, unless `set_authority` is called

@@ -20,15 +20,16 @@ struct Msg {
 
 type Codec = ProstCodec<Msg, Msg>;
 
-/// `request`'s authority as a message.
+/// `request`'s authority as a message, empty when it has none.
 fn authority_of<T>(request: &Request<T>) -> Msg {
-    let authority = request.authority().expect("a served call has an authority");
+    let authority = request.authority().map(ToString::to_string);
     Msg {
-        text: authority.to_string(),
+        text: authority.unwrap_or_default(),
     }
 }
 
-/// Answers each kind of call with the authority its `Request` reports.
+/// Answers each kind of call with the authority its `Request` reports; a
+/// unary call also with what `Call::authority` read, in `x-call-authority`.
 struct Authorities;
 
 impl NamedService for Authorities {
@@ -40,10 +41,13 @@ impl Service for Authorities {
         let mut grpc = Grpc::new(Codec::default());
         match call.path() {
             "/test.Authorities/Unary" => {
-                grpc.unary(
-                    call,
-                    |req| async move { Ok(Response::new(authority_of(&req))) },
-                )
+                let read = call.authority().unwrap_or_default().to_owned();
+                grpc.unary(call, |req| async move {
+                    let mut response = Response::new(authority_of(&req));
+                    let read = read.parse().expect("a header value as sent");
+                    response.metadata_mut().insert("x-call-authority", read);
+                    Ok(response)
+                })
                 .await
             }
             "/test.Authorities/ClientStreaming" => {
@@ -124,6 +128,38 @@ fn the_authority_falls_back_to_host() {
     });
 }
 
+/// A `host` that is no authority leaves the handler's `Request` without
+/// one, while `Call::authority` reads the header as sent.
+#[test]
+fn a_host_that_is_no_authority_is_none() {
+    rt::test(|| async {
+        let req = request("/test.Authorities/Unary")
+            .header("host", "not a host")
+            .body(())
+            .unwrap();
+        let answer = answer(Authorities, Server::builder(), req).await;
+        assert_eq!(answer.code(), Code::Ok, "{:?}", answer.status());
+        assert_eq!(answer.decoded::<Msg>()[0].text, "");
+        assert_eq!(answer.headers["x-call-authority"], "not a host");
+    });
+}
+
+/// A call with neither `:authority` nor `host` never reaches a handler: the
+/// server refuses it first, as grpc-go does. So only a `host` that is no
+/// authority leaves a served `Request` without one.
+#[test]
+fn a_call_without_authority_or_host_is_refused() {
+    rt::test(|| async {
+        let req = request("/test.Authorities/Unary").body(()).unwrap();
+        let refused = answer(Authorities, Server::builder(), req).await;
+        assert_eq!(refused.code(), Code::Internal);
+        assert_eq!(
+            refused.status().message(),
+            "no :authority and no host header"
+        );
+    });
+}
+
 /// Passes calls to `example.com:6648` only.
 fn only_example(request: Request<()>) -> Result<Request<()>, Status> {
     match request.authority().map(|authority| authority.as_str()) {
@@ -150,6 +186,15 @@ fn a_server_interceptor_reads_the_authority() {
         let refused = answer(service, Server::builder(), req).await;
         assert_eq!(refused.code(), Code::PermissionDenied);
         assert_eq!(refused.status().message(), r#"Some("other:1")"#);
+
+        let service = InterceptedService::new(Authorities, only_example);
+        let req = request("/test.Authorities/Unary")
+            .header("host", "not a host")
+            .body(())
+            .unwrap();
+        let refused = answer(service, Server::builder(), req).await;
+        assert_eq!(refused.code(), Code::PermissionDenied);
+        assert_eq!(refused.status().message(), "None");
     });
 }
 
@@ -170,5 +215,13 @@ fn an_authenticator_reads_the_authority() {
         let refused = answer(Authorities, server(), req).await;
         assert_eq!(refused.code(), Code::PermissionDenied);
         assert_eq!(refused.status().message(), r#"Some("other:1")"#);
+
+        let req = request("/test.Authorities/Unary")
+            .header("host", "not a host")
+            .body(())
+            .unwrap();
+        let refused = answer(Authorities, server(), req).await;
+        assert_eq!(refused.code(), Code::PermissionDenied);
+        assert_eq!(refused.status().message(), "None");
     });
 }
