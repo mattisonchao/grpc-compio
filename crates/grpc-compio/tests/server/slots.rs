@@ -4,7 +4,6 @@
 use std::net::SocketAddr;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::task::Poll;
 use std::time::{Duration, Instant};
 
 use futures_util::join;
@@ -663,28 +662,15 @@ fn long_names_keep_the_slot_number() {
 #[test]
 fn a_server_without_slots_serves_on_the_callers_runtime() {
     rt::block_on(async {
-        // A port picked free can be another test's by the time the server
-        // binds it (a server without slots binds no `SO_REUSEPORT` group a
-        // `HeldPort` could join). It binds on the serve future's first poll:
-        // failing there, it is tried again on another port.
+        // On a port no other test gets from the system: a port picked free
+        // can be another test's by the time the server binds it, and the
+        // server would wait for it to come free.
         let stop = Trigger::default();
-        let mut clashes = 0;
-        let (addr, task) = loop {
-            let addr = free_addr();
-            let router = Server::builder()
-                .listen(addr)
-                .fallback(Labeled("one".into()));
-            let mut serving = Box::pin(router.serve_with_shutdown(stop.clone().wait()));
-            match std::future::poll_fn(|cx| Poll::Ready(serving.as_mut().poll(cx))).await {
-                Poll::Pending => break (addr, rt::spawn(serving)),
-                Poll::Ready(Err(Error::Bind { source, .. }))
-                    if source.kind() == std::io::ErrorKind::AddrInUse && clashes < 100 =>
-                {
-                    clashes += 1;
-                }
-                Poll::Ready(ended) => panic!("serving ended at once: {ended:?}"),
-            }
-        };
+        let addr = crate::common::unassigned_addr();
+        let router = Server::builder()
+            .listen(addr)
+            .fallback(Labeled("one".into()));
+        let task = rt::spawn(router.serve_with_shutdown(stop.clone().wait()));
         while rt::TcpStream::connect(addr).await.is_err() {
             rt::sleep(Duration::from_millis(2)).await;
         }

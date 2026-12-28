@@ -52,39 +52,25 @@ fn router(pki: &certs::Pki, addr: SocketAddr, http3_only: bool) -> Router {
         .add_service(Echo)
 }
 
-/// A port free for both TCP and UDP on loopback, for now.
-fn free_port() -> SocketAddr {
-    loop {
-        let tcp = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let addr = tcp.local_addr().unwrap();
-        if std::net::UdpSocket::bind(addr).is_ok() {
-            return addr;
-        }
-    }
-}
-
-/// Starts `serve` on a free port.
-/// Its binds (TCP, UDP or both) happen on the serve future's first poll,
-/// before it waits on anything. A port picked and freed can be another
-/// test's again by then (#188); the bind reports that as AddrInUse, and
-/// another port is tried. Still pending after that first poll, it is bound.
+/// Starts `serve` on a port no other test gets from the system
+/// ([`common::unassigned_addr`]): a port picked free could be another
+/// test's again by the time the server binds it (#188), and the server
+/// would wait for it to come free. Its binds (TCP, UDP or both) happen on
+/// the serve future's first poll, before it waits on anything: still
+/// pending after it, it is bound.
 async fn serve_on_free_port<F>(
     serve: impl Fn(SocketAddr) -> F,
 ) -> (SocketAddr, rt::JoinHandle<Result<(), Error>>)
 where
     F: Future<Output = Result<(), Error>> + 'static,
 {
-    for _ in 0..100 {
-        let addr = free_port();
-        let mut serving = Box::pin(serve(addr));
-        match std::future::poll_fn(|cx| Poll::Ready(serving.as_mut().poll(cx))).await {
-            Poll::Pending => return (addr, rt::spawn(serving)),
-            Poll::Ready(Err(Error::Bind { source, .. }))
-                if source.kind() == std::io::ErrorKind::AddrInUse => {}
-            Poll::Ready(ended) => panic!("serving ended at once: {ended:?}"),
-        }
+    let addr = common::unassigned_addr();
+    let mut serving = Box::pin(serve(addr));
+    let first = std::future::poll_fn(|cx| Poll::Ready(serving.as_mut().poll(cx))).await;
+    if let Poll::Ready(ended) = first {
+        panic!("serving ended at once: {ended:?}");
     }
-    panic!("no free port in 100 tries");
+    (addr, rt::spawn(serving))
 }
 
 /// One call to `addr`, over HTTP/3 or h2.
@@ -151,7 +137,8 @@ fn serve_runs_until_dropped() {
     });
 }
 
-/// A UDP port in use is a bind error, for HTTP/3 alone and for both.
+/// A UDP port in use is a bind error, for HTTP/3 alone and for both, once
+/// the server has given it a second to come free.
 #[test]
 fn an_address_in_use_is_a_bind_error() {
     rt::test(|| async {

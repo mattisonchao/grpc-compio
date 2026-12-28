@@ -33,7 +33,7 @@ fn port_zero_moves_off_a_port_whose_udp_twin_is_taken() {
         let taken = tcp.local_addr().unwrap().port();
         let addr: SocketAddr = "127.0.0.1:0".parse().unwrap();
         let mut first = Some(tcp);
-        let (listener, socket) = bind_twins(addr, || {
+        let (listener, socket) = bind_twins(addr, Duration::ZERO, || {
             let first = first.take();
             async move {
                 match first {
@@ -50,8 +50,8 @@ fn port_zero_moves_off_a_port_whose_udp_twin_is_taken() {
     });
 }
 
-/// A port the application chose whose UDP twin is taken fails to bind: it
-/// is that port or none.
+/// A port the application chose whose UDP twin stays taken fails to bind,
+/// once the wait for it is over: it is that port or none.
 #[cfg(not(compio_sim))]
 #[test]
 fn a_chosen_port_whose_udp_twin_is_taken_fails_to_bind() {
@@ -59,12 +59,35 @@ fn a_chosen_port_whose_udp_twin_is_taken_fails_to_bind() {
         let (tcp, _held) = tcp_port_with_its_udp_twin_taken();
         let addr = tcp.local_addr().unwrap();
         drop(tcp);
-        let err = bind_tcp_and_udp(addr, ListenerOptions::new)
+        let listen = || Listener::bind(addr, ListenerOptions::new());
+        let err = bind_twins(addr, Duration::from_millis(50), listen)
             .await
             .unwrap_err();
         assert!(
             matches!(&err, Error::Bind { source, .. } if source.kind() == std::io::ErrorKind::AddrInUse),
             "{err:?}"
         );
+    });
+}
+
+/// A chosen port whose UDP twin a server killed a moment ago still holds
+/// is waited for: the socket closes a little later, and both bind.
+#[cfg(not(compio_sim))]
+#[test]
+fn a_chosen_port_whose_udp_twin_comes_free_is_bound() {
+    rt::test(|| async {
+        let (tcp, held) = tcp_port_with_its_udp_twin_taken();
+        let addr = tcp.local_addr().unwrap();
+        drop(tcp);
+        let closer = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(100));
+            drop(held);
+        });
+        let (listener, socket) = bind_tcp_and_udp(addr, ListenerOptions::new)
+            .await
+            .expect("the UDP twin comes free");
+        assert_eq!(listener.local_addr().unwrap(), addr);
+        assert_eq!(socket.local_addr().unwrap(), addr);
+        closer.join().unwrap();
     });
 }

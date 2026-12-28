@@ -178,6 +178,13 @@ impl fmt::Debug for IncomingSource {
 
 impl Listener {
     /// Binds `addr` with `options`.
+    ///
+    /// A port that a process killed a moment ago listened on can still be
+    /// held for some milliseconds: with io_uring, the kernel closes a dead
+    /// process's sockets only once it has torn its ring down. This bind
+    /// then fails with `AddrInUse`, where a server that binds its own
+    /// address ([`Server::listen`](super::Server::listen)) waits for the
+    /// port, up to a second.
     pub async fn bind(addr: SocketAddr, options: ListenerOptions) -> io::Result<Listener> {
         let tcp = options.tcp;
         Ok(Listener {
@@ -216,9 +223,11 @@ impl Listener {
     ///
     /// A socket file left behind by a server that is gone is replaced; a
     /// socket a live server listens on, or a file that is not a socket,
-    /// fails with `AddrInUse`. The file is removed when the listener is
-    /// dropped. Calls on these connections have no
-    /// [`remote_addr`](crate::Request::remote_addr).
+    /// fails with `AddrInUse`. A server killed a moment ago can still look
+    /// live for some milliseconds, as its TCP ports can (see
+    /// [`bind`](Self::bind)): a bind right after it may need trying again.
+    /// The file is removed when the listener is dropped. Calls on these
+    /// connections have no [`remote_addr`](crate::Request::remote_addr).
     #[cfg(unix)]
     pub async fn bind_unix(path: impl AsRef<Path>) -> io::Result<Listener> {
         Ok(Listener {

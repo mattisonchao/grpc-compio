@@ -38,6 +38,7 @@ use crate::server::adapter::{Adapted, adapt};
 use crate::server::builder::{
     Config, Malformed, PeerCerts, Router, SlotRoutes, prepare, refuse_call, serve_relayed,
 };
+use crate::server::listen_defaults;
 use crate::server::load::SlotLoad;
 use crate::server::shutdown::{Shutdown, Watch};
 use crate::server::slots::Gate;
@@ -165,18 +166,22 @@ impl Router {
 /// A TCP listener and a UDP socket on `addr`'s port. With port 0, TCP picks
 /// the port, which a UDP socket may already hold (TCP and UDP ports are
 /// separate; a QUIC client's socket, say): then both close and TCP picks
-/// again, up to [`reuseport::PORT_ZERO_ATTEMPTS`] times.
+/// again, up to [`reuseport::PORT_ZERO_ATTEMPTS`] times. A port asked for
+/// that is still held is waited for, on either protocol
+/// ([`listen_defaults::while_held`]).
 pub(super) async fn bind_tcp_and_udp(
     addr: SocketAddr,
     options: impl Fn() -> ListenerOptions,
 ) -> Result<(Listener, compio::net::UdpSocket), Error> {
-    bind_twins(addr, || Listener::bind(addr, options())).await
+    let wait = listen_defaults::held_port_wait(addr);
+    bind_twins(addr, wait, || Listener::bind(addr, options())).await
 }
 
 /// [`bind_tcp_and_udp`], with `listen` binding each TCP listener on
-/// `addr`.
+/// `addr`, and each bind waiting up to `wait` while the port is held.
 async fn bind_twins<F>(
     addr: SocketAddr,
+    wait: Duration,
     mut listen: impl FnMut() -> F,
 ) -> Result<(Listener, compio::net::UdpSocket), Error>
 where
@@ -184,25 +189,33 @@ where
 {
     let mut attempt = 1;
     loop {
-        let listener = listen()
+        let listener = listen_defaults::while_held(wait, &mut listen)
             .await
             .map_err(|source| Error::Bind { addr, source })?;
         let udp = SocketAddr::new(addr.ip(), listener.local_addr()?.port());
-        let socket = bind_udp(udp);
-        let in_use = matches!(&socket, Err(Error::Bind { source, .. })
-            if source.kind() == std::io::ErrorKind::AddrInUse);
+        let socket =
+            listen_defaults::while_held(wait, move || async move { udp_socket(udp) }).await;
+        let in_use = matches!(&socket, Err(error) if error.kind() == std::io::ErrorKind::AddrInUse);
         if !(in_use && addr.port() == 0 && attempt < reuseport::PORT_ZERO_ATTEMPTS) {
-            return Ok((listener, socket?));
+            let socket = socket.map_err(|source| Error::Bind { addr: udp, source })?;
+            return Ok((listener, socket));
         }
         attempt += 1;
     }
 }
 
-/// A UDP socket bound to `addr` for HTTP/3.
-pub(super) fn bind_udp(addr: SocketAddr) -> Result<compio::net::UdpSocket, Error> {
-    std::net::UdpSocket::bind(addr)
-        .and_then(from_std)
+/// A UDP socket bound to `addr` for HTTP/3. A port asked for that is still
+/// held is waited for ([`listen_defaults::while_held`]).
+pub(super) async fn bind_udp(addr: SocketAddr) -> Result<compio::net::UdpSocket, Error> {
+    let wait = listen_defaults::held_port_wait(addr);
+    listen_defaults::while_held(wait, move || async move { udp_socket(addr) })
+        .await
         .map_err(|source| Error::Bind { addr, source })
+}
+
+/// A UDP socket bound to `addr`, taken over on the current slot.
+fn udp_socket(addr: SocketAddr) -> std::io::Result<compio::net::UdpSocket> {
+    std::net::UdpSocket::bind(addr).and_then(from_std)
 }
 
 /// Takes over a std UDP socket on the current slot.
