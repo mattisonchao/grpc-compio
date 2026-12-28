@@ -27,6 +27,7 @@ use grpc_compio::server::{Call, Grpc, NamedService, Server, Service, SlotsHandle
 use grpc_compio::{Code, Request, Response, Status};
 
 mod failures;
+mod lost;
 mod settings;
 mod streams;
 
@@ -121,6 +122,8 @@ struct Counts {
     authorizations: AtomicUsize,
     /// `Flaky` calls it failed: it fails the first.
     flaked: AtomicUsize,
+    /// `Stuck` calls it held: server 0 holds the first.
+    stuck: AtomicUsize,
 }
 
 /// The cluster's router, on servers and clients alike: the `shard-id`
@@ -169,7 +172,13 @@ impl Service for Where {
             "/test.Where/Flaky" if self.counts.flaked.fetch_add(1, Ordering::SeqCst) == 0 => {
                 Status::unavailable("flaky")
             }
-            "/test.Where/Unary" | "/test.Where/Flaky" => {
+            // The first on server 0 never ends, until its client goes.
+            "/test.Where/Stuck"
+                if self.me == 0 && self.counts.stuck.fetch_add(1, Ordering::SeqCst) == 0 =>
+            {
+                std::future::pending().await
+            }
+            "/test.Where/Unary" | "/test.Where/Flaky" | "/test.Where/Stuck" => {
                 let counts = self.counts.clone();
                 grpc.unary(call, move |_req: Request<Msg>| async move {
                     counts.messages.fetch_add(1, Ordering::SeqCst);

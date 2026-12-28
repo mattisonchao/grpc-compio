@@ -1,5 +1,6 @@
 //! Following a redirect: learning where its keys live, and opening the
 //! call again at its target, or at a seed when the target is out of reach.
+//! Failing over: opening a call whose server was lost again elsewhere.
 
 use http::uri::Parts;
 use http::{Request as HttpRequest, Uri};
@@ -45,28 +46,38 @@ impl Shared {
     }
 }
 
-impl Follow for Shared {
-    fn follow(
+impl Shared {
+    /// `first`, if any, then the seeds (the preferred one first) other than
+    /// `first`, with no slot: where to open a call again.
+    fn candidates(
         &self,
-        to: RemoteTarget,
+        first: Option<(ServerId, Option<SlotId>)>,
+    ) -> Vec<(ServerId, Option<SlotId>)> {
+        let servers = self.servers.borrow();
+        let seeds = servers.seeds_from(self.preferred.get());
+        let first_server = first.map(|(server, _)| server);
+        first
+            .into_iter()
+            .chain(
+                seeds
+                    .filter(|&seed| Some(seed) != first_server)
+                    .map(|s| (s, None)),
+            )
+            .collect()
+    }
+
+    /// Opens `call` with `head` on the first of `candidates` that takes it:
+    /// on each server's connection steered to its slot when one is ready,
+    /// then on its ordinary one. A server neither connection reaches
+    /// (`UNAVAILABLE`) is forgotten; any other error fails the call. When
+    /// no server takes it, the call fails `UNAVAILABLE` with `failed`.
+    fn open_first(
+        &self,
         call: &Rc<RedirectedCall>,
         head: HttpRequest<()>,
+        candidates: Vec<(ServerId, Option<SlotId>)>,
+        failed: String,
     ) -> FollowFuture {
-        let key = call.extensions.get::<CallKey>().map(|key| key.0);
-        let target = self.learn_redirect(&to, key);
-        let candidates: Vec<(ServerId, Option<SlotId>)> = {
-            let servers = self.servers.borrow();
-            let seeds = servers.seeds_from(self.preferred.get());
-            target
-                .map(|server| (server, to.slot()))
-                .into_iter()
-                .chain(
-                    seeds
-                        .filter(|&seed| Some(seed) != target)
-                        .map(|s| (s, None)),
-                )
-                .collect()
-        };
         let shared = self.me.upgrade().expect("a channel's state lives in an Rc");
         let call = call.clone();
         Box::pin(async move {
@@ -84,11 +95,41 @@ impl Follow for Shared {
                 }
                 shared.forget(server);
             }
-            Err(Status::unavailable(format!(
-                "the call was redirected to {}, and no server took it",
-                to.addr()
-            )))
+            Err(Status::unavailable(failed))
         })
+    }
+}
+
+impl Follow for Shared {
+    fn follow(
+        &self,
+        to: RemoteTarget,
+        call: &Rc<RedirectedCall>,
+        head: HttpRequest<()>,
+    ) -> FollowFuture {
+        let key = call.extensions.get::<CallKey>().map(|key| key.0);
+        let target = self.learn_redirect(&to, key);
+        let candidates = self.candidates(target.map(|server| (server, to.slot())));
+        let failed = format!(
+            "the call was redirected to {}, and no server took it",
+            to.addr()
+        );
+        self.open_first(call, head, candidates, failed)
+    }
+
+    /// The key's server, as far as the channel knows once `lost` is
+    /// forgotten, then the seeds: every one but `lost`.
+    fn fail_over(
+        &self,
+        call: &Rc<RedirectedCall>,
+        lost: ServerRef,
+        head: HttpRequest<()>,
+    ) -> FollowFuture {
+        let key = call.extensions.get::<CallKey>().map(|key| key.0);
+        let mut candidates = self.candidates(Some(self.place(key)));
+        candidates.retain(|&(server, _)| server != lost);
+        let failed = "the call's server was lost, and no other server took it".to_owned();
+        self.open_first(call, head, candidates, failed)
     }
 
     fn max_redirects(&self) -> u32 {

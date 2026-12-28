@@ -9,7 +9,16 @@
 //! longer be redirected, reads each response for a redirect, and asks the
 //! channel ([`Follow`]) for a stream at the target, on which it sends the
 //! request again. The call above sees one stream.
+//!
+//! A call whose server is lost before the response headers (the connection
+//! broke after the call went out) may have run there. One marked
+//! idempotent, which allows that, is opened again on another server
+//! ([`Follow::fail_over`]) as a redirect would be, once: a second loss
+//! fails it. Any other call fails as it broke. When the call's retry policy
+//! (or hedging) makes another attempt, as it decides, that attempt tries
+//! the other servers first ([`RedirectedCall::lost`]).
 
+use std::cell::Cell;
 use std::future::Future;
 use std::pin::Pin;
 use std::rc::{Rc, Weak};
@@ -46,6 +55,16 @@ pub(crate) trait Follow {
         head: Request<()>,
     ) -> FollowFuture;
 
+    /// Opens `call` again, with `head`, on another server than `lost`,
+    /// whose stream broke before the response headers: for a call safe to
+    /// run twice. The stream it gives is not wrapped again.
+    fn fail_over(
+        &self,
+        call: &Rc<RedirectedCall>,
+        lost: ServerRef,
+        head: Request<()>,
+    ) -> FollowFuture;
+
     /// A stream on `server` failed before any response came: the server
     /// may be gone, so the channel stops sending keys there.
     fn lost(&self, server: ServerRef);
@@ -79,6 +98,20 @@ pub(crate) struct RedirectedCall {
     pub(crate) server: ServerRef,
     /// The most bytes an attempt keeps to send again.
     pub(crate) buffer_limit: usize,
+    /// The server the call last lost (an attempt's stream broke before any
+    /// answer): the call fails over at once only at its first loss, and
+    /// the later attempts its retry policy or hedging makes try the other
+    /// servers first.
+    pub(crate) lost: Cell<Option<ServerRef>>,
+}
+
+impl RedirectedCall {
+    /// The server an attempt of the call lost, and the channel to try the
+    /// next attempt on the other servers through: `None` when no attempt
+    /// lost its server, or the channel is gone.
+    pub(crate) fn elsewhere(&self) -> Option<(ServerRef, Rc<dyn Follow>)> {
+        Some((self.lost.get()?, self.follow.upgrade()?))
+    }
 }
 
 /// The target a response's head or trailers redirect to: `None` unless

@@ -27,6 +27,21 @@ impl Reopen for Retry {
             }
             *head.headers_mut() = metadata.into_headers();
         }
+        // After an attempt that lost its server, the next tries the others
+        // first.
+        if let Some(call) = &self.redirects
+            && let Some((lost, follow)) = call.elsewhere()
+        {
+            return self.reopen_elsewhere(call, lost, &*follow, head);
+        }
+        self.reopen_here(head)
+    }
+}
+
+impl Retry {
+    /// Opens the attempt with `head` on this channel, on a connection
+    /// picked anew.
+    pub(super) fn reopen_here(&self, mut head: Request<()>) -> OpenFuture {
         let channel = self.channel.clone();
         let path = self.path.clone();
         let wait_for_ready = self.wait_for_ready;
