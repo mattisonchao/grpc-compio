@@ -117,25 +117,25 @@ fn call(path: &str) -> (Request<Msg>, &str) {
 fn metrics_count_and_time_every_call() {
     rt::test(|| async {
         let metrics = CallMetrics::default();
-        let (addr, stop, serving) = serve(
-            Server::builder()
-                .timeout(Duration::from_millis(50))
-                .interceptor(metrics.clone()),
-        )
-        .await;
-        let client = Client::new(
-            Endpoint::from_shared(format!("http://{addr}"))
-                .unwrap()
-                .connect_lazy(),
-        );
-        for path in [
-            "/test.Svc/Echo",
-            "/test.Svc/Echo",
-            "/test.Svc/Fail",
-            "/test.Svc/Sleep",
+        let quick = Server::builder().interceptor(metrics.clone());
+        // A server of its own for the call that sleeps: on a busy machine a
+        // quick call can take longer than the cap too.
+        let capped = Server::builder()
+            .timeout(Duration::from_millis(50))
+            .interceptor(metrics.clone());
+        let (quick, capped) = (serve(quick).await, serve(capped).await);
+        for (server, path, code) in [
+            (&quick, "/test.Svc/Echo", Code::Ok),
+            (&quick, "/test.Svc/Echo", Code::Ok),
+            (&quick, "/test.Svc/Fail", Code::NotFound),
+            (&capped, "/test.Svc/Sleep", Code::DeadlineExceeded),
         ] {
+            let endpoint = Endpoint::from_shared(format!("http://{}", server.0));
+            let client = Client::new(endpoint.unwrap().connect_lazy());
             let (req, path) = call(path);
-            let _ = client.unary(req, path, Codec::default()).await;
+            let ended = client.unary(req, path, Codec::default()).await;
+            let ended = ended.map_or_else(|status| status.code(), |_| Code::Ok);
+            assert_eq!(ended, code, "{path}");
         }
         rt::sleep(Duration::from_millis(20)).await;
         let stats = metrics.snapshot();
@@ -150,8 +150,10 @@ fn metrics_count_and_time_every_call() {
         // takes far less than 25.
         assert!(sleep.slowest >= Duration::from_millis(25), "{sleep:?}");
         assert!(sleep.slowest < Duration::from_secs(5), "{sleep:?}");
-        stop.fire();
-        serving.await.unwrap();
+        for (_, stop, serving) in [quick, capped] {
+            stop.fire();
+            serving.await.unwrap();
+        }
     });
 }
 
