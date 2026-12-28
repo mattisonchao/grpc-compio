@@ -42,7 +42,7 @@ pub fn grpc_compio_grpclb::pb::load_balancer_client::LoadBalancerClient<T>::max_
 pub fn grpc_compio_grpclb::pb::load_balancer_client::LoadBalancerClient<T>::max_encoding_message_size(self, usize) -> Self
 pub fn grpc_compio_grpclb::pb::load_balancer_client::LoadBalancerClient<T>::new(T) -> Self
 pub fn grpc_compio_grpclb::pb::load_balancer_client::LoadBalancerClient<T>::send_compressed(self, grpc_compio::codec::compression::CompressionEncoding) -> Self
-pub fn grpc_compio_grpclb::pb::load_balancer_client::LoadBalancerClient<T>::with_interceptor<F>(T, F) -> grpc_compio_grpclb::pb::load_balancer_client::LoadBalancerClient<grpc_compio::service::intercepted::InterceptedService<T, F>> where F: grpc_compio::service::interceptor::Interceptor
+pub fn grpc_compio_grpclb::pb::load_balancer_client::LoadBalancerClient<T>::with_interceptor<F>(T, F) -> grpc_compio_grpclb::pb::load_balancer_client::LoadBalancerClient<grpc_compio::service::intercepted::InterceptedService<T, F>> where F: grpc_compio::service::client_interceptor::ClientInterceptor
 impl<T: core::clone::Clone> core::clone::Clone for grpc_compio_grpclb::pb::load_balancer_client::LoadBalancerClient<T>
 pub fn grpc_compio_grpclb::pb::load_balancer_client::LoadBalancerClient<T>::clone(&self) -> Self
 impl<T: core::fmt::Debug> core::fmt::Debug for grpc_compio_grpclb::pb::load_balancer_client::LoadBalancerClient<T>
