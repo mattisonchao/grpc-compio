@@ -7,6 +7,7 @@ use std::net::SocketAddr;
 use super::sockets;
 #[cfg(feature = "http3")]
 use super::votes::SteeringVotes;
+use crate::server::listen_defaults;
 use crate::transport::Error;
 
 /// What a server listens on: the same for the servers of one address on
@@ -42,6 +43,23 @@ pub(super) struct Bound {
     pub(super) per_slot: Vec<Vec<Option<Sockets>>>,
 }
 
+/// Fails if another socket holds a port the servers' `shapes` ask for
+/// (port 0 finds a port no socket holds by itself), once the port has had
+/// [`listen_defaults::HELD_PORT_WAIT`] to come free. Before [`bind_all`].
+pub(super) async fn wait_unheld(shapes: &[Option<Shape>]) -> Result<(), Error> {
+    let asked = shapes
+        .iter()
+        .flatten()
+        .filter(|shape| shape.addr.port() != 0);
+    for shape in asked {
+        let addr = shape.addr;
+        sockets::wait_unheld(addr, shape.tcp, shape.udp, listen_defaults::HELD_PORT_WAIT)
+            .await
+            .map_err(|source| Error::Bind { addr, source })?;
+    }
+    Ok(())
+}
+
 /// Binds the servers' `shapes` (`None`: nothing to bind) for `count` slots.
 pub(super) fn bind_all(shapes: &[Option<Shape>], count: usize) -> Result<Bound, Error> {
     let mut addrs = Vec::with_capacity(shapes.len());
@@ -66,13 +84,6 @@ pub(super) fn bind_all(shapes: &[Option<Shape>], count: usize) -> Result<Bound, 
 /// Binds `shape` for `count` slots: the bound address, and each slot's
 /// sockets in slot order.
 fn bind(shape: Shape, count: usize) -> Result<(SocketAddr, Vec<Sockets>), Error> {
-    // Port 0 finds a port no socket holds by itself.
-    if shape.addr.port() != 0 {
-        sockets::check_unheld(shape.addr, shape.tcp, shape.udp).map_err(|source| Error::Bind {
-            addr: shape.addr,
-            source,
-        })?;
-    }
     #[cfg(feature = "http3")]
     if shape.udp {
         return bind_with_udp(shape, count);

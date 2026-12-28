@@ -341,9 +341,10 @@ fn a_port_in_use_fails_every_slot() {
         assert!(matches!(handle.ready().await, Err(Error::Bind { .. })));
         let ended = end_within(handle, SOON).await;
         assert!(matches!(ended, Err(Error::Bind { .. })), "{ended:?}");
-        // At once, not after a wait for the others.
+        // Once the port has had its second to come free (a killed server's
+        // sockets close a moment late), not after a wait for the others.
         let took = started.elapsed();
-        assert!(took < Duration::from_millis(900), "{took:?}");
+        assert!(took < Duration::from_millis(1900), "{took:?}");
     });
 }
 

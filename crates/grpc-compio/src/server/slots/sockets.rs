@@ -2,6 +2,7 @@
 
 use std::io;
 use std::net::SocketAddr;
+use std::time::Duration;
 
 use crate::server::listen_defaults;
 
@@ -59,6 +60,18 @@ pub(super) fn check_unheld(addr: SocketAddr, tcp: bool, udp: bool) -> io::Result
     #[cfg(not(feature = "http3"))]
     let _ = udp;
     Ok(())
+}
+
+/// [`check_unheld`], probed again while the port is held, until `limit`
+/// has passed ([`listen_defaults::while_held`]): a server started again at
+/// once after a crash finds its old sockets still open for a moment.
+pub(super) async fn wait_unheld(
+    addr: SocketAddr,
+    tcp: bool,
+    udp: bool,
+    limit: Duration,
+) -> io::Result<()> {
+    listen_defaults::while_held(limit, move || async move { check_unheld(addr, tcp, udp) }).await
 }
 
 /// A probe's bind `error`, saying why a port in use fails the start.
