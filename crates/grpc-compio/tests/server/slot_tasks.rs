@@ -201,15 +201,19 @@ fn the_second_of_two_tasks_spawned_in_a_row_stops_the_slots() {
     });
 }
 
-/// Sets its flag when dropped.
+/// Sets its flag when dropped, after a while: whoever goes on before the
+/// drop is done finds the flag unset.
 struct Dropped(Arc<AtomicBool>);
 
 impl Drop for Dropped {
     fn drop(&mut self) {
+        std::thread::sleep(SHORT);
         self.0.store(true, Ordering::Release);
     }
 }
 
+/// The task is gone, what it held dropped, by the time the handle says the
+/// slots ended.
 #[test]
 fn a_shutdown_cancels_a_running_task() {
     rt::block_on(async {
@@ -231,6 +235,50 @@ fn a_shutdown_cancels_a_running_task() {
         assert!(!dropped.load(Ordering::Acquire), "the task runs on");
         stop(handle).await;
         assert!(dropped.load(Ordering::Acquire), "the task was cancelled");
+    });
+}
+
+/// A mailbox whose `stop` notes whether the slot's task is gone.
+struct AfterTheTask {
+    dropped: Arc<AtomicBool>,
+    gone: Arc<AtomicBool>,
+}
+
+impl Mailbox for AfterTheTask {
+    type Message = ();
+
+    async fn on_message(&self, _slot: &SlotContext<Self>, _message: ()) {}
+
+    async fn stop(&self, _slot: &SlotContext<Self>) {
+        let gone = self.dropped.load(Ordering::Acquire);
+        self.gone.store(gone, Ordering::Release);
+    }
+}
+
+/// A cancelled task is dropped before the mailbox's `stop` runs, so `stop`
+/// may put away what the task used.
+#[test]
+fn a_cancelled_task_is_gone_before_the_mailbox_stops() {
+    rt::block_on(async {
+        let (dropped, gone) = <(Arc<AtomicBool>, Arc<AtomicBool>)>::default();
+        let (held, noted) = (dropped.clone(), gone.clone());
+        let handle = Slots::new("api", 1)
+            .mailbox(move |slot| {
+                let held = Dropped(held.clone());
+                slot.spawn(async move {
+                    let _held = held;
+                    std::future::pending::<Result<(), &'static str>>().await
+                });
+                AfterTheTask {
+                    dropped: dropped.clone(),
+                    gone: noted.clone(),
+                }
+            })
+            .add_server(|slot| labeled(&slot, "A", any()))
+            .serve();
+        handle.ready().await.unwrap();
+        stop(handle).await;
+        assert!(gone.load(Ordering::Acquire), "the task was gone by then");
     });
 }
 

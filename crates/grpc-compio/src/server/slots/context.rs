@@ -78,10 +78,11 @@ impl<M> SlotContext<M> {
     /// their grace, as on the other slots. A task that returns `Ok` just
     /// ends.
     ///
-    /// When the slots stop, a task still running is cancelled (dropped)
-    /// once the servers have stopped (after a graceful shutdown's drain),
-    /// before the mailbox's [`stop`](Mailbox::stop); one spawned after that
-    /// never runs.
+    /// When the slots stop, a task still running is cancelled once the
+    /// servers have stopped (after a graceful shutdown's drain). It is
+    /// dropped, with all it holds, before the mailbox's
+    /// [`stop`](Mailbox::stop) runs and before the slots have ended; one
+    /// spawned after that never runs.
     ///
     /// ```no_run
     /// # use grpc_compio::server::{NamedService, Server, Service, Slots};
