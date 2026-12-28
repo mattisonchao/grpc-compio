@@ -389,6 +389,24 @@ flowchart LR
 - **Memory budget.** `max_buffered_bytes` counts the request bytes the server has read from the transport and holds for handlers (the message a handler waits for, and those it hasn't asked for yet), per slot; bytes still in the HTTP/2 or HTTP/3 flow-control window don't count. A message stops counting once its handler takes it, and a call's bytes once it ends, fails or is reset. While the slot holds the budget or more, new calls are shed. A running call fails `RESOURCE_EXHAUSTED` when a message starts arriving whose missing bytes would take the slot past the budget: it is checked once, as soon as its 5-byte prefix announces its length, so a large message fails before it arrives; a message that arrived whole is always handed over. gRPC C++ likewise turns new calls away while its resource quota is under memory pressure.
 - **Seeing it:** `CallObserver::on_overload` hears each refused connection, waiting call, shed call and call past the memory budget; `grpc-compio-otel` counts them (see [observability](../observability/SKILL.md)); channelz counts shed calls as failed.
 
+## Handlers that must finish: `shielded()`
+
+A handler is dropped where it waits once its call ends: the client reset it, its connection broke, or its deadline passed. That suits a read; a change made in several steps would be left half done. A shielded service's handlers run on to their end instead (Dropshot's `HandlerTaskMode::Detached`, Python's `asyncio.shield`):
+
+```rust
+Server::builder()
+    .add_service(ReadsServer::new(reads))                      // dropped with their caller
+    .add_service(ChangesServer::new(changes).shielded())       // run on to their end
+```
+
+- **The client sees what it would see otherwise**: nothing after a reset or a broken connection, `DEADLINE_EXCEEDED` past the deadline.
+- **The handler hears of it**: `request.caller_gone()` gives a `CallerGone` (`is_gone()`, `gone().await`); from then on its reads and sends fail `CANCELLED`, so a generated streaming handler ends with its next message, and a call whose caller is gone before its request message was taken never starts a generated unary or server-streaming handler. Wherever it waits for something that may never come, it should also wait for `gone()`: a handler that waits for ever keeps what it holds, and nobody ends it any more.
+- **It still counts**: against `LoadShed::concurrency_limit` and the connection's limits until it ends; propagated child calls aren't cancelled with its caller. A client that resets its calls and starts new ones leaves them all running, so serve shielded services to callers you trust.
+- **A shutdown waits for it**, also after its connection is gone, and cancels it once `shutdown_grace` has passed: it is no replacement for being safe in a crash. Its change may also land after the client took the call as failed and moved on, so it has to tell an old call from a new one.
+- How a handler ended after its caller had gone is logged at debug level, an error of its own as one, since nobody else hears of it; a panic goes where `handler_panics` says.
+
+A shielded service stays shielded behind an interceptor: `InterceptedService::new(ChangesServer::new(changes).shielded(), audit)`, with an `Interceptor` type or an async closure (a generated `with_interceptor` serves its implementation unshielded). A hand-written `Service` opts in with `fn is_shielded(&self) -> bool { true }`, and finds the token in `Call::extensions()`.
+
 ## When a handler panics
 
 A panic in a handler never reaches the client as success. The call ends `UNKNOWN` with "Unexpected error in RPC handling" (what gRPC C++ answers when a handler throws). The panic is logged with `tracing::error!` (the method and the panic message), and the panic hook still prints it. What happens next is the server's choice:
