@@ -219,6 +219,29 @@ fn a_port_another_server_listens_on_fails_the_start() {
     });
 }
 
+/// An address no interface of this machine has fails the start, whether the
+/// port is asked for or left to the system.
+#[test]
+fn an_address_of_another_machine_fails_the_start() {
+    rt::block_on(async {
+        for port in [0, 4000] {
+            // TEST-NET-1: no machine has it.
+            let addr = std::net::SocketAddr::from(([192, 0, 2, 1], port));
+            let slots = Slots::new("api", 2)
+                .add_server(move |slot| labeled(&slot, "A", addr))
+                .serve();
+            match end_within(slots, SOON).await {
+                Err(Error::Bind { addr: at, source }) => {
+                    assert_eq!(at, addr);
+                    let kind = source.kind();
+                    assert_eq!(kind, std::io::ErrorKind::AddrNotAvailable, "{source}");
+                }
+                ended => panic!("expected Error::Bind, got {ended:?}"),
+            }
+        }
+    });
+}
+
 /// What the types print, and the reasons mail fails for.
 #[test]
 fn mail_says_where_it_goes_and_why_not() {

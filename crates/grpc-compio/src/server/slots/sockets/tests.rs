@@ -10,6 +10,32 @@ use super::*;
 
 const ANY: &str = "127.0.0.1:0";
 
+/// A server's settings by default: dual stack, the system's backlog.
+const DEFAULTS: ListenSettings = ListenSettings {
+    backlog: None,
+    only_v6: false,
+};
+
+/// A server on `addr` over TCP alone, with the default settings.
+fn tcp(addr: SocketAddr) -> Shape {
+    Shape {
+        addr,
+        tcp: true,
+        udp: false,
+        settings: DEFAULTS,
+    }
+}
+
+/// A server on `addr` over HTTP/3 alone.
+#[cfg(feature = "http3")]
+fn udp(addr: SocketAddr) -> Shape {
+    Shape {
+        tcp: false,
+        udp: true,
+        ..tcp(addr)
+    }
+}
+
 /// A port another socket holds while the returned listener lives.
 fn taken() -> (std::net::TcpListener, u16) {
     let listener = std::net::TcpListener::bind(ANY).unwrap();
@@ -32,7 +58,8 @@ fn the_slots_retry_a_port_another_socket_took() {
     let free = free_tcp_port(ANY.parse().unwrap()).unwrap();
     let calls = Cell::new(0);
     let mut probe = probe_of(vec![lost, free], &calls);
-    let sockets = reuse_port_sockets_probing(ANY.parse().unwrap(), 3, &mut probe).unwrap();
+    let sockets =
+        reuse_port_sockets_probing(ANY.parse().unwrap(), 3, DEFAULTS, &mut probe).unwrap();
     assert_eq!(calls.get(), 2);
     assert_eq!(sockets.len(), 3);
     for socket in &sockets {
@@ -45,7 +72,8 @@ fn the_slots_give_up_after_their_tries() {
     let (_held, lost) = taken();
     let calls = Cell::new(0);
     let mut probe = probe_of(vec![lost; PORT_TRIES], &calls);
-    let error = reuse_port_sockets_probing(ANY.parse().unwrap(), 2, &mut probe).unwrap_err();
+    let error =
+        reuse_port_sockets_probing(ANY.parse().unwrap(), 2, DEFAULTS, &mut probe).unwrap_err();
     assert_eq!(error.kind(), io::ErrorKind::AddrInUse);
     assert_eq!(calls.get(), PORT_TRIES);
 }
@@ -53,7 +81,8 @@ fn the_slots_give_up_after_their_tries() {
 #[test]
 fn a_probe_that_fails_is_the_error() {
     let mut probe = || Err(io::Error::other("no port"));
-    let error = reuse_port_sockets_probing(ANY.parse().unwrap(), 2, &mut probe).unwrap_err();
+    let error =
+        reuse_port_sockets_probing(ANY.parse().unwrap(), 2, DEFAULTS, &mut probe).unwrap_err();
     assert_eq!(error.to_string(), "no port");
 }
 
@@ -63,14 +92,16 @@ fn a_probe_that_fails_is_the_error() {
 #[test]
 fn port_0_never_joins_another_reuseport_group() {
     let any: SocketAddr = ANY.parse().unwrap();
-    let held: Vec<_> = (0..200).map(|_| reuse_port_socket(any).unwrap()).collect();
+    let held: Vec<_> = (0..200)
+        .map(|_| reuse_port_socket(any, DEFAULTS).unwrap())
+        .collect();
     let held_ports: HashSet<u16> = held
         .iter()
         .map(|socket| socket.local_addr().unwrap().port())
         .collect();
     let mut servers = Vec::new();
     for _ in 0..100 {
-        let sockets = reuse_port_sockets(any, 2).unwrap();
+        let sockets = reuse_port_sockets(any, 2, DEFAULTS).unwrap();
         let port = sockets[0].local_addr().unwrap().port();
         assert!(!held_ports.contains(&port), "port {port} has another group");
         servers.push(sockets);
@@ -86,7 +117,7 @@ fn a_port_for_http3_is_free_for_udp() {
     let any: SocketAddr = "127.0.0.1:0".parse().unwrap();
     // Other servers' UDP groups, on ports the kernel picked.
     let held: Vec<_> = (0..500)
-        .map(|_| crate::transport::http3::reuseport::bind(any, 1).unwrap())
+        .map(|_| crate::transport::http3::reuseport::bind(any, 1, false).unwrap())
         .collect();
     let held_ports: std::collections::HashSet<u16> = held
         .iter()
@@ -94,7 +125,7 @@ fn a_port_for_http3_is_free_for_udp() {
         .collect();
     let mut listeners = Vec::new();
     for _ in 0..300 {
-        let listener = first_socket_with_http3(any).unwrap();
+        let listener = first_socket_with_http3(any, DEFAULTS).unwrap();
         let port = listener.local_addr().unwrap().port();
         assert!(!held_ports.contains(&port), "port {port} has a UDP group");
         listeners.push(listener);
@@ -110,7 +141,7 @@ fn a_port_asked_for_with_http3_is_kept() {
         let probe = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = probe.local_addr().unwrap();
         drop(probe);
-        match first_socket_with_http3(addr) {
+        match first_socket_with_http3(addr, DEFAULTS) {
             Ok(listener) => {
                 assert_eq!(listener.local_addr().unwrap(), addr);
                 return;
@@ -131,7 +162,7 @@ fn every_slot_on_the_ipv6_wildcard_takes_ipv4() {
     if no_ipv6() {
         return;
     }
-    let sockets = reuse_port_sockets("[::]:0".parse().unwrap(), 2).unwrap();
+    let sockets = reuse_port_sockets("[::]:0".parse().unwrap(), 2, DEFAULTS).unwrap();
     for socket in &sockets {
         assert!(!socket2::SockRef::from(socket).only_v6().unwrap());
     }
@@ -143,7 +174,7 @@ fn every_slot_on_the_ipv6_wildcard_takes_ipv4() {
             .unwrap_or_else(|error| panic!("IPv4 connect to [::]:{port}: {error}"));
     }
     drop(sockets);
-    let alone = reuse_port_sockets("[::]:0".parse().unwrap(), 1).unwrap();
+    let alone = reuse_port_sockets("[::]:0".parse().unwrap(), 1, DEFAULTS).unwrap();
     accepts_ipv4(&alone[0]);
 }
 
@@ -152,11 +183,11 @@ fn every_slot_on_the_ipv6_wildcard_takes_ipv4() {
 #[cfg(unix)]
 #[test]
 fn a_port_another_group_listens_on_is_held() {
-    let other = reuse_port_socket(ANY.parse().unwrap()).unwrap();
+    let other = reuse_port_socket(ANY.parse().unwrap(), DEFAULTS).unwrap();
     let addr = other.local_addr().unwrap();
     // What the probe stops: the slots' socket joins without an error.
-    drop(reuse_port_socket(addr).unwrap());
-    let error = check_unheld(addr, true, false).unwrap_err();
+    drop(reuse_port_socket(addr, DEFAULTS).unwrap());
+    let error = check_unheld(tcp(addr)).unwrap_err();
     assert_eq!(error.kind(), io::ErrorKind::AddrInUse);
     assert!(error.to_string().contains("TCP port"), "{error}");
 }
@@ -173,10 +204,10 @@ fn what_a_port_asked_for_may_have() {
         std::net::Ipv4Addr::LOCALHOST.into(),
         free_tcp_port(ANY.parse().unwrap()).unwrap(),
     );
-    check_unheld(addr, true, false).unwrap();
+    check_unheld(tcp(addr)).unwrap();
 
     // The server closes first, so its side of the connection waits.
-    let earlier = reuse_port_socket(addr).unwrap();
+    let earlier = reuse_port_socket(addr, DEFAULTS).unwrap();
     earlier.set_nonblocking(false).unwrap();
     let mut client = std::net::TcpStream::connect(addr).unwrap();
     drop(earlier.accept().unwrap());
@@ -184,7 +215,7 @@ fn what_a_port_asked_for_may_have() {
     let mut rest = Vec::new();
     client.read_to_end(&mut rest).unwrap();
     drop(client);
-    check_unheld(addr, true, false).unwrap();
+    check_unheld(tcp(addr)).unwrap();
 
     // Linux lets sockets with SO_REUSEADDR share a port while none listens
     // (the test suites hold ports so); BSDs don't.
@@ -195,7 +226,7 @@ fn what_a_port_asked_for_may_have() {
         bound.set_reuse_address(true).unwrap();
         bound.set_reuse_port(true).unwrap();
         bound.bind(&addr.into()).unwrap();
-        check_unheld(addr, true, false).unwrap();
+        check_unheld(tcp(addr)).unwrap();
     }
 }
 
@@ -203,7 +234,7 @@ fn what_a_port_asked_for_may_have() {
 #[test]
 fn other_bind_errors_are_kept() {
     // TEST-NET-1: no interface of this machine has it.
-    let error = check_unheld("192.0.2.1:4000".parse().unwrap(), true, false).unwrap_err();
+    let error = check_unheld(tcp("192.0.2.1:4000".parse().unwrap())).unwrap_err();
     assert_eq!(error.kind(), io::ErrorKind::AddrNotAvailable, "{error}");
     assert!(!error.to_string().contains("SO_REUSEPORT"), "{error}");
 }
@@ -213,13 +244,13 @@ fn other_bind_errors_are_kept() {
 #[cfg(all(unix, feature = "http3"))]
 #[test]
 fn a_udp_port_another_group_holds_is_held() {
-    let other = crate::transport::http3::reuseport::bind(ANY.parse().unwrap(), 1).unwrap();
+    let other = crate::transport::http3::reuseport::bind(ANY.parse().unwrap(), 1, false).unwrap();
     let addr = other[0].local_addr().unwrap();
-    let error = check_unheld(addr, false, true).unwrap_err();
+    let error = check_unheld(udp(addr)).unwrap_err();
     assert_eq!(error.kind(), io::ErrorKind::AddrInUse);
     assert!(error.to_string().contains("UDP port"), "{error}");
     drop(other);
-    check_unheld(addr, false, true).unwrap();
+    check_unheld(udp(addr)).unwrap();
 }
 
 /// Closes `holder` from another thread after `after`, as the kernel closes
@@ -237,22 +268,23 @@ fn close_later<T: Send + 'static>(holder: T, after: Duration) -> std::thread::Jo
 #[test]
 fn a_port_that_comes_free_soon_is_waited_for() {
     crate::rt::test(|| async {
-        let other = reuse_port_socket(ANY.parse().unwrap()).unwrap();
+        let other = reuse_port_socket(ANY.parse().unwrap(), DEFAULTS).unwrap();
         let addr = other.local_addr().unwrap();
-        check_unheld(addr, true, false).unwrap_err();
+        check_unheld(tcp(addr)).unwrap_err();
         let closer = close_later(other, Duration::from_millis(100));
-        wait_unheld(addr, true, false, Duration::from_secs(5))
+        wait_unheld(tcp(addr), Duration::from_secs(5))
             .await
             .expect("the port comes free");
         closer.join().unwrap();
 
         #[cfg(feature = "http3")]
         {
-            let other = crate::transport::http3::reuseport::bind(ANY.parse().unwrap(), 1).unwrap();
+            let other =
+                crate::transport::http3::reuseport::bind(ANY.parse().unwrap(), 1, false).unwrap();
             let addr = other[0].local_addr().unwrap();
-            check_unheld(addr, false, true).unwrap_err();
+            check_unheld(udp(addr)).unwrap_err();
             let closer = close_later(other, Duration::from_millis(100));
-            wait_unheld(addr, false, true, Duration::from_secs(5))
+            wait_unheld(udp(addr), Duration::from_secs(5))
                 .await
                 .expect("the UDP port comes free");
             closer.join().unwrap();
@@ -265,10 +297,10 @@ fn a_port_that_comes_free_soon_is_waited_for() {
 #[test]
 fn a_port_held_past_the_wait_fails() {
     crate::rt::test(|| async {
-        let other = reuse_port_socket(ANY.parse().unwrap()).unwrap();
+        let other = reuse_port_socket(ANY.parse().unwrap(), DEFAULTS).unwrap();
         let addr = other.local_addr().unwrap();
         let start = crate::rt::now();
-        let error = wait_unheld(addr, true, false, Duration::from_millis(50))
+        let error = wait_unheld(tcp(addr), Duration::from_millis(50))
             .await
             .unwrap_err();
         assert!(
@@ -279,13 +311,65 @@ fn a_port_held_past_the_wait_fails() {
         assert!(error.to_string().contains("TCP port"), "{error}");
         // Not one that is free, or an error that waiting won't clear.
         drop(other);
-        wait_unheld(addr, true, false, Duration::ZERO)
-            .await
-            .unwrap();
+        wait_unheld(tcp(addr), Duration::ZERO).await.unwrap();
         let elsewhere = "192.0.2.1:4000".parse().unwrap();
-        let error = wait_unheld(elsewhere, true, false, Duration::from_secs(5))
+        let error = wait_unheld(tcp(elsewhere), Duration::from_secs(5))
             .await
             .unwrap_err();
         assert_eq!(error.kind(), io::ErrorKind::AddrNotAvailable, "{error}");
     });
+}
+/// Every slot's socket takes the server's settings: IPv6 alone, and the
+/// backlog (Linux queues one connection more than it).
+#[test]
+fn every_slot_takes_the_servers_settings() {
+    use crate::server::listen_defaults::tests::connect_until_one_waits;
+    use crate::server::listen_defaults::tests::no_ipv6;
+
+    let settings = ListenSettings {
+        backlog: Some(1),
+        only_v6: true,
+    };
+    if !no_ipv6() {
+        let sockets = reuse_port_sockets("[::]:0".parse().unwrap(), 2, settings).unwrap();
+        for socket in &sockets {
+            assert!(socket2::SockRef::from(socket).only_v6().unwrap());
+        }
+        let port = sockets[0].local_addr().unwrap().port();
+        let refused = std::net::TcpStream::connect((std::net::Ipv4Addr::LOCALHOST, port));
+        assert_eq!(
+            refused.unwrap_err().kind(),
+            io::ErrorKind::ConnectionRefused
+        );
+    }
+    if cfg!(target_os = "linux") {
+        let alone = reuse_port_sockets(ANY.parse().unwrap(), 1, settings).unwrap();
+        let port = alone[0].local_addr().unwrap().port();
+        assert_eq!(connect_until_one_waits(port, 8), 2);
+    }
+}
+
+/// A probe takes the IP versions the server does: `[::]` on IPv6 alone
+/// doesn't clash with an IPv4 socket on the port, as the slots wouldn't;
+/// on both, it does on Linux. (macOS lets an IPv4 socket and one on both
+/// have the port, and gives the first the IPv4 clients.)
+#[test]
+fn the_probe_takes_the_servers_ip_versions() {
+    use crate::server::listen_defaults::tests::no_ipv6;
+
+    if no_ipv6() {
+        return;
+    }
+    let ipv4 = std::net::TcpListener::bind("0.0.0.0:0").unwrap();
+    let port = ipv4.local_addr().unwrap().port();
+    let mut shape = tcp(SocketAddr::new(
+        std::net::Ipv6Addr::UNSPECIFIED.into(),
+        port,
+    ));
+    if cfg!(target_os = "linux") {
+        let error = check_unheld(shape).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::AddrInUse);
+    }
+    shape.settings.only_v6 = true;
+    check_unheld(shape).unwrap();
 }

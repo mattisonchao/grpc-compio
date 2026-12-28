@@ -4,12 +4,18 @@ use std::io;
 use std::net::SocketAddr;
 use std::time::Duration;
 
+use super::bind::Shape;
 use crate::server::listen_defaults;
+use crate::server::listen_defaults::ListenSettings;
 
 /// A listening socket with `SO_REUSEADDR` (so it binds a port that still has
-/// connections from an earlier listener) and `SO_REUSEPORT`, dual stack on
-/// IPv6 and with the system's largest backlog ([`listen_defaults`]).
-pub(super) fn reuse_port_socket(addr: SocketAddr) -> io::Result<std::net::TcpListener> {
+/// connections from an earlier listener) and `SO_REUSEPORT`, with the
+/// server's `settings`: by default dual stack on IPv6 and with the system's
+/// largest backlog ([`listen_defaults`]).
+pub(super) fn reuse_port_socket(
+    addr: SocketAddr,
+    settings: ListenSettings,
+) -> io::Result<std::net::TcpListener> {
     let socket = socket2::Socket::new(
         socket2::Domain::for_address(addr),
         socket2::Type::STREAM,
@@ -18,27 +24,35 @@ pub(super) fn reuse_port_socket(addr: SocketAddr) -> io::Result<std::net::TcpLis
     #[cfg(not(windows))]
     socket.set_reuse_address(true)?;
     socket.set_reuse_port(true)?;
-    listen_defaults::set_dual_stack(&socket, addr);
+    listen_defaults::set_ip_versions(&socket, addr, settings.only_v6)?;
     socket.bind(&addr.into())?;
-    socket.listen(listen_defaults::backlog())?;
+    socket.listen(settings.backlog())?;
     socket.set_nonblocking(true)?;
     Ok(socket.into())
 }
 
-/// Fails with `AddrInUse` if another socket already holds `addr`, a port
-/// asked for, on TCP (`tcp`) or UDP (`udp`). The slots bind it with
-/// `SO_REUSEPORT`, and a socket of another process of the same user (or of
-/// another server in this one) that set it too would take them into its
-/// group without an error, and share their connections or datagrams.
+/// Fails with `AddrInUse` if another socket already holds `shape`'s
+/// address, a port asked for, on TCP or UDP as `shape` listens. The slots
+/// bind it with `SO_REUSEPORT`, and a socket of another process of the same
+/// user (or of another server in this one) that set it too would take them
+/// into its group without an error, and share their connections or
+/// datagrams.
 ///
 /// A probe without `SO_REUSEPORT` can't join a group, so it fails where
 /// the slots would join one. Otherwise it is bound as the slots' sockets
-/// are: both IP versions on IPv6, and, for TCP, `SO_REUSEADDR`, so the
-/// connections an earlier server left (in TIME_WAIT) don't count, nor (on
-/// Linux) a socket bound with it that doesn't listen. It is closed again
-/// before the slots bind: a socket that takes the port in between still
-/// joins them, a window nothing short of the kernel closes.
-pub(super) fn check_unheld(addr: SocketAddr, tcp: bool, udp: bool) -> io::Result<()> {
+/// are: the IP versions the server takes on IPv6, and, for TCP,
+/// `SO_REUSEADDR`, so the connections an earlier server left (in TIME_WAIT)
+/// don't count, nor (on Linux) a socket bound with it that doesn't listen.
+/// It is closed again before the slots bind: a socket that takes the port
+/// in between still joins them, a window nothing short of the kernel
+/// closes.
+pub(super) fn check_unheld(shape: Shape) -> io::Result<()> {
+    let Shape {
+        addr,
+        tcp,
+        udp,
+        settings,
+    } = shape;
     if tcp {
         let probe = socket2::Socket::new(
             socket2::Domain::for_address(addr),
@@ -47,14 +61,14 @@ pub(super) fn check_unheld(addr: SocketAddr, tcp: bool, udp: bool) -> io::Result
         )?;
         #[cfg(not(windows))]
         probe.set_reuse_address(true)?;
-        listen_defaults::set_dual_stack(&probe, addr);
+        listen_defaults::set_ip_versions(&probe, addr, settings.only_v6)?;
         probe
             .bind(&addr.into())
             .map_err(|error| held(error, "TCP"))?;
     }
     #[cfg(feature = "http3")]
     if udp {
-        crate::transport::http3::reuseport::check_unheld(addr)
+        crate::transport::http3::reuseport::check_unheld(addr, settings.only_v6)
             .map_err(|error| held(error, "UDP"))?;
     }
     #[cfg(not(feature = "http3"))]
@@ -65,13 +79,8 @@ pub(super) fn check_unheld(addr: SocketAddr, tcp: bool, udp: bool) -> io::Result
 /// [`check_unheld`], probed again while the port is held, until `limit`
 /// has passed ([`listen_defaults::while_held`]): a server started again at
 /// once after a crash finds its old sockets still open for a moment.
-pub(super) async fn wait_unheld(
-    addr: SocketAddr,
-    tcp: bool,
-    udp: bool,
-    limit: Duration,
-) -> io::Result<()> {
-    listen_defaults::while_held(limit, move || async move { check_unheld(addr, tcp, udp) }).await
+pub(super) async fn wait_unheld(shape: Shape, limit: Duration) -> io::Result<()> {
+    listen_defaults::while_held(limit, move || async move { check_unheld(shape) }).await
 }
 
 /// A probe's bind `error`, saying why a port in use fails the start.
@@ -96,9 +105,12 @@ fn held(error: io::Error, protocol: &str) -> io::Error {
 /// candidate is checked that way for both protocols; a few tries cover
 /// the rare port the other protocol holds.
 #[cfg(feature = "http3")]
-pub(super) fn first_socket_with_http3(addr: SocketAddr) -> io::Result<std::net::TcpListener> {
+pub(super) fn first_socket_with_http3(
+    addr: SocketAddr,
+    settings: ListenSettings,
+) -> io::Result<std::net::TcpListener> {
     if addr.port() != 0 {
-        return reuse_port_socket(addr);
+        return reuse_port_socket(addr, settings);
     }
     let mut last = None;
     for _ in 0..16 {
@@ -113,7 +125,7 @@ pub(super) fn first_socket_with_http3(addr: SocketAddr) -> io::Result<std::net::
                 continue;
             }
         }
-        match reuse_port_socket(candidate) {
+        match reuse_port_socket(candidate, settings) {
             Err(error) if error.kind() == io::ErrorKind::AddrInUse => last = Some(error), // coverage: unreachable (race: other processes take every port the search probes)
             bound => return bound,
         }
@@ -131,8 +143,9 @@ pub(super) fn first_socket_with_http3(addr: SocketAddr) -> io::Result<std::net::
 pub(super) fn reuse_port_sockets(
     addr: SocketAddr,
     slots: usize,
+    settings: ListenSettings,
 ) -> io::Result<Vec<std::net::TcpListener>> {
-    reuse_port_sockets_probing(addr, slots, &mut || free_tcp_port(addr))
+    reuse_port_sockets_probing(addr, slots, settings, &mut || free_tcp_port(addr))
 }
 
 /// [`reuse_port_sockets`], with the free ports port 0 tries coming from
@@ -140,16 +153,22 @@ pub(super) fn reuse_port_sockets(
 pub(super) fn reuse_port_sockets_probing(
     addr: SocketAddr,
     slots: usize,
+    settings: ListenSettings,
     probe: &mut dyn FnMut() -> io::Result<u16>,
 ) -> io::Result<Vec<std::net::TcpListener>> {
+    let bind = |addr: SocketAddr| -> io::Result<Vec<std::net::TcpListener>> {
+        (0..slots)
+            .map(|_| reuse_port_socket(addr, settings))
+            .collect()
+    };
     if addr.port() != 0 {
-        return (0..slots).map(|_| reuse_port_socket(addr)).collect();
+        return bind(addr);
     }
     let mut tries = 0;
     loop {
         let candidate = SocketAddr::new(addr.ip(), probe()?);
         tries += 1;
-        match (0..slots).map(|_| reuse_port_socket(candidate)).collect() {
+        match bind(candidate) {
             // Lost to another process: another port, unless out of tries.
             Err(error) if error.kind() == io::ErrorKind::AddrInUse && tries < PORT_TRIES => {}
             bound => return bound,
@@ -169,7 +188,7 @@ pub(super) fn free_tcp_port(addr: SocketAddr) -> io::Result<u16> {
         socket2::Type::STREAM,
         Some(socket2::Protocol::TCP),
     )?;
-    // Free for both IP versions, as the slots bind it.
+    // Free for both IP versions, whichever the slots take.
     listen_defaults::set_dual_stack(&probe, addr);
     probe.bind(&SocketAddr::new(addr.ip(), 0).into())?;
     // Bound to an IP address, it has one.

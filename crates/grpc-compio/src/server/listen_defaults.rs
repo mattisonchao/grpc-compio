@@ -1,8 +1,9 @@
 //! What every TCP listening socket of a server gets, whether a
 //! [`Listener`](super::listener::Listener) or the slots bind it: both IP
 //! versions on an IPv6 address, and the system's largest accept queue. Go's
-//! `net.Listen` and gRPC C++ set both the same way. And how long a server's
-//! start waits for a port it asked for that is still held.
+//! `net.Listen` and gRPC C++ set both the same way. A server may change
+//! either ([`ListenSettings`]). And how long a server's start waits for a
+//! port it asked for that is still held.
 
 use std::future::Future;
 use std::io;
@@ -58,6 +59,45 @@ where
     }
 }
 
+/// What a server changes of the defaults for the sockets it binds on its
+/// [`listen`](super::Server::listen) address, from
+/// [`Server::listen_backlog`](super::Server::listen_backlog) and
+/// [`Server::listen_only_v6`](super::Server::listen_only_v6). The same on
+/// every slot.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct ListenSettings {
+    /// `listen`'s backlog; `None` for the system's largest ([`backlog`]).
+    pub(crate) backlog: Option<u32>,
+    /// Whether an IPv6 address takes IPv6 clients alone (`IPV6_V6ONLY`).
+    pub(crate) only_v6: bool,
+}
+
+impl ListenSettings {
+    /// The backlog to listen with. One above `i32::MAX` is capped to it;
+    /// the kernel caps any to its own maximum anyway.
+    pub(crate) fn backlog(self) -> i32 {
+        match self.backlog {
+            Some(backlog) => i32::try_from(backlog).unwrap_or(i32::MAX),
+            None => backlog(),
+        }
+    }
+}
+
+/// Sets which IP versions an IPv6 `socket` takes before it binds `addr`:
+/// IPv6 alone for `only_v6`, else both ([`set_dual_stack`]). TCP and UDP
+/// sockets alike. An IPv4 socket is left alone.
+pub(crate) fn set_ip_versions(
+    socket: &socket2::Socket,
+    addr: SocketAddr,
+    only_v6: bool,
+) -> io::Result<()> {
+    if only_v6 && addr.is_ipv6() {
+        return socket.set_only_v6(true);
+    }
+    set_dual_stack(socket, addr);
+    Ok(())
+}
+
 /// `SOMAXCONN`: the backlog where the system's maximum can't be read.
 #[cfg(unix)]
 const SOMAXCONN: i32 = libc::SOMAXCONN;
@@ -68,8 +108,9 @@ const SOMAXCONN: i32 = i32::MAX;
 /// Turns `IPV6_V6ONLY` off on an IPv6 `socket`, before it binds `addr`, so
 /// `[::]` takes IPv4 clients too whatever the system's default
 /// (`net.ipv6.bindv6only` on Linux), and an IPv4-mapped address binds. An
-/// application that wants IPv6 only turns it back on in
-/// [`ListenerOptions::configure`](super::ListenerOptions::configure).
+/// application that wants IPv6 only says so with
+/// [`Server::listen_only_v6`](super::Server::listen_only_v6), or turns it
+/// back on in [`ListenerOptions::configure`](super::ListenerOptions::configure).
 pub(crate) fn set_dual_stack(socket: &socket2::Socket, addr: SocketAddr) {
     if addr.is_ipv6() {
         // Where the system refuses it (OpenBSD), the socket stays IPv6 only.

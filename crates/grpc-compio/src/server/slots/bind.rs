@@ -8,6 +8,7 @@ use super::sockets;
 #[cfg(feature = "http3")]
 use super::votes::SteeringVotes;
 use crate::server::listen_defaults;
+use crate::server::listen_defaults::ListenSettings;
 use crate::transport::Error;
 
 /// What a server listens on: the same for the servers of one address on
@@ -17,6 +18,8 @@ pub(in crate::server) struct Shape {
     pub(in crate::server) addr: SocketAddr,
     pub(in crate::server) tcp: bool,
     pub(in crate::server) udp: bool,
+    /// The backlog and IP versions of its sockets.
+    pub(in crate::server) settings: ListenSettings,
 }
 
 /// One slot's sockets of an address.
@@ -53,7 +56,7 @@ pub(super) async fn wait_unheld(shapes: &[Option<Shape>]) -> Result<(), Error> {
         .filter(|shape| shape.addr.port() != 0);
     for shape in asked {
         let addr = shape.addr;
-        sockets::wait_unheld(addr, shape.tcp, shape.udp, listen_defaults::HELD_PORT_WAIT)
+        sockets::wait_unheld(*shape, listen_defaults::HELD_PORT_WAIT)
             .await
             .map_err(|source| Error::Bind { addr, source })?;
     }
@@ -89,8 +92,8 @@ fn bind(shape: Shape, count: usize) -> Result<(SocketAddr, Vec<Sockets>), Error>
         return bind_with_udp(shape, count);
     }
     let addr = shape.addr;
-    let tcp =
-        sockets::reuse_port_sockets(addr, count).map_err(|source| Error::Bind { addr, source })?;
+    let tcp = sockets::reuse_port_sockets(addr, count, shape.settings)
+        .map_err(|source| Error::Bind { addr, source })?;
     let local = tcp[0].local_addr()?;
     let sockets = tcp
         .into_iter()
@@ -107,20 +110,22 @@ fn bind_with_udp(shape: Shape, count: usize) -> Result<(SocketAddr, Vec<Sockets>
     use crate::transport::http3::reuseport;
 
     let at = |addr: SocketAddr| move |source| Error::Bind { addr, source };
+    let settings = shape.settings;
     let mut local = shape.addr;
     let mut tcp = Vec::new();
     if shape.tcp {
-        let first = sockets::first_socket_with_http3(local).map_err(at(local))?;
+        let first = sockets::first_socket_with_http3(local, settings).map_err(at(local))?;
         local = first.local_addr()?;
         tcp.push(Some(first));
         for _ in 1..count {
-            tcp.push(Some(sockets::reuse_port_socket(local).map_err(at(local))?));
+            let socket = sockets::reuse_port_socket(local, settings).map_err(at(local))?;
+            tcp.push(Some(socket));
         }
     } else {
         tcp.resize_with(count, || None);
     }
     // In slot order: a socket's place in its group is its slot.
-    let udp = reuseport::bind(local, count).map_err(at(local))?;
+    let udp = reuseport::bind(local, count, settings.only_v6).map_err(at(local))?;
     local = udp[0].local_addr()?;
     let votes = std::sync::Arc::new(SteeringVotes::new(count, udp[0].try_clone()?));
     let sockets = tcp
@@ -136,14 +141,21 @@ fn bind_with_udp(shape: Shape, count: usize) -> Result<(SocketAddr, Vec<Sockets>
 
 /// What a server listens on, for messages.
 pub(super) fn serves(shape: &Option<Shape>) -> String {
-    match shape {
-        None => "a listener of its own".to_owned(),
-        Some(shape) => match (shape.tcp, shape.udp) {
-            (true, false) => shape.addr.to_string(),
-            (true, true) => format!("{} with HTTP/3", shape.addr),
-            _ => format!("{} with HTTP/3 only", shape.addr),
-        },
+    let Some(shape) = shape else {
+        return "a listener of its own".to_owned();
+    };
+    let mut serves = match (shape.tcp, shape.udp) {
+        (true, false) => shape.addr.to_string(),
+        (true, true) => format!("{} with HTTP/3", shape.addr),
+        _ => format!("{} with HTTP/3 only", shape.addr),
+    };
+    if let Some(backlog) = shape.settings.backlog {
+        serves.push_str(&format!(", backlog {backlog}"));
     }
+    if shape.settings.only_v6 {
+        serves.push_str(", IPv6 only");
+    }
+    serves
 }
 
 /// Fails if two servers of a slot want one port.

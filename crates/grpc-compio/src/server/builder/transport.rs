@@ -49,6 +49,33 @@ impl Server {
         self
     }
 
+    /// How many connections the kernel queues on the
+    /// [`listen`](Self::listen) address while the server hasn't accepted
+    /// them yet (`listen`'s backlog), on each socket: on every slot's of
+    /// [`Slots`](crate::server::Slots). A client that finds the queue full
+    /// waits for its SYN to be sent again, or, on some systems, is refused.
+    ///
+    /// `None`, the default, is the system's largest
+    /// (`net.core.somaxconn` on Linux, `kern.ipc.somaxconn` on macOS), as
+    /// grpc-go and gRPC C++ take. The system caps a bigger value to its
+    /// largest. A [`listener`](Self::listener) of the application's own
+    /// keeps its own.
+    pub fn listen_backlog(mut self, backlog: impl Into<Option<u32>>) -> Self {
+        self.config.listen_settings.backlog = backlog.into();
+        self
+    }
+
+    /// Whether an IPv6 [`listen`](Self::listen) address takes IPv6 clients
+    /// alone (`IPV6_V6ONLY`), on TCP and on HTTP/3's UDP. Off by default:
+    /// `[::]` takes IPv4 clients too, whatever the system's default
+    /// (`net.ipv6.bindv6only` on Linux), as grpc-go and gRPC C++ do. An
+    /// IPv4 address is unaffected. A [`listener`](Self::listener) or an
+    /// `http3_socket` of the application's own keeps its own.
+    pub fn listen_only_v6(mut self, enabled: bool) -> Self {
+        self.config.listen_settings.only_v6 = enabled;
+        self
+    }
+
     /// Serves the connections `listener` takes, instead of listening on an
     /// address: a Unix socket's, an in-process one, or a stream of the
     /// application's own ([`Listener::from_incoming`]). A listener serves

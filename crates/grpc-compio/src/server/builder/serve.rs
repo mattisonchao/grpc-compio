@@ -239,8 +239,14 @@ impl Router {
                 ));
             }
         }
+        let settings = self.config.listen_settings;
         if let Some(addr) = listen {
-            return Ok((tcp || udp).then_some(Shape { addr, tcp, udp }));
+            return Ok((tcp || udp).then_some(Shape {
+                addr,
+                tcp,
+                udp,
+                settings,
+            }));
         }
         // HTTP/3 next to a listener of the application's own: on its port.
         let port = own.tcp.as_ref().and_then(|tcp| tcp.local_addr().ok());
@@ -249,6 +255,7 @@ impl Router {
                 addr,
                 tcp: false,
                 udp,
+                settings,
             })),
             None if udp => Err(nothing_to_serve_on()),
             _ if own.tcp.is_some() => Ok(None),
@@ -265,16 +272,23 @@ impl Router {
     /// ([`listen_defaults::while_held`]).
     async fn bind(&self, shape: Shape, bound: &mut Bound) -> Result<(), Error> {
         let addr = shape.addr;
-        let options = || ListenerOptions::new().tcp(self.config.tcp);
+        let options = || {
+            ListenerOptions::new()
+                .tcp(self.config.tcp)
+                .listen(shape.settings)
+        };
         #[cfg(feature = "http3")]
         match (shape.tcp, shape.udp) {
             (true, true) => {
-                let (tcp, udp) = crate::server::http3::bind_tcp_and_udp(addr, options).await?;
+                let (tcp, udp) =
+                    crate::server::http3::bind_tcp_and_udp(addr, shape.settings.only_v6, options)
+                        .await?;
                 (bound.tcp, bound.udp) = (Some(tcp), Some(udp));
                 return Ok(());
             }
             (false, _) => {
-                bound.udp = Some(crate::server::http3::bind_udp(addr).await?);
+                let only_v6 = shape.settings.only_v6;
+                bound.udp = Some(crate::server::http3::bind_udp(addr, only_v6).await?);
                 return Ok(());
             }
             (true, false) => {}

@@ -133,3 +133,87 @@ fn the_backlog_follows_the_system() {
 fn the_backlog_is_positive() {
     assert!(backlog() > 0, "backlog {}", backlog());
 }
+
+/// How many of `tries` clients connect to `port` on 127.0.0.1, where
+/// nothing accepts, before one waits. Once the accept queue is full the
+/// kernel drops a client's SYN, and its connect waits a second for the
+/// retransmit; Linux queues one connection more than the backlog. Blocks.
+pub(crate) fn connect_until_one_waits(port: u16, tries: usize) -> usize {
+    let addr = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
+    let mut clients = Vec::new();
+    for _ in 0..tries {
+        match TcpStream::connect_timeout(&addr, std::time::Duration::from_millis(250)) {
+            Ok(client) => clients.push(client),
+            Err(error) if error.kind() == std::io::ErrorKind::TimedOut => break,
+            Err(error) => panic!("connect to {addr}: {error}"),
+        }
+    }
+    clients.len()
+}
+
+#[test]
+fn a_backlog_set_is_the_backlog() {
+    let set = |backlog| ListenSettings {
+        backlog,
+        only_v6: false,
+    };
+    assert_eq!(set(None).backlog(), backlog());
+    assert_eq!(set(Some(16)).backlog(), 16);
+    assert_eq!(set(Some(u32::MAX)).backlog(), i32::MAX);
+}
+
+#[test]
+fn ip_versions_follow_only_v6() {
+    if no_ipv6() {
+        return;
+    }
+    let addr: SocketAddr = "[::]:0".parse().unwrap();
+    for only_v6 in [false, true] {
+        let socket = socket2::Socket::new(
+            socket2::Domain::IPV6,
+            socket2::Type::DGRAM,
+            Some(socket2::Protocol::UDP),
+        )
+        .unwrap();
+        // As the other value leaves it.
+        socket.set_only_v6(!only_v6).unwrap();
+        set_ip_versions(&socket, addr, only_v6).unwrap();
+        assert_eq!(socket.only_v6().unwrap(), only_v6);
+    }
+    // An IPv4 socket is left alone, IPv6 only or not.
+    let ipv4 = socket2::Socket::new(socket2::Domain::IPV4, socket2::Type::DGRAM, None).unwrap();
+    set_ip_versions(&ipv4, "127.0.0.1:0".parse().unwrap(), true).unwrap();
+}
+
+/// A listener the server binds takes its settings: IPv6 alone refuses
+/// IPv4 clients, and the backlog bounds the queue.
+#[test]
+fn a_listener_takes_the_servers_settings() {
+    crate::rt::test(|| async {
+        if !no_ipv6() {
+            let settings = ListenSettings {
+                backlog: None,
+                only_v6: true,
+            };
+            let options = ListenerOptions::new().listen(settings);
+            let listener = Listener::bind("[::]:0".parse().unwrap(), options)
+                .await
+                .unwrap();
+            let port = listener.local_addr().unwrap().port();
+            let error = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).unwrap_err();
+            assert_eq!(error.kind(), std::io::ErrorKind::ConnectionRefused);
+        }
+        if cfg!(target_os = "linux") {
+            let settings = ListenSettings {
+                backlog: Some(1),
+                only_v6: false,
+            };
+            let options = ListenerOptions::new().listen(settings);
+            let listener = Listener::bind("127.0.0.1:0".parse().unwrap(), options)
+                .await
+                .unwrap();
+            let port = listener.local_addr().unwrap().port();
+            assert_eq!(connect_until_one_waits(port, 8), 2);
+        }
+    });
+}
