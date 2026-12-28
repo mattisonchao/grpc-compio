@@ -130,6 +130,9 @@ pub(in crate::server) fn start_call<S: ServerStream, G: 'static>(
     match service {
         Some(service) => {
             let open = open();
+            if service.is_shielded() {
+                stream.shield();
+            }
             let mut state = CallState::new(stream, content_type, DEFAULT_MAX_RECV_MESSAGE_SIZE);
             #[cfg(compio_sim)]
             state.inject_faults(crate::rt::sim::fault::server_messages(head.uri.path()));

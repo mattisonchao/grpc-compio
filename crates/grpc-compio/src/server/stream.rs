@@ -107,6 +107,14 @@ pub(crate) trait ServerStream: 'static {
     fn take_read_ahead(&mut self) -> Option<ReadAhead> {
         None
     }
+
+    /// The call's service is shielded (`Service::is_shielded`): its handler
+    /// may run on after the call ended for its client. A stream that ends a
+    /// call handed to this slot with its last frame (`Hinted::handed`)
+    /// leaves that to the call's task, which keeps its place on the
+    /// connection that accepted it until its handler ends. Called on the
+    /// stream a call runs on, its outermost wrapper; nothing, by default.
+    fn shield(&mut self) {}
 }
 
 /// Sends a whole response on `stream` as a call's: its head, then `body`
