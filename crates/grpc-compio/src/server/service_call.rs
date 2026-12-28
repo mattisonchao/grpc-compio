@@ -137,12 +137,16 @@ impl Call {
         &mut self.head.extensions
     }
 
-    /// Takes the request headers and extensions, leaving them empty.
+    /// Takes the request headers and extensions, leaving them empty. The
+    /// extensions also carry the call's [`authority`](Self::authority),
+    /// so a [`Request`](crate::Request) built from them answers
+    /// [`Request::authority`](crate::Request::authority).
     pub fn take_parts(&mut self) -> (HeaderMap, Extensions) {
-        (
-            std::mem::take(&mut self.head.headers),
-            std::mem::take(&mut self.head.extensions),
-        )
+        let mut extensions = std::mem::take(&mut self.head.extensions);
+        if let Some(authority) = super::builder::received_authority(&self.head) {
+            extensions.insert(authority);
+        }
+        (std::mem::take(&mut self.head.headers), extensions)
     }
 
     /// Puts back request headers and extensions, as an interceptor left

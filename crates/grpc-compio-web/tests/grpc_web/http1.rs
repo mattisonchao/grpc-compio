@@ -267,3 +267,27 @@ fn plain_grpc_and_bad_requests_over_http1_are_refused() {
         server.stop.fire();
     });
 }
+
+/// Over HTTP/1.1 the handler's `Request` carries the `Host` header as its
+/// authority.
+#[test]
+fn the_request_carries_the_host_as_its_authority() {
+    rt::test(|| async {
+        let server = start_web().await;
+        let mut h1 = H1::connect(server.addr).await;
+        let body = web_body(1, false);
+        h1.send(&web_request(
+            "/test.Echo/Authority",
+            "application/grpc-web+proto",
+            &body,
+            "",
+        ))
+        .await;
+        let response = h1.response().await;
+        assert_eq!(response.status, 200);
+        assert_eq!(response.header("x-authority"), Some("test"));
+        let web = parse_web(&response.body, false);
+        assert_eq!(web.trailer("grpc-status"), Some("0"));
+        server.stop.fire();
+    });
+}

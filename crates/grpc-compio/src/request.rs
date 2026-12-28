@@ -236,5 +236,11 @@ pub(crate) struct Idempotent(pub(crate) bool);
 #[derive(Debug, Clone)]
 pub(crate) struct CallAuthority(pub(crate) http::uri::Authority);
 
+/// The `:authority` (or `Host`) a server received with a call. Kept apart
+/// from [`CallAuthority`] so a received request passed on to a client
+/// keeps the channel's authority.
+#[derive(Debug, Clone)]
+pub(crate) struct ReceivedAuthority(pub(crate) http::uri::Authority);
+
 #[cfg(test)]
 mod tests;
