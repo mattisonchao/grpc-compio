@@ -108,31 +108,25 @@ fn deadline_exceeded_drops_server_handler() {
 fn cancellation_handle_cancels_the_call() {
     rt::test(|| async {
         let svc = Svc::default();
-        let dropped = svc.dropped.clone();
+        let (dropped, started) = (svc.dropped.clone(), svc.started.clone());
         let server = start(svc, Server::builder()).await;
         let c = client(server.addr);
         let mut req = Request::new(num(0));
         let handle = req.cancellation_handle();
+        // Once the server has the call: a fixed pause could cancel it before
+        // the handler ran, so nothing was there to drop (#174).
         let canceller = rt::spawn(async move {
-            rt::sleep(Duration::from_millis(50)).await;
+            assert!(until_set(&started).await, "the server never had the call");
             handle.cancel();
         });
-        let start = rt::now();
         let err = c
             .unary(req, "/test.Svc/Sleep", Codec::default())
             .await
             .unwrap_err();
         assert_eq!(err.code(), Code::Cancelled, "{err:?}");
-        assert!(rt::now() - start < Duration::from_secs(5));
         canceller.await.unwrap();
-        for _ in 0..100 {
-            if dropped.get() {
-                break;
-            }
-            rt::sleep(Duration::from_millis(10)).await;
-        }
         assert!(
-            dropped.get(),
+            until_set(&dropped).await,
             "the stream is reset, so the server handler is dropped"
         );
         server.shutdown().await;
