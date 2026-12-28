@@ -23,6 +23,7 @@ use std::sync::{Arc, Mutex, PoisonError, RwLock};
 use std::task::{Context, Poll, Waker};
 
 use futures_core::Stream;
+use grpc_compio::server::__internal::EndOnShutdown;
 use grpc_compio::server::NamedService;
 use grpc_compio::{Request, Response, Status, rt};
 
@@ -33,6 +34,10 @@ use crate::pb::{HealthCheckRequest, HealthCheckResponse, HealthListRequest, Heal
 
 /// `List` refuses to answer once more services than this are registered.
 const LIST_LIMIT: usize = 100;
+
+/// The message of the `CANCELLED` a `Watch` stream ends with when its
+/// server shuts down.
+const SHUTTING_DOWN: &str = "the server is shutting down";
 
 /// Builds a fresh [`HealthReporter`] together with a [`HealthServer`] that
 /// serves it on the calling slot.
@@ -196,7 +201,8 @@ impl HealthReporter {
 
     /// Marks every registered service as not serving and drops further
     /// updates until [`resume`](Self::resume) is called. Meant for a server
-    /// that is going away.
+    /// that is going away: call it before the server's shutdown, so watchers
+    /// hear `NOT_SERVING` before their `Watch` streams end with it.
     pub fn shutdown(&self) {
         self.registry.edit(|state| {
             state.paused = true;
@@ -393,12 +399,17 @@ impl Health for HealthService {
         &self,
         request: Request<HealthCheckRequest>,
     ) -> Result<Response<WatchStream>, Status> {
-        Ok(Response::new(WatchStream {
+        let mut response = Response::new(WatchStream {
             key: self.local.new_key(),
             local: Rc::clone(&self.local),
             name: request.into_inner().service,
             sent: None,
-        }))
+        });
+        // Ends the stream when the server starts shutting down, so open
+        // watches don't hold the shutdown up.
+        let ended = Status::cancelled(SHUTTING_DOWN);
+        response.extensions_mut().insert(EndOnShutdown(ended));
+        Ok(response)
     }
 }
 
@@ -408,6 +419,9 @@ impl Health for HealthService {
 /// after that only when the status differs from the last one sent. While
 /// the service isn't registered the status is `SERVICE_UNKNOWN`; the stream
 /// keeps going and reports the service once it shows up.
+///
+/// Served, the call ends `CANCELLED` once the graceful shutdown of its
+/// server starts, so open watches don't hold the shutdown up.
 pub struct WatchStream {
     local: Rc<Local>,
     key: u64,

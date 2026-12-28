@@ -149,12 +149,11 @@ pub(in crate::server) fn start_call<S: ServerStream, G: 'static>(
                 layers: routes.layers.get().cloned(),
                 call_type,
             };
-            let cancel = routes.stop.watch();
             let task = run_call(
                 route,
                 head,
                 state,
-                (deadline, cancel),
+                (deadline, routes.stop.clone()),
                 panics,
                 (open, running, routes.slot.open(Gauge::Calls)),
             );
@@ -248,15 +247,17 @@ pin_project_lite::pin_project! {
     }
 }
 
-/// The [`RunCall`] for a call to `route`.
+/// The [`RunCall`] for a call to `route`, which `stop` ends when the
+/// server shuts down.
 pub(super) fn run_call<S: ServerStream, G>(
     route: Route,
     mut head: http::request::Parts,
     state: CallState<S>,
-    (deadline, cancel): (Option<Instant>, Watch),
+    (deadline, stop): (Option<Instant>, Rc<CallStop>),
     panics: (HandlerPanics, Rc<PanicSlot>),
     open: G,
 ) -> RunCall<S, impl Future<Output = ()>, impl Future<Output = Status>, G> {
+    let cancel = stop.watch();
     let method = head.uri.clone();
     // Children the handler propagates from its request are cancelled
     // with the call, also when this task is dropped (the server stops).
@@ -273,6 +274,7 @@ pub(super) fn run_call<S: ServerStream, G>(
         head,
         deadline,
         call_type,
+        stop,
         state.clone() as Rc<dyn CallHandle>,
     );
     // Made on the first poll, so a panic while making it is caught too.

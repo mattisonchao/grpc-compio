@@ -288,7 +288,7 @@ When the signal completes (or on slots, `SlotsHandle::shutdown` is called, or th
 3. a connection still in its handshake is closed,
 4. the serve call returns once every connection has ended.
 
-On slots, `Mailbox::on_shutdown` runs first, on every slot. End your long streams there: they don't end by themselves, and would hold their server up until its grace. The servers wait for it (for at most the shutdown's grace, or the first server's), and mail is still handled meanwhile. A panic in it is a slot's failure; after a failure it doesn't run.
+On slots, `Mailbox::on_shutdown` runs first, on every slot. End your long streams there: they don't end by themselves, and would hold their server up until its grace (the health service's `Watch` streams do end, with `CANCELLED`, as their server's shutdown starts). The servers wait for it (for at most the shutdown's grace, or the first server's), and mail is still handled meanwhile. A panic in it is a slot's failure; after a failure it doesn't run.
 
 Then the servers stop in `add_server` order: each one on every slot before the next begins, then the mailboxes. So add the server the others depend on last. After a failure, all stop at once.
 

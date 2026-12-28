@@ -136,6 +136,21 @@ fn dropped_watch_unparks() {
     });
 }
 
+/// The server ends a `Watch` stream `CANCELLED` once its shutdown starts.
+#[test]
+fn watch_ends_cancelled_on_shutdown() {
+    rt::test(|| async {
+        let reporter = HealthReporter::new();
+        let response = reporter.service().watch(ask("")).await.unwrap();
+        let EndOnShutdown(status) = response
+            .extensions()
+            .get::<EndOnShutdown>()
+            .expect("a Watch response ends on shutdown");
+        assert_eq!(status.code(), Code::Cancelled);
+        assert_eq!(status.message(), SHUTTING_DOWN);
+    });
+}
+
 #[test]
 fn debug_lists_statuses() {
     let reporter = HealthReporter::new();

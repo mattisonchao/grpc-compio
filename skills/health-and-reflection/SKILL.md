@@ -43,7 +43,7 @@ reporter.shutdown();                            // everything NOT_SERVING while 
 ```
 
 - `Check` answers the status, or `NOT_FOUND` for a service the reporter never heard of.
-- `Watch` sends the status at once and again on each change; an unknown service is `SERVICE_UNKNOWN` and the stream stays open.
+- `Watch` sends the status at once and again on each change; an unknown service is `SERVICE_UNKNOWN` and the stream stays open. When its server's graceful shutdown starts, the stream ends with `CANCELLED` (as grpc-go's and gRPC C++'s `Watch` end), so open watches don't hold the shutdown up; call `reporter.shutdown()` before it so watchers hear `NOT_SERVING` first.
 - `List` answers every known service.
 
 Ask a server with `grpc_compio_health::client::check(&client, "echo.Echo")` or wait with `client::wait_until_serving`.

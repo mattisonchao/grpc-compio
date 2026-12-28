@@ -18,7 +18,6 @@ use super::call::Budget;
 use super::listener::{Listener, ListenerOptions};
 use super::load::{LoadShed, SlotLoad};
 use super::owner::queue::ConcurrencyLimit;
-use super::shutdown::Watch;
 use super::stop::CallStop;
 use super::stream::ServerStream;
 use crate::channelz::SocketCounters;

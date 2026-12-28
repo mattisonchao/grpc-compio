@@ -20,3 +20,16 @@ fn the_shorter_grace_wins_and_cancel_reaches_every_call() {
     assert!(call.poll_fired(&mut cx).is_ready());
     assert!(stop.watch().poll_fired(&mut cx).is_ready());
 }
+
+#[test]
+fn starting_fires_the_start_watches_now_and_later() {
+    let stop = CallStop::default();
+    let mut cx = Context::from_waker(Waker::noop());
+    let stream = stop.watch_start();
+    assert!(stream.poll_fired(&mut cx).is_pending());
+    stop.start(None);
+    assert!(stream.poll_fired(&mut cx).is_ready());
+    assert!(stop.watch_start().poll_fired(&mut cx).is_ready());
+    // Starting cancels nothing.
+    assert!(stop.watch().poll_fired(&mut cx).is_pending());
+}

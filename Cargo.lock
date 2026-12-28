@@ -1462,6 +1462,7 @@ dependencies = [
  "compio-sim",
  "futures-util",
  "grpc-compio",
+ "grpc-compio-health",
  "grpc-compio-otel",
  "grpc-compio-xds",
  "http",

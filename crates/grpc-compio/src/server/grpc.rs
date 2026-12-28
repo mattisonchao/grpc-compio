@@ -3,6 +3,7 @@
 
 use std::future::{Future, poll_fn};
 use std::pin::pin;
+use std::task::Poll;
 
 use bytes::BytesMut;
 use futures_core::Stream;
@@ -20,6 +21,7 @@ use crate::codec::{
 use crate::metadata::MetadataMap;
 use crate::response::take_trailers;
 use crate::server::Call;
+use crate::server::stop::EndOnShutdown;
 use crate::{Code, Request, Response, Status};
 
 /// Runs calls of one method with codec `C`: decodes requests, calls the
@@ -283,7 +285,9 @@ impl<C: Codec> Grpc<C> {
     /// or a message sent as the last, ends the call with OK and the
     /// response's trailers. An error item ends it with that status; an `Ok`
     /// one, with its metadata added to the response's trailers. A message
-    /// may go uncompressed by its options.
+    /// may go uncompressed by its options. A response marked
+    /// [`EndOnShutdown`] ends with its status once the server's shutdown
+    /// starts.
     async fn send_stream<S>(
         &mut self,
         call: &mut Call,
@@ -297,6 +301,9 @@ impl<C: Codec> Grpc<C> {
         let (metadata, stream, mut extensions) = response.into_parts();
         let encoding = compression.choose(&extensions);
         let trailers = take_trailers(&mut extensions);
+        let end_on_shutdown = extensions
+            .remove::<EndOnShutdown>()
+            .map(|EndOnShutdown(status)| (call.shutdown_started(), status));
         call.responses.set_metadata(MetadataMap::from_headers(
             self.response_headers(metadata, encoding),
         ));
@@ -307,7 +314,20 @@ impl<C: Codec> Grpc<C> {
         let mut encoder = self.codec.encoder();
         let mut buf = BytesMut::new();
         loop {
-            let item = poll_fn(|cx| stream.as_mut().poll_next(cx)).await;
+            // The next item, or the status that ends the stream on shutdown.
+            let next = poll_fn(|cx| {
+                if let Some((started, status)) = &end_on_shutdown
+                    && started.poll_fired(cx).is_ready()
+                {
+                    return Poll::Ready(Err(status.clone()));
+                }
+                stream.as_mut().poll_next(cx).map(Ok)
+            })
+            .await;
+            let item = match next {
+                Ok(item) => item,
+                Err(status) => return with_trailers(status, trailers),
+            };
             let (message, options) = match item.map(ResponseItem::into_outgoing) {
                 None => return ok_with(trailers),
                 Some(Err(status)) if status.code() == Code::Ok => {

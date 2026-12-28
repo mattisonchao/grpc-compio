@@ -147,6 +147,8 @@ use grpc_compio::server::__internal::ConnectionGate as _;
 #[cfg(feature = "server")]
 use grpc_compio::server::__internal::Drain as _;
 #[cfg(feature = "server")]
+use grpc_compio::server::__internal::EndOnShutdown as _;
+#[cfg(feature = "server")]
 use grpc_compio::server::Call as _;
 #[cfg(feature = "server")]
 use grpc_compio::server::Grpc as _;
