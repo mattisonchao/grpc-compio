@@ -52,7 +52,9 @@ impl Service for Svc {
             // system doesn't say), or -1 without credentials.
             #[cfg(unix)]
             "/test.Svc/PeerCred" => {
-                grpc.unary(call, |req| async move {
+                let of_call = call.peer_cred();
+                grpc.unary(call, move |req| async move {
+                    assert_eq!(req.peer_cred(), of_call, "the call says the same");
                     let packed = req.peer_cred().map_or(-1, |cred| {
                         (i64::from(cred.uid()) << 32) | i64::from(cred.pid().unwrap_or(0))
                     });

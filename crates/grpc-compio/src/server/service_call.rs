@@ -116,9 +116,22 @@ impl Call {
         self.deadline
     }
 
+    /// The server's own address on the call's connection, when the transport
+    /// has one: as [`Request::local_addr`](crate::Request::local_addr).
+    pub fn local_addr(&self) -> Option<SocketAddr> {
+        Connection(&self.head.extensions).local_addr()
+    }
+
     /// The client's address, when the transport has one.
     pub fn remote_addr(&self) -> Option<SocketAddr> {
         Connection(&self.head.extensions).remote_addr()
+    }
+
+    /// The credentials of the client process, on a Unix domain socket: as
+    /// [`Request::peer_cred`](crate::Request::peer_cred).
+    #[cfg(unix)]
+    pub fn peer_cred(&self) -> Option<crate::transport::UCred> {
+        Connection(&self.head.extensions).peer_cred()
     }
 
     /// How the call's connection is secured: as
@@ -134,6 +147,13 @@ impl Call {
         &self,
     ) -> Option<std::sync::Arc<Vec<crate::transport::CertificateDer<'static>>>> {
         Connection(&self.head.extensions).peer_certs()
+    }
+
+    /// The request extensions, which the handler's `Request` carries: the
+    /// caller's identity, say, when an
+    /// [`Authenticate`](super::Authenticate) check put it there.
+    pub fn extensions(&self) -> &Extensions {
+        &self.head.extensions
     }
 
     /// The request extensions, which the handler's `Request` carries. A
