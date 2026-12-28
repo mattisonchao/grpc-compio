@@ -47,6 +47,17 @@ fn from_http_moves_headers_and_extensions() {
     assert_eq!(again.metadata().len(), 1);
 }
 
+/// What a server notes of a call to `authority` that must finish by
+/// `deadline`.
+fn arrived(deadline: Option<Instant>, authority: Option<&str>) -> CallArrived {
+    CallArrived {
+        at: Instant::now(),
+        deadline,
+        authority: authority.map(|a| a.parse().expect("an authority")),
+        handed_off: false,
+    }
+}
+
 #[test]
 fn options_default_off() {
     let mut request = Request::new(0u8);
@@ -61,7 +72,7 @@ fn options_default_off() {
     assert!(!request.wait_for_ready());
 
     let at = Instant::now();
-    request.set_deadline(at);
+    request.extensions_mut().insert(arrived(Some(at), None));
     assert_eq!(request.deadline(), Some(at));
 
     let remote = "10.1.2.3:4444".parse().unwrap();
@@ -139,7 +150,7 @@ fn propagating_from_a_client_request_takes_nothing() {
 fn propagating_takes_what_the_options_say() {
     let at = Instant::now();
     let mut parent = Request::new(());
-    parent.set_deadline(at);
+    parent.extensions_mut().insert(arrived(Some(at), None));
     parent.extensions_mut().insert(ParentCall::default());
     let mut child = Request::new(());
     child.propagate_from(&parent);
@@ -177,8 +188,8 @@ fn a_cancelled_parent_cancels_its_live_children_and_refuses_new_ones() {
 #[test]
 fn a_received_authority_is_not_the_authority_of_a_passed_on_call() {
     let mut request = Request::new(());
-    let received: http::uri::Authority = "example.com:6648".parse().expect("an authority");
-    request.extensions_mut().insert(ReceivedAuthority(received));
+    let received = arrived(None, Some("example.com:6648"));
+    request.extensions_mut().insert(received);
     assert_eq!(
         request.authority().map(|a| a.as_str()),
         Some("example.com:6648")

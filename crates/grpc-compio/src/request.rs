@@ -161,12 +161,27 @@ pub(crate) struct Propagated {
     pub(crate) call: Option<ParentCall>,
 }
 
-/// When the server took a call's request head: the start of its deadline
-/// and of its observed duration. The server puts this in each request's
-/// extensions, so it travels with a call handed to another slot.
-#[derive(Debug, Clone, Copy)]
-#[cfg(feature = "server")]
-pub(crate) struct CallArrived(pub(crate) Instant);
+/// What the server notes of each call, in the request's extensions, so it
+/// travels with a call handed to another slot. One value for all of it: the
+/// extensions have room for three before they grow, and growing would cost
+/// every call another allocation.
+#[derive(Debug, Clone)]
+#[cfg(any(feature = "server", test))]
+#[cfg_attr(not(feature = "server"), allow(dead_code))]
+pub(crate) struct CallArrived {
+    /// When the server took the call's request head: the start of its
+    /// deadline and of its observed duration.
+    pub(crate) at: Instant,
+    /// When the call must finish.
+    pub(crate) deadline: Option<Instant>,
+    /// The `:authority` (or `Host`) the client named. Kept apart from
+    /// [`CallAuthority`] so a received request passed on to a client keeps
+    /// the channel's authority.
+    pub(crate) authority: Option<http::uri::Authority>,
+    /// Another slot took the call and handed it to this one
+    /// (`CallInfo::is_handed_off`).
+    pub(crate) handed_off: bool,
+}
 
 /// The socket addresses of the connection a call came in on. The server puts
 /// this in each request's extensions.
@@ -223,9 +238,6 @@ impl Connection<'_> {
 }
 
 #[derive(Debug, Clone, Copy)]
-struct Deadline(Instant);
-
-#[derive(Debug, Clone, Copy)]
 struct WaitForReady(bool);
 
 /// Whether a call is safe to repeat (`Request::set_idempotent`).
@@ -235,12 +247,6 @@ pub(crate) struct Idempotent(pub(crate) bool);
 /// The `:authority` of one client call.
 #[derive(Debug, Clone)]
 pub(crate) struct CallAuthority(pub(crate) http::uri::Authority);
-
-/// The `:authority` (or `Host`) a server received with a call. Kept apart
-/// from [`CallAuthority`] so a received request passed on to a client
-/// keeps the channel's authority.
-#[derive(Debug, Clone)]
-pub(crate) struct ReceivedAuthority(pub(crate) http::uri::Authority);
 
 #[cfg(test)]
 mod tests;

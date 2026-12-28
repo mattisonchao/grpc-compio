@@ -164,15 +164,14 @@ impl Call {
     }
 
     /// Takes the request headers and extensions, leaving them empty. The
-    /// extensions also carry the call's [`authority`](Self::authority),
-    /// so a [`Request`](crate::Request) built from them answers
-    /// [`Request::authority`](crate::Request::authority).
+    /// extensions also carry the call's [`authority`](Self::authority) and
+    /// its [`deadline`](Self::deadline), so a [`Request`](crate::Request)
+    /// built from them answers both.
     pub fn take_parts(&mut self) -> (HeaderMap, Extensions) {
-        let mut extensions = std::mem::take(&mut self.head.extensions);
-        if let Some(authority) = super::builder::received_authority(&self.head) {
-            extensions.insert(authority);
-        }
-        (std::mem::take(&mut self.head.headers), extensions)
+        (
+            std::mem::take(&mut self.head.headers),
+            std::mem::take(&mut self.head.extensions),
+        )
     }
 
     /// A watch fired once the graceful shutdown of the call's server has

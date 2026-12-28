@@ -102,7 +102,7 @@ impl Observer {
         let start = head
             .extensions
             .get::<CallArrived>()
-            .map_or_else(rt::now, |arrived| arrived.0);
+            .map_or_else(rt::now, |arrived| arrived.at);
         let tally = serving.map(|serving| {
             let calls = serving.server.calls_rc().clone();
             calls.call_started_at(start);
@@ -124,7 +124,10 @@ impl Observer {
                     .and_then(|info| info.remote),
                 call_type,
                 deadline,
-                handed_off: head.extensions.get::<HandedOff>().is_some(),
+                handed_off: head
+                    .extensions
+                    .get::<CallArrived>()
+                    .is_some_and(|arrived| arrived.handed_off),
                 client: false,
                 telemetry_label: None,
             };
