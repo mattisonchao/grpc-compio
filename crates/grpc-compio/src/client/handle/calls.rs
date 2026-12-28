@@ -65,6 +65,12 @@ impl Channel {
         self
     }
 
+    /// The old name of [`interceptor`](Self::interceptor).
+    #[deprecated(since = "0.14.0", note = "renamed to `interceptor`")]
+    pub fn layer(self, layer: impl crate::service::ClientInterceptor) -> Self {
+        self.interceptor(layer)
+    }
+
     /// This channel, with `observer` seeing every call made on it, after
     /// the observers added before it (and the
     /// [endpoint's](Endpoint::observer)): for metrics, tracing and logging.

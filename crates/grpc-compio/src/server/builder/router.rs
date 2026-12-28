@@ -168,6 +168,12 @@ impl Router {
         self
     }
 
+    /// The old name of [`interceptor`](Self::interceptor).
+    #[deprecated(since = "0.14.0", note = "renamed to `Router::interceptor`")]
+    pub fn layer(self, layer: impl Interceptor) -> Self {
+        self.interceptor(layer)
+    }
+
     /// The address to serve on; see [`Server::listen`]. For services put
     /// together before the address is known.
     pub fn listen(mut self, addr: SocketAddr) -> Self {

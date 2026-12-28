@@ -334,6 +334,12 @@ impl Server {
         self
     }
 
+    /// The old name of [`interceptor`](Self::interceptor).
+    #[deprecated(since = "0.14.0", note = "renamed to `Server::interceptor`")]
+    pub fn layer(self, layer: impl Interceptor) -> Self {
+        self.interceptor(layer)
+    }
+
     /// Has `adapter` look at every request before the server checks it as
     /// gRPC: it can turn a request in another HTTP shape (grpc-web, with
     /// `grpc-compio-web`) into a call, or answer it itself. Setting it again

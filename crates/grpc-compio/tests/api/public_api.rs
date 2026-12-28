@@ -195,6 +195,9 @@ use grpc_compio::service::InterceptedService as _;
 #[cfg(feature = "server")]
 use grpc_compio::service::Interceptor as _;
 #[cfg(feature = "server")]
+#[allow(deprecated)]
+use grpc_compio::service::Layered as _;
+#[cfg(feature = "server")]
 use grpc_compio::service::Next as _;
 use grpc_compio::service::OverloadEvent as _;
 #[cfg(feature = "tls")]

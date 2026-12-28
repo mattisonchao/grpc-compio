@@ -32,6 +32,10 @@ pub struct FaultInterceptor {
     injector: FaultInjector,
 }
 
+/// The old name of [`FaultInterceptor`].
+#[deprecated(since = "0.14.0", note = "renamed to `FaultInterceptor`")]
+pub type FaultLayer = FaultInterceptor;
+
 impl FaultInterceptor {
     /// An interceptor injecting `injector`'s faults.
     pub fn new(injector: FaultInjector) -> Self {

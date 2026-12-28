@@ -349,6 +349,12 @@ impl SlotAwareChannel {
         self
     }
 
+    /// The old name of [`interceptor`](Self::interceptor).
+    #[deprecated(since = "0.14.0", note = "renamed to `interceptor`")]
+    pub fn layer(self, layer: impl crate::service::ClientInterceptor) -> Self {
+        self.interceptor(layer)
+    }
+
     /// A test knob, not stable API: the slot the server last said owns
     /// `key`, if the channel remembers one. It may change or go away in any
     /// release.
