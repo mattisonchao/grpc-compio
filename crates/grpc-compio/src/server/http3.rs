@@ -163,18 +163,19 @@ impl Router {
     }
 }
 
-/// A TCP listener and a UDP socket on `addr`'s port. With port 0, TCP picks
-/// the port, which a UDP socket may already hold (TCP and UDP ports are
-/// separate; a QUIC client's socket, say): then both close and TCP picks
-/// again, up to [`reuseport::PORT_ZERO_ATTEMPTS`] times. A port asked for
-/// that is still held is waited for, on either protocol
-/// ([`listen_defaults::while_held`]).
+/// A TCP listener and a UDP socket on `addr`'s port, the UDP socket on IPv6
+/// alone for `only_v6`. With port 0, TCP picks the port, which a UDP socket
+/// may already hold (TCP and UDP ports are separate; a QUIC client's
+/// socket, say): then both close and TCP picks again, up to
+/// [`reuseport::PORT_ZERO_ATTEMPTS`] times. A port asked for that is still
+/// held is waited for, on either protocol ([`listen_defaults::while_held`]).
 pub(super) async fn bind_tcp_and_udp(
     addr: SocketAddr,
+    only_v6: bool,
     options: impl Fn() -> ListenerOptions,
 ) -> Result<(Listener, compio::net::UdpSocket), Error> {
     let wait = listen_defaults::held_port_wait(addr);
-    bind_twins(addr, wait, || Listener::bind(addr, options())).await
+    bind_twins(addr, wait, only_v6, || Listener::bind(addr, options())).await
 }
 
 /// [`bind_tcp_and_udp`], with `listen` binding each TCP listener on
@@ -182,6 +183,7 @@ pub(super) async fn bind_tcp_and_udp(
 async fn bind_twins<F>(
     addr: SocketAddr,
     wait: Duration,
+    only_v6: bool,
     mut listen: impl FnMut() -> F,
 ) -> Result<(Listener, compio::net::UdpSocket), Error>
 where
@@ -193,8 +195,8 @@ where
             .await
             .map_err(|source| Error::Bind { addr, source })?;
         let udp = SocketAddr::new(addr.ip(), listener.local_addr()?.port());
-        let socket =
-            listen_defaults::while_held(wait, move || async move { udp_socket(udp) }).await;
+        let bind = move || async move { udp_socket(udp, only_v6) };
+        let socket = listen_defaults::while_held(wait, bind).await;
         let in_use = matches!(&socket, Err(error) if error.kind() == std::io::ErrorKind::AddrInUse);
         if !(in_use && addr.port() == 0 && attempt < reuseport::PORT_ZERO_ATTEMPTS) {
             let socket = socket.map_err(|source| Error::Bind { addr: udp, source })?;
@@ -204,18 +206,36 @@ where
     }
 }
 
-/// A UDP socket bound to `addr` for HTTP/3. A port asked for that is still
-/// held is waited for ([`listen_defaults::while_held`]).
-pub(super) async fn bind_udp(addr: SocketAddr) -> Result<compio::net::UdpSocket, Error> {
+/// A UDP socket bound to `addr` for HTTP/3: on IPv6, for both IP versions
+/// as the TCP listener, or IPv6 alone for `only_v6`. A port asked for that
+/// is still held is waited for ([`listen_defaults::while_held`]).
+pub(super) async fn bind_udp(
+    addr: SocketAddr,
+    only_v6: bool,
+) -> Result<compio::net::UdpSocket, Error> {
     let wait = listen_defaults::held_port_wait(addr);
-    listen_defaults::while_held(wait, move || async move { udp_socket(addr) })
+    listen_defaults::while_held(wait, move || async move { udp_socket(addr, only_v6) })
         .await
         .map_err(|source| Error::Bind { addr, source })
 }
 
-/// A UDP socket bound to `addr`, taken over on the current slot.
-fn udp_socket(addr: SocketAddr) -> std::io::Result<compio::net::UdpSocket> {
-    std::net::UdpSocket::bind(addr).and_then(from_std)
+/// A UDP socket bound to `addr` ([`std_udp_socket`]), taken over on the
+/// current slot.
+fn udp_socket(addr: SocketAddr, only_v6: bool) -> std::io::Result<compio::net::UdpSocket> {
+    std_udp_socket(addr, only_v6).and_then(from_std)
+}
+
+/// A std UDP socket bound to `addr`, on IPv6 for both IP versions, or IPv6
+/// alone for `only_v6`.
+fn std_udp_socket(addr: SocketAddr, only_v6: bool) -> std::io::Result<std::net::UdpSocket> {
+    let socket = socket2::Socket::new(
+        socket2::Domain::for_address(addr),
+        socket2::Type::DGRAM,
+        Some(socket2::Protocol::UDP),
+    )?;
+    listen_defaults::set_ip_versions(&socket, addr, only_v6)?;
+    socket.bind(&addr.into())?;
+    Ok(socket.into())
 }
 
 /// Takes over a std UDP socket on the current slot.

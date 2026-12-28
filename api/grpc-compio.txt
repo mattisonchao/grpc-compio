@@ -2599,6 +2599,8 @@ pub fn grpc_compio::server::Server::http3_steering(self, bool) -> Self
 pub fn grpc_compio::server::Server::initial_connection_window_size(self, impl core::convert::Into<core::option::Option<u32>>) -> Self
 pub fn grpc_compio::server::Server::initial_stream_window_size(self, impl core::convert::Into<core::option::Option<u32>>) -> Self
 pub fn grpc_compio::server::Server::listen(self, core::net::socket_addr::SocketAddr) -> Self
+pub fn grpc_compio::server::Server::listen_backlog(self, impl core::convert::Into<core::option::Option<u32>>) -> Self
+pub fn grpc_compio::server::Server::listen_only_v6(self, bool) -> Self
 pub fn grpc_compio::server::Server::listener(self, grpc_compio::server::Listener) -> Self
 pub fn grpc_compio::server::Server::max_concurrent_streams(self, impl core::convert::Into<core::option::Option<u32>>) -> Self
 pub fn grpc_compio::server::Server::max_connection_age(self, impl core::convert::Into<core::option::Option<core::time::Duration>>) -> Self

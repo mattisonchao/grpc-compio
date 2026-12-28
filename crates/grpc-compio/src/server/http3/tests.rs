@@ -33,7 +33,7 @@ fn port_zero_moves_off_a_port_whose_udp_twin_is_taken() {
         let taken = tcp.local_addr().unwrap().port();
         let addr: SocketAddr = "127.0.0.1:0".parse().unwrap();
         let mut first = Some(tcp);
-        let (listener, socket) = bind_twins(addr, Duration::ZERO, || {
+        let (listener, socket) = bind_twins(addr, Duration::ZERO, false, || {
             let first = first.take();
             async move {
                 match first {
@@ -60,7 +60,7 @@ fn a_chosen_port_whose_udp_twin_is_taken_fails_to_bind() {
         let addr = tcp.local_addr().unwrap();
         drop(tcp);
         let listen = || Listener::bind(addr, ListenerOptions::new());
-        let err = bind_twins(addr, Duration::from_millis(50), listen)
+        let err = bind_twins(addr, Duration::from_millis(50), false, listen)
             .await
             .unwrap_err();
         assert!(
@@ -83,11 +83,44 @@ fn a_chosen_port_whose_udp_twin_comes_free_is_bound() {
             std::thread::sleep(Duration::from_millis(100));
             drop(held);
         });
-        let (listener, socket) = bind_tcp_and_udp(addr, ListenerOptions::new)
+        let (listener, socket) = bind_tcp_and_udp(addr, false, ListenerOptions::new)
             .await
             .expect("the UDP twin comes free");
         assert_eq!(listener.local_addr().unwrap(), addr);
         assert_eq!(socket.local_addr().unwrap(), addr);
         closer.join().unwrap();
     });
+}
+
+/// HTTP/3's UDP socket on an IPv6 address takes both IP versions, as the
+/// TCP listener does, or IPv6 alone when the server says so.
+#[cfg(not(compio_sim))]
+#[test]
+fn the_udp_socket_takes_the_ip_versions_of_the_listener() {
+    use crate::server::listen_defaults::tests::no_ipv6;
+
+    if no_ipv6() {
+        return;
+    }
+    let any: SocketAddr = "[::]:0".parse().unwrap();
+    for only_v6 in [false, true] {
+        let socket = std_udp_socket(any, only_v6).unwrap();
+        let only = socket2::SockRef::from(&socket).only_v6().unwrap();
+        assert_eq!(only, only_v6);
+        // An IPv4 datagram reaches it only when it takes both.
+        let port = socket.local_addr().unwrap().port();
+        let sender = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+        sender.send_to(b"x", ("127.0.0.1", port)).unwrap();
+        socket
+            .set_read_timeout(Some(std::time::Duration::from_millis(200)))
+            .unwrap();
+        let mut buf = [0u8; 1];
+        assert_eq!(
+            socket.recv_from(&mut buf).is_ok(),
+            !only_v6,
+            "only_v6 {only_v6}"
+        );
+    }
+    // An IPv4 address is left alone.
+    std_udp_socket("127.0.0.1:0".parse().unwrap(), true).unwrap();
 }

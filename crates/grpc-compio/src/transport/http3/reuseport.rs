@@ -97,11 +97,12 @@ pub(crate) const PROGRAM: [Insn; 17] = [
 /// Binds `slots` UDP sockets on `addr` in one `SO_REUSEPORT` group, in slot
 /// order: socket `i` is index `i` in the group, so it serves slot `i`. With
 /// port 0, all take a port no UDP socket holds ([`unshared_port`]), probing
-/// again if another bind takes it first.
-pub(crate) fn bind(addr: SocketAddr, slots: usize) -> io::Result<Vec<UdpSocket>> {
+/// again if another bind takes it first. On IPv6, they take both IP
+/// versions, or IPv6 alone for `only_v6`.
+pub(crate) fn bind(addr: SocketAddr, slots: usize, only_v6: bool) -> io::Result<Vec<UdpSocket>> {
     match addr.port() {
-        0 => bind_unshared(addr, slots, || unshared_port(addr)),
-        _ => bind_group(addr, slots),
+        0 => bind_unshared(addr, slots, only_v6, || unshared_port(addr)),
+        _ => bind_group(addr, slots, only_v6),
     }
 }
 
@@ -115,12 +116,13 @@ pub(crate) const PORT_ZERO_ATTEMPTS: u32 = 8;
 fn bind_unshared(
     addr: SocketAddr,
     slots: usize,
+    only_v6: bool,
     mut probe: impl FnMut() -> io::Result<u16>,
 ) -> io::Result<Vec<UdpSocket>> {
     let mut attempt = 1;
     loop {
         let port = probe()?;
-        match bind_group(SocketAddr::new(addr.ip(), port), slots) {
+        match bind_group(SocketAddr::new(addr.ip(), port), slots, only_v6) {
             Err(error)
                 if error.kind() == io::ErrorKind::AddrInUse && attempt < PORT_ZERO_ATTEMPTS =>
             {
@@ -138,13 +140,13 @@ fn bind_unshared(
 
 /// Binds `slots` sockets on `addr` in one group. On an error the sockets
 /// bound so far close.
-fn bind_group(addr: SocketAddr, slots: usize) -> io::Result<Vec<UdpSocket>> {
-    let first = bind_one(addr, true)?;
+fn bind_group(addr: SocketAddr, slots: usize, only_v6: bool) -> io::Result<Vec<UdpSocket>> {
+    let first = bind_one(addr, true, only_v6)?;
     let addr = first.local_addr()?;
     let mut sockets = Vec::with_capacity(slots.max(1));
     sockets.push(first);
     for _ in 1..slots {
-        sockets.push(bind_one(addr, true)?);
+        sockets.push(bind_one(addr, true, only_v6)?);
     }
     Ok(sockets)
 }
@@ -162,15 +164,17 @@ fn bind_group(addr: SocketAddr, slots: usize) -> io::Result<Vec<UdpSocket>> {
 /// [`PORT_ZERO_ATTEMPTS`] times). A reuseport bind that takes it would
 /// share it, but needs the kernel to pick this port for it in that moment.
 pub(crate) fn unshared_port(addr: SocketAddr) -> io::Result<u16> {
-    let probe = bind_one(SocketAddr::new(addr.ip(), 0), false)?;
+    // Both IP versions: free for a group that takes IPv6 alone too.
+    let probe = bind_one(SocketAddr::new(addr.ip(), 0), false, false)?;
     Ok(probe.local_addr()?.port())
 }
 
 /// Fails with `AddrInUse` if a UDP socket holds `addr`'s port: a bind
 /// without `SO_REUSEPORT` can't share it, where a group would join a
-/// reuseport group there. The probe is closed again.
-pub(crate) fn check_unheld(addr: SocketAddr) -> io::Result<()> {
-    bind_one(addr, false).map(drop)
+/// reuseport group there. It takes the IP versions the group would
+/// (`only_v6`), and is closed again.
+pub(crate) fn check_unheld(addr: SocketAddr, only_v6: bool) -> io::Result<()> {
+    bind_one(addr, false, only_v6).map(drop)
 }
 
 /// Attaches [`PROGRAM`] to the reuseport group of `socket` (any of them).
@@ -192,7 +196,7 @@ pub(crate) fn steer(socket: &UdpSocket) -> bool {
     }
 }
 
-fn bind_one(addr: SocketAddr, reuse_port: bool) -> io::Result<UdpSocket> {
+fn bind_one(addr: SocketAddr, reuse_port: bool, only_v6: bool) -> io::Result<UdpSocket> {
     let socket = socket2::Socket::new(
         socket2::Domain::for_address(addr),
         socket2::Type::DGRAM,
@@ -204,11 +208,9 @@ fn bind_one(addr: SocketAddr, reuse_port: bool) -> io::Result<UdpSocket> {
     }
     #[cfg(not(unix))]
     let _ = reuse_port;
-    if addr.is_ipv6() {
-        // As `UdpSocket::bind` leaves it, so a `[::]` address also takes
-        // IPv4 where the system allows it.
-        let _ = socket.set_only_v6(false);
-    }
+    // As the TCP listeners: a `[::]` address also takes IPv4 where the
+    // system allows it, unless the server takes IPv6 alone.
+    crate::server::listen_defaults::set_ip_versions(&socket, addr, only_v6)?;
     socket.bind(&addr.into())?;
     Ok(socket.into())
 }

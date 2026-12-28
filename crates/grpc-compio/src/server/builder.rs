@@ -15,6 +15,7 @@ use tracing::Instrument;
 
 use super::authenticate::{Authenticate, Check};
 use super::call::Budget;
+use super::listen_defaults::ListenSettings;
 use super::listener::{Listener, ListenerOptions};
 use super::load::{LoadShed, SlotLoad};
 use super::owner::queue::ConcurrencyLimit;
@@ -114,6 +115,8 @@ pub(super) struct Config {
     pub(super) http3_steering: bool,
     /// The address the server listens on, from [`Server::listen`].
     pub(super) listen: Option<std::net::SocketAddr>,
+    /// The backlog and IP versions of the sockets bound on `listen`.
+    pub(super) listen_settings: ListenSettings,
     /// The application's own listener, from [`Server::listener`].
     pub(super) listener: Option<serve::Handover<Listener>>,
     /// Whether to serve HTTP/3 too, on the `listen` port.

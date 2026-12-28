@@ -66,6 +66,7 @@ impl Default for Config {
             #[cfg(feature = "http3")]
             http3_steering: true,
             listen: None,
+            listen_settings: ListenSettings::default(),
             listener: None,
             #[cfg(feature = "http3")]
             http3: false,

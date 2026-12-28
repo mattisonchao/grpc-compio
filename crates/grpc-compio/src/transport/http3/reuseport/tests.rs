@@ -141,7 +141,7 @@ fn the_program_matches_the_model() {
 
 #[test]
 fn bind_gives_every_slot_a_socket_on_one_port() {
-    let sockets = bind("127.0.0.1:0".parse().unwrap(), 4).unwrap();
+    let sockets = bind("127.0.0.1:0".parse().unwrap(), 4, false).unwrap();
     assert_eq!(sockets.len(), 4);
     let port = sockets[0].local_addr().unwrap().port();
     assert_ne!(port, 0);
@@ -159,7 +159,7 @@ fn the_kernel_steers_by_connection_id() {
     use std::time::Duration;
 
     const SLOTS: u16 = 4;
-    let sockets = bind("127.0.0.1:0".parse().unwrap(), usize::from(SLOTS)).unwrap();
+    let sockets = bind("127.0.0.1:0".parse().unwrap(), usize::from(SLOTS), false).unwrap();
     assert!(
         steer(&sockets[0]),
         "classic BPF attaches without privileges"
@@ -219,7 +219,7 @@ fn port_zero_groups_never_share_a_port() {
     let mut ports = std::collections::HashSet::new();
     let mut groups = Vec::new();
     for _ in 0..1000 {
-        let group = bind(any, 2).unwrap();
+        let group = bind(any, 2, false).unwrap();
         let port = group[0].local_addr().unwrap().port();
         assert_eq!(group[1].local_addr().unwrap().port(), port);
         assert!(ports.insert(port), "port {port} shared with another group");
@@ -244,7 +244,7 @@ fn a_port_zero_group_probes_again_when_its_port_is_taken() {
     let any: SocketAddr = "127.0.0.1:0".parse().unwrap();
     let (_holder, taken) = held_port();
     let mut probes = 0;
-    let group = bind_unshared(any, 2, || {
+    let group = bind_unshared(any, 2, false, || {
         probes += 1;
         if probes == 1 {
             Ok(taken)
@@ -266,7 +266,7 @@ fn a_port_zero_group_gives_up_after_its_attempts() {
     let any: SocketAddr = "127.0.0.1:0".parse().unwrap();
     let (_holder, taken) = held_port();
     let mut probes = 0;
-    let error = bind_unshared(any, 2, || {
+    let error = bind_unshared(any, 2, false, || {
         probes += 1;
         Ok(taken)
     })
@@ -282,7 +282,7 @@ fn a_port_zero_group_gives_up_after_its_attempts() {
 fn only_a_taken_probed_port_is_tried_again() {
     let any: SocketAddr = "127.0.0.1:0".parse().unwrap();
     let mut probes = 0;
-    let error = bind_unshared(any, 2, || {
+    let error = bind_unshared(any, 2, false, || {
         probes += 1;
         Err(io::Error::from(io::ErrorKind::PermissionDenied))
     })
@@ -292,7 +292,10 @@ fn only_a_taken_probed_port_is_tried_again() {
 
     let (_holder, taken) = held_port();
     let asked = SocketAddr::new(any.ip(), taken);
-    assert_eq!(bind(asked, 2).unwrap_err().kind(), io::ErrorKind::AddrInUse);
+    assert_eq!(
+        bind(asked, 2, false).unwrap_err().kind(),
+        io::ErrorKind::AddrInUse
+    );
 }
 /// The instruction builders give the `struct sock_filter` fields as
 /// written.
@@ -340,10 +343,25 @@ fn a_socket_outside_a_group_is_not_steered() {
 /// port. Hosts without IPv6 can't bind it at all.
 #[test]
 fn an_ipv6_group_shares_one_port() {
-    let Ok(group) = bind("[::1]:0".parse().unwrap(), 2) else {
+    let Ok(group) = bind("[::1]:0".parse().unwrap(), 2, false) else {
         return;
     };
     let port = group[0].local_addr().unwrap().port();
     assert_eq!(group[1].local_addr().unwrap().port(), port);
     assert!(group[0].local_addr().unwrap().is_ipv6());
+}
+
+/// On `[::]`, a group takes both IP versions, as the TCP listeners do, or
+/// IPv6 alone when the server says so.
+#[test]
+fn an_ipv6_group_takes_the_servers_ip_versions() {
+    for only_v6 in [false, true] {
+        let Ok(group) = bind("[::]:0".parse().unwrap(), 2, only_v6) else {
+            return;
+        };
+        for socket in &group {
+            let only = socket2::SockRef::from(socket).only_v6().unwrap();
+            assert_eq!(only, only_v6);
+        }
+    }
 }
