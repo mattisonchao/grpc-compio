@@ -212,7 +212,10 @@ impl<I: Interceptor> Authenticate for InterceptorLayer<I> {
         // Copies: the head of a call that is refused, or given up on
         // meanwhile, stays whole for the observer.
         let metadata = MetadataMap::from_headers(head.parts.headers.clone());
-        let extensions = head.parts.extensions.clone();
+        let mut extensions = head.parts.extensions.clone();
+        if let Some(authority) = super::builder::received_authority(head.parts) {
+            extensions.insert(authority);
+        }
         let mut request = Request::from_parts(metadata, extensions, ());
         if let Some(deadline) = head.deadline {
             request.set_deadline(deadline);

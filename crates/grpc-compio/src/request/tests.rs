@@ -170,3 +170,21 @@ fn a_cancelled_parent_cancels_its_live_children_and_refuses_new_ones() {
     assert!(parent.children().handles.is_empty());
     assert!(!parent.adopt(&CancellationHandle::default()));
 }
+
+/// A server's received authority answers `authority()` without becoming
+/// the authority of a client call the request is passed on to;
+/// `set_authority` replaces it.
+#[test]
+fn a_received_authority_is_not_the_authority_of_a_passed_on_call() {
+    let mut request = Request::new(());
+    let received: http::uri::Authority = "example.com:6648".parse().expect("an authority");
+    request.extensions_mut().insert(ReceivedAuthority(received));
+    assert_eq!(
+        request.authority().map(|a| a.as_str()),
+        Some("example.com:6648")
+    );
+    assert!(request.extensions().get::<CallAuthority>().is_none());
+
+    request.set_authority("upstream:1".parse().expect("an authority"));
+    assert_eq!(request.authority().map(|a| a.as_str()), Some("upstream:1"));
+}

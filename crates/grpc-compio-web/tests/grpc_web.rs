@@ -55,7 +55,8 @@ impl Drop for Ended {
     }
 }
 
-/// `Echo` echoes; `Slow` echoes after 300 ms; `Late` reads its request
+/// `Echo` echoes; `Authority` echoes with the call's authority in
+/// `x-authority`; `Slow` echoes after 300 ms; `Late` reads its request
 /// only after 300 ms; `Count` streams
 /// `0..value`; `Fail` fails at once, unread; `FailLate` sends one message,
 /// then fails; `Watched` holds its call for a minute, `Tally` streams as
@@ -81,6 +82,19 @@ impl Service for Echo {
                     let n = req.into_inner().value;
                     let items = (0..n).map(|value| Ok(Num { value }));
                     Ok(Response::new(futures_util::stream::iter(items)))
+                })
+                .await
+            }
+            "/test.Echo/Authority" => {
+                // The call's authority in an `x-authority` header.
+                grpc.unary(call, |req: Request<Num>| async move {
+                    let authority = req.authority().map(ToString::to_string);
+                    let value = authority.unwrap_or_default().parse();
+                    let mut response = Response::new(req.into_inner());
+                    response
+                        .metadata_mut()
+                        .insert("x-authority", value.expect("a header value"));
+                    Ok(response)
                 })
                 .await
             }

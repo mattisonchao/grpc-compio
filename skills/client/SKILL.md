@@ -86,7 +86,7 @@ request.set_authority("tenant-a.example.com".parse()?); // this call only
 - Over TLS, a call's own authority must be that checked name or one the server's certificate is valid for; any other fails with `Unauthenticated` before it is sent, as in gRPC C++. The channel's default is not checked.
 - The default applies on HTTP/3 and to a resolver's template endpoint. A `SlotAwareChannel`'s steered connections keep the channel's authority and TLS server name, not the `slot-K` CONNECT target.
 - Call credentials name the service by the channel's authority. With xDS, `XdsResolver::with_authority` matches virtual hosts by the same authority.
-- The server reads it with `Call::authority()`.
+- The server reads it with `Call::authority()`, and a handler with `request.authority()` (`:authority`, or `Host` over HTTP/1.1). A received request passed on to a client still goes out with the channel's authority unless `set_authority` is called on it.
 
 ## Balancing and resolvers
 

@@ -61,6 +61,7 @@ mod overload;
 mod ping_enforcement;
 mod plumbing;
 mod redirect;
+mod request_authority;
 mod restart;
 mod route_by_config;
 mod send_window;

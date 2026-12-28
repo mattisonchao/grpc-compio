@@ -242,10 +242,22 @@ impl<T> Request<T> {
         self.extensions.insert(CallAuthority(authority));
     }
 
-    /// The authority set by [`set_authority`](Request::set_authority), if
-    /// any.
+    /// The call's authority.
+    ///
+    /// Client side: the one set by
+    /// [`set_authority`](Request::set_authority), if any. Server side: the
+    /// authority the client named, as `server::Call::authority` reads it
+    /// (`:authority`, or the `Host` header over HTTP/1.1), unless
+    /// `set_authority` replaced it.
+    ///
+    /// A request a server received and passes on to a client still goes
+    /// out with the channel's authority, unless `set_authority` is called
+    /// on it.
     pub fn authority(&self) -> Option<&http::uri::Authority> {
-        self.extensions.get::<CallAuthority>().map(|a| &a.0)
+        match self.extensions.get::<CallAuthority>() {
+            Some(set) => Some(&set.0),
+            None => self.extensions.get::<ReceivedAuthority>().map(|a| &a.0),
+        }
     }
 
     /// Asks the server to give up on the call after `timeout`, by sending

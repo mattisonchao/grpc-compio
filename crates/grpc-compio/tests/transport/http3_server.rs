@@ -50,6 +50,15 @@ impl Service for Echo {
                 })
                 .await
             }
+            "/test.Echo/Authority" => {
+                grpc.unary(call, |req| async move {
+                    let authority = req.authority().map(ToString::to_string);
+                    Ok(Response::new(Msg {
+                        text: authority.unwrap_or_default(),
+                    }))
+                })
+                .await
+            }
             "/test.Echo/Fail" => {
                 grpc.unary(call, |_req| async {
                     Err::<Response<Msg>, _>(Status::not_found("no such thing"))
@@ -225,6 +234,22 @@ fn unary_with_metadata() {
         assert_eq!(answer.text(), "echo: hi");
         assert_eq!(answer.code(), Code::Ok);
         assert!(answer.trailers.is_some());
+        drop(send);
+        server.stop.fire();
+        server.serving.await.unwrap().unwrap();
+    });
+}
+
+/// The handler's `Request` carries the `:authority` of the call.
+#[test]
+fn the_request_carries_the_authority() {
+    rt::test(|| async {
+        let (server, tls) = start().await;
+        let (_endpoint, mut send) = connect(server.addr, tls).await;
+        let req = request(server.addr, "/test.Echo/Authority", &[]);
+        let answer = call(&mut send, req, say("")).await;
+        assert_eq!(answer.code(), Code::Ok);
+        assert_eq!(answer.text(), format!("localhost:{}", server.addr.port()));
         drop(send);
         server.stop.fire();
         server.serving.await.unwrap().unwrap();
