@@ -25,6 +25,9 @@ pub use self::hook::CallHook;
 pub(crate) use self::hook::{HANDLER_PANICKED, Hooks, panic_message};
 pub use self::intercepted::InterceptedService;
 #[cfg(feature = "server")]
+#[allow(deprecated)]
+pub use self::intercepted::Layered;
+#[cfg(feature = "server")]
 pub(crate) use self::interceptor::{DynInterceptor, ServerInterceptors};
 #[cfg(feature = "server")]
 pub use self::interceptor::{Interceptor, Next};

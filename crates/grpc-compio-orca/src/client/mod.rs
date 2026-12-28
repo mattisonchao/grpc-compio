@@ -18,4 +18,5 @@ mod per_call;
 pub use self::oob::{OobListener, OobWatcher};
 pub use crate::report::{LOAD_REPORT_TRAILER, LoadReportError, load_report};
 
-pub use self::per_call::{LoadReportHook, LoadReportInterceptor};
+#[allow(deprecated)]
+pub use self::per_call::{LoadReportHook, LoadReportInterceptor, LoadReportLayer};

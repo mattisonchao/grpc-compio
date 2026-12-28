@@ -757,6 +757,9 @@ fn public_types_format_and_clone() {
         assert!(format!("{hook:?}").starts_with("LoadReportHook"));
         let interceptor = LoadReportInterceptor::new(|_| {});
         assert!(format!("{:?}", interceptor.clone()).starts_with("LoadReportInterceptor"));
+        // Its name before 0.14.
+        #[allow(deprecated)]
+        let _: grpc_compio_orca::client::LoadReportLayer = interceptor;
 
         let metrics = BackendMetrics::new(EchoServer::new(Recording));
         let copy = metrics.clone();

@@ -81,6 +81,11 @@ pub struct InterceptedService<S, I> {
     interceptor: Rc<I>,
 }
 
+/// The old name of [`InterceptedService`], around a service.
+#[cfg(feature = "server")]
+#[deprecated(since = "0.14.0", note = "renamed to `InterceptedService`")]
+pub type Layered<S, I> = InterceptedService<S, I>;
+
 impl<S, I> InterceptedService<S, I> {
     /// `inner`, whose calls go through `interceptor` first.
     pub fn new(inner: S, interceptor: I) -> Self {

@@ -84,6 +84,10 @@ pub struct LoadReportInterceptor {
     listener: Rc<dyn Fn(&OrcaLoadReport)>,
 }
 
+/// The old name of [`LoadReportInterceptor`].
+#[deprecated(since = "0.14.0", note = "renamed to `LoadReportInterceptor`")]
+pub type LoadReportLayer = LoadReportInterceptor;
+
 impl LoadReportInterceptor {
     /// An interceptor calling `listener` with each call's report.
     pub fn new(listener: impl Fn(&OrcaLoadReport) + 'static) -> Self {

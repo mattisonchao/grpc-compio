@@ -336,4 +336,7 @@ fn public_types_format_and_expose_their_parts() {
     assert!(debug.contains("active: 0"), "{debug}");
     let interceptor = FaultInterceptor::new(injector);
     assert_eq!(interceptor.injector().config(), &config);
+    // Its name before 0.14.
+    #[allow(deprecated)]
+    let _: grpc_compio_fault::FaultLayer = interceptor;
 }

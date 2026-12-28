@@ -23,7 +23,8 @@ mod injector;
 mod interceptor;
 
 pub use self::injector::{ActiveFault, FaultInjector};
-pub use self::interceptor::FaultInterceptor;
+#[allow(deprecated)]
+pub use self::interceptor::{FaultInterceptor, FaultLayer};
 pub use config::{
     ABORT_GRPC_HEADER, ABORT_HTTP_HEADER, ABORT_PERCENTAGE_HEADER, AbortSource, DELAY_HEADER,
     DELAY_PERCENTAGE_HEADER, DelaySource, Denominator, Fault, FaultAbort, FaultConfig, FaultDelay,
