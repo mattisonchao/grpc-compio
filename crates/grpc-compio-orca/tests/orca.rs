@@ -15,7 +15,7 @@ use grpc_compio::rt;
 use grpc_compio::server::{Listener, ListenerOptions, Router, Server};
 use grpc_compio::service::{CallInfo, CallObserver, CallSpan};
 use grpc_compio::{Code, Request, Response, Status};
-use grpc_compio_orca::client::{LoadReportLayer, OobWatcher};
+use grpc_compio_orca::client::{LoadReportInterceptor, OobWatcher};
 use grpc_compio_orca::{
     BackendMetrics, CallMetricRecorder, OrcaLoadReport, OrcaService, ServerMetricRecorder,
     load_report,
@@ -318,7 +318,7 @@ fn per_call_listener_sees_every_report() {
         let sink = seen.clone();
         let channel = server
             .channel()
-            .interceptor(LoadReportLayer::new(move |report| {
+            .interceptor(LoadReportInterceptor::new(move |report| {
                 sink.borrow_mut().push(report.clone());
             }));
         let client = EchoClient::new(channel);
@@ -755,8 +755,8 @@ fn public_types_format_and_clone() {
 
         let hook = LoadReportHook::new(|_| {});
         assert!(format!("{hook:?}").starts_with("LoadReportHook"));
-        let interceptor = LoadReportLayer::new(|_| {});
-        assert!(format!("{:?}", interceptor.clone()).starts_with("LoadReportLayer"));
+        let interceptor = LoadReportInterceptor::new(|_| {});
+        assert!(format!("{:?}", interceptor.clone()).starts_with("LoadReportInterceptor"));
 
         let metrics = BackendMetrics::new(EchoServer::new(Recording));
         let copy = metrics.clone();

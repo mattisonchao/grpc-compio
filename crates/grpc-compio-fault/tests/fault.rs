@@ -17,7 +17,7 @@ use grpc_compio::server::{Listener, ListenerOptions, Server};
 use grpc_compio::{Code, Request, Response, Status, rt};
 use grpc_compio_fault::{
     ABORT_GRPC_HEADER, AbortSource, DELAY_HEADER, DelaySource, FaultAbort, FaultConfig, FaultDelay,
-    FaultInjector, FaultLayer, FractionalPercent,
+    FaultInjector, FaultInterceptor, FractionalPercent,
 };
 
 #[derive(Clone, PartialEq, prost::Message)]
@@ -113,7 +113,7 @@ fn client_with(server: &Running, injector: FaultInjector) -> Client<Channel> {
     let channel = Endpoint::from_shared(format!("http://{}", server.addr))
         .unwrap()
         .connect_lazy()
-        .interceptor(FaultLayer::new(injector));
+        .interceptor(FaultInterceptor::new(injector));
     Client::new(channel)
 }
 
@@ -334,6 +334,6 @@ fn public_types_format_and_expose_their_parts() {
     let debug = format!("{injector:?}");
     assert!(debug.starts_with("FaultInjector"), "{debug}");
     assert!(debug.contains("active: 0"), "{debug}");
-    let interceptor = FaultLayer::new(injector);
+    let interceptor = FaultInterceptor::new(injector);
     assert_eq!(interceptor.injector().config(), &config);
 }

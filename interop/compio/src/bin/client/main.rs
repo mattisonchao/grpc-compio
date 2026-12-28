@@ -42,7 +42,7 @@ use grpc_compio_interop::pb::{
 };
 use grpc_compio_interop::{Flags, payload};
 use grpc_compio_orca::OrcaLoadReport;
-use grpc_compio_orca::client::{LoadReportLayer, OobWatcher};
+use grpc_compio_orca::client::{LoadReportInterceptor, OobWatcher};
 use grpc_compio_otel::OtelObserver;
 use opentelemetry::metrics::MeterProvider;
 use prost::Message;
