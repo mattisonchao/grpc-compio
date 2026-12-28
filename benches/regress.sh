@@ -16,6 +16,10 @@
 #   DURATION=2         seconds measured per run
 #   WARMUP=0.5         seconds run before measuring
 #   WORKLOADS="rpc:size:concurrency:transport:routing ..." (default below)
+#   PORT=11051         runs take the ports from here on, two each. Keep them
+#                      below the ports the system gives to connections
+#                      (Linux: 32768 and up): one held by an earlier run's
+#                      connection keeps a server from starting
 #   QPS_THRESHOLD=0.10 P99_THRESHOLD=0.25 ALPHA=0.05
 #   OUT=benches/regress  where raw.tsv, compare.md and compare.json go
 #   FIELDS="key=value ..." extra fields for compare.json (commits, date)
@@ -32,7 +36,7 @@
 set -euo pipefail
 
 if [ $# -ne 2 ]; then
-    sed -n '2,31p' "$0" >&2
+    sed -n '2,35p' "$0" >&2
     exit 2
 fi
 BASE=$1
@@ -43,7 +47,7 @@ DURATION=${DURATION:-2}
 WARMUP=${WARMUP:-0.5}
 WORKLOADS=${WORKLOADS:-unary:0:16:h2:none unary:1024:256:h2:none unary:65536:16:h2:none server-stream:1024:16:h2:none ping-pong:1024:16:h2:none unary:1024:16:h3:none unary:0:256:h2:hop unary:0:256:h2:steer}
 OUT=${OUT:-benches/regress}
-PORT=${PORT:-52051}
+PORT=${PORT:-11051}
 CLIENT_DIR=${CLIENT_DIR:-}
 
 mkdir -p "$OUT"
@@ -65,7 +69,8 @@ port=$PORT
 # for the cleanup.)
 attempt() {
     local bin=$1 rpc=$2 size=$3 conc=$4 transport=$5 routing=$6
-    # Two ports per run: `--routing bridge` puts its far end on port + 1.
+    # Two ports per run: `--routing bridge` and `forward` put their far end
+    # on port + 1.
     port=$((port + 2))
     "$bin/compio-server" --addr "127.0.0.1:$port" --threads "$THREADS" \
         --transport "$transport" --routing "$routing" --tls-dir "$TLS" 2>"$LOG" &
@@ -74,6 +79,7 @@ attempt() {
     # Up to 20 s: a loaded machine can be slow to start a process.
     for _ in $(seq 400); do
         if (exec 3<>"/dev/tcp/127.0.0.1/$port") 2>/dev/null; then up=1; break; fi
+        kill -0 "$SERVER" 2>/dev/null || break
         sleep 0.05
     done
     LINE=
@@ -122,7 +128,7 @@ run() {
     if [ -z "$LINE" ]; then
         # Once more: a crash fails again, a slow start on a loaded machine
         # usually doesn't.
-        echo "round $round $side $rpc $size $conc $transport $routing failed; retrying" >&2
+        echo "round $round $side $rpc $size $conc $transport $routing failed; retrying (server: $(tail -n 1 "$LOG"))" >&2
         attempt "$bin" "$rpc" "$size" "$conc" "$transport" "$routing"
     fi
     local line=$LINE

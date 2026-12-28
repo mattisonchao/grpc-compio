@@ -12,7 +12,8 @@
 //! in the client. `--routing bridge` sends every call across a bridge
 //! (`Server::bridge`) to a second server, of one slot, on the next port.
 //! `--routing forward` forwards every call (`Server::remote_calls`) to such
-//! a second server over plain h2 on the loopback.
+//! a second server over plain h2 on the loopback. When the second server can't
+//! start, nothing is served: every call would fail.
 
 use futures_util::stream::{self, LocalBoxStream, StreamExt};
 use grpc_compio::codec::Streaming;
@@ -175,7 +176,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let options = Options::from_args()?;
     let bridge = ServerBridge::new().label("bench");
     let far_end = match options.routing {
-        Routing::Bridge | Routing::Forward => Some(far_end(&options, &bridge)),
+        Routing::Bridge | Routing::Forward => {
+            let far_end = far_end(&options, &bridge);
+            far_end.ready().await?;
+            Some(far_end)
+        }
         _ => None,
     };
     let tls = match options.transport {
