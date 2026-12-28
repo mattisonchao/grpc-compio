@@ -9,7 +9,7 @@ headers, and cap how many faults are active at once.
 use grpc_compio_fault::{FaultConfig, FaultDelay, FaultInjector, FaultLayer};
 
 let config = FaultConfig::new().delay(delay);
-let channel = channel.layer(FaultLayer::new(FaultInjector::new(config)));
+let channel = channel.interceptor(FaultLayer::new(FaultInjector::new(config)));
 ```
 
 `grpc-compio-xds` configures it from xDS routes.

@@ -1,6 +1,6 @@
-//! One service behind a layer (`InterceptedService`, a generated server's
-//! `with_interceptor`): rejecting calls, adding metadata and extensions, and
-//! async work.
+//! One service behind an interceptor (`InterceptedService`, a generated
+//! server's `with_interceptor`): rejecting calls, adding metadata and
+//! extensions, and async work.
 
 use crate::common;
 
@@ -16,7 +16,7 @@ use grpc_compio::metadata::MetadataValue;
 use grpc_compio::rt;
 use grpc_compio::server::Server;
 use grpc_compio::server::{Call, Grpc, NamedService, Service};
-use grpc_compio::service::{InterceptedService, Layer, Next};
+use grpc_compio::service::{InterceptedService, Interceptor, Next};
 use grpc_compio::{Code, Request, Response, Status};
 
 #[derive(Clone, PartialEq, prost::Message)]
@@ -31,7 +31,7 @@ fn num(value: i64) -> Num {
 
 type Codec = ProstCodec<Num, Num>;
 
-/// The user a layer found, as an extension.
+/// The user an interceptor found, as an extension.
 #[derive(Clone)]
 struct User(&'static str);
 
@@ -140,7 +140,7 @@ struct SlowCheck {
     calls: Cell<usize>,
 }
 
-impl Layer for SlowCheck {
+impl Interceptor for SlowCheck {
     async fn call(&self, mut call: Call, next: Next<'_>) -> Status {
         self.calls.set(self.calls.get() + 1);
         rt::sleep(Duration::from_millis(50)).await;

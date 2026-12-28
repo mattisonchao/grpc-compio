@@ -1,4 +1,4 @@
-//! Server layers and call hooks: their order, short-circuits, metadata,
+//! Server interceptors and call hooks: their order, short-circuits, metadata,
 //! messages of every call kind (with compression too), and the end of the
 //! call on every path, exactly once.
 
@@ -20,7 +20,7 @@ use grpc_compio::metadata::MetadataMap;
 use grpc_compio::rt;
 use grpc_compio::server::{Call, Grpc, NamedService, Service};
 use grpc_compio::server::{HandlerPanics, Listener, ListenerOptions, Server};
-use grpc_compio::service::{CallHook, CallType, InterceptedService, Layer, Next};
+use grpc_compio::service::{CallHook, CallType, InterceptedService, Interceptor, Next};
 use grpc_compio::{Code, Request, Response, Status};
 use prost::Message;
 
@@ -160,7 +160,7 @@ impl Service for Svc {
 /// Logs `<name>>` on the way in and `<name><` on the way out.
 struct Mark(&'static str, Log);
 
-impl Layer for Mark {
+impl Interceptor for Mark {
     async fn call(&self, call: Call, next: Next<'_>) -> Status {
         self.1.borrow_mut().push(format!("{}>", self.0));
         let status = next.run(call).await;
@@ -172,7 +172,7 @@ impl Layer for Mark {
 /// Attaches a [`Tag`] to every call, named by the call's `x-id`.
 struct Tagging(Log);
 
-impl Layer for Tagging {
+impl Interceptor for Tagging {
     async fn call(&self, mut call: Call, next: Next<'_>) -> Status {
         let id = call
             .headers()

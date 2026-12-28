@@ -3,10 +3,10 @@
 //!
 //! ```text
 //! cargo run -p skill-migrating-from-tonic
-//! cargo run -p skill-migrating-from-tonic -- tls layers
+//! cargo run -p skill-migrating-from-tonic -- tls interceptors
 //! ```
 
-use skill_migrating_from_tonic::{health, layers, per_slot, reflection, streaming, tls};
+use skill_migrating_from_tonic::{health, interceptors, per_slot, reflection, streaming, tls};
 
 #[compio::main]
 async fn main() -> skill_migrating_from_tonic::Result {
@@ -15,7 +15,7 @@ async fn main() -> skill_migrating_from_tonic::Result {
         names = [
             "streaming",
             "tls",
-            "layers",
+            "interceptors",
             "health",
             "reflection",
             "per_slot",
@@ -27,7 +27,7 @@ async fn main() -> skill_migrating_from_tonic::Result {
         match name.as_str() {
             "streaming" => streaming::run().await?,
             "tls" => tls::run().await?,
-            "layers" => layers::run().await?,
+            "interceptors" => interceptors::run().await?,
             "health" => health::run().await?,
             "reflection" => reflection::run().await?,
             "per_slot" | "per-slot" => per_slot::run().await?,

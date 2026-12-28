@@ -36,7 +36,7 @@ use crate::{Code, rt};
 /// place of tower layers.
 ///
 /// On a client, [`on_start`](Self::on_start) runs when the call is made on
-/// the channel, before the channel's layers and call credentials, and the
+/// the channel, before the channel's interceptors and call credentials, and the
 /// span then sees the call as it goes to the wire: what the
 /// [`CallSpan`] hooks name the request is what the client sends, and the
 /// response what it receives.
@@ -304,7 +304,7 @@ pub trait CallSpan: 'static {
     /// `Cancelled` when the client reset the call or the connection broke
     /// (nothing is sent then). On a client, it is the status the caller
     /// gets, also for a call that failed before it reached a server (no
-    /// connection, a layer that refused it) or that was dropped while
+    /// connection, an interceptor that refused it) or that was dropped while
     /// opening (`Cancelled`).
     fn on_end(self, status: &Status, elapsed: Duration);
 }
@@ -313,11 +313,11 @@ pub trait CallSpan: 'static {
 ///
 /// On a client: the [`path`](Self::path), the request's
 /// [`metadata`](Self::metadata) as the caller set it (before the channel's
-/// layers and call credentials run), the [`deadline`](Self::deadline), the
-/// [`authority`](Self::authority) the request overrides, if any, and the
-/// [`call_type`](Self::call_type) for a generated client. No server has
-/// been picked yet, so [`remote_addr`](Self::remote_addr) is `None`: the
-/// span hears each attempt's server in [`CallSpan::on_remote_addr`].
+/// interceptors and call credentials run), the [`deadline`](Self::deadline),
+/// the [`authority`](Self::authority) the request overrides, if any, and the
+/// [`call_type`](Self::call_type) for a generated client. No server has been
+/// picked yet, so [`remote_addr`](Self::remote_addr) is `None`: the span hears
+/// each attempt's server in [`CallSpan::on_remote_addr`].
 #[derive(Debug)]
 pub struct CallInfo<'a> {
     path: &'a str,

@@ -44,9 +44,9 @@ use crate::{Status, rt};
 /// - `Authenticate` may wait, and can add an identity, but not change the
 ///   call's metadata. It runs next, before the call is routed: a caller it
 ///   refuses makes the server read, place and hand over nothing.
-/// - A [`Layer`](crate::service::Layer) runs last, on the slot that handles
-///   the call, and may also change its metadata: for what belongs to one
-///   service, or needs that slot's state.
+/// - An [`Interceptor`](crate::service::Interceptor) runs last, on the slot
+///   that handles the call, and may also change its metadata: for what belongs
+///   to one service, or needs that slot's state.
 ///
 /// ```
 /// use std::sync::Arc;

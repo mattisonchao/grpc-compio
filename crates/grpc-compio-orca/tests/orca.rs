@@ -316,9 +316,11 @@ fn per_call_listener_sees_every_report() {
         .await;
         let seen = Rc::new(RefCell::new(Vec::new()));
         let sink = seen.clone();
-        let channel = server.channel().layer(LoadReportLayer::new(move |report| {
-            sink.borrow_mut().push(report.clone());
-        }));
+        let channel = server
+            .channel()
+            .interceptor(LoadReportLayer::new(move |report| {
+                sink.borrow_mut().push(report.clone());
+            }));
         let client = EchoClient::new(channel);
 
         client.unary(echo("hi")).await.unwrap();
@@ -753,8 +755,8 @@ fn public_types_format_and_clone() {
 
         let hook = LoadReportHook::new(|_| {});
         assert!(format!("{hook:?}").starts_with("LoadReportHook"));
-        let layer = LoadReportLayer::new(|_| {});
-        assert!(format!("{:?}", layer.clone()).starts_with("LoadReportLayer"));
+        let interceptor = LoadReportLayer::new(|_| {});
+        assert!(format!("{:?}", interceptor.clone()).starts_with("LoadReportLayer"));
 
         let metrics = BackendMetrics::new(EchoServer::new(Recording));
         let copy = metrics.clone();

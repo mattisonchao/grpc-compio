@@ -33,7 +33,7 @@ pub(super) fn orca_matches(got: &OrcaLoadReport, want: &TestOrcaReport) -> bool 
 pub(super) async fn orca_per_rpc(channel: Channel) -> CaseResult {
     let seen: Rc<RefCell<Vec<OrcaLoadReport>>> = Rc::default();
     let sink = seen.clone();
-    let channel = channel.layer(LoadReportLayer::new(move |report| {
+    let channel = channel.interceptor(LoadReportLayer::new(move |report| {
         sink.borrow_mut().push(report.clone());
     }));
     let want = orca_report(0.8210, 0.5847, Some(3456.32), 0.30499);

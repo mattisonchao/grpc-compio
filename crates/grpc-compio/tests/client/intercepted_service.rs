@@ -1,7 +1,7 @@
-//! A channel, or any other `GrpcService`, behind a client layer
+//! A channel, or any other `GrpcService`, behind a client interceptor
 //! (`InterceptedService`, a generated client's `with_interceptor`): adding
 //! metadata, failing calls without sending them, async work, opening a call
-//! again, hooks, panics, and its place around the channel's own layers.
+//! again, hooks, panics, and its place around the channel's own interceptors.
 
 use crate::common;
 
@@ -18,7 +18,7 @@ use grpc_compio::rt;
 use grpc_compio::server::Server;
 use grpc_compio::server::{Call, Grpc, NamedService, Service};
 use grpc_compio::service::{
-    CallHook, CallInfo, CallObserver, CallSpan, ClientLayer, ClientNext, InterceptedService,
+    CallHook, CallInfo, CallObserver, CallSpan, ClientInterceptor, ClientNext, InterceptedService,
 };
 use grpc_compio::{Code, Request, Response, Status};
 
@@ -126,7 +126,7 @@ struct SlowCheck {
     calls: Cell<usize>,
 }
 
-impl ClientLayer for SlowCheck {
+impl ClientInterceptor for SlowCheck {
     async fn call(
         &self,
         path: &str,
@@ -207,7 +207,7 @@ impl CallHook for End {
     }
 }
 
-impl ClientLayer for Retry {
+impl ClientInterceptor for Retry {
     async fn call(
         &self,
         path: &str,
@@ -230,10 +230,10 @@ impl ClientLayer for Retry {
     }
 }
 
-/// Around any `GrpcService`, a layer can do what it can on a channel: open
-/// the call again, and follow it to its end with a hook.
+/// Around any `GrpcService`, an interceptor can do what it can on a channel:
+/// open the call again, and follow it to its end with a hook.
 #[test]
-fn a_layer_around_any_grpc_service_retries_and_hooks() {
+fn an_interceptor_around_any_grpc_service_retries_and_hooks() {
     rt::test(|| async {
         let server = start(Echo::default(), Server::builder()).await;
         let flaky = Flaky {
@@ -259,7 +259,7 @@ fn a_layer_around_any_grpc_service_retries_and_hooks() {
 /// those to `/test.Echo/Late` while it runs.
 struct Panics;
 
-impl ClientLayer for Panics {
+impl ClientInterceptor for Panics {
     fn call<'a>(
         &'a self,
         path: &'a str,
@@ -275,7 +275,7 @@ impl ClientLayer for Panics {
 }
 
 /// A panic around a channel fails its call `Unknown`, as one in the
-/// channel's own layers does, and not the caller's task.
+/// channel's own interceptors does, and not the caller's task.
 #[test]
 fn a_panic_around_a_channel_fails_only_that_call() {
     rt::test(|| async {
@@ -305,7 +305,7 @@ fn a_panic_around_a_channel_fails_only_that_call() {
 type Log = Rc<RefCell<Vec<&'static str>>>;
 
 /// Logs each call it passes on.
-fn mark(name: &'static str, log: &Log) -> impl ClientLayer + use<> {
+fn mark(name: &'static str, log: &Log) -> impl ClientInterceptor + use<> {
     let log = log.clone();
     async move |_: &str, _: &mut Request<()>| {
         log.borrow_mut().push(name);
@@ -331,14 +331,14 @@ impl CallSpan for Ignores {
 }
 
 /// A wrapped channel stays whole: the outer wrapper runs first, then the
-/// inner one, then the channel's observers and its own layers.
+/// inner one, then the channel's observers and its own interceptors.
 #[test]
 fn wrappers_run_before_what_the_channel_has() {
     rt::test(|| async {
         let server = start(Echo::default(), Server::builder()).await;
         let log = Log::default();
         let channel = channel(server.addr)
-            .layer(mark("channel", &log))
+            .interceptor(mark("channel", &log))
             .observer(Starts(log.clone()));
         let inner = InterceptedService::new(channel.clone(), mark("inner", &log));
         let c = Client::new(InterceptedService::new(inner, mark("outer", &log)));

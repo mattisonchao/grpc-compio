@@ -328,7 +328,7 @@ impl grpc_compio::service::CallHook for CountReads {
     }
 }
 
-impl grpc_compio::service::ClientLayer for Counting {
+impl grpc_compio::service::ClientInterceptor for Counting {
     async fn call(
         &self,
         path: &str,
@@ -342,15 +342,15 @@ impl grpc_compio::service::ClientLayer for Counting {
     }
 }
 
-/// A layered slot-aware channel runs its layers once per call, and still
-/// learns the hints.
+/// An intercepted slot-aware channel runs its interceptors once per call, and
+/// still learns the hints.
 #[test]
-fn layers_wrap_slot_aware_calls() {
+fn interceptors_wrap_slot_aware_calls() {
     rt::test(|| async {
         let server = common::start(Hinter, Server::builder()).await;
         let counting = Counting::default();
         let (opened, read) = (counting.opened.clone(), counting.read.clone());
-        let channel = channel(&server).layer(counting);
+        let channel = channel(&server).interceptor(counting);
         let c = Client::new(channel.clone());
         for shard in 0..8 {
             unary(&c, Some(shard), Some(&(shard % 3).to_string())).await;

@@ -146,7 +146,7 @@ pub(in crate::server) fn start_call<S: ServerStream, G: 'static>(
             let panics = (routes.handler_panics, routes.panicked.clone());
             let route = Route {
                 service,
-                layers: routes.layers.get().cloned(),
+                interceptors: routes.interceptors.get().cloned(),
                 call_type,
             };
             let task = run_call(
@@ -220,10 +220,10 @@ pub(in crate::server) fn received_authority(
     Some(crate::request::ReceivedAuthority(authority))
 }
 
-/// Where a call goes: its service, the layers before it, and its kind.
+/// Where a call goes: its service, the interceptors before it, and its kind.
 pub(super) struct Route {
     pub(super) service: Rc<dyn DynService>,
-    pub(super) layers: Option<Rc<[Rc<dyn crate::service::DynLayer>]>>,
+    pub(super) interceptors: Option<Rc<[Rc<dyn crate::service::DynInterceptor>]>>,
     pub(super) call_type: Option<CallType>,
 }
 
@@ -283,7 +283,7 @@ pub(super) fn run_call<S: ServerStream, G>(
     let state = Rc::new(RefCell::new(state));
     let Route {
         service,
-        layers,
+        interceptors,
         call_type,
     } = route;
     let call = Call::new(
@@ -295,9 +295,9 @@ pub(super) fn run_call<S: ServerStream, G>(
     );
     // Made on the first poll, so a panic while making it is caught too.
     let handler = async move {
-        match &layers {
+        match &interceptors {
             None => service.call(call).await,
-            Some(layers) => Next::new(layers, &*service).run(call).await,
+            Some(interceptors) => Next::new(interceptors, &*service).run(call).await,
         }
     };
     RunCall {

@@ -1,5 +1,5 @@
-//! Layers and call hooks around a generated server and a generated client:
-//! the hooks see each message as the generated code encodes it. Runs on
+//! Interceptors and call hooks around a generated server and a generated
+//! client: the hooks see each message as the generated code encodes it. Runs on
 //! compio and on compio-sim.
 
 #[path = "../../../crates/grpc-compio/tests/common/mod.rs"]
@@ -17,7 +17,7 @@ use common::*;
 use grpc_compio::client::{ClientStream, Endpoint};
 use grpc_compio::server::Call;
 use grpc_compio::server::Server;
-use grpc_compio::service::{CallHook, CallType, ClientLayer, ClientNext, Layer, Next};
+use grpc_compio::service::{CallHook, CallType, ClientInterceptor, ClientNext, Interceptor, Next};
 use grpc_compio::{Request, Status, rt};
 use prost::Message;
 
@@ -47,7 +47,7 @@ impl CallHook for Scale {
 /// Server: requests ×10, responses +1; logs the call type.
 struct ServerScale(Rc<RefCell<Vec<Option<CallType>>>>);
 
-impl Layer for ServerScale {
+impl Interceptor for ServerScale {
     async fn call(&self, mut call: Call, next: Next<'_>) -> Status {
         self.0.borrow_mut().push(call.call_type());
         call.hook(Scale {
@@ -61,7 +61,7 @@ impl Layer for ServerScale {
 /// Client: requests ×3, responses +100.
 struct ClientScale;
 
-impl ClientLayer for ClientScale {
+impl ClientInterceptor for ClientScale {
     async fn call(
         &self,
         path: &str,
@@ -78,18 +78,18 @@ impl ClientLayer for ClientScale {
 }
 
 #[test]
-fn generated_server_and_client_through_layers() {
+fn generated_server_and_client_through_interceptors() {
     rt::test(|| async {
         let types = Rc::default();
         let server = start(
             MathServer::new(Calc::default()),
-            Server::builder().layer(ServerScale(Rc::clone(&types))),
+            Server::builder().interceptor(ServerScale(Rc::clone(&types))),
         )
         .await;
         let channel = Endpoint::from_shared(format!("http://{}", server.addr))
             .unwrap()
             .connect_lazy()
-            .layer(ClientScale);
+            .interceptor(ClientScale);
         let client = MathClient::new(channel.clone());
 
         // 1 ×3 ×10 = 30, doubled 60, +1 +100.

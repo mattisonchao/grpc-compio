@@ -186,8 +186,8 @@ async fn slot(slot: usize, options: Options, window: Window) -> Recorder {
             .map(|_| {
                 let mut channel =
                     SlotAwareChannel::new(endpoint.clone()).route_by(benches::key_router);
-                if let Some(layer) = benches::bench_layer() {
-                    channel = channel.layer(layer);
+                if let Some(interceptor) = benches::bench_interceptor() {
+                    channel = channel.interceptor(interceptor);
                 }
                 BenchClient::new(channel)
             })
@@ -197,8 +197,8 @@ async fn slot(slot: usize, options: Options, window: Window) -> Recorder {
     let mut clients = Vec::with_capacity(options.connections);
     for _ in 0..options.connections {
         let mut channel: Channel = endpoint.connect().await.expect("connect");
-        if let Some(layer) = benches::bench_layer() {
-            channel = channel.layer(layer);
+        if let Some(interceptor) = benches::bench_interceptor() {
+            channel = channel.interceptor(interceptor);
         }
         clients.push(BenchClient::new(channel));
     }

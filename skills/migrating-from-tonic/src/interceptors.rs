@@ -1,14 +1,14 @@
-//! A tower stack, ported: a server layer that checks a token and records
-//! every call's outcome, and a client interceptor that adds the token.
+//! A tower stack, ported: a server interceptor that checks a token and
+//! records every call's outcome, and a client's that adds the token.
 //!
 //! | tonic + tower | grpc-compio |
 //! |---|---|
-//! | `Server::builder().layer(ServiceBuilder::new().layer(..))` | `Server::builder().layer(l)`, once per layer, in order |
-//! | a `tower::Layer` + `tower::Service` pair, `poll_ready`, boxed `Send` futures | one `Layer` trait: `async fn call(&self, call, next) -> Status` |
+//! | `Server::builder().layer(ServiceBuilder::new().layer(..))` | `Server::builder().interceptor(i)`, once per interceptor, in order |
+//! | a `tower::Layer` + `tower::Service` pair, `poll_ready`, boxed `Send` futures | one `Interceptor` trait: `async fn call(&self, call, next) -> Status` |
 //! | wrapping the response body to see the end of a stream | `call.hook(h)`: `CallHook::on_end` runs once, however the call ends |
-//! | `tonic::service::interceptor(f)`, `InterceptorLayer::new(f)` | nothing to wrap: `Server::builder().layer(f)`, with an async `f` |
-//! | `XServer::with_interceptor(svc, f)`, `XClient::with_interceptor(channel, f)` | the same, with an async `f`; or `channel.layer(f)` for every client of the channel |
-//! | `ServiceBuilder` over a `Channel` | `channel.layer(l)` with a `ClientLayer` |
+//! | `tonic::service::interceptor(f)`, `InterceptorLayer::new(f)` | nothing to wrap: `Server::builder().interceptor(f)`, with an async `f` |
+//! | `XServer::with_interceptor(svc, f)`, `XClient::with_interceptor(channel, f)` | the same, with an async `f`; or `channel.interceptor(f)` for every client of the channel |
+//! | `ServiceBuilder` over a `Channel` | `channel.interceptor(i)` with a `ClientInterceptor` |
 //!
 //! See the [interceptors-and-observers skill] for every hook.
 //!
@@ -20,7 +20,7 @@ use std::rc::Rc;
 use grpc_compio::client::Endpoint;
 use grpc_compio::metadata::MetadataValue;
 use grpc_compio::server::{Call, Server};
-use grpc_compio::service::{CallHook, Layer, Next};
+use grpc_compio::service::{CallHook, Interceptor, Next};
 use grpc_compio::{Code, Request, Status};
 
 use crate::echo::EchoService;
@@ -37,14 +37,14 @@ pub type Outcomes = Rc<RefCell<Vec<(String, Code)>>>;
 ///
 /// A tower version needs a `Layer`, a `Service` with `poll_ready`, a
 /// boxed `Send` future and an `Arc<Mutex<..>>` for the record. Here the
-/// layer lives on one slot, so the record is an `Rc<RefCell<..>>`.
+/// interceptor lives on one slot, so the record is an `Rc<RefCell<..>>`.
 #[derive(Debug, Clone)]
 pub struct RequireToken {
     token: &'static str,
     outcomes: Outcomes,
 }
 
-impl Layer for RequireToken {
+impl Interceptor for RequireToken {
     async fn call(&self, mut call: Call, next: Next<'_>) -> Status {
         call.hook(Record {
             path: call.path().to_owned(),
@@ -84,7 +84,7 @@ impl CallHook for Record {
 pub async fn run() -> crate::Result {
     let outcomes = Outcomes::default();
     let router = Server::builder()
-        .layer(RequireToken {
+        .interceptor(RequireToken {
             token: "Bearer secret",
             outcomes: outcomes.clone(),
         })
@@ -109,7 +109,7 @@ pub async fn run() -> crate::Result {
         let reply = client.unary_echo(request.clone()).await?;
         assert_eq!(reply.into_inner().message, "let me in");
 
-        // The same channel without the interceptor: refused by the layer.
+        // The same channel without the interceptor: the server refuses it.
         let refused = EchoClient::new(channel.clone())
             .unary_echo(request.clone())
             .await
@@ -117,7 +117,7 @@ pub async fn run() -> crate::Result {
         assert_eq!(refused.code(), Code::Unauthenticated);
 
         // On the channel: every client made from it sends the token.
-        let channel = channel.layer(async |_: &str, req: &mut Request<()>| {
+        let channel = channel.interceptor(async |_: &str, req: &mut Request<()>| {
             req.metadata_mut()
                 .insert("authorization", MetadataValue::from_static("Bearer secret"));
             Ok(())

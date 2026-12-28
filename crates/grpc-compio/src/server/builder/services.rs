@@ -49,7 +49,7 @@ impl Server {
             config: self.config.clone(),
             routes: SlotRoutes {
                 observer: self.observer.clone(),
-                layers: self.layers.clone(),
+                interceptors: self.interceptors.clone(),
                 authz: self.authz.clone(),
                 call_filter: self.call_filter.clone(),
                 authenticate: self.authenticate.clone(),
@@ -236,7 +236,7 @@ impl Server {
     /// }
     /// // Wrap the services only the control port serves:
     /// // `InterceptedService::new(admin_service, control_port_only)`.
-    /// # fn is_a_check(_: impl grpc_compio::service::Layer) {}
+    /// # fn is_a_check(_: impl grpc_compio::service::Interceptor) {}
     /// # is_a_check(control_port_only);
     /// ```
     ///

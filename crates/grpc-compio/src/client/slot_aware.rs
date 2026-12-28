@@ -19,7 +19,7 @@ use super::owner::queue::Queue;
 use super::steering::STEERED_IDLE;
 use super::{ClientStream, Endpoint, GrpcService};
 use crate::routing::{RouteKey, Router, SlotId};
-use crate::service::{CallTarget, ClientLayers, ClientNext};
+use crate::service::{CallTarget, ClientInterceptors, ClientNext};
 use crate::{Request, Status};
 
 /// The channel's router, boxed.
@@ -150,10 +150,10 @@ pub struct SlotAwareChannel {
     /// The slot every call goes to, from [`to_slot`](Self::to_slot); none
     /// sends each call to its key's owner, as far as the hints say.
     slot: Option<SlotId>,
-    /// The layers every call goes through, outermost first.
-    layers: ClientLayers,
+    /// The interceptors every call goes through, outermost first.
+    interceptors: ClientInterceptors,
     /// The endpoint's observers: they see each call once, before the
-    /// layers, whichever connection takes it (the channels underneath
+    /// interceptors, whichever connection takes it (the channels underneath
     /// observe nothing).
     observers: ClientObservers,
 }
@@ -245,7 +245,7 @@ impl SlotAwareChannel {
             shared,
             router: None,
             slot: None,
-            layers: ClientLayers::default(),
+            interceptors: ClientInterceptors::default(),
             observers,
         }
     }
@@ -339,13 +339,13 @@ impl SlotAwareChannel {
         self
     }
 
-    /// This channel, with every call going through `layer`, after the
-    /// layers added before it: the first added is the outermost. Layers run
-    /// on the calling slot, before the channel's router. See
-    /// [`ClientLayer`](crate::service::ClientLayer) and
-    /// [`Channel::layer`](super::Channel::layer).
-    pub fn layer(mut self, layer: impl crate::service::ClientLayer) -> Self {
-        self.layers.push(layer);
+    /// This channel, with every call going through `interceptor`, after the
+    /// interceptors added before it: the first added is the outermost.
+    /// Interceptors run on the calling slot, before the channel's router. See
+    /// [`ClientInterceptor`](crate::service::ClientInterceptor) and
+    /// [`Channel::interceptor`](super::Channel::interceptor).
+    pub fn interceptor(mut self, interceptor: impl crate::service::ClientInterceptor) -> Self {
+        self.interceptors.push(interceptor);
         self
     }
 
@@ -367,7 +367,7 @@ impl SlotAwareChannel {
     /// (`MyClient::new(channel.to_slot(slot))`). A server that redirects
     /// such a call still has it followed.
     ///
-    /// The handle shares this channel's connections, hints, layers and
+    /// The handle shares this channel's connections, hints, interceptors and
     /// limits, and its calls behave as calls the hints sent to `slot`: the
     /// steered connection is dialed lazily, closes when idle, and is backed
     /// off after a failed dial, and until it is ready (or when the server
@@ -400,7 +400,7 @@ impl SlotAwareChannel {
         shared.servers.borrow().shutdown();
     }
 
-    /// Opens a call past the layers.
+    /// Opens a call past the interceptors.
     async fn open(
         &self,
         path: &str,
@@ -441,15 +441,15 @@ impl GrpcService for SlotAwareChannel {
         let deadline = |request: &Request<()>| self.shared.deadline_of(request);
         self.observers
             .call(path, request, deadline, |request| {
-                self.call_layers(path, request, max_response_size)
+                self.call_interceptors(path, request, max_response_size)
             })
             .await
     }
 }
 
 impl SlotAwareChannel {
-    /// Runs a call through the layers, then opens it.
-    async fn call_layers(
+    /// Runs a call through the interceptors, then opens it.
+    async fn call_interceptors(
         &self,
         path: &str,
         request: Request<()>,
@@ -462,10 +462,10 @@ impl SlotAwareChannel {
             .limits
             .admit_if_any(|| self.shared.deadline_of(&request))
             .await?;
-        let stream = match self.layers.get() {
+        let stream = match self.interceptors.get() {
             None => self.open(path, request, max_response_size).await,
-            Some(layers) => {
-                ClientNext::new(layers, self, max_response_size)
+            Some(interceptors) => {
+                ClientNext::new(interceptors, self, max_response_size)
                     .run(path, request)
                     .await
             }

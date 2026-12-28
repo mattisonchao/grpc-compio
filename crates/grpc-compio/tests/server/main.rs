@@ -54,7 +54,7 @@ mod http_server_bodies;
 #[cfg(feature = "http1")]
 mod http_server_slots;
 mod intercepted_service;
-mod layers;
+mod interceptors;
 mod observer;
 mod observer_events;
 mod one_slot;

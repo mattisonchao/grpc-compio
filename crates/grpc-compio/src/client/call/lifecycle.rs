@@ -139,12 +139,12 @@ impl ClientStream {
     }
 
     /// Has `hook` see, and change, this call's request messages, response
-    /// headers, response messages and final status from now on, after the
-    /// hooks attached before it: see [`CallHook`]. A
-    /// [`ClientLayer`](crate::service::ClientLayer) attaches one to the
-    /// stream its `next` opens. On a call that has ended already, only
-    /// [`on_end`](CallHook::on_end) runs, at once, with the final status
-    /// (a change has no effect then).
+    /// headers, response messages and final status from now on, after the hooks
+    /// attached before it: see [`CallHook`]. A
+    /// [`ClientInterceptor`](crate::service::ClientInterceptor) attaches one to
+    /// the stream its `next` opens. On a call that has ended already, only
+    /// [`on_end`](CallHook::on_end) runs, at once, with the final status (a
+    /// change has no effect then).
     pub fn hook(&self, hook: impl CallHook) {
         let mut call = self.call.borrow_mut();
         if let Some(status) = &call.status {

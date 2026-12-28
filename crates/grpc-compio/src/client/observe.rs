@@ -89,7 +89,7 @@ pub(crate) struct ClientObservers(Option<Rc<Observers>>);
 
 struct Observers {
     list: Vec<Rc<dyn DynObserver>>,
-    /// Spans of calls going through the channel's layers, by the id their
+    /// Spans of calls going through the channel's interceptors, by the id their
     /// request carries ([`Observed`]): the channel's own opening takes them,
     /// so they see every event of the stream from its start.
     parked: RefCell<Vec<(u64, ObservedSpans)>>,
@@ -167,10 +167,10 @@ impl ClientObservers {
         Some(Parked { observers, id })
     }
 
-    /// Runs `call` on `request` (through the layers, to the opening), with
-    /// the call observed if there are observers: its spans start now, are
-    /// parked for [`open`](Self::open) to attach to the stream, and end
-    /// with the call if it never gets that far.
+    /// Runs `call` on `request` (through the interceptors, to the opening),
+    /// with the call observed if there are observers: its spans start now, are
+    /// parked for [`open`](Self::open) to attach to the stream, and end with
+    /// the call if it never gets that far.
     pub(crate) async fn call<F>(
         &self,
         path: &str,
@@ -189,7 +189,7 @@ impl ClientObservers {
             return call(request).await; // coverage: unreachable (start returns None only without observers, which returned earlier)
         };
         let stream = call(request).await;
-        // Still parked: the call never reached the opening (a layer
+        // Still parked: the call never reached the opening (an interceptor
         // answered it, or failed it).
         if let Some(spans) = parked.take() {
             match &stream {
@@ -235,7 +235,7 @@ fn take(observers: &Observers, id: u64) -> Option<ObservedSpans> {
     Some(parked.swap_remove(i).1)
 }
 
-/// A call's spans, parked while it goes through the layers. Dropped (the
+/// A call's spans, parked while it goes through the interceptors. Dropped (the
 /// call's future was dropped while opening), the spans end `Cancelled`.
 pub(crate) struct Parked<'a> {
     observers: &'a Observers,

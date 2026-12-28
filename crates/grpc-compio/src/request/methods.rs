@@ -287,10 +287,10 @@ impl<T> Request<T> {
 
     /// Typed values attached to this request.
     ///
-    /// Servers record connection details here, and what runs before a
-    /// handler (an [`Authenticate`](crate::server::Authenticate) check, a
-    /// [`Layer`](crate::service::Layer)) attaches its own values for the
-    /// handler to read:
+    /// Servers record connection details here, and what runs before a handler
+    /// (an [`Authenticate`](crate::server::Authenticate) check, an
+    /// [`Interceptor`](crate::service::Interceptor)) attaches its own values
+    /// for the handler to read:
     ///
     /// ```rust
     /// use grpc_compio::server::Call;

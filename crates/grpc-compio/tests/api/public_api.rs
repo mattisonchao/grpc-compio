@@ -188,12 +188,12 @@ use grpc_compio::service::CallObserver as _;
 use grpc_compio::service::CallSpan as _;
 use grpc_compio::service::CallType as _;
 #[cfg(feature = "client")]
-use grpc_compio::service::ClientLayer as _;
+use grpc_compio::service::ClientInterceptor as _;
 #[cfg(feature = "client")]
 use grpc_compio::service::ClientNext as _;
 use grpc_compio::service::InterceptedService as _;
 #[cfg(feature = "server")]
-use grpc_compio::service::Layer as _;
+use grpc_compio::service::Interceptor as _;
 #[cfg(feature = "server")]
 use grpc_compio::service::Next as _;
 use grpc_compio::service::OverloadEvent as _;

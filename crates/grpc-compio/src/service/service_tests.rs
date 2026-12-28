@@ -1,5 +1,5 @@
-//! The service plumbing on its own: layer chains and their `Debug`, a
-//! layer that panics before its future exists, panic payloads, observer
+//! The service plumbing on its own: interceptor chains and their `Debug`, an
+//! interceptor that panics before its future exists, panic payloads, observer
 //! defaults, and a server's observer with channelz alone.
 
 use std::future::Future;
@@ -85,7 +85,7 @@ mod client {
     use std::pin::Pin;
     use std::rc::Rc;
 
-    use super::super::client_layer::DynClientLayer;
+    use super::super::client_interceptor::DynClientInterceptor;
     use super::*;
     use crate::Request;
     use crate::client::ClientStream;
@@ -107,7 +107,7 @@ mod client {
     /// Panics while making its future, before any of it runs.
     struct PanicsAtOnce(bool);
 
-    impl ClientLayer for PanicsAtOnce {
+    impl ClientInterceptor for PanicsAtOnce {
         fn call<'a>(
             &'a self,
             path: &'a str,
@@ -115,32 +115,32 @@ mod client {
             next: ClientNext<'a>,
         ) -> impl Future<Output = Result<ClientStream, Status>> + 'a {
             if self.0 {
-                panic!("the layer panicked at once");
+                panic!("the interceptor panicked at once");
             }
             next.run(path, request)
         }
     }
 
-    /// The layers count themselves in `Debug`.
+    /// The interceptors count themselves in `Debug`.
     #[test]
-    fn client_layers_debug_counts() {
-        let mut layers = ClientLayers::default();
-        assert_eq!(format!("{layers:?}"), "0");
-        layers.push(PanicsAtOnce(false));
-        assert_eq!(format!("{layers:?}"), "1");
+    fn client_interceptors_debug_counts() {
+        let mut interceptors = ClientInterceptors::default();
+        assert_eq!(format!("{interceptors:?}"), "0");
+        interceptors.push(PanicsAtOnce(false));
+        assert_eq!(format!("{interceptors:?}"), "1");
     }
 
-    /// A layer that panics before its future exists fails the call
+    /// An interceptor that panics before its future exists fails the call
     /// `Unknown`, and the panic is logged.
     #[test]
-    fn a_layer_panicking_at_once_fails_the_call() {
+    fn an_interceptor_panicking_at_once_fails_the_call() {
         rt::test(|| async {
-            let layers: Vec<Rc<dyn DynClientLayer>> =
+            let interceptors: Vec<Rc<dyn DynClientInterceptor>> =
                 vec![Rc::new(PanicsAtOnce(false)), Rc::new(PanicsAtOnce(true))];
-            let next = ClientNext::new(&layers, &Refusing, 1024);
+            let next = ClientNext::new(&interceptors, &Refusing, 1024);
             assert_eq!(
                 format!("{next:?}"),
-                "ClientNext { layers: 2, max_response_size: 1024, .. }"
+                "ClientNext { interceptors: 2, max_response_size: 1024, .. }"
             );
             crate::test_support::keep_a_second_dispatcher();
             let _log = tracing::subscriber::set_default(Everything);
@@ -187,21 +187,22 @@ mod server {
     /// Passes every call on.
     struct Pass;
 
-    impl Layer for Pass {
+    impl Interceptor for Pass {
         async fn call(&self, call: Call, next: Next<'_>) -> Status {
             next.run(call).await
         }
     }
 
-    /// The layers and the rest of a call's way count their layers in `Debug`.
+    /// The interceptors and the rest of a call's way count their interceptors
+    /// in `Debug`.
     #[test]
-    fn server_layers_debug_counts() {
-        let mut layers = ServerLayers::default();
-        assert_eq!(format!("{layers:?}"), "0");
-        layers.push(Pass);
-        assert_eq!(format!("{layers:?}"), "1");
-        let next = Next::new(layers.get().unwrap(), &Answers);
-        assert_eq!(format!("{next:?}"), "Next { layers: 1, .. }");
+    fn server_interceptors_debug_counts() {
+        let mut interceptors = ServerInterceptors::default();
+        assert_eq!(format!("{interceptors:?}"), "0");
+        interceptors.push(Pass);
+        assert_eq!(format!("{interceptors:?}"), "1");
+        let next = Next::new(interceptors.get().unwrap(), &Answers);
+        assert_eq!(format!("{next:?}"), "Next { interceptors: 1, .. }");
     }
 
     /// The head of a call to `/pkg.Svc/Get`.

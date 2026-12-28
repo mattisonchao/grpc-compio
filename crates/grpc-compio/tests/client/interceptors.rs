@@ -1,4 +1,4 @@
-//! Client layers and call hooks: their order, failing a call without
+//! Client interceptors and call hooks: their order, failing a call without
 //! sending it, retrying the opening, metadata, messages of every call kind
 //! (with compression too), and the end of the call on every path, exactly
 //! once.
@@ -19,7 +19,7 @@ use grpc_compio::metadata::{MetadataMap, MetadataValue};
 use grpc_compio::rt;
 use grpc_compio::server::Server;
 use grpc_compio::server::{Call, Grpc, NamedService, Service};
-use grpc_compio::service::{CallHook, ClientLayer, ClientNext};
+use grpc_compio::service::{CallHook, ClientInterceptor, ClientNext};
 use grpc_compio::{Code, Request, Response, Status};
 use prost::Message;
 
@@ -127,7 +127,7 @@ impl Service for Svc {
 /// Logs `<name>>` before it opens the call and `<name><` after.
 struct Mark(&'static str, Log);
 
-impl ClientLayer for Mark {
+impl ClientInterceptor for Mark {
     async fn call(
         &self,
         path: &str,
@@ -144,7 +144,7 @@ impl ClientLayer for Mark {
 /// Attaches a [`Tag`] to every call, named by the call's `x-id`.
 struct Tagging(Log);
 
-impl ClientLayer for Tagging {
+impl ClientInterceptor for Tagging {
     async fn call(
         &self,
         path: &str,
@@ -240,19 +240,19 @@ fn ends(log: &Log, id: &str) -> Vec<String> {
 }
 
 #[test]
-fn layers_run_in_the_order_added() {
+fn interceptors_run_in_the_order_added() {
     rt::test(|| async {
         let calls = Rc::default();
         let server = start(Svc(calls), Server::builder()).await;
         let log = Log::default();
         let plain = channel(server.addr);
-        let layered = plain
+        let intercepted = plain
             .clone()
-            .layer(Mark("a", log.clone()))
-            .layer(Mark("b", log.clone()));
-        echo(&Client::new(layered), "1", "hi").await.unwrap();
+            .interceptor(Mark("a", log.clone()))
+            .interceptor(Mark("b", log.clone()));
+        echo(&Client::new(intercepted), "1", "hi").await.unwrap();
         assert_eq!(*log.borrow(), ["a>", "b>", "b<", "a<"]);
-        // The channel it came from has no layers.
+        // The channel it came from has no interceptors.
         echo(&Client::new(plain), "2", "hi").await.unwrap();
         assert_eq!(log.borrow().len(), 4);
         server.shutdown().await;
@@ -260,9 +260,9 @@ fn layers_run_in_the_order_added() {
 }
 
 #[test]
-fn a_layer_fails_the_call_without_sending_it_or_adds_metadata() {
+fn an_interceptor_fails_the_call_without_sending_it_or_adds_metadata() {
     struct Auth;
-    impl ClientLayer for Auth {
+    impl ClientInterceptor for Auth {
         async fn call(
             &self,
             path: &str,
@@ -281,7 +281,7 @@ fn a_layer_fails_the_call_without_sending_it_or_adds_metadata() {
     rt::test(|| async {
         let calls = Rc::new(Cell::new(0));
         let server = start(Svc(calls.clone()), Server::builder()).await;
-        let client = Client::new(channel(server.addr).layer(Auth));
+        let client = Client::new(channel(server.addr).interceptor(Auth));
         let err = echo(&client, "deny", "hi").await.unwrap_err();
         assert_eq!(err.code(), Code::Unauthenticated);
         assert_eq!(calls.get(), 0, "the call went out");
@@ -292,11 +292,11 @@ fn a_layer_fails_the_call_without_sending_it_or_adds_metadata() {
     });
 }
 
-/// A layer opens the call again when the opening fails `Unavailable`.
+/// An interceptor opens the call again when the opening fails `Unavailable`.
 #[test]
-fn a_layer_retries_an_opening_that_fails() {
+fn an_interceptor_retries_an_opening_that_fails() {
     struct Retry(Rc<Cell<u32>>);
-    impl ClientLayer for Retry {
+    impl ClientInterceptor for Retry {
         async fn call(
             &self,
             path: &str,
@@ -322,7 +322,7 @@ fn a_layer_retries_an_opening_that_fails() {
     rt::test(|| async {
         let refusing = Refusing::new("10.0.9.1");
         let attempts = Rc::new(Cell::new(0));
-        let client = Client::new(channel(refusing.addr).layer(Retry(attempts.clone())));
+        let client = Client::new(channel(refusing.addr).interceptor(Retry(attempts.clone())));
         let err = echo(&client, "1", "hi").await.unwrap_err();
         assert_eq!(err.code(), Code::Unavailable, "{err:?}");
         assert_eq!(attempts.get(), 3);
@@ -331,7 +331,7 @@ fn a_layer_retries_an_opening_that_fails() {
         // Opened at once: no retry.
         let server = start(Svc(Rc::default()), Server::builder()).await;
         let attempts = Rc::new(Cell::new(0));
-        let client = Client::new(channel(server.addr).layer(Retry(attempts.clone())));
+        let client = Client::new(channel(server.addr).interceptor(Retry(attempts.clone())));
         echo(&client, "2", "hi").await.unwrap();
         assert_eq!(attempts.get(), 1);
         server.shutdown().await;
@@ -346,7 +346,7 @@ fn hooks_rewrite_messages_of_every_call_kind() {
         let server = start(Svc(Rc::default()), Server::builder()).await;
         let log = Log::default();
         for encoding in encodings() {
-            let mut c = Client::new(channel(server.addr).layer(Tagging(log.clone())));
+            let mut c = Client::new(channel(server.addr).interceptor(Tagging(log.clone())));
             if let Some(encoding) = encoding {
                 c = c.send_compressed(encoding).accept_compressed(encoding);
             }
@@ -398,7 +398,7 @@ fn on_end_runs_exactly_once_on_every_path() {
     rt::test(|| async {
         let server = start(Svc(Rc::default()), Server::builder()).await;
         let log = Log::default();
-        let c = Client::new(channel(server.addr).layer(Tagging(log.clone())));
+        let c = Client::new(channel(server.addr).interceptor(Tagging(log.clone())));
 
         echo(&c, "ok", "hi").await.unwrap();
         assert_eq!(ends(&log, "ok"), ["end ok Ok"]);
@@ -459,12 +459,12 @@ fn on_end_runs_exactly_once_on_every_path() {
     });
 }
 
-/// A panic in a client layer or hook fails that call `Unknown`, not the
+/// A panic in a client interceptor or hook fails that call `Unknown`, not the
 /// caller; the channel goes on.
 #[test]
-fn a_panic_in_a_layer_or_hook_fails_only_that_call() {
+fn a_panic_in_an_interceptor_or_hook_fails_only_that_call() {
     struct Panics;
-    impl ClientLayer for Panics {
+    impl ClientInterceptor for Panics {
         async fn call(
             &self,
             path: &str,
@@ -474,9 +474,9 @@ fn a_panic_in_a_layer_or_hook_fails_only_that_call() {
             if request
                 .metadata()
                 .get("x-id")
-                .is_some_and(|v| v == "panic-in-layer")
+                .is_some_and(|v| v == "panic-in-interceptor")
             {
-                panic!("the layer panicked");
+                panic!("the interceptor panicked");
             }
             next.run(path, request).await
         }
@@ -486,10 +486,10 @@ fn a_panic_in_a_layer_or_hook_fails_only_that_call() {
         let log = Log::default();
         let c = Client::new(
             channel(server.addr)
-                .layer(Tagging(log.clone()))
-                .layer(Panics),
+                .interceptor(Tagging(log.clone()))
+                .interceptor(Panics),
         );
-        for (id, text) in [("panic-in-layer", "hi"), ("request", "panic-in-hook")] {
+        for (id, text) in [("panic-in-interceptor", "hi"), ("request", "panic-in-hook")] {
             let err = echo(&c, id, text).await.unwrap_err();
             assert_eq!(err.code(), Code::Unknown, "{id}: {err:?}");
             assert_eq!(
@@ -517,7 +517,7 @@ fn a_panic_in_a_layer_or_hook_fails_only_that_call() {
     });
 }
 
-/// A closure as a client layer sees every call of the channel, with its
+/// A closure as a client interceptor sees every call of the channel, with its
 /// method: it adds metadata to one, and fails another without sending it.
 #[test]
 fn a_closure_changes_or_fails_calls_by_method() {
@@ -525,7 +525,7 @@ fn a_closure_changes_or_fails_calls_by_method() {
         let calls = Rc::new(Cell::new(0));
         let server = start(Svc(calls.clone()), Server::builder()).await;
         let user = MetadataValue::from_static("bob");
-        let c = Client::new(channel(server.addr).layer(
+        let c = Client::new(channel(server.addr).interceptor(
             async move |path: &str, request: &mut Request<()>| {
                 if path != "/test.Svc/Echo" {
                     return Err(Status::permission_denied(path));
@@ -593,7 +593,7 @@ fn hooks_see_messages_with_write_options() {
     rt::test(|| async {
         let server = start(Flags, Server::builder()).await;
         let log = Log::default();
-        let c = Client::new(channel(server.addr).layer(Tagging(log.clone())))
+        let c = Client::new(channel(server.addr).interceptor(Tagging(log.clone())))
             .send_compressed(CompressionEncoding::Gzip);
         let requests = stream::iter([
             Outgoing::new(msg("a"), WriteOptions::new().compression(false)),
@@ -620,7 +620,7 @@ fn an_oversized_streamed_request_fails_the_call() {
     rt::test(|| async {
         let server = start(Svc(Rc::default()), Server::builder()).await;
         let log = Log::default();
-        let c = Client::new(channel(server.addr).layer(Tagging(log.clone())))
+        let c = Client::new(channel(server.addr).interceptor(Tagging(log.clone())))
             .max_encoding_message_size(4);
         let words = stream::iter(["a", "much too long"].map(msg));
         let got = c

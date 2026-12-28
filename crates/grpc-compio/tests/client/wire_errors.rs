@@ -498,7 +498,7 @@ impl grpc_compio::service::CallHook for Rewrite {
 
 struct Rewriting(Rc<RefCell<Vec<Code>>>);
 
-impl grpc_compio::service::ClientLayer for Rewriting {
+impl grpc_compio::service::ClientInterceptor for Rewriting {
     async fn call(
         &self,
         path: &str,
@@ -522,7 +522,7 @@ fn hooks_see_and_set_the_status_the_caller_gets() {
         let addr = serve().await;
         let ends = Rc::new(RefCell::new(Vec::new()));
         let endpoint = Endpoint::from_shared(format!("http://{addr}")).unwrap();
-        let c = Client::new(endpoint.connect_lazy().layer(Rewriting(ends.clone())));
+        let c = Client::new(endpoint.connect_lazy().interceptor(Rewriting(ends.clone())));
         for method in [
             "status-13",
             "status-0",

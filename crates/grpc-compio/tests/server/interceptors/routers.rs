@@ -1,9 +1,9 @@
-//! Router and service layers, write options, and shed calls.
+//! Router and service interceptors, write options, and shed calls.
 
 use super::*;
 
 #[test]
-fn router_layers_wrap_the_fallback_and_a_services_own_wraps_it_alone() {
+fn router_interceptors_wrap_the_fallback_and_a_services_own_wraps_it_alone() {
     struct Fallback;
     impl Service for Fallback {
         fn call<'a>(&'a self, call: Call) -> impl Future<Output = Status> + 'a {
@@ -18,7 +18,7 @@ fn router_layers_wrap_the_fallback_and_a_services_own_wraps_it_alone() {
                 Mark("svc", log.clone()),
             ))
             .fallback(Fallback)
-            .layer(Mark("all", log.clone()));
+            .interceptor(Mark("all", log.clone()));
         let server = serve(router).await;
         let c = client(server.addr);
         echo(&c, "1", "hi").await.unwrap();
@@ -44,7 +44,7 @@ fn hooks_see_messages_with_write_options() {
     rt::test(|| async {
         let log = Log::default();
         let router = Server::builder()
-            .layer(Tagging(log.clone()))
+            .interceptor(Tagging(log.clone()))
             .add_service(Svc(Log::default()));
         let server = serve(router).await;
         let mut send = connect(server.addr).await;
@@ -86,15 +86,15 @@ fn hooks_see_messages_with_write_options() {
     });
 }
 
-/// A call the server sheds for overload never reaches a layer: it ends
-/// `RESOURCE_EXHAUSTED` before the layers, as before authorization.
+/// A call the server sheds for overload never reaches an interceptor: it ends
+/// `RESOURCE_EXHAUSTED` before the interceptors, as before authorization.
 #[test]
-fn a_shed_call_never_reaches_the_layers() {
+fn a_shed_call_never_reaches_the_interceptors() {
     rt::test(|| async {
         let log = Log::default();
         let router = Server::builder()
             .load_shed(grpc_compio::server::LoadShed::new().concurrency_limit(1))
-            .layer(Mark("layer", log.clone()))
+            .interceptor(Mark("interceptor", log.clone()))
             .add_service(Svc(Log::default()));
         let server = serve(router).await;
         let c = client(server.addr);
@@ -113,7 +113,7 @@ fn a_shed_call_never_reaches_the_layers() {
         .expect("the first call starts");
         let err = echo(&c, "shed", "hi").await.unwrap_err();
         assert_eq!(err.code(), Code::ResourceExhausted, "{err:?}");
-        assert_eq!(*log.borrow(), ["layer>"], "only the running call");
+        assert_eq!(*log.borrow(), ["interceptor>"], "only the running call");
         drop(busy);
         server.shutdown().await;
     });

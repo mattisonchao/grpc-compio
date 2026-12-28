@@ -17,18 +17,18 @@ pub(super) fn check_method_path(path: &str) -> Result<(), Status> {
 }
 
 impl Channel {
-    /// This channel, with every call going through `layer`, after the
-    /// layers added before it: the first added is the outermost. See
-    /// [`ClientLayer`].
+    /// This channel, with every call going through `interceptor`, after the
+    /// interceptors added before it: the first added is the outermost. See
+    /// [`ClientInterceptor`].
     ///
     /// The channel it gives shares this one's connections, credentials and
-    /// balancing; calls made on this one don't go through `layer`. It is
+    /// balancing; calls made on this one don't go through `interceptor`. It is
     /// still a `Channel`, so a generated client's type doesn't change.
     ///
     /// ```
     /// use std::time::Instant;
     /// use grpc_compio::client::{ClientStream, Endpoint};
-    /// use grpc_compio::service::{CallHook, ClientLayer, ClientNext};
+    /// use grpc_compio::service::{CallHook, ClientInterceptor, ClientNext};
     /// use grpc_compio::{Request, Status};
     ///
     /// /// Logs how long each call took, and how it ended.
@@ -42,7 +42,7 @@ impl Channel {
     ///     }
     /// }
     ///
-    /// impl ClientLayer for Timing {
+    /// impl ClientInterceptor for Timing {
     ///     async fn call(
     ///         &self,
     ///         path: &str,
@@ -56,12 +56,12 @@ impl Channel {
     ///     }
     /// }
     ///
-    /// let channel = Endpoint::from_static("http://[::1]:50051").connect_lazy().layer(Timing);
+    /// let channel = Endpoint::from_static("http://[::1]:50051").connect_lazy().interceptor(Timing);
     /// ```
     ///
-    /// [`ClientLayer`]: crate::service::ClientLayer
-    pub fn layer(mut self, layer: impl crate::service::ClientLayer) -> Self {
-        self.layers.push(layer);
+    /// [`ClientInterceptor`]: crate::service::ClientInterceptor
+    pub fn interceptor(mut self, interceptor: impl crate::service::ClientInterceptor) -> Self {
+        self.interceptors.push(interceptor);
         self
     }
 
@@ -72,14 +72,14 @@ impl Channel {
     /// as a server's.
     ///
     /// The observer sees a call start when it is made on the channel, before
-    /// the channel's layers, and then each of its messages, its response
+    /// the channel's interceptors, and then each of its messages, its response
     /// headers and trailers, its attempts, and its end, with the status the
-    /// caller gets. It sees calls that fail before they reach a server too.
-    /// It can't change a call: a [`ClientLayer`](crate::service::ClientLayer)
-    /// can.
+    /// caller gets. It sees calls that fail before they reach a server too. It
+    /// can't change a call: a
+    /// [`ClientInterceptor`](crate::service::ClientInterceptor) can.
     ///
     /// The channel it gives shares this one's connections, credentials,
-    /// layers and balancing; calls made on this one aren't observed by
+    /// interceptors and balancing; calls made on this one aren't observed by
     /// `observer`. It is still a `Channel`, so a generated client's type
     /// doesn't change.
     ///
@@ -115,7 +115,7 @@ impl Channel {
         self
     }
 
-    /// Opens a call past the layers.
+    /// Opens a call past the interceptors.
     pub(super) async fn open(
         &self,
         path: &str,
@@ -163,7 +163,7 @@ impl Channel {
     }
 
     /// Opens a call as [`GrpcService::call`] does, past this channel's
-    /// observers and layers (`SlotAwareChannel`'s channels have none). A
+    /// observers and interceptors (`SlotAwareChannel`'s channels have none). A
     /// call that fails before any of it was sent hands its request back,
     /// for [`resend`](Self::resend) on another channel.
     pub(crate) async fn call_or_hand_back(
@@ -244,17 +244,17 @@ impl Channel {
         };
         // Invariant: `SlotAwareChannel` builds its base and steered
         // channels with no observers (it holds them, so each call is
-        // observed once), no layers (its own run outside) and no call
+        // observed once), no interceptors (its own run outside) and no call
         // limits (it admits each call once, over all its connections). So
         // the shortcut below, past `GrpcService::call`, skips only the
         // credentials, which the request carries already, and the path
-        // check it passed. A change that gives these channels layers,
+        // check it passed. A change that gives these channels interceptors,
         // observers or limits must run them here too.
         debug_assert!(
             self.observers.is_empty()
-                && self.layers.get().is_none()
+                && self.interceptors.get().is_none()
                 && self.shared.limits().is_empty(),
-            "a channel that resends has no observers, layers or limits"
+            "a channel that resends has no observers, interceptors or limits"
         );
         if unsent.credentialed {
             self.shared
@@ -292,15 +292,15 @@ impl GrpcService for Channel {
         let deadline = |request: &Request<()>| self.deadline_of(request);
         self.observers
             .call(path, request, deadline, |request| {
-                self.call_layers(path, request, max_response_size)
+                self.call_interceptors(path, request, max_response_size)
             })
             .await
     }
 }
 
 impl Channel {
-    /// Runs a call through the layers, then opens it.
-    pub(super) async fn call_layers(
+    /// Runs a call through the interceptors, then opens it.
+    pub(super) async fn call_interceptors(
         &self,
         path: &str,
         request: Request<()>,
@@ -311,10 +311,10 @@ impl Channel {
             .limits()
             .admit_if_any(|| self.deadline_of(&request))
             .await?;
-        let stream = match self.layers.get() {
+        let stream = match self.interceptors.get() {
             None => self.open(path, request, max_response_size).await,
-            Some(layers) => {
-                ClientNext::new(layers, self, max_response_size)
+            Some(interceptors) => {
+                ClientNext::new(interceptors, self, max_response_size)
                     .run(path, request)
                     .await
             }

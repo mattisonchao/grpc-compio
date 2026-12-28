@@ -377,10 +377,10 @@ fn a_second_check_is_a_config_error() {
 }
 
 /// An async function is a check. What a check can't do, change the call's
-/// metadata, a layer does, on the slot that runs the call: it finds there who
-/// the check said calls.
+/// metadata, an interceptor does, on the slot that runs the call: it finds
+/// there who the check said calls.
 #[test]
-fn a_function_checks_and_a_layer_changes_the_metadata() {
+fn a_function_checks_and_an_interceptor_changes_the_metadata() {
     async fn known(request: &mut RequestHead<'_>) -> Result<(), Status> {
         assert_eq!(request.method(), http::Method::POST);
         assert_eq!(request.path(), "/test.Any/Call");
@@ -408,7 +408,7 @@ fn a_function_checks_and_a_layer_changes_the_metadata() {
         let (slots, addrs) = on_own_ports(2, move |slot| {
             Server::builder()
                 .authenticate(known)
-                .layer(note)
+                .interceptor(note)
                 .route_by(HashPlacement::new(2), shard_router)
                 .fallback(WhoAmI(format!("slot {}", slot.id()), Arc::default()))
         })
