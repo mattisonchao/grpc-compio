@@ -15,7 +15,7 @@ use futures_util::{StreamExt, stream};
 use grpc_compio::client::{Channel, ClientStream, Endpoint, Grpc as Client};
 use grpc_compio::codec::CompressionEncoding;
 use grpc_compio::codec::{ProstCodec, Streaming};
-use grpc_compio::metadata::MetadataMap;
+use grpc_compio::metadata::{MetadataMap, MetadataValue};
 use grpc_compio::rt;
 use grpc_compio::server::Server;
 use grpc_compio::server::{Call, Grpc, NamedService, Service};
@@ -533,6 +533,36 @@ fn an_interceptor_as_a_layer_adds_metadata() {
         );
         let reply = echo(&c, "1", "hi").await.unwrap();
         assert_eq!(reply.metadata().get("x-user").unwrap(), "bob");
+        server.shutdown().await;
+    });
+}
+
+/// A closure as a client layer sees every call of the channel, with its
+/// method: it adds metadata to one, and fails another without sending it.
+#[test]
+fn a_closure_changes_or_fails_calls_by_method() {
+    rt::test(|| async {
+        let calls = Rc::new(Cell::new(0));
+        let server = start(Svc(calls.clone()), Server::builder()).await;
+        let user = MetadataValue::from_static("bob");
+        let c = Client::new(channel(server.addr).layer(
+            async move |path: &str, request: &mut Request<()>| {
+                if path != "/test.Svc/Echo" {
+                    return Err(Status::permission_denied(path));
+                }
+                request.metadata_mut().insert("x-user", user.clone());
+                Ok(())
+            },
+        ));
+        let reply = echo(&c, "1", "hi").await.unwrap();
+        assert_eq!(reply.metadata().get("x-user").unwrap(), "bob");
+        let err = c
+            .server_streaming(Request::new(msg("a")), "/test.Svc/Split", Codec::default())
+            .await
+            .unwrap_err();
+        assert_eq!(err.code(), Code::PermissionDenied);
+        assert_eq!(err.message(), "/test.Svc/Split");
+        assert_eq!(calls.get(), 1, "the refused call went out");
         server.shutdown().await;
     });
 }

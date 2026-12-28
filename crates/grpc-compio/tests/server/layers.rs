@@ -24,6 +24,7 @@ use grpc_compio::service::{CallHook, CallType, Layer, Layered, Next};
 use grpc_compio::{Code, Request, Response, Status};
 use prost::Message;
 
+mod closures;
 mod ends;
 mod order;
 mod routers;

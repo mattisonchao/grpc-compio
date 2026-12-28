@@ -62,6 +62,30 @@ use crate::{Request, Status};
 ///     .connect_lazy()
 ///     .layer(Token);
 /// ```
+///
+/// # A plain check
+///
+/// An async closure or function over the call's path and its
+/// [`&mut Request<()>`](Request), which holds its metadata and options, is a
+/// layer too. `Ok` opens the call with what the closure changed; `Err` fails
+/// it with that status, without sending it.
+///
+/// ```
+/// use grpc_compio::Request;
+/// use grpc_compio::client::Endpoint;
+/// use grpc_compio::metadata::MetadataValue;
+///
+/// let token = MetadataValue::from_static("Bearer t");
+/// let channel = Endpoint::from_static("http://[::1]:50051")
+///     .connect_lazy()
+///     .layer(async move |path: &str, request: &mut Request<()>| {
+///         // The login itself has no token yet.
+///         if path != "/acme.Auth/Login" {
+///             request.metadata_mut().insert("authorization", token.clone());
+///         }
+///         Ok(())
+///     });
+/// ```
 pub trait ClientLayer: 'static {
     /// Opens the call to `path` with the metadata and options of `request`:
     /// go on with [`next.run`](ClientNext::run), or return an error without
@@ -72,6 +96,21 @@ pub trait ClientLayer: 'static {
         request: Request<()>,
         next: ClientNext<'a>,
     ) -> impl Future<Output = Result<ClientStream, Status>> + 'a;
+}
+
+impl<F> ClientLayer for F
+where
+    F: AsyncFn(&str, &mut Request<()>) -> Result<(), Status> + 'static,
+{
+    async fn call(
+        &self,
+        path: &str,
+        mut request: Request<()>,
+        next: ClientNext<'_>,
+    ) -> Result<ClientStream, Status> {
+        self(path, &mut request).await?;
+        next.run(path, request).await
+    }
 }
 
 /// The rest of a call's way out: the layers after this one, then the
