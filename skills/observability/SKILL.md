@@ -22,13 +22,13 @@ flowchart LR
       orca["BackendMetrics: load in trailers"]
     end
     subgraph client["client (per slot)"]
-      w["observers: OtelObserver, CallLog, BinaryLog; layers: LoadReportLayer"] --> ch["Channel"]
+      w["observers: OtelObserver, CallLog, BinaryLog; interceptors: LoadReportInterceptor"] --> ch["Channel"]
     end
     ch -- "calls" --> obs
     admin["admin port: Channelz service"] -.-> cz
 ```
 
-Observers add up: each `observer(..)` on a server, a channel or an endpoint sees every call, in the order they were added. A client takes the same `CallObserver` as a server (`channel.observer(..)`, or `endpoint.observer(..)` for a `Send` one). Client layers (`channel.layer(..)`) stack the same way, and the client type stays `FooClient<Channel>`.
+Observers add up: each `observer(..)` on a server, a channel or an endpoint sees every call, in the order they were added. A client takes the same `CallObserver` as a server (`channel.observer(..)`, or `endpoint.observer(..)` for a `Send` one). Client interceptors (`channel.interceptor(..)`) stack the same way, and the client type stays `FooClient<Channel>`.
 
 ## OpenTelemetry metrics
 
@@ -365,10 +365,10 @@ if let Some(metrics) = CallMetricRecorder::from_request(&request) {
 ```
 
 ```rust
-use grpc_compio_orca::client::{LoadReportLayer, OobWatcher};
+use grpc_compio_orca::client::{LoadReportInterceptor, OobWatcher};
 
 // Per-call reports, from each call's trailers.
-let channel = channel.layer(LoadReportLayer::new(|report| println!("cpu {}", report.cpu_utilization)));
+let channel = channel.interceptor(LoadReportInterceptor::new(|report| println!("cpu {}", report.cpu_utilization)));
 
 // Out-of-band reports, on a stream; dropping the listener stops them.
 let watcher = OobWatcher::new(backend_channel);

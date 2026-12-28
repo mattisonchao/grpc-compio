@@ -163,15 +163,15 @@ These change one implementation's API or build, so the C++/Go/Java/tonic columns
 |---|---|---|---|---|
 | [L1](https://github.com/grpc/proposal/blob/master/L1-cpp-stream-coalescing.md) | C++ streaming coalescing API's | C++ | Draft | N/A |
 | [L2](https://github.com/grpc/proposal/blob/master/L2-cpp-completion-queue-creation-api.md) | API changes: Completion Queue creation | C++ | Approved | N/A |
-| [L5](https://github.com/grpc/proposal/blob/master/L5-node-client-interceptors.md) | NodeJS Client Interceptors | Node.js | Final | Equivalent: interceptors and `Layer` |
+| [L5](https://github.com/grpc/proposal/blob/master/L5-node-client-interceptors.md) | NodeJS Client Interceptors | Node.js | Final | Equivalent: `ClientInterceptor` |
 | [L6](https://github.com/grpc/proposal/blob/master/L6-core-allow-cpp.md) | Allow C++ in gRPC Core Library | C++ | Approved | N/A |
 | [L7](https://github.com/grpc/proposal/blob/master/L7-go-metadata-api.md) | Go Metadata API Change | Go | Ready for implementation | N/A |
 | [L8](https://github.com/grpc/proposal/blob/master/L8-cpp-internalization.md) | Separate internal-only and public sections of the C++ wrapping | C++ | Approved | N/A |
 | [L9](https://github.com/grpc/proposal/blob/master/L9-go-resolver-balancer-API.md) | Resolver and balancer API changes | Go | Implemented | Equivalent: resolver and LB policy traits |
-| [L11](https://github.com/grpc/proposal/blob/master/L11-ruby-interceptors.md) | Ruby interceptors | Ruby | Implemented | Equivalent: interceptors and `Layer` |
-| [L12](https://github.com/grpc/proposal/blob/master/L12-csharp-interceptors.md) | C# interceptors | C#/.NET | Approved | Equivalent: interceptors and `Layer` |
-| [L13](https://github.com/grpc/proposal/blob/master/L13-python-interceptors.md) | gRPC Python Interceptors | Python | Approved | Equivalent: interceptors and `Layer` |
-| [L15](https://github.com/grpc/proposal/blob/master/L15-php-interceptors.md) | PHP interceptors | PHP | Approved | Equivalent: interceptors and `Layer` |
+| [L11](https://github.com/grpc/proposal/blob/master/L11-ruby-interceptors.md) | Ruby interceptors | Ruby | Implemented | Equivalent: `Interceptor` and `ClientInterceptor` |
+| [L12](https://github.com/grpc/proposal/blob/master/L12-csharp-interceptors.md) | C# interceptors | C#/.NET | Approved | Equivalent: `Interceptor` and `ClientInterceptor` |
+| [L13](https://github.com/grpc/proposal/blob/master/L13-python-interceptors.md) | gRPC Python Interceptors | Python | Approved | Equivalent: `Interceptor` and `ClientInterceptor` |
+| [L15](https://github.com/grpc/proposal/blob/master/L15-php-interceptors.md) | PHP interceptors | PHP | Approved | Equivalent: `ClientInterceptor` |
 | [L17](https://github.com/grpc/proposal/blob/master/L17-cpp-sync-server-exceptions.md) | C++ synchronous server should catch exceptions from method handlers | C++ | Approved | N/A |
 | [L18](https://github.com/grpc/proposal/blob/master/L18-core-remove-grpc-alarm.md) | Delete grpc_alarm from gRPC core API | C-core | Approved | N/A |
 | [L21](https://github.com/grpc/proposal/blob/master/L21-core-gpr-review.md) | Privatize gpr_ headers that are not used by wrapped languages | C-core | Approved | N/A |
@@ -182,7 +182,7 @@ These change one implementation's API or build, so the C++/Go/Java/tonic columns
 | [L26](https://github.com/grpc/proposal/blob/master/L26-cpp-raw-codegen-api.md) | [C++] Add Raw API to C++ Server-Side Generated Code | C++ | Draft | N/A |
 | [L29](https://github.com/grpc/proposal/blob/master/L29-cpp-opencensus-filter.md) | C++ API Changes for OpenCensus Integration | C++ | In review | N/A |
 | [L30](https://github.com/grpc/proposal/blob/master/L30-cpp-control-max-threads-in-SyncServer.md) | C++: limit polling threads in the sync server | C++ | In review | N/A |
-| [L31](https://github.com/grpc/proposal/blob/master/L31-php-intercetor-api-change.md) | PHP interceptor API change | PHP | Approved | Equivalent: interceptors and `Layer` |
+| [L31](https://github.com/grpc/proposal/blob/master/L31-php-intercetor-api-change.md) | PHP interceptor API change | PHP | Approved | Equivalent: `ClientInterceptor` |
 | [L32](https://github.com/grpc/proposal/blob/master/L32-node-channel-API.md) | Node.js Channel API | Node.js | Draft | N/A |
 | [L33](https://github.com/grpc/proposal/blob/master/L33-node-checkServerIdentity-callback.md) | Exposing the checkServerIdentity callback in Node | Node.js | Draft | N/A |
 | [L34](https://github.com/grpc/proposal/blob/master/L34-cpp-opencensus-span-api.md) | OpenCensus C++ Span API changes | C++ | Draft | N/A |
@@ -198,11 +198,11 @@ These change one implementation's API or build, so the C++/Go/Java/tonic columns
 | [L46](https://github.com/grpc/proposal/blob/master/L46-python-compression-api.md) | Python compression API | Python | Draft | Equivalent: per-client and per-message compression |
 | [L48](https://github.com/grpc/proposal/blob/master/L48-node-metadata-options.md) | Node gRPC Metadata options | Node.js | Draft | N/A |
 | [L49](https://github.com/grpc/proposal/blob/master/L49-objc-flow-control.md) | gRPC Objective-C Flow Control | Objective-C | Approved | N/A |
-| [L50](https://github.com/grpc/proposal/blob/master/L50-objc-interceptor.md) | gRPC Objective-C Interceptor | Objective-C | Approved | Equivalent: interceptors and `Layer` |
+| [L50](https://github.com/grpc/proposal/blob/master/L50-objc-interceptor.md) | gRPC Objective-C Interceptor | Objective-C | Approved | Equivalent: `ClientInterceptor` |
 | [L51](https://github.com/grpc/proposal/blob/master/L51-java-rm-nano-proto.md) | Java: Drop support for Protobuf's Javanano | Java | Final | N/A |
 | [L52](https://github.com/grpc/proposal/blob/master/L52-core-static-method-host.md) | Static strings for `method` and `host` for the input to `grpc_channel_register_call()` | C-core | Approved | N/A |
 | [L54](https://github.com/grpc/proposal/blob/master/L54-python-server-wait.md) | gRPC Python Server Wait API | Python | Approved | N/A |
-| [L55](https://github.com/grpc/proposal/blob/master/L55-objc-global-interceptor.md) | Objective-C global interceptor | Objective-C | Approved | Equivalent: interceptors and `Layer` |
+| [L55](https://github.com/grpc/proposal/blob/master/L55-objc-global-interceptor.md) | Objective-C global interceptor | Objective-C | Approved | Equivalent: `ClientInterceptor` |
 | [L56](https://github.com/grpc/proposal/blob/master/L56-objc-bazel-support.md) | gRPC Objective-C Bazel Build Support | Objective-C | Approved | N/A |
 | [L57](https://github.com/grpc/proposal/blob/master/L57-csharp-new-major-version.md) | gRPC C# 2.x Release | C#/.NET | Approved | N/A |
 | [L58](https://github.com/grpc/proposal/blob/master/L58-python-async-api.md) | Async API for gRPC Python | Python | Approved | N/A |
@@ -248,7 +248,7 @@ These change one implementation's API or build, so the C++/Go/Java/tonic columns
 | [L109](https://github.com/grpc/proposal/blob/master/L109-node-server-unbind.md) | Node: Server API to unbind ports | Node.js | In review | Equivalent: graceful shutdown (`serve_with_shutdown`) |
 | [L110](https://github.com/grpc/proposal/blob/master/L110-csharp-nullable-reference-types.md) | Handling of null reference types in C# code generation | C#/.NET | Draft | N/A |
 | [L111](https://github.com/grpc/proposal/blob/master/L111-node-server-drain.md) | Node: Server API to drain connections on a port | Node.js | In review | Equivalent: graceful shutdown (`serve_with_shutdown`) |
-| [L112](https://github.com/grpc/proposal/blob/master/L112-node-server-interceptors.md) | Node Server Interceptors | Node.js | In review | Equivalent: interceptors and `Layer` |
+| [L112](https://github.com/grpc/proposal/blob/master/L112-node-server-interceptors.md) | Node Server Interceptors | Node.js | In review | Equivalent: `Interceptor` |
 | [L113](https://github.com/grpc/proposal/blob/master/L113-core-remove-num-external-connectivity-watchers.md) | C-core: Remove `grpc_channel_num_external_connectivity_watchers()` | C-core | Implemented | N/A |
 | [L114](https://github.com/grpc/proposal/blob/master/L114-node-server-connection-injection.md) | Node Server Connection Injection | Node.js | In review | Equivalent: `Listener::from_incoming` |
 | [L115](https://github.com/grpc/proposal/blob/master/L115-core-refactor-generic-service-stub.md) | C-Core Refactor generic service and generic stub | C-core | Draft | N/A |

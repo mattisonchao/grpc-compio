@@ -35,6 +35,33 @@ fn router_interceptors_wrap_the_fallback_and_a_services_own_wraps_it_alone() {
     });
 }
 
+/// A call to a method its service doesn't know goes through the
+/// interceptors to the service; one to a service the server doesn't know is
+/// answered before them.
+#[test]
+fn an_unknown_method_reaches_the_interceptors_and_an_unknown_service_does_not() {
+    rt::test(|| async {
+        let log = Log::default();
+        let router = Server::builder()
+            .interceptor(Mark("all", log.clone()))
+            .add_service(Svc(log.clone()));
+        let server = serve(router).await;
+        let c = client(server.addr);
+        for (path, passed) in [
+            ("/test.Svc/Nope", &["all>", "handler", "all<"][..]),
+            ("/other.Svc/M", &[]),
+        ] {
+            let err = c
+                .unary(Request::new(msg("hi")), path, Codec::default())
+                .await
+                .unwrap_err();
+            assert_eq!(err.code(), Code::Unimplemented, "{path}: {err:?}");
+            assert_eq!(log.take(), passed, "{path}");
+        }
+        server.shutdown().await;
+    });
+}
+
 /// A response message sent uncompressed by its write options still passes
 /// the hooks as plain bytes, and goes out with the compressed flag off; a
 /// message sent as the last ends the call once.

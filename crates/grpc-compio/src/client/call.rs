@@ -155,7 +155,7 @@ struct Call {
     /// What sees the call's events: its observers, and the slot-aware
     /// channel's hint reader.
     taps: Vec<Box<dyn Tap>>,
-    /// The hooks interceptors attached to the call.
+    /// The hooks that interceptors attached to the call.
     call_hooks: Hooks,
     cancel: Option<CancellationHandle>,
     /// Its attempts, until it commits to one.

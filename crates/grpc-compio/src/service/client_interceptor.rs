@@ -17,13 +17,14 @@ use crate::{Request, Status};
 /// [`CallHook`](super::CallHook) to the stream to see and change its
 /// messages, response headers and final status.
 ///
-/// Add one with [`Channel::interceptor`](crate::client::Channel::interceptor)
-/// or
-/// [`SlotAwareChannel::interceptor`](crate::client::SlotAwareChannel::interceptor).
-/// The first interceptor added is the outermost: it sees the call first.
-/// Interceptors run before the channel's call credentials and its config
-/// selector, and above the choice of connection and transport (HTTP/2 or
-/// HTTP/3).
+/// Add one to a channel with
+/// [`Channel::interceptor`](crate::client::Channel::interceptor) (a
+/// [`SlotAwareChannel`](crate::client::SlotAwareChannel) has it too), or to one
+/// client with [`InterceptedService`](super::InterceptedService) (a generated
+/// client's `with_interceptor`). The first interceptor added is the outermost:
+/// it sees the call first. Interceptors run before the channel's call
+/// credentials and its config selector, and above the choice of connection and
+/// transport (HTTP/2 or HTTP/3).
 ///
 /// The interceptor's future ends when the call is open (`next` gives its
 /// stream), before any response; what comes after, it follows with a hook. So
@@ -70,7 +71,9 @@ use crate::{Request, Status};
 /// An async closure or function over the call's path and its
 /// [`&mut Request<()>`](Request), which holds its metadata and options, is an
 /// interceptor too. `Ok` opens the call with what the closure changed; `Err`
-/// fails it with that status, without sending it.
+/// fails it with that status, without sending it. This is what a client
+/// interceptor of tonic's does, which returns the request it changed: here the
+/// closure changes it in place, gets the method too, and may wait.
 ///
 /// ```
 /// use grpc_compio::Request;
@@ -88,6 +91,7 @@ use crate::{Request, Status};
 ///         Ok(())
 ///     });
 /// ```
+#[doc(alias = "ClientLayer")]
 pub trait ClientInterceptor: 'static {
     /// Opens the call to `path` with the metadata and options of `request`:
     /// go on with [`next.run`](ClientNext::run), or return an error without

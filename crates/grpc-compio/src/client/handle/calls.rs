@@ -18,12 +18,27 @@ pub(super) fn check_method_path(path: &str) -> Result<(), Status> {
 
 impl Channel {
     /// This channel, with every call going through `interceptor`, after the
-    /// interceptors added before it: the first added is the outermost. See
-    /// [`ClientInterceptor`].
+    /// interceptors added before it: the first added is the outermost.
     ///
     /// The channel it gives shares this one's connections, credentials and
     /// balancing; calls made on this one don't go through `interceptor`. It is
     /// still a `Channel`, so a generated client's type doesn't change.
+    ///
+    /// To add metadata, or to fail calls before they are sent, an async closure
+    /// will do. To follow a call to its end, or to open it again, implement
+    /// [`ClientInterceptor`].
+    ///
+    /// ```
+    /// use grpc_compio::Request;
+    /// use grpc_compio::client::Endpoint;
+    ///
+    /// let channel = Endpoint::from_static("http://[::1]:50051")
+    ///     .connect_lazy()
+    ///     .interceptor(async |_: &str, request: &mut Request<()>| {
+    ///         request.metadata_mut().insert("x-client", "billing".parse().unwrap());
+    ///         Ok(())
+    ///     });
+    /// ```
     ///
     /// ```
     /// use std::time::Instant;

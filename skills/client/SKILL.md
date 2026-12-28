@@ -24,7 +24,8 @@ let (a, b) = futures_util::join!(
 
 - `GreeterClient::connect("http://...")` dials now and fails if it can't; `Endpoint::connect_lazy()` (or `Channel::from_endpoint`) dials on the first call.
 - `Channel` is cheap to clone (an `Rc`) and `!Send`: it belongs to the slot that made it. Make one per slot.
-- Generated clients also have `with_interceptor`, `send_compressed`, `accept_compressed`, `max_decoding_message_size` (default 4 MiB) and `max_encoding_message_size` (default no limit).
+- Generated clients also have `send_compressed`, `accept_compressed`, `max_decoding_message_size` (default 4 MiB) and `max_encoding_message_size` (default no limit).
+- `channel.interceptor(i)` runs your code around every call of the channel, and the generated `GreeterClient::with_interceptor(channel, i)` around one client's: an async closure over the call's path and its `&mut Request<()>`, or a `ClientInterceptor` ([interceptors-and-observers](../interceptors-and-observers/SKILL.md#interceptors)).
 - `channel.ready().await` connects now; `is_connected()` says whether a connection is up; `close()` closes every connection (their calls fail `Cancelled`) and the next call dials again.
 
 ## Endpoint options

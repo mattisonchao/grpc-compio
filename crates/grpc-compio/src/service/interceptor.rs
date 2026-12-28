@@ -25,7 +25,7 @@ use crate::server::{Call, DynService};
 /// [call filters](crate::server::__internal::CallFilter), its
 /// [`Authenticate`](crate::server::Authenticate) check, its observer's start
 /// and its authorization policies, and before the service. Calls refused before
-/// that (by a call filter, the check, the policies, or for an unknown method)
+/// that (by a call filter, the check, the policies, or for an unknown service)
 /// don't reach it, nor do calls the server sheds for overload; an observer sees
 /// those. A call waiting behind a connection's concurrency limit reaches it
 /// once it runs.
@@ -69,7 +69,9 @@ use crate::server::{Call, DynService};
 ///
 /// An async closure or function over [`&mut Call`](Call) is an interceptor too.
 /// `Ok` lets the call on, with what the closure changed in it; `Err` ends it
-/// with that status, and nothing after the interceptor runs.
+/// with that status, and nothing after the interceptor runs. This is what an
+/// interceptor of tonic's does, a closure over a `Request<()>` that it returns:
+/// here it changes the call in place, sees its method too, and may wait.
 ///
 /// ```
 /// use grpc_compio::Status;
@@ -96,6 +98,7 @@ use crate::server::{Call, DynService};
 ///
 /// [`CallHook`]: super::CallHook
 /// [`CallHook::on_end`]: super::CallHook::on_end
+#[doc(alias = "Layer")]
 pub trait Interceptor: 'static {
     /// Serves `call`: go on with [`next.run(call)`](Next::run), or return a
     /// status without it. What it returns is the status the call ends with.

@@ -307,27 +307,24 @@ impl Server {
     }
 
     /// Has every call the server serves go through `interceptor`, after the
-    /// interceptors added before it: the first added is the outermost.
-    /// Interceptors of the router (see [`Router::interceptor`]) come after
-    /// these. See [`Interceptor`](crate::service::Interceptor).
+    /// interceptors added before it: the first added is the outermost. Those of
+    /// the router ([`Router::interceptor`]) and of one service
+    /// ([`InterceptedService`](crate::service::InterceptedService)) come after
+    /// these.
+    ///
+    /// A check is an async closure, as here. To run code after the handler too,
+    /// implement [`Interceptor`](crate::service::Interceptor).
     ///
     /// ```
-    /// use grpc_compio::server::Call;
-    /// use grpc_compio::service::{Interceptor, Next};
     /// use grpc_compio::Status;
+    /// use grpc_compio::server::{Call, Server};
     ///
-    /// struct RequireToken;
-    ///
-    /// impl Interceptor for RequireToken {
-    ///     async fn call(&self, call: Call, next: Next<'_>) -> Status {
-    ///         match call.headers().get("authorization") {
-    ///             Some(_) => next.run(call).await,
-    ///             None => Status::unauthenticated("no token"),
-    ///         }
+    /// let server = Server::builder().interceptor(async |call: &mut Call| {
+    ///     match call.headers().get("authorization") {
+    ///         Some(_) => Ok(()),
+    ///         None => Err(Status::unauthenticated("no token")),
     ///     }
-    /// }
-    ///
-    /// let server = grpc_compio::server::Server::builder().interceptor(RequireToken);
+    /// });
     /// ```
     pub fn interceptor(mut self, interceptor: impl Interceptor) -> Self {
         self.interceptors.push(interceptor);
