@@ -1,6 +1,10 @@
 //! Async closures and functions as interceptors: plain checks that see the
 //! whole call, change it, wait, and let it on or end it.
 
+use std::pin::pin;
+
+use futures_util::future::{Either, select};
+
 use super::*;
 
 /// The user a check found, as an extension.
@@ -118,37 +122,48 @@ impl Drop for Dropped {
     }
 }
 
+/// `server` with a check that waits for an hour, and notes in `log` that it
+/// runs and that it was dropped.
+fn waiting(server: Server, log: &Log) -> grpc_compio::server::Router {
+    let waiting = log.clone();
+    let mut server = server.interceptor(async move |_: &mut Call| {
+        waiting.borrow_mut().push("waits".into());
+        let _dropped = Dropped(waiting.clone());
+        rt::sleep(Duration::from_secs(3600)).await;
+        Ok(())
+    });
+    server.add_service(Svc(log.clone()))
+}
+
 /// A check waits no longer than its call: the deadline and the client's
 /// reset drop it, and the handler never runs.
 #[test]
 fn a_closure_waits_no_longer_than_its_call() {
     rt::test(|| async {
+        // The server's own deadline starts as it takes the call, so the
+        // check runs by then, however slow the machine is.
         let log = Log::default();
-        let waiting = log.clone();
-        let router = Server::builder()
-            .interceptor(async move |_: &mut Call| {
-                waiting.borrow_mut().push("waits".into());
-                let _dropped = Dropped(waiting.clone());
-                rt::sleep(Duration::from_secs(3600)).await;
-                Ok(())
-            })
-            .add_service(Svc(log.clone()));
-        let server = serve(router).await;
+        let capped = Server::builder().timeout(Duration::from_millis(50));
+        let server = serve(waiting(capped, &log)).await;
         let c = client(server.addr);
-        let mut req = Request::new(msg("hi"));
-        req.set_timeout(Duration::from_millis(50));
-        let err = c
-            .unary(req, "/test.Svc/Echo", Codec::default())
-            .await
-            .unwrap_err();
-        assert_eq!(err.code(), Code::DeadlineExceeded);
+        let call = c.unary(Request::new(msg("hi")), "/test.Svc/Echo", Codec::default());
+        assert_eq!(call.await.unwrap_err().code(), Code::DeadlineExceeded);
         until(&log, 2).await;
         assert_eq!(*log.borrow(), ["waits", "dropped"]);
+        server.shutdown().await;
 
+        // The client drops its call once the check runs.
+        let log = Log::default();
+        let server = serve(waiting(Server::builder(), &log)).await;
+        let c = client(server.addr);
         let call = c.unary(Request::new(msg("hi")), "/test.Svc/Echo", Codec::default());
-        assert!(rt::timeout(Duration::from_millis(50), call).await.is_err());
-        until(&log, 4).await;
-        assert_eq!(*log.borrow(), ["waits", "dropped", "waits", "dropped"]);
+        let runs = until(&log, 1);
+        assert!(matches!(
+            select(pin!(call), pin!(runs)).await,
+            Either::Right(_)
+        ));
+        until(&log, 2).await;
+        assert_eq!(*log.borrow(), ["waits", "dropped"]);
         server.shutdown().await;
     });
 }
