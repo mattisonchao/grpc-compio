@@ -37,7 +37,9 @@ impl Server {
     /// On slots, a port another socket already listens on fails the start
     /// with [`Error::Bind`](crate::transport::Error::Bind) (`AddrInUse`),
     /// even one that set `SO_REUSEPORT` and would let the slots in; so does
-    /// a UDP port held for HTTP/3.
+    /// a UDP port held for HTTP/3. The start first gives the port a second
+    /// to come free, as it does a moment after the process that held it
+    /// was killed.
     ///
     /// A server on slots with a [`bridge`](Self::bridge) may do without: it
     /// then takes only the calls that cross to it.

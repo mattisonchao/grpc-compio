@@ -1,9 +1,52 @@
 //! What every TCP listening socket of a server gets, whether a
 //! [`Listener`](super::listener::Listener) or the slots bind it: both IP
 //! versions on an IPv6 address, and the system's largest accept queue. Go's
-//! `net.Listen` and gRPC C++ set both the same way.
+//! `net.Listen` and gRPC C++ set both the same way. And how long a server's
+//! start waits for a port it asked for that is still held.
 
+use std::future::Future;
+use std::io;
 use std::net::SocketAddr;
+use std::time::Duration;
+
+use crate::rt;
+
+/// How long a server's start waits for a port it asked for to come free
+/// before it fails. A process killed a moment ago can still hold its
+/// listening sockets: with io_uring, the kernel tears a dead process's ring
+/// down asynchronously, after the process is gone, and the sockets the
+/// ring holds (an accept in flight) close only then. Measured on Linux
+/// 6.18, a start right after the old process was reaped found the port free
+/// again some 10-15 ms later at the median, 113 ms at most (#278). A
+/// server started again at once, by a supervisor after a crash, waits that
+/// out; a port that is really held fails the start this much later.
+pub(crate) const HELD_PORT_WAIT: Duration = Duration::from_secs(1);
+
+/// How often a held port is tried again meanwhile.
+const HELD_PORT_RETRY: Duration = Duration::from_millis(10);
+
+/// Runs `attempt` (a bind, or a probe of the port) again every few
+/// milliseconds while it fails with `AddrInUse`, until `limit` has passed;
+/// then that error is the result. It sleeps on the runtime
+/// ([`rt::sleep`]), so the thread runs other tasks meanwhile, and on
+/// compio-sim the simulated clock drives it.
+pub(crate) async fn while_held<T, F>(
+    limit: Duration,
+    mut attempt: impl FnMut() -> F,
+) -> io::Result<T>
+where
+    F: Future<Output = io::Result<T>>,
+{
+    let deadline = rt::now() + limit;
+    loop {
+        match attempt().await {
+            Err(error) if error.kind() == io::ErrorKind::AddrInUse && rt::now() < deadline => {
+                rt::sleep(HELD_PORT_RETRY).await;
+            }
+            done => return done,
+        }
+    }
+}
 
 /// `SOMAXCONN`: the backlog where the system's maximum can't be read.
 #[cfg(unix)]

@@ -285,7 +285,9 @@ impl Set {
             Ok::<bool, Error>(phases.all(|p| matches!(p, Phase::Made(_))))
         })?;
         if binds {
-            // Not under the lock: it makes system calls.
+            // Not under the lock: it makes system calls, and waits on the
+            // slot's runtime for a held port.
+            bind::wait_unheld(&shapes).await?;
             let bound = bind::bind_all(&shapes, self.names.len())?;
             self.change(|state| {
                 state.addrs = bound.addrs;

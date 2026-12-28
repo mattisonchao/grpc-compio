@@ -221,3 +221,71 @@ fn a_udp_port_another_group_holds_is_held() {
     drop(other);
     check_unheld(addr, false, true).unwrap();
 }
+
+/// Closes `holder` from another thread after `after`, as the kernel closes
+/// a killed process's sockets a moment after its death.
+fn close_later<T: Send + 'static>(holder: T, after: Duration) -> std::thread::JoinHandle<()> {
+    std::thread::spawn(move || {
+        std::thread::sleep(after);
+        drop(holder);
+    })
+}
+
+/// A port held for a moment longer, by another group's listener or UDP
+/// sockets: the start waits for it.
+#[cfg(unix)]
+#[test]
+fn a_port_that_comes_free_soon_is_waited_for() {
+    crate::rt::test(|| async {
+        let other = reuse_port_socket(ANY.parse().unwrap()).unwrap();
+        let addr = other.local_addr().unwrap();
+        check_unheld(addr, true, false).unwrap_err();
+        let closer = close_later(other, Duration::from_millis(100));
+        wait_unheld(addr, true, false, Duration::from_secs(5))
+            .await
+            .expect("the port comes free");
+        closer.join().unwrap();
+
+        #[cfg(feature = "http3")]
+        {
+            let other = crate::transport::http3::reuseport::bind(ANY.parse().unwrap(), 1).unwrap();
+            let addr = other[0].local_addr().unwrap();
+            check_unheld(addr, false, true).unwrap_err();
+            let closer = close_later(other, Duration::from_millis(100));
+            wait_unheld(addr, false, true, Duration::from_secs(5))
+                .await
+                .expect("the UDP port comes free");
+            closer.join().unwrap();
+        }
+    });
+}
+
+/// A port held for longer than the wait fails the start once it is over.
+#[cfg(unix)]
+#[test]
+fn a_port_held_past_the_wait_fails() {
+    crate::rt::test(|| async {
+        let other = reuse_port_socket(ANY.parse().unwrap()).unwrap();
+        let addr = other.local_addr().unwrap();
+        let start = crate::rt::now();
+        let error = wait_unheld(addr, true, false, Duration::from_millis(50))
+            .await
+            .unwrap_err();
+        assert!(
+            crate::rt::now() - start >= Duration::from_millis(50),
+            "it waited"
+        );
+        assert_eq!(error.kind(), io::ErrorKind::AddrInUse);
+        assert!(error.to_string().contains("TCP port"), "{error}");
+        // Not one that is free, or an error that waiting won't clear.
+        drop(other);
+        wait_unheld(addr, true, false, Duration::ZERO)
+            .await
+            .unwrap();
+        let elsewhere = "192.0.2.1:4000".parse().unwrap();
+        let error = wait_unheld(elsewhere, true, false, Duration::from_secs(5))
+            .await
+            .unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::AddrNotAvailable, "{error}");
+    });
+}
