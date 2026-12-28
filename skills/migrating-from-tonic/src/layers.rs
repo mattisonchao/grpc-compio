@@ -6,8 +6,8 @@
 //! | `Server::builder().layer(ServiceBuilder::new().layer(..))` | `Server::builder().layer(l)`, once per layer, in order |
 //! | a `tower::Layer` + `tower::Service` pair, `poll_ready`, boxed `Send` futures | one `Layer` trait: `async fn call(&self, call, next) -> Status` |
 //! | wrapping the response body to see the end of a stream | `call.hook(h)`: `CallHook::on_end` runs once, however the call ends |
-//! | `tonic::service::interceptor(f)` / `InterceptorLayer` | the same names: a layer, or `XServer::with_interceptor` |
-//! | `XClient::with_interceptor(channel, f)` | the same; or `channel.layer(InterceptorLayer::new(f))` for every client of the channel |
+//! | `tonic::service::interceptor(f)`, `InterceptorLayer::new(f)` | nothing to wrap: `Server::builder().layer(f)`, with an async `f` |
+//! | `XServer::with_interceptor(svc, f)`, `XClient::with_interceptor(channel, f)` | the same, with an async `f`; or `channel.layer(f)` for every client of the channel |
 //! | `ServiceBuilder` over a `Channel` | `channel.layer(l)` with a `ClientLayer` |
 //!
 //! See the [interceptors-and-observers skill] for every hook.
@@ -20,7 +20,7 @@ use std::rc::Rc;
 use grpc_compio::client::Endpoint;
 use grpc_compio::metadata::MetadataValue;
 use grpc_compio::server::{Call, Server};
-use grpc_compio::service::{CallHook, InterceptorLayer, Layer, Next};
+use grpc_compio::service::{CallHook, Layer, Next};
 use grpc_compio::{Code, Request, Status};
 
 use crate::echo::EchoService;
@@ -93,13 +93,16 @@ pub async fn run() -> crate::Result {
     with_server(router, |addr| async move {
         let channel = Endpoint::from_shared(format!("http://{addr}"))?.connect_lazy();
 
-        // A tonic-style closure interceptor, `Fn` rather than `FnMut`, on one
-        // client.
+        // On one client: a closure, async and `Fn` rather than `FnMut`, that
+        // gets the call's path and changes its request in place.
         let token = MetadataValue::from_static("Bearer secret");
-        let client = EchoClient::with_interceptor(channel.clone(), move |mut req: Request<()>| {
-            req.metadata_mut().insert("authorization", token.clone());
-            Ok(req)
-        });
+        let client = EchoClient::with_interceptor(
+            channel.clone(),
+            async move |_: &str, req: &mut Request<()>| {
+                req.metadata_mut().insert("authorization", token.clone());
+                Ok(())
+            },
+        );
         let request = EchoRequest {
             message: "let me in".to_owned(),
         };
@@ -113,13 +116,12 @@ pub async fn run() -> crate::Result {
             .expect_err("no token");
         assert_eq!(refused.code(), Code::Unauthenticated);
 
-        // The interceptor as a layer of the channel: every client made from
-        // it sends the token.
-        let channel = channel.layer(InterceptorLayer::new(|mut req: Request<()>| {
+        // On the channel: every client made from it sends the token.
+        let channel = channel.layer(async |_: &str, req: &mut Request<()>| {
             req.metadata_mut()
                 .insert("authorization", MetadataValue::from_static("Bearer secret"));
-            Ok(req)
-        }));
+            Ok(())
+        });
         EchoClient::new(channel).unary_echo(request).await?;
         crate::Result::Ok(())
     })

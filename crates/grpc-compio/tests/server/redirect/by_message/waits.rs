@@ -2,7 +2,7 @@
 //! and what never starts it.
 
 use grpc_compio::authz::AuthorizationPolicy;
-use grpc_compio::server::IncomingCall;
+use grpc_compio::server::{IncomingCall, RequestHead};
 
 use super::*;
 
@@ -136,14 +136,12 @@ fn no_sums_policy(server: Server) -> Server {
 
 /// Refuses every `Sum` call in the server's check of who sends it.
 fn no_sums_check(server: Server) -> Server {
-    server.authenticate(grpc_compio::service::InterceptorLayer::new(
-        |req: Request<()>| -> Result<Request<()>, Status> {
-            match req.metadata().get("x-sum") {
-                Some(_) => Ok(req),
-                None => Err(Status::unauthenticated("no sums")),
-            }
-        },
-    ))
+    server.authenticate(async |request: &mut RequestHead<'_>| {
+        match request.headers().get("x-sum") {
+            Some(_) => Ok(()),
+            None => Err(Status::unauthenticated("no sums")),
+        }
+    })
 }
 
 #[test]

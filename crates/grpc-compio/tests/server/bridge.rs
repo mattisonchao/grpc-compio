@@ -14,7 +14,7 @@ use grpc_compio::server::{
     Call, Cpus, Router, Server, ServerBridge, Service, Slot, Slots, SlotsHandle,
 };
 use grpc_compio::service::InterceptedService;
-use grpc_compio::{Code, Request, Status, rt};
+use grpc_compio::{Code, Status, rt};
 
 use super::slot_lanes::{h2_on, steer};
 use super::slots::{any, expect_config};
@@ -90,10 +90,10 @@ impl Ends {
             // Records each call's addresses, as an authorization check reads
             // them.
             let seen = seen.clone();
-            let record = move |req: Request<()>| {
-                let addrs = (req.local_addr(), req.remote_addr());
+            let record = async move |call: &mut Call| {
+                let addrs = (call.local_addr(), call.remote_addr());
                 seen.lock().unwrap().push(addrs);
-                Ok(req)
+                Ok(())
             };
             let control = Labeled("0/control".to_owned());
             server

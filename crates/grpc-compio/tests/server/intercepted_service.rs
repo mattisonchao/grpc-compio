@@ -1,5 +1,6 @@
-//! Interceptors on the server and the client: rejecting calls, adding metadata
-//! and extensions, and async work.
+//! One service behind a layer (`InterceptedService`, a generated server's
+//! `with_interceptor`): rejecting calls, adding metadata and extensions, and
+//! async work.
 
 use crate::common;
 
@@ -15,7 +16,7 @@ use grpc_compio::metadata::MetadataValue;
 use grpc_compio::rt;
 use grpc_compio::server::Server;
 use grpc_compio::server::{Call, Grpc, NamedService, Service};
-use grpc_compio::service::{InterceptedService, Interceptor};
+use grpc_compio::service::{InterceptedService, Layer, Next};
 use grpc_compio::{Code, Request, Response, Status};
 
 #[derive(Clone, PartialEq, prost::Message)]
@@ -30,7 +31,7 @@ fn num(value: i64) -> Num {
 
 type Codec = ProstCodec<Num, Num>;
 
-/// The user an interceptor found, as an extension.
+/// The user a layer found, as an extension.
 #[derive(Clone)]
 struct User(&'static str);
 
@@ -71,10 +72,7 @@ fn client(addr: SocketAddr) -> Client<Channel> {
     Client::new(endpoint.connect_lazy())
 }
 
-async fn echo<T: grpc_compio::client::GrpcService>(
-    c: &Client<T>,
-    req: Request<Num>,
-) -> Result<Response<Num>, Status> {
+async fn echo(c: &Client<Channel>, req: Request<Num>) -> Result<Response<Num>, Status> {
     c.unary(req, "/test.Echo/Say", Codec::default()).await
 }
 
@@ -85,15 +83,14 @@ fn with_token(token: &'static str) -> Request<Num> {
     req
 }
 
-/// A tonic-style closure: checks the token, and names the user in the
-/// metadata and the extensions.
-fn auth(mut req: Request<()>) -> Result<Request<()>, Status> {
-    match req.metadata().get("authorization") {
-        Some(t) if t == "Bearer alice" => {
-            req.metadata_mut()
-                .insert("x-user", MetadataValue::from_static("alice"));
-            req.extensions_mut().insert(User("alice"));
-            Ok(req)
+/// Checks the token, and names the user in the metadata and the extensions.
+async fn auth(call: &mut Call) -> Result<(), Status> {
+    match call.headers().get("authorization") {
+        Some(token) if token == "Bearer alice" => {
+            call.headers_mut()
+                .insert("x-user", "alice".parse().unwrap());
+            call.extensions_mut().insert(User("alice"));
+            Ok(())
         }
         _ => Err(Status::unauthenticated("bad token")),
     }
@@ -137,23 +134,22 @@ fn server_interceptor_metadata_and_extensions_reach_the_handler() {
     });
 }
 
-/// An async interceptor: waits, as a token lookup would, and counts its
-/// calls.
+/// Waits, as a token lookup would, and counts its calls.
 #[derive(Default)]
 struct SlowCheck {
     calls: Cell<usize>,
 }
 
-impl Interceptor for SlowCheck {
-    async fn call(&self, mut req: Request<()>) -> Result<Request<()>, Status> {
+impl Layer for SlowCheck {
+    async fn call(&self, mut call: Call, next: Next<'_>) -> Status {
         self.calls.set(self.calls.get() + 1);
         rt::sleep(Duration::from_millis(50)).await;
-        if req.metadata().get("authorization").is_none() {
-            return Err(Status::permission_denied("no token"));
+        if call.headers().get("authorization").is_none() {
+            return Status::permission_denied("no token");
         }
-        req.metadata_mut()
-            .insert("x-user", MetadataValue::from_static("checked"));
-        Ok(req)
+        call.headers_mut()
+            .insert("x-user", "checked".parse().unwrap());
+        next.run(call).await
     }
 }
 
@@ -180,15 +176,12 @@ fn async_server_interceptor_waits() {
 #[test]
 fn server_interceptor_is_cut_short_by_the_deadline() {
     rt::test(|| async {
-        struct Stuck;
-        impl Interceptor for Stuck {
-            async fn call(&self, req: Request<()>) -> Result<Request<()>, Status> {
-                rt::sleep(Duration::from_secs(3600)).await;
-                Ok(req)
-            }
-        }
+        let stuck = async |_: &mut Call| {
+            rt::sleep(Duration::from_secs(3600)).await;
+            Ok(())
+        };
         let server = start(
-            InterceptedService::new(Echo::default(), Stuck),
+            InterceptedService::new(Echo::default(), stuck),
             Server::builder().timeout(Duration::from_millis(50)),
         )
         .await;
@@ -196,81 +189,6 @@ fn server_interceptor_is_cut_short_by_the_deadline() {
         let err = echo(&c, Request::new(num(1))).await.unwrap_err();
         assert_eq!(err.code(), Code::DeadlineExceeded);
         c.inner().close();
-        server.shutdown().await;
-    });
-}
-
-#[test]
-fn client_interceptor_adds_metadata() {
-    rt::test(|| async {
-        let server = start(
-            InterceptedService::new(Echo::default(), auth),
-            Server::builder(),
-        )
-        .await;
-        let channel = Endpoint::from_shared(format!("http://{}", server.addr))
-            .unwrap()
-            .connect_lazy();
-        let sent = Rc::new(Cell::new(0));
-        let counter = sent.clone();
-        let c = Client::new(InterceptedService::new(
-            channel,
-            move |mut req: Request<()>| {
-                counter.set(counter.get() + 1);
-                req.metadata_mut()
-                    .insert("authorization", MetadataValue::from_static("Bearer alice"));
-                Ok(req)
-            },
-        ));
-        let resp = echo(&c, Request::new(num(3))).await.unwrap();
-        assert_eq!(resp.metadata().get("x-user").unwrap(), "alice");
-        assert_eq!(resp.into_inner().value, 3);
-        // Clones share the interceptor.
-        let c2 = c.clone();
-        echo(&c2, Request::new(num(4))).await.unwrap();
-        assert_eq!(sent.get(), 2);
-        c.inner().inner().close();
-        server.shutdown().await;
-    });
-}
-
-#[test]
-fn client_interceptor_rejects_locally() {
-    rt::test(|| async {
-        let svc = Echo::default();
-        let handled = svc.handled.clone();
-        let server = start(svc, Server::builder()).await;
-        let channel = Endpoint::from_shared(format!("http://{}", server.addr))
-            .unwrap()
-            .connect_lazy();
-        let c = Client::new(InterceptedService::new(channel.clone(), |_req| {
-            Err(Status::failed_precondition("not logged in"))
-        }));
-        let err = echo(&c, Request::new(num(1))).await.unwrap_err();
-        assert_eq!(err.code(), Code::FailedPrecondition);
-        assert_eq!(err.message(), "not logged in");
-        assert_eq!(handled.get(), 0);
-        assert!(!channel.is_connected(), "nothing was sent");
-        server.shutdown().await;
-    });
-}
-
-#[test]
-fn async_client_interceptor_waits() {
-    rt::test(|| async {
-        let server = start(Echo::default(), Server::builder()).await;
-        let channel = Endpoint::from_shared(format!("http://{}", server.addr))
-            .unwrap()
-            .connect_lazy();
-        let c = Client::new(InterceptedService::new(channel, SlowCheck::default()));
-        let begin = rt::now();
-        let resp = echo(&c, with_token("anything")).await.unwrap();
-        assert!(rt::now() - begin >= Duration::from_millis(50));
-        assert_eq!(resp.metadata().get("x-user").unwrap(), "checked");
-        assert_eq!(c.inner().interceptor().calls.get(), 1);
-        let err = echo(&c, Request::new(num(1))).await.unwrap_err();
-        assert_eq!(err.code(), Code::PermissionDenied);
-        c.inner().inner().close();
         server.shutdown().await;
     });
 }

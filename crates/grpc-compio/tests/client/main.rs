@@ -43,6 +43,7 @@ mod error_paths;
 mod health_check;
 mod health_no_service_log;
 mod idle;
+mod intercepted_service;
 mod keepalive;
 mod keepalive_pings;
 mod layers;

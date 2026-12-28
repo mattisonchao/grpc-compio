@@ -430,7 +430,7 @@ fn client_reset_ends_with_cancelled() {
 #[test]
 fn interceptor_rejection_is_observed() {
     rt::test(|| async {
-        let deny = |_req: Request<()>| Err(Status::unauthenticated("no"));
+        let deny = async |_: &mut Call| Err(Status::unauthenticated("no"));
         let (server, rec) = observed(InterceptedService::new(Svc, deny), Server::builder()).await;
         let c = client(server.addr);
         let err = c

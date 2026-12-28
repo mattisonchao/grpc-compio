@@ -194,9 +194,9 @@ impl Server {
     /// same bridge:
     ///
     /// ```
+    /// use grpc_compio::Status;
     /// use grpc_compio::routing::{Route, RouteRequest};
-    /// use grpc_compio::server::{Server, ServerBridge, Slot, Slots};
-    /// use grpc_compio::{Request, Status};
+    /// use grpc_compio::server::{Call, Server, ServerBridge, Slot, Slots};
     ///
     /// # fn slots<S>(data_addr: std::net::SocketAddr, control_addr: std::net::SocketAddr, data: fn() -> S, admin: fn() -> S)
     /// # where S: grpc_compio::server::Service + grpc_compio::server::NamedService {
@@ -228,15 +228,16 @@ impl Server {
     /// /// address is the data port.
     /// const CONTROL_PORT: u16 = 7001;
     ///
-    /// fn control_port_only(request: Request<()>) -> Result<Request<()>, Status> {
-    ///     match request.local_addr() {
-    ///         Some(addr) if addr.port() == CONTROL_PORT => Ok(request),
+    /// async fn control_port_only(call: &mut Call) -> Result<(), Status> {
+    ///     match call.local_addr() {
+    ///         Some(addr) if addr.port() == CONTROL_PORT => Ok(()),
     ///         _ => Err(Status::permission_denied("call the control port")),
     ///     }
     /// }
     /// // Wrap the services only the control port serves:
     /// // `InterceptedService::new(admin_service, control_port_only)`.
-    /// # let _ = control_port_only;
+    /// # fn is_a_check(_: impl grpc_compio::service::Layer) {}
+    /// # is_a_check(control_port_only);
     /// ```
     ///
     /// - A bridge has exactly two ends, each one server on every slot of its

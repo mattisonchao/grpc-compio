@@ -1,9 +1,9 @@
-//! Router and service layers, an interceptor as a layer, write options, and shed calls.
+//! Router and service layers, write options, and shed calls.
 
 use super::*;
 
 #[test]
-fn router_layers_wrap_the_fallback_and_layered_wraps_one_service() {
+fn router_layers_wrap_the_fallback_and_a_services_own_wraps_it_alone() {
     struct Fallback;
     impl Service for Fallback {
         fn call<'a>(&'a self, call: Call) -> impl Future<Output = Status> + 'a {
@@ -13,7 +13,10 @@ fn router_layers_wrap_the_fallback_and_layered_wraps_one_service() {
     rt::test(|| async {
         let log = Log::default();
         let router = Server::builder()
-            .add_service(Layered::new(Svc(log.clone()), Mark("svc", log.clone())))
+            .add_service(InterceptedService::new(
+                Svc(log.clone()),
+                Mark("svc", log.clone()),
+            ))
             .fallback(Fallback)
             .layer(Mark("all", log.clone()));
         let server = serve(router).await;
@@ -28,47 +31,6 @@ fn router_layers_wrap_the_fallback_and_layered_wraps_one_service() {
             *log.borrow(),
             ["all>", "svc>", "handler", "svc<", "all<", "all>", "all<"]
         );
-        server.shutdown().await;
-    });
-}
-
-/// An interceptor as a server layer checks every call of the router.
-#[test]
-fn an_interceptor_as_a_layer_checks_every_service() {
-    fn check(request: Request<()>) -> Result<Request<()>, Status> {
-        match request.metadata().get("authorization") {
-            Some(_) => Ok(request),
-            None => Err(Status::unauthenticated("no token")),
-        }
-    }
-    struct Other;
-    impl NamedService for Other {
-        const NAME: &'static str = "test.Other";
-    }
-    impl Service for Other {
-        fn call<'a>(&'a self, _call: Call) -> impl Future<Output = Status> + 'a {
-            std::future::ready(Status::ok(""))
-        }
-    }
-    rt::test(|| async {
-        let router = Server::builder()
-            .layer(grpc_compio::service::InterceptorLayer::new(check))
-            .add_service(Svc(Log::default()))
-            .add_service(Other);
-        let server = serve(router).await;
-        let c = client(server.addr);
-        for path in ["/test.Svc/Echo", "/test.Other/M"] {
-            let err = c
-                .unary(Request::new(msg("hi")), path, Codec::default())
-                .await
-                .unwrap_err();
-            assert_eq!(err.code(), Code::Unauthenticated, "{path}");
-        }
-        let mut req = Request::new(msg("hi"));
-        req.metadata_mut()
-            .insert("authorization", "Bearer t".parse().unwrap());
-        let reply = c.unary(req, "/test.Svc/Echo", Codec::default()).await;
-        assert_eq!(reply.unwrap().into_inner().text, "hi");
         server.shutdown().await;
     });
 }

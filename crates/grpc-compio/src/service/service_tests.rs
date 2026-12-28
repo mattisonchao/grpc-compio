@@ -65,21 +65,19 @@ fn observer_and_span_defaults_do_nothing() {
     Plain.on_transparent_retry();
 }
 
-/// An intercepted service and a layered one show what they wrap.
+/// An intercepted service shows what it wraps; its clones share what wraps
+/// it.
 #[test]
-fn wrappers_show_their_inner_service() {
-    let intercepted = InterceptedService::new("svc", ());
+fn an_intercepted_service_shows_its_inner_service() {
+    let intercepted = InterceptedService::new("svc", 7u8);
+    assert_eq!(*intercepted.inner(), "svc");
+    assert_eq!(*intercepted.interceptor(), 7);
     assert_eq!(
         format!("{intercepted:?}"),
         "InterceptedService { inner: \"svc\", .. }"
     );
-    #[cfg(feature = "server")]
-    {
-        let layered = Layered::new("svc", 7u8);
-        assert_eq!(*layered.inner(), "svc");
-        assert_eq!(*layered.layer(), 7);
-        assert_eq!(format!("{layered:?}"), "Layered { inner: \"svc\", .. }");
-    }
+    let clone = intercepted.clone();
+    assert!(std::ptr::eq(clone.interceptor(), intercepted.interceptor()));
 }
 
 #[cfg(feature = "client")]

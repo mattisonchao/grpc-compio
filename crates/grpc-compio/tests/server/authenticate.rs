@@ -8,15 +8,14 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use bytes::Bytes;
-use grpc_compio::metadata::MetadataValue;
 use grpc_compio::routing::{Lookup, Placement, Route, RouteKey, RouteRequest};
 use grpc_compio::server::{
     Authenticate, Call, HandlerPanics, IncomingCall, RequestHead, Router, Server, ServerBridge,
     Service, SlotsHandle,
 };
-use grpc_compio::service::{CallInfo, CallObserver, CallSpan, InterceptorLayer};
+use grpc_compio::service::{CallInfo, CallObserver, CallSpan};
 use grpc_compio::transport::Error;
-use grpc_compio::{Code, Request, Status, rt};
+use grpc_compio::{Code, Status, rt};
 
 use crate::common::placements::{HashPlacement, shard_router};
 use crate::common::{
@@ -377,22 +376,12 @@ fn a_second_check_is_a_config_error() {
     });
 }
 
-/// An interceptor as the check: its changes to the metadata and extensions
-/// reach the handler on another slot, and it sees the call's deadline. An
-/// async function is a check too.
+/// An async function is a check. What a check can't do, change the call's
+/// metadata, a layer does, on the slot that runs the call: it finds there who
+/// the check said calls.
 #[test]
-fn interceptors_and_functions_are_checks() {
-    fn intercept(mut request: Request<()>) -> Result<Request<()>, Status> {
-        if request.metadata().get("x-user").is_none() {
-            return Err(Status::permission_denied("no user"));
-        }
-        assert!(request.deadline().is_some(), "the call has one");
-        request.extensions_mut().insert(User("known".to_owned()));
-        let note = MetadataValue::from_static(" (noted)");
-        request.metadata_mut().insert("x-note", note);
-        Ok(request)
-    }
-    async fn anyone(request: &mut RequestHead<'_>) -> Result<(), Status> {
+fn a_function_checks_and_a_layer_changes_the_metadata() {
+    async fn known(request: &mut RequestHead<'_>) -> Result<(), Status> {
         assert_eq!(request.method(), http::Method::POST);
         assert_eq!(request.path(), "/test.Any/Call");
         assert_eq!(request.uri().path(), request.path());
@@ -402,18 +391,26 @@ fn interceptors_and_functions_are_checks() {
         #[cfg(feature = "tls")]
         assert!(request.peer_certs().is_none());
         assert!(request.extensions().get::<User>().is_none());
-        request.extensions_mut().insert(User("anyone".to_owned()));
+        if !request.headers().contains_key("x-user") {
+            return Err(Status::permission_denied("no user"));
+        }
+        request.extensions_mut().insert(User("known".to_owned()));
+        Ok(())
+    }
+    async fn note(call: &mut Call) -> Result<(), Status> {
+        assert_eq!(call.extensions().get(), Some(&User("known".to_owned())));
+        assert!(call.deadline().is_some(), "the call has one");
+        call.headers_mut()
+            .insert("x-note", " (noted)".parse().unwrap());
         Ok(())
     }
     rt::test(|| async {
-        let make = |slot: u32, server: Server| {
-            server
-                .route_by(HashPlacement::new(2), shard_router)
-                .fallback(WhoAmI(format!("slot {slot}"), Arc::default()))
-        };
         let (slots, addrs) = on_own_ports(2, move |slot| {
-            let server = Server::builder().authenticate(InterceptorLayer::new(intercept));
-            make(slot.id().get(), server)
+            Server::builder()
+                .authenticate(known)
+                .layer(note)
+                .route_by(HashPlacement::new(2), shard_router)
+                .fallback(WhoAmI(format!("slot {}", slot.id()), Arc::default()))
         })
         .await;
         let mut h2 = connect(addrs[0]).await;
@@ -426,26 +423,12 @@ fn interceptors_and_functions_are_checks() {
         );
         drop(h2);
         stop_slots(slots).await;
-
-        let (slots, addrs) = on_own_ports(2, move |slot| {
-            make(slot.id().get(), Server::builder().authenticate(anyone))
-        })
-        .await;
-        let mut h2 = connect(addrs[0]).await;
-        assert_eq!(ask(&mut h2, &[]).await.status().message(), "slot 1 anyone");
-        drop(h2);
-        stop_slots(slots).await;
     });
 }
 
 /// A check can be tried on a head alone, without a server or a connection.
 #[test]
 fn a_check_runs_outside_a_server() {
-    fn intercept(mut request: Request<()>) -> Result<Request<()>, Status> {
-        assert!(request.deadline().is_none(), "nothing set one");
-        request.extensions_mut().insert(User("known".to_owned()));
-        Ok(request)
-    }
     rt::block_on(async {
         let request = request("/test.Any/Call", &[("x-user", "ann")]);
         let (mut parts, ()) = request.into_parts();
@@ -456,9 +439,7 @@ fn a_check_runs_outside_a_server() {
             .await
             .unwrap();
         assert_eq!(head.extensions().get(), Some(&User("ann".to_owned())));
-        let interceptor = InterceptorLayer::new(intercept);
-        interceptor.authenticate(&mut head).await.unwrap();
-        assert_eq!(parts.extensions.get(), Some(&User("known".to_owned())));
+        assert_eq!(parts.extensions.get(), Some(&User("ann".to_owned())));
         assert!(parts.headers.contains_key("x-user"));
     });
     let server = Server::builder().authenticate(ByHeader(Arc::default()));

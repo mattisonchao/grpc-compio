@@ -191,19 +191,12 @@ use grpc_compio::service::CallType as _;
 use grpc_compio::service::ClientLayer as _;
 #[cfg(feature = "client")]
 use grpc_compio::service::ClientNext as _;
-#[allow(deprecated)]
-use grpc_compio::service::Intercept as _;
 use grpc_compio::service::InterceptedService as _;
-use grpc_compio::service::Interceptor as _;
-use grpc_compio::service::InterceptorLayer as _;
 #[cfg(feature = "server")]
 use grpc_compio::service::Layer as _;
 #[cfg(feature = "server")]
-use grpc_compio::service::Layered as _;
-#[cfg(feature = "server")]
 use grpc_compio::service::Next as _;
 use grpc_compio::service::OverloadEvent as _;
-use grpc_compio::service::interceptor as _;
 #[cfg(feature = "tls")]
 use grpc_compio::transport::Certificate as _;
 #[cfg(feature = "tls")]

@@ -3,8 +3,8 @@
 //! [`ConnectionGate`] admits each connection, with a [`CallFilter`]; the
 //! health service's `Watch` streams end on shutdown with
 //! [`EndOnShutdown`]). They may change in any release; nothing here is
-//! covered by semver. Applications use
-//! [`Layer`](crate::service::Layer)s, interceptors and
+//! covered by semver. Applications use a
+//! [`Layer`](crate::service::Layer) and
 //! [`Authenticate`](super::Authenticate) instead.
 
 pub use super::gate::{Admission, CallFilter, ConnectionGate, Drain};

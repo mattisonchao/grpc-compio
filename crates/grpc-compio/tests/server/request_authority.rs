@@ -1,15 +1,15 @@
-//! `Request::authority` on the server: the authority the client named, in
-//! every kind of call, in a server interceptor and in an authenticator, from
-//! `:authority` or else `host`. Over HTTP/2 here; HTTP/3 and grpc-web over
-//! HTTP/1.1 have their own tests.
+//! The authority the client named, from `:authority` or else `host`:
+//! `Request::authority` in every kind of call, `Call::authority` in a server
+//! layer and `RequestHead::authority` in an authenticator. Over HTTP/2 here;
+//! HTTP/3 and grpc-web over HTTP/1.1 have their own tests.
 
 use crate::common;
 
 use futures_util::StreamExt;
 use grpc_compio::codec::{ProstCodec, Streaming};
 use grpc_compio::rt;
-use grpc_compio::server::{Call, Grpc, NamedService, Server, Service};
-use grpc_compio::service::{InterceptedService, InterceptorLayer};
+use grpc_compio::server::{Call, Grpc, NamedService, RequestHead, Server, Service};
+use grpc_compio::service::InterceptedService;
 use grpc_compio::{Code, Request, Response, Status};
 
 #[derive(Clone, PartialEq, prost::Message)]
@@ -161,17 +161,27 @@ fn a_call_without_authority_or_host_is_refused() {
 }
 
 /// Passes calls to `example.com:6648` only.
-fn only_example(request: Request<()>) -> Result<Request<()>, Status> {
-    match request.authority().map(|authority| authority.as_str()) {
-        Some("example.com:6648") => Ok(request),
+fn only_example(authority: Option<&str>) -> Result<(), Status> {
+    match authority {
+        Some("example.com:6648") => Ok(()),
         other => Err(Status::permission_denied(format!("{other:?}"))),
     }
+}
+
+/// [`only_example`], around one service.
+async fn check_call(call: &mut Call) -> Result<(), Status> {
+    only_example(call.authority())
+}
+
+/// [`only_example`], before the server routes the call.
+async fn check_head(request: &mut RequestHead<'_>) -> Result<(), Status> {
+    only_example(request.authority())
 }
 
 #[test]
 fn a_server_interceptor_reads_the_authority() {
     rt::test(|| async {
-        let service = InterceptedService::new(Authorities, only_example);
+        let service = InterceptedService::new(Authorities, check_call);
         let req = request("http://example.com:6648/test.Authorities/Unary")
             .body(())
             .unwrap();
@@ -179,7 +189,7 @@ fn a_server_interceptor_reads_the_authority() {
         assert_eq!(passed.code(), Code::Ok, "{:?}", passed.status());
         assert_eq!(passed.decoded::<Msg>()[0].text, "example.com:6648");
 
-        let service = InterceptedService::new(Authorities, only_example);
+        let service = InterceptedService::new(Authorities, check_call);
         let req = request("http://other:1/test.Authorities/Unary")
             .body(())
             .unwrap();
@@ -187,21 +197,22 @@ fn a_server_interceptor_reads_the_authority() {
         assert_eq!(refused.code(), Code::PermissionDenied);
         assert_eq!(refused.status().message(), r#"Some("other:1")"#);
 
-        let service = InterceptedService::new(Authorities, only_example);
+        // As sent, though it is no authority.
+        let service = InterceptedService::new(Authorities, check_call);
         let req = request("/test.Authorities/Unary")
             .header("host", "not a host")
             .body(())
             .unwrap();
         let refused = answer(service, Server::builder(), req).await;
         assert_eq!(refused.code(), Code::PermissionDenied);
-        assert_eq!(refused.status().message(), "None");
+        assert_eq!(refused.status().message(), r#"Some("not a host")"#);
     });
 }
 
 #[test]
 fn an_authenticator_reads_the_authority() {
     rt::test(|| async {
-        let server = || Server::builder().authenticate(InterceptorLayer::new(only_example));
+        let server = || Server::builder().authenticate(check_head);
         let req = request("http://example.com:6648/test.Authorities/Unary")
             .body(())
             .unwrap();
@@ -222,6 +233,6 @@ fn an_authenticator_reads_the_authority() {
             .unwrap();
         let refused = answer(Authorities, server(), req).await;
         assert_eq!(refused.code(), Code::PermissionDenied);
-        assert_eq!(refused.status().message(), "None");
+        assert_eq!(refused.status().message(), r#"Some("not a host")"#);
     });
 }
