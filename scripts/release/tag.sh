@@ -5,7 +5,8 @@
 #   scripts/release/tag.sh X.Y.Z           check, then print the commands
 #   scripts/release/tag.sh --push X.Y.Z    check, tag and push the tag
 #
-# It finds the commit `release: version X.Y.Z ...` on origin's main (X.Y.0)
+# It finds the newest commit `release: version X.Y.Z ...` (or `X.Y.Z, ...`)
+# on origin's main (X.Y.0)
 # or release/X.Y (a patch), checks that its Cargo.toml says X.Y.Z, that
 # v X.Y.Z is not tagged yet, and that every CI pipeline's push run on it
 # passed (Lint, Unit, Integration, macOS: what release.yml checks again
@@ -32,7 +33,7 @@ if git rev-parse -q --verify "refs/tags/$tag" > /dev/null; then
     exit 1
 fi
 version_re=${version//./\\.}
-sha=$(git log FETCH_HEAD -E --grep="^release: version $version_re( |$)" --format=%H -n 1)
+sha=$(git log FETCH_HEAD -E --grep="^release: version $version_re([ ,]|$)" --format=%H -n 1)
 if [ -z "$sha" ]; then
     echo "tag.sh: no commit 'release: version $version' on origin/$branch; is the release pull request merged?" >&2
     exit 1
