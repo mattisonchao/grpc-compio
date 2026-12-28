@@ -18,6 +18,7 @@ mod example_kv;
 mod fail_over;
 mod fault;
 mod forward;
+mod handoff;
 mod health;
 mod held_port;
 mod history;
