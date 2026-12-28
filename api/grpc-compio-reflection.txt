@@ -64,12 +64,14 @@ pub fn grpc_compio_reflection::pb::v1::server_reflection_server::ServerReflectio
 pub fn grpc_compio_reflection::pb::v1::server_reflection_server::ServerReflectionServer<T>::max_encoding_message_size(self, usize) -> Self
 pub fn grpc_compio_reflection::pb::v1::server_reflection_server::ServerReflectionServer<T>::new(T) -> Self
 pub fn grpc_compio_reflection::pb::v1::server_reflection_server::ServerReflectionServer<T>::send_compressed(self, grpc_compio::codec::compression::CompressionEncoding) -> Self
+pub fn grpc_compio_reflection::pb::v1::server_reflection_server::ServerReflectionServer<T>::shielded(self) -> Self
 pub fn grpc_compio_reflection::pb::v1::server_reflection_server::ServerReflectionServer<T>::with_interceptor<F>(T, F) -> grpc_compio::service::intercepted::InterceptedService<Self, F> where F: grpc_compio::service::interceptor::Interceptor
 impl<T: core::fmt::Debug> core::fmt::Debug for grpc_compio_reflection::pb::v1::server_reflection_server::ServerReflectionServer<T>
 pub fn grpc_compio_reflection::pb::v1::server_reflection_server::ServerReflectionServer<T>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl<T: grpc_compio_reflection::pb::v1::server_reflection_server::ServerReflection> grpc_compio::server::Service for grpc_compio_reflection::pb::v1::server_reflection_server::ServerReflectionServer<T>
 pub async fn grpc_compio_reflection::pb::v1::server_reflection_server::ServerReflectionServer<T>::call(&self, grpc_compio::server::service_call::Call) -> grpc_compio::status::Status
 pub fn grpc_compio_reflection::pb::v1::server_reflection_server::ServerReflectionServer<T>::call_type(&self, &str) -> core::option::Option<grpc_compio::service::observer::CallType>
+pub fn grpc_compio_reflection::pb::v1::server_reflection_server::ServerReflectionServer<T>::is_shielded(&self) -> bool
 pub fn grpc_compio_reflection::pb::v1::server_reflection_server::ServerReflectionServer<T>::request_settings(&self) -> grpc_compio::server::request_settings::RequestSettings
 impl<T> core::clone::Clone for grpc_compio_reflection::pb::v1::server_reflection_server::ServerReflectionServer<T>
 pub fn grpc_compio_reflection::pb::v1::server_reflection_server::ServerReflectionServer<T>::clone(&self) -> Self
@@ -283,12 +285,14 @@ pub fn grpc_compio_reflection::pb::v1alpha::server_reflection_server::ServerRefl
 pub fn grpc_compio_reflection::pb::v1alpha::server_reflection_server::ServerReflectionServer<T>::max_encoding_message_size(self, usize) -> Self
 pub fn grpc_compio_reflection::pb::v1alpha::server_reflection_server::ServerReflectionServer<T>::new(T) -> Self
 pub fn grpc_compio_reflection::pb::v1alpha::server_reflection_server::ServerReflectionServer<T>::send_compressed(self, grpc_compio::codec::compression::CompressionEncoding) -> Self
+pub fn grpc_compio_reflection::pb::v1alpha::server_reflection_server::ServerReflectionServer<T>::shielded(self) -> Self
 pub fn grpc_compio_reflection::pb::v1alpha::server_reflection_server::ServerReflectionServer<T>::with_interceptor<F>(T, F) -> grpc_compio::service::intercepted::InterceptedService<Self, F> where F: grpc_compio::service::interceptor::Interceptor
 impl<T: core::fmt::Debug> core::fmt::Debug for grpc_compio_reflection::pb::v1alpha::server_reflection_server::ServerReflectionServer<T>
 pub fn grpc_compio_reflection::pb::v1alpha::server_reflection_server::ServerReflectionServer<T>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl<T: grpc_compio_reflection::pb::v1alpha::server_reflection_server::ServerReflection> grpc_compio::server::Service for grpc_compio_reflection::pb::v1alpha::server_reflection_server::ServerReflectionServer<T>
 pub async fn grpc_compio_reflection::pb::v1alpha::server_reflection_server::ServerReflectionServer<T>::call(&self, grpc_compio::server::service_call::Call) -> grpc_compio::status::Status
 pub fn grpc_compio_reflection::pb::v1alpha::server_reflection_server::ServerReflectionServer<T>::call_type(&self, &str) -> core::option::Option<grpc_compio::service::observer::CallType>
+pub fn grpc_compio_reflection::pb::v1alpha::server_reflection_server::ServerReflectionServer<T>::is_shielded(&self) -> bool
 pub fn grpc_compio_reflection::pb::v1alpha::server_reflection_server::ServerReflectionServer<T>::request_settings(&self) -> grpc_compio::server::request_settings::RequestSettings
 impl<T> core::clone::Clone for grpc_compio_reflection::pb::v1alpha::server_reflection_server::ServerReflectionServer<T>
 pub fn grpc_compio_reflection::pb::v1alpha::server_reflection_server::ServerReflectionServer<T>::clone(&self) -> Self
@@ -460,12 +464,14 @@ pub fn grpc_compio_reflection::pb::v1::server_reflection_server::ServerReflectio
 pub fn grpc_compio_reflection::pb::v1::server_reflection_server::ServerReflectionServer<T>::max_encoding_message_size(self, usize) -> Self
 pub fn grpc_compio_reflection::pb::v1::server_reflection_server::ServerReflectionServer<T>::new(T) -> Self
 pub fn grpc_compio_reflection::pb::v1::server_reflection_server::ServerReflectionServer<T>::send_compressed(self, grpc_compio::codec::compression::CompressionEncoding) -> Self
+pub fn grpc_compio_reflection::pb::v1::server_reflection_server::ServerReflectionServer<T>::shielded(self) -> Self
 pub fn grpc_compio_reflection::pb::v1::server_reflection_server::ServerReflectionServer<T>::with_interceptor<F>(T, F) -> grpc_compio::service::intercepted::InterceptedService<Self, F> where F: grpc_compio::service::interceptor::Interceptor
 impl<T: core::fmt::Debug> core::fmt::Debug for grpc_compio_reflection::pb::v1::server_reflection_server::ServerReflectionServer<T>
 pub fn grpc_compio_reflection::pb::v1::server_reflection_server::ServerReflectionServer<T>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl<T: grpc_compio_reflection::pb::v1::server_reflection_server::ServerReflection> grpc_compio::server::Service for grpc_compio_reflection::pb::v1::server_reflection_server::ServerReflectionServer<T>
 pub async fn grpc_compio_reflection::pb::v1::server_reflection_server::ServerReflectionServer<T>::call(&self, grpc_compio::server::service_call::Call) -> grpc_compio::status::Status
 pub fn grpc_compio_reflection::pb::v1::server_reflection_server::ServerReflectionServer<T>::call_type(&self, &str) -> core::option::Option<grpc_compio::service::observer::CallType>
+pub fn grpc_compio_reflection::pb::v1::server_reflection_server::ServerReflectionServer<T>::is_shielded(&self) -> bool
 pub fn grpc_compio_reflection::pb::v1::server_reflection_server::ServerReflectionServer<T>::request_settings(&self) -> grpc_compio::server::request_settings::RequestSettings
 impl<T> core::clone::Clone for grpc_compio_reflection::pb::v1::server_reflection_server::ServerReflectionServer<T>
 pub fn grpc_compio_reflection::pb::v1::server_reflection_server::ServerReflectionServer<T>::clone(&self) -> Self
@@ -499,12 +505,14 @@ pub fn grpc_compio_reflection::pb::v1alpha::server_reflection_server::ServerRefl
 pub fn grpc_compio_reflection::pb::v1alpha::server_reflection_server::ServerReflectionServer<T>::max_encoding_message_size(self, usize) -> Self
 pub fn grpc_compio_reflection::pb::v1alpha::server_reflection_server::ServerReflectionServer<T>::new(T) -> Self
 pub fn grpc_compio_reflection::pb::v1alpha::server_reflection_server::ServerReflectionServer<T>::send_compressed(self, grpc_compio::codec::compression::CompressionEncoding) -> Self
+pub fn grpc_compio_reflection::pb::v1alpha::server_reflection_server::ServerReflectionServer<T>::shielded(self) -> Self
 pub fn grpc_compio_reflection::pb::v1alpha::server_reflection_server::ServerReflectionServer<T>::with_interceptor<F>(T, F) -> grpc_compio::service::intercepted::InterceptedService<Self, F> where F: grpc_compio::service::interceptor::Interceptor
 impl<T: core::fmt::Debug> core::fmt::Debug for grpc_compio_reflection::pb::v1alpha::server_reflection_server::ServerReflectionServer<T>
 pub fn grpc_compio_reflection::pb::v1alpha::server_reflection_server::ServerReflectionServer<T>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl<T: grpc_compio_reflection::pb::v1alpha::server_reflection_server::ServerReflection> grpc_compio::server::Service for grpc_compio_reflection::pb::v1alpha::server_reflection_server::ServerReflectionServer<T>
 pub async fn grpc_compio_reflection::pb::v1alpha::server_reflection_server::ServerReflectionServer<T>::call(&self, grpc_compio::server::service_call::Call) -> grpc_compio::status::Status
 pub fn grpc_compio_reflection::pb::v1alpha::server_reflection_server::ServerReflectionServer<T>::call_type(&self, &str) -> core::option::Option<grpc_compio::service::observer::CallType>
+pub fn grpc_compio_reflection::pb::v1alpha::server_reflection_server::ServerReflectionServer<T>::is_shielded(&self) -> bool
 pub fn grpc_compio_reflection::pb::v1alpha::server_reflection_server::ServerReflectionServer<T>::request_settings(&self) -> grpc_compio::server::request_settings::RequestSettings
 impl<T> core::clone::Clone for grpc_compio_reflection::pb::v1alpha::server_reflection_server::ServerReflectionServer<T>
 pub fn grpc_compio_reflection::pb::v1alpha::server_reflection_server::ServerReflectionServer<T>::clone(&self) -> Self

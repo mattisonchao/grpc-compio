@@ -75,6 +75,7 @@ pub(crate) fn generate<S: Service>(service: &S, settings: &Settings<'_>) -> Toke
                 send_compression_encodings: grpc_compio::codec::EnabledCompressionEncodings,
                 max_decoding_message_size: Option<usize>,
                 max_encoding_message_size: Option<usize>,
+                shielded: bool,
             }
 
             impl<T> #server<T> {
@@ -92,6 +93,7 @@ pub(crate) fn generate<S: Service>(service: &S, settings: &Settings<'_>) -> Toke
                         send_compression_encodings: Default::default(),
                         max_decoding_message_size: None,
                         max_encoding_message_size: None,
+                        shielded: false,
                     }
                 }
 
@@ -138,6 +140,40 @@ pub(crate) fn generate<S: Service>(service: &S, settings: &Settings<'_>) -> Toke
                     self.max_encoding_message_size = Some(limit);
                     self
                 }
+
+                /// Shields the handlers from the end of their call: once
+                /// the client is gone (it reset the call, or its connection
+                /// broke) or the call's deadline passed, a handler runs on
+                /// to its end instead of being dropped where it waits. For
+                /// handlers that change state in more than one step. Off by
+                /// default. Dropshot calls this `HandlerTaskMode::Detached`.
+                ///
+                /// The client sees the call end as it would otherwise. The
+                /// handler's reads and sends fail `Cancelled` from then on,
+                /// and `Request::caller_gone` tells it, so it can stop
+                /// wherever it waits for something that may never come: a
+                /// handler that waits for ever keeps what it holds, a lock
+                /// say, and no client ends it any more. A call whose caller
+                /// is gone before its request message was taken never
+                /// starts a unary or server-streaming handler, since reading
+                /// the message fails. How a handler ended after its caller
+                /// had gone is logged (debug), an error of its own as one; a
+                /// panic goes where `HandlerPanics` says.
+                ///
+                /// Such a handler still counts against the server's limits
+                /// of concurrent calls until it ends. A client that resets
+                /// its calls and starts new ones leaves them all running,
+                /// so serve shielded services to callers you trust. Its
+                /// change may land after the client took the call as
+                /// failed and moved on: the handler has to be able to tell
+                /// an old call from a new one. A shutdown waits for it, and
+                /// cancels it once its grace has passed: shielding is no
+                /// replacement for being safe in a crash.
+                #[must_use]
+                pub fn shielded(mut self) -> Self {
+                    self.shielded = true;
+                    self
+                }
             }
 
             impl<T> Clone for #server<T> {
@@ -148,6 +184,7 @@ pub(crate) fn generate<S: Service>(service: &S, settings: &Settings<'_>) -> Toke
                         send_compression_encodings: self.send_compression_encodings,
                         max_decoding_message_size: self.max_decoding_message_size,
                         max_encoding_message_size: self.max_encoding_message_size,
+                        shielded: self.shielded,
                     }
                 }
             }
@@ -161,6 +198,10 @@ pub(crate) fn generate<S: Service>(service: &S, settings: &Settings<'_>) -> Toke
                 }
 
                 #is_idempotent
+
+                fn is_shielded(&self) -> bool {
+                    self.shielded
+                }
 
                 fn request_settings(&self) -> grpc_compio::server::RequestSettings {
                     grpc_compio::server::RequestSettings::new()

@@ -56,12 +56,14 @@ pub fn grpc_compio_grpclb::pb::load_balancer_server::LoadBalancerServer<T>::max_
 pub fn grpc_compio_grpclb::pb::load_balancer_server::LoadBalancerServer<T>::max_encoding_message_size(self, usize) -> Self
 pub fn grpc_compio_grpclb::pb::load_balancer_server::LoadBalancerServer<T>::new(T) -> Self
 pub fn grpc_compio_grpclb::pb::load_balancer_server::LoadBalancerServer<T>::send_compressed(self, grpc_compio::codec::compression::CompressionEncoding) -> Self
+pub fn grpc_compio_grpclb::pb::load_balancer_server::LoadBalancerServer<T>::shielded(self) -> Self
 pub fn grpc_compio_grpclb::pb::load_balancer_server::LoadBalancerServer<T>::with_interceptor<F>(T, F) -> grpc_compio::service::intercepted::InterceptedService<Self, F> where F: grpc_compio::service::interceptor::Interceptor
 impl<T: core::fmt::Debug> core::fmt::Debug for grpc_compio_grpclb::pb::load_balancer_server::LoadBalancerServer<T>
 pub fn grpc_compio_grpclb::pb::load_balancer_server::LoadBalancerServer<T>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl<T: grpc_compio_grpclb::pb::load_balancer_server::LoadBalancer> grpc_compio::server::Service for grpc_compio_grpclb::pb::load_balancer_server::LoadBalancerServer<T>
 pub async fn grpc_compio_grpclb::pb::load_balancer_server::LoadBalancerServer<T>::call(&self, grpc_compio::server::service_call::Call) -> grpc_compio::status::Status
 pub fn grpc_compio_grpclb::pb::load_balancer_server::LoadBalancerServer<T>::call_type(&self, &str) -> core::option::Option<grpc_compio::service::observer::CallType>
+pub fn grpc_compio_grpclb::pb::load_balancer_server::LoadBalancerServer<T>::is_shielded(&self) -> bool
 pub fn grpc_compio_grpclb::pb::load_balancer_server::LoadBalancerServer<T>::request_settings(&self) -> grpc_compio::server::request_settings::RequestSettings
 impl<T> core::clone::Clone for grpc_compio_grpclb::pb::load_balancer_server::LoadBalancerServer<T>
 pub fn grpc_compio_grpclb::pb::load_balancer_server::LoadBalancerServer<T>::clone(&self) -> Self
