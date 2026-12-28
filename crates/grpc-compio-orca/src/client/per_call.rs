@@ -15,7 +15,7 @@ type Listener = Box<dyn FnOnce(&OrcaLoadReport)>;
 /// A [`CallHook`] that hands the load report one call ends with, if it ends
 /// with one, to a listener (a report that doesn't decode is dropped).
 /// Attach it with [`ClientStream::hook`]: code that only sees the stream
-/// (a load balancer, say) uses it directly, and [`LoadReportLayer`]
+/// (a load balancer, say) uses it directly, and [`LoadReportInterceptor`]
 /// attaches one to every call a channel makes.
 ///
 /// The report is read from the status the call ends with, so a failed
@@ -68,38 +68,39 @@ impl CallHook for LoadReportHook {
 /// use std::rc::Rc;
 ///
 /// use grpc_compio::client::Endpoint;
-/// use grpc_compio_orca::client::LoadReportLayer;
+/// use grpc_compio_orca::client::LoadReportInterceptor;
 ///
 /// let cpu = Rc::new(Cell::new(0.0));
 /// let seen = cpu.clone();
 /// let channel = Endpoint::from_static("http://[::1]:50051")
 ///     .connect_lazy()
-///     .interceptor(LoadReportLayer::new(move |report| {
+///     .interceptor(LoadReportInterceptor::new(move |report| {
 ///         seen.set(report.cpu_utilization);
 ///     }));
 /// // Make generated clients with `channel` as usual.
 /// ```
 #[derive(Clone)]
-pub struct LoadReportLayer {
+pub struct LoadReportInterceptor {
     listener: Rc<dyn Fn(&OrcaLoadReport)>,
 }
 
-impl LoadReportLayer {
+impl LoadReportInterceptor {
     /// An interceptor calling `listener` with each call's report.
     pub fn new(listener: impl Fn(&OrcaLoadReport) + 'static) -> Self {
-        LoadReportLayer {
+        LoadReportInterceptor {
             listener: Rc::new(listener),
         }
     }
 }
 
-impl fmt::Debug for LoadReportLayer {
+impl fmt::Debug for LoadReportInterceptor {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("LoadReportLayer").finish_non_exhaustive()
+        f.debug_struct("LoadReportInterceptor")
+            .finish_non_exhaustive()
     }
 }
 
-impl ClientInterceptor for LoadReportLayer {
+impl ClientInterceptor for LoadReportInterceptor {
     async fn call(
         &self,
         path: &str,

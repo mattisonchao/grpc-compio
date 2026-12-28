@@ -14,7 +14,7 @@ use super::{ActiveFault, FaultInjector};
 /// use grpc_compio::Code;
 /// use grpc_compio::client::Endpoint;
 /// use grpc_compio_fault::{
-///     AbortSource, FaultAbort, FaultConfig, FaultInjector, FaultLayer, FractionalPercent,
+///     AbortSource, FaultAbort, FaultConfig, FaultInjector, FaultInterceptor, FractionalPercent,
 /// };
 ///
 /// // Fail one call in ten with UNAVAILABLE.
@@ -24,18 +24,18 @@ use super::{ActiveFault, FaultInjector};
 /// ));
 /// let channel = Endpoint::from_static("http://[::1]:50051")
 ///     .connect_lazy()
-///     .interceptor(FaultLayer::new(FaultInjector::new(config)));
+///     .interceptor(FaultInterceptor::new(FaultInjector::new(config)));
 /// // Make generated clients with `channel` as usual.
 /// ```
 #[derive(Clone, Debug)]
-pub struct FaultLayer {
+pub struct FaultInterceptor {
     injector: FaultInjector,
 }
 
-impl FaultLayer {
+impl FaultInterceptor {
     /// An interceptor injecting `injector`'s faults.
     pub fn new(injector: FaultInjector) -> Self {
-        FaultLayer { injector }
+        FaultInterceptor { injector }
     }
 
     /// The injector.
@@ -44,7 +44,7 @@ impl FaultLayer {
     }
 }
 
-impl ClientInterceptor for FaultLayer {
+impl ClientInterceptor for FaultInterceptor {
     async fn call(
         &self,
         path: &str,
