@@ -38,6 +38,7 @@ mod placement;
 mod remote;
 mod route_request;
 mod shared_port;
+mod shielded;
 
 #[derive(Clone, PartialEq, prost::Message)]
 pub(super) struct Msg {
@@ -346,6 +347,12 @@ impl Cluster {
             .expect("the slot's server stops");
         // The listener is closed; the server is gone a moment later.
         rt::sleep(Duration::from_millis(20)).await;
+    }
+
+    /// Starts the slots' graceful shutdown; [`stop`](Self::stop) waits
+    /// for it.
+    pub(super) fn shut_down(&self) {
+        self.slots.shutdown();
     }
 
     pub(super) async fn stop(self) {

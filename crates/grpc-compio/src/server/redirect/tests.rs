@@ -193,6 +193,101 @@ impl ServerStream for Whole {
     }
 }
 
+/// A handed call's stream.
+type HandedStream = Hinted<Box<dyn ServerStream + Send>>;
+
+/// A handed call's stream on a [`Whole`] whose `Arc` the test keeps (so it
+/// sees the stream dropped), the end the call's task keeps, and the
+/// accepting slot's view of the call's end.
+fn handed() -> (
+    HandedStream,
+    Arc<std::sync::atomic::AtomicUsize>,
+    EndsWithTask,
+    Ended,
+) {
+    let (waiting, call_ended) = ended();
+    let kept = Arc::default();
+    let end = HandedEnd::new(call_ended);
+    let with_task = EndsWithTask(end.clone());
+    let inner = Box::new(Whole(Arc::clone(&kept)));
+    let stream = Hinted::handed(inner, Some(SlotId::new(1)), end);
+    (stream, kept, with_task, waiting)
+}
+
+/// A call handed here drops its stream, and tells the slot that accepted it
+/// that it ended, with its response's last frame (trailers, a Trailers-Only
+/// block or a reset), sent or not, and not before.
+#[test]
+fn a_handed_call_ends_with_its_last_frame() {
+    let mut cx = Context::from_waker(std::task::Waker::noop());
+    let message = || Chunk::raw(Bytes::from_static(b"m"));
+    let mut ends = |last: &dyn Fn(&mut HandedStream)| -> HandedStream {
+        let (mut stream, kept, with_task, mut waiting) = handed();
+        assert!(stream.send_headers(Response::new(()), false).is_err());
+        assert!(stream.send_data(message()).is_err());
+        assert!(Pin::new(&mut waiting).poll(&mut cx).is_pending());
+        assert_eq!(Arc::strong_count(&kept), 2, "the stream is kept until then");
+        last(&mut stream);
+        assert!(Pin::new(&mut waiting).poll(&mut cx).is_ready());
+        assert_eq!(Arc::strong_count(&kept), 1, "the stream dropped with it");
+        // The task's end then finds the call ended.
+        drop(with_task);
+        stream
+    };
+    ends(&|stream: &mut HandedStream| assert!(stream.send_trailers(HeaderMap::new()).is_err()));
+    ends(&|stream: &mut HandedStream| {
+        assert!(stream.send_headers(Response::new(()), true).is_err());
+    });
+    ends(&|stream: &mut HandedStream| stream.reset(8));
+    let mut stream = ends(&|stream: &mut HandedStream| {
+        // Not the end: the second message.
+        assert!(stream.send_data(message()).is_err());
+        assert!(stream.send_trailers(HeaderMap::new()).is_err());
+    });
+    // What stays reads an ended request, and sends nothing.
+    assert!(matches!(stream.poll_data(&mut cx), Poll::Ready(None)));
+    stream.release_capacity(1);
+    assert!(stream.poll_reset(&mut cx).is_ready());
+    assert!(matches!(
+        stream.poll_capacity(&mut cx, 1),
+        Poll::Ready(Err(StreamGone))
+    ));
+    assert!(stream.send_headers(Response::new(()), false).is_err());
+    assert!(stream.send_data(message()).is_err());
+    assert!(stream.send_trailers(HeaderMap::new()).is_err());
+    stream.reset(8);
+}
+
+/// A handed call that sends no last frame (its client reset it), or a
+/// shielded one (its handler may run on after its last frame), ends with
+/// its task, not with its stream.
+#[test]
+fn a_handed_call_without_a_last_frame_or_shielded_ends_with_its_task() {
+    let mut cx = Context::from_waker(std::task::Waker::noop());
+    let (stream, _, with_task, mut waiting) = handed();
+    drop(stream);
+    assert!(Pin::new(&mut waiting).poll(&mut cx).is_pending());
+    drop(with_task);
+    assert!(Pin::new(&mut waiting).poll(&mut cx).is_ready());
+
+    let (mut stream, kept, with_task, mut waiting) = handed();
+    stream.shield();
+    assert!(stream.send_trailers(HeaderMap::new()).is_err());
+    assert!(Pin::new(&mut waiting).poll(&mut cx).is_pending());
+    assert_eq!(Arc::strong_count(&kept), 2, "the call keeps its stream");
+    drop(stream);
+    assert!(Pin::new(&mut waiting).poll(&mut cx).is_pending());
+    drop(with_task);
+    assert!(Pin::new(&mut waiting).poll(&mut cx).is_ready());
+
+    // A call run where it arrived has nothing to end; a stream of its own
+    // takes no note of the shield.
+    let mut local = Hinted::new(Whole(Arc::default()), None);
+    local.shield();
+    assert!(local.send_trailers(HeaderMap::new()).is_err());
+    ServerStream::shield(&mut Whole(Arc::default()));
+}
+
 /// A boxed stream (a call between slots) sends a whole response as its
 /// stream does, not in parts.
 #[test]

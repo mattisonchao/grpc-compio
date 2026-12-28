@@ -1,4 +1,4 @@
-//! Where calls run, and the hop to their owner: rejected calls, the hint, deadlines, cancellation and streams across the hop.
+//! Where calls run, and the hop to their owner: rejected calls, the hint, deadlines, cancellation, streams and graceful shutdowns across the hop.
 
 use super::*;
 
@@ -278,5 +278,56 @@ fn streaming_across_the_hop() {
         assert_eq!(cluster.ended("/test.Shard/Sum"), [(1, Code::Ok)]);
         c.inner().close();
         cluster.stop().await;
+    });
+}
+
+/// A graceful shutdown waits for the calls handed to other slots: two
+/// streams handed from slot 0 to slot 1 run on through it, one to its
+/// end, and the slots end once the client lets the other go.
+#[test]
+fn a_graceful_shutdown_waits_for_handed_calls() {
+    rt::test(|| async {
+        let cluster = Cluster::hashed(2, plain).await;
+        let key = HashPlacement::new(2).key_on(1);
+        let c = cluster.client(0);
+        let resp = c
+            .server_streaming(keyed(msg(0), key), "/test.Shard/Ticks", Codec::default())
+            .await
+            .unwrap();
+        let mut ticks = resp.into_inner();
+        assert_eq!(ticks.message().await.unwrap().unwrap().value, 0);
+        let (send, input) = futures_channel::mpsc::unbounded();
+        send.unbounded_send(msg(1)).unwrap();
+        let mut echoes = c
+            .streaming(keyed(input, key), "/test.Shard/Echo", Codec::default())
+            .await
+            .unwrap()
+            .into_inner();
+        assert_eq!(echoes.message().await.unwrap().unwrap().value, 1);
+        // Both run on slot 1 as the shutdown starts.
+        cluster.shut_down();
+        for i in 1..4 {
+            let tick = ticks.message().await.unwrap().unwrap();
+            assert_eq!(tick.value, i);
+            assert_from(&tick.text, 1);
+        }
+        send.unbounded_send(msg(2)).unwrap();
+        drop(send);
+        let echo = echoes.message().await.unwrap().unwrap();
+        assert_eq!(echo.value, 2);
+        assert_from(&echo.text, 1);
+        assert!(echoes.message().await.unwrap().is_none());
+        assert_eq!(
+            cluster.settled("/test.Shard/Echo", 1).await,
+            [(1, Code::Ok)]
+        );
+        drop(ticks);
+        assert_eq!(
+            cluster.settled("/test.Shard/Ticks", 1).await,
+            [(1, Code::Cancelled)]
+        );
+        rt::timeout(Duration::from_secs(10), cluster.stop())
+            .await
+            .expect("the slots end once their handed calls have");
     });
 }

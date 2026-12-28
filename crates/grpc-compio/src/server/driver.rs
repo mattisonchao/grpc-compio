@@ -42,7 +42,9 @@ use crate::codec::Chunk;
 use crate::credentials::AuthInfo;
 use crate::request::ConnectInfo;
 use crate::routing::{Gauge, Slot, SlotId};
-use crate::server::redirect::{Arrival, HandedOff, Hinted, Moving, Parcel, Placed, Primed, Routed};
+use crate::server::redirect::{
+    Arrival, EndsWithTask, HandedEnd, HandedOff, Hinted, Moving, Parcel, Placed, Primed, Routed,
+};
 use crate::service::OverloadEvent;
 use crate::transport::BoxedIo;
 use crate::transport::Error;
@@ -223,18 +225,21 @@ fn take_arrival<G: 'static>(arrival: Arrival, routes: &Rc<SlotRoutes>, running: 
     }
 }
 
-/// Runs a handed call on this slot, keeping `running` until it ends.
+/// Runs a handed call on this slot, keeping `running` until it ends. The
+/// slot that accepted it hears of its end with its response's last frame
+/// (`Hinted::handed`), or else as the call's task ends.
 fn run_handed<G: 'static>(
     mut call: Moving,
     hint: Option<SlotId>,
     routes: &Rc<SlotRoutes>,
     running: G,
 ) {
-    let ended = call.ended;
     call.head.extensions.insert(HandedOff);
+    let end = HandedEnd::new(call.ended);
+    let with_task = EndsWithTask(end.clone());
     start_call(
         call.head,
-        Hinted::new(call.stream, hint),
+        Hinted::handed(call.stream, hint, end),
         call.content_type,
         call.deadline,
         routes,
@@ -242,7 +247,7 @@ fn run_handed<G: 'static>(
             parent: Some(&call.span),
             socket: None,
         },
-        || (ended, running),
+        || (with_task, running),
     );
 }
 

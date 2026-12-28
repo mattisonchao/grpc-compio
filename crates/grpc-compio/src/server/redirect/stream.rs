@@ -1,3 +1,5 @@
+use std::cell::Cell;
+
 use super::*;
 
 /// A call's stream whose response names the slot that owns the call's key:
@@ -5,15 +7,47 @@ use super::*;
 /// Trailers-Only block when the call ends at once. The handler's own
 /// response metadata is untouched; trailers that follow headers get
 /// nothing.
+///
+/// A call handed here from the slot that accepted it ([`handed`]) wakes
+/// that slot for its response's last frame, for the drop of its stream, and
+/// as it ends (`Ended`, which holds the call open on its connection there).
+/// The end came with the call's task, after its own work that follows the
+/// response (its trace, its observer), and often found that slot asleep
+/// again. So the last frame (trailers, a Trailers-Only block or a reset)
+/// drops the stream and ends the call right after it: the three wakes come
+/// within a microsecond, and that slot's wake gate takes them as one. A
+/// shielded call ([`shield`]) ends with its task, as before: its handler
+/// may run on after the last frame, and holds its place on the connection
+/// until it ends.
+///
+/// [`handed`]: Hinted::handed
+/// [`shield`]: ServerStream::shield
 pub(crate) struct Hinted<S> {
     pub(crate) inner: S,
     /// The owner slot, until the first header block is out.
     pub(crate) hint: Option<SlotId>,
+    /// For a call handed here: what its last frame ends.
+    handed: Option<Handed<S>>,
+}
+
+/// What a handed call's last frame ends, besides its response.
+struct Handed<S> {
+    /// The call's end, shared with its task.
+    end: HandedEnd,
+    /// The call is shielded: its task ends it.
+    shielded: bool,
+    /// What takes the place of the call's stream, which its last frame
+    /// drops.
+    closed: fn() -> S,
 }
 
 impl<S> Hinted<S> {
     pub(crate) fn new(inner: S, hint: Option<SlotId>) -> Self {
-        Hinted { inner, hint }
+        Hinted {
+            inner,
+            hint,
+            handed: None,
+        }
     }
 
     /// Names the owner slot in `head`, if this is the first header block.
@@ -23,6 +57,110 @@ impl<S> Hinted<S> {
                 .insert(OWNER_SLOT, HeaderValue::from(owner.get()));
         }
     }
+
+    /// Sends the response's last frame with `send`; for a handed call that
+    /// isn't shielded, then drops the call's stream and ends the call.
+    fn last(
+        &mut self,
+        send: impl FnOnce(&mut S) -> Result<(), StreamGone>,
+    ) -> Result<(), StreamGone> {
+        let sent = send(&mut self.inner);
+        if let Some(handed) = &self.handed
+            && !handed.shielded
+        {
+            drop(std::mem::replace(&mut self.inner, (handed.closed)()));
+            handed.end.end();
+        }
+        sent
+    }
+}
+
+impl Hinted<Box<dyn ServerStream + Send>> {
+    /// The stream of a call handed here, which ends the call with its last
+    /// frame (`end`, shared with the call's task).
+    pub(crate) fn handed(
+        inner: Box<dyn ServerStream + Send>,
+        hint: Option<SlotId>,
+        end: HandedEnd,
+    ) -> Self {
+        Hinted {
+            inner,
+            hint,
+            handed: Some(Handed {
+                end,
+                shielded: false,
+                closed: || Box::new(Closed),
+            }),
+        }
+    }
+}
+
+/// The end of a call handed here (its [`CallEnded`]), shared by its stream
+/// and its task: the stream ends the call with its last frame, unless the
+/// call is shielded; the task, as it ends ([`EndsWithTask`]), unless that
+/// came first.
+#[derive(Clone)]
+pub(crate) struct HandedEnd(Rc<Cell<Option<CallEnded>>>);
+
+impl HandedEnd {
+    pub(crate) fn new(ended: CallEnded) -> Self {
+        HandedEnd(Rc::new(Cell::new(Some(ended))))
+    }
+
+    /// Tells the slot that accepted the call that it ended, unless that was
+    /// done.
+    fn end(&self) {
+        drop(self.0.take());
+    }
+}
+
+/// Ends a handed call ([`HandedEnd`]) when dropped: the call's task keeps
+/// it.
+pub(crate) struct EndsWithTask(pub(crate) HandedEnd);
+
+impl Drop for EndsWithTask {
+    fn drop(&mut self) {
+        self.0.end();
+    }
+}
+
+/// What stays of a handed call's stream once its last frame is out (the
+/// stream itself is dropped with that frame): a request that has ended,
+/// and nothing more to send.
+struct Closed;
+
+impl ServerStream for Closed {
+    fn poll_data(&mut self, _cx: &mut Context<'_>) -> Poll<Option<Result<Bytes, StreamGone>>> {
+        Poll::Ready(None)
+    }
+
+    fn release_capacity(&mut self, _n: usize) {}
+
+    fn poll_reset(&mut self, _cx: &mut Context<'_>) -> Poll<()> {
+        Poll::Ready(())
+    }
+
+    fn send_headers(&mut self, _head: Response<()>, _end: bool) -> Result<(), StreamGone> {
+        Err(StreamGone)
+    }
+
+    fn poll_capacity(
+        &mut self,
+        _cx: &mut Context<'_>,
+        _len: usize,
+    ) -> Poll<Result<(), StreamGone>> {
+        Poll::Ready(Err(StreamGone))
+    }
+
+    fn send_data(&mut self, _chunk: Chunk) -> Result<(), StreamGone> {
+        Err(StreamGone)
+    }
+
+    fn send_trailers(&mut self, _trailers: HeaderMap) -> Result<(), StreamGone> {
+        Err(StreamGone)
+    }
+
+    fn reset(&mut self, _code: u32) {}
 }
 
 impl<S: ServerStream> ServerStream for Hinted<S> {
@@ -40,7 +178,11 @@ impl<S: ServerStream> ServerStream for Hinted<S> {
 
     fn send_headers(&mut self, mut head: Response<()>, end: bool) -> Result<(), StreamGone> {
         self.add_hint(&mut head);
-        self.inner.send_headers(head, end)
+        if end {
+            self.last(|inner| inner.send_headers(head, true))
+        } else {
+            self.inner.send_headers(head, false)
+        }
     }
 
     fn send_response(
@@ -62,7 +204,7 @@ impl<S: ServerStream> ServerStream for Hinted<S> {
     }
 
     fn send_trailers(&mut self, trailers: HeaderMap) -> Result<(), StreamGone> {
-        self.inner.send_trailers(trailers)
+        self.last(|inner| inner.send_trailers(trailers))
     }
 
     // coverage: unreachable (`finish_body` is called only by the HTTP adapter, whose calls aren't handed across slots)
@@ -74,9 +216,17 @@ impl<S: ServerStream> ServerStream for Hinted<S> {
         self.inner.peer_header_limit()
     }
 
-    // coverage: unreachable (reached only by compio-sim fault sites (`reset`))
     fn reset(&mut self, code: u32) {
-        self.inner.reset(code);
+        let _ = self.last(|inner| {
+            inner.reset(code);
+            Ok(())
+        });
+    }
+
+    fn shield(&mut self) {
+        if let Some(handed) = &mut self.handed {
+            handed.shielded = true;
+        }
     }
 
     // coverage: unreachable (only a relay asks, of the stream it keeps, which is never hinted)
