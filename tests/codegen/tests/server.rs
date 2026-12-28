@@ -14,7 +14,8 @@ use codegen_tests::pb::math_server::MathServer;
 use common::*;
 
 use grpc_compio::server::NamedService;
-use grpc_compio::server::Server;
+use grpc_compio::server::{Listener, ListenerOptions, Server, Service};
+use grpc_compio::service::CallType;
 use grpc_compio::{Code, rt};
 
 fn num(value: i64) -> Num {
@@ -82,6 +83,67 @@ fn unknown_method_is_unimplemented() {
         drop(h2);
         server.shutdown().await;
     });
+}
+
+/// Added under a second name too (`add_service_named`), a generated server
+/// answers every method there: the router chose it by the service, and it
+/// matches the call by the method alone.
+#[test]
+fn a_second_name_answers_every_method() {
+    rt::test(|| async {
+        let calc = Calc::default();
+        let calls = calc.calls.clone();
+        let service = MathServer::new(calc);
+        let listener = Listener::bind("127.0.0.1:0".parse().unwrap(), ListenerOptions::new())
+            .await
+            .unwrap();
+        let addr = listener.local_addr().unwrap();
+        let stop = Trigger::default();
+        let router = Server::builder()
+            .add_service(service.clone())
+            .add_service_named("legacy.Calculator", service);
+        let serving = rt::spawn(
+            router
+                .listener(listener)
+                .serve_with_shutdown(stop.clone().wait()),
+        );
+        let mut h2 = connect(addr).await;
+        for name in ["test.Math", "legacy.Calculator"] {
+            let path = |method: &str| format!("/{name}/{method}");
+            let a = call(&mut h2, request(&path("Double"), &[]), many([21])).await;
+            assert_eq!((a.code(), values(&a)), (Code::Ok, vec![42]), "{name}");
+            let a = call(&mut h2, request(&path("Sum"), &[]), many(1..=10)).await;
+            assert_eq!((a.code(), values(&a)), (Code::Ok, vec![55]), "{name}");
+            let a = call(&mut h2, request(&path("Count"), &[]), many([3])).await;
+            assert_eq!((a.code(), values(&a)), (Code::Ok, vec![0, 1, 2]), "{name}");
+            let a = call(&mut h2, request(&path("Echo"), &[]), many([1, 2])).await;
+            assert_eq!((a.code(), values(&a)), (Code::Ok, vec![2, 4]), "{name}");
+            let a = call(&mut h2, request(&path("Nope"), &[]), many([1])).await;
+            assert_eq!(a.code(), Code::Unimplemented, "{name}");
+        }
+        assert_eq!(calls.get(), 8);
+        // A name it wasn't added under is still unknown.
+        let a = call(&mut h2, request("/other.Math/Double", &[]), many([1])).await;
+        assert_eq!(a.code(), Code::Unimplemented);
+        drop(h2);
+        stop.fire();
+        serving.await.unwrap().unwrap();
+    });
+}
+
+/// A generated server knows the kind of each method under any service
+/// name: what a call observer sees.
+#[test]
+fn call_types_by_the_method_under_any_name() {
+    let server = MathServer::new(Calc::default());
+    for name in ["test.Math", "legacy.Calculator"] {
+        let kind = |method: &str| server.call_type(&format!("/{name}/{method}"));
+        assert_eq!(kind("Double"), Some(CallType::Unary), "{name}");
+        assert_eq!(kind("Sum"), Some(CallType::ClientStreaming), "{name}");
+        assert_eq!(kind("Count"), Some(CallType::ServerStreaming), "{name}");
+        assert_eq!(kind("Echo"), Some(CallType::BidiStreaming), "{name}");
+        assert_eq!(kind("Nope"), None, "{name}");
+    }
 }
 
 #[test]

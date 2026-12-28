@@ -36,6 +36,9 @@ fn the_server_reports_the_safe_methods() {
     assert!(!server.is_idempotent("/test.Math/Sum"), "no level");
     assert!(!server.is_idempotent("/test.Math/Echo"));
     assert!(!server.is_idempotent("/test.Math/Nope"));
+    // By the method, under any name the server was added under.
+    assert!(server.is_idempotent("/legacy.Calculator/Double"));
+    assert!(!server.is_idempotent("/legacy.Calculator/Sum"));
 }
 
 /// A server wrapped in an interceptor or a layer still reports them.

@@ -142,16 +142,23 @@ fn server_dispatches_every_rpc() {
     assert!(code.contains("type RallyStream:"));
     assert!(!code.contains("type ServeStream"));
     assert!(code.contains("pub const SERVICE_NAME: &str = \"games.v2.TableTennis\";"));
-    for (path, kind) in [
+    // By the method alone, so the server answers under a second name too.
+    assert!(squashed.contains("matchmethod_of(call.path()){\"Serve\"=>{"));
+    assert!(!code.contains("\"/games.v2.TableTennis/"));
+    for (method, kind) in [
         ("Serve", "Unary"),
         ("Watch", "ServerStreaming"),
         ("Upload", "ClientStreaming"),
         ("Rally", "BidiStreaming"),
     ] {
-        let arm = format!(
-            "\"/games.v2.TableTennis/{path}\"=>{{Some(grpc_compio::service::CallType::{kind})}}"
+        // prettyplease braces an arm only when it is long.
+        let kind = format!("Some(grpc_compio::service::CallType::{kind})");
+        let plain = format!("\"{method}\"=>{kind}");
+        let braced = format!("\"{method}\"=>{{{kind}}}");
+        assert!(
+            squashed.contains(&plain) || squashed.contains(&braced),
+            "missing {plain}"
         );
-        assert!(squashed.contains(&arm), "missing {arm}");
     }
     assert!(
         code.contains("request: grpc_compio::Request<grpc_compio::codec::Streaming<super::Ping>>")
@@ -207,6 +214,11 @@ fn package_can_be_left_out() {
             .generate_server(&sample(), "super"),
     );
     assert!(code.contains("SERVICE_NAME: &str = \"TableTennis\";"));
+    let code = text(
+        CodeGenBuilder::new()
+            .emit_package(false)
+            .generate_client(&sample(), "super"),
+    );
     assert!(code.contains("\"/TableTennis/Serve\""));
 }
 

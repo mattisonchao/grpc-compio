@@ -210,7 +210,8 @@ fn builder_settings_reach_the_generated_code() {
         .unwrap();
     let code = std::fs::read_to_string(dir.join("ping.rs")).unwrap();
     assert!(!code.contains("pinger_client"));
-    assert!(code.contains("\"/Pinger/Once\""));
+    assert!(code.contains("SERVICE_NAME: &str = \"Pinger\";"));
+    assert!(code.contains("\"Once\" =>"));
     assert!(code.contains("my::Codec::default()"));
     let squashed: String = code.split_whitespace().collect();
     assert!(squashed.contains("BoxStream<grpc_compio::codec::Outgoing<super::Ping>"));

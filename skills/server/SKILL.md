@@ -37,7 +37,7 @@ let router = Server::builder()
     .fallback(Proxy::new(upstream));
 ```
 
-- `add_service_named(name, service)` adds `service` under `name` (`package.Service`), as `add_service` does with `S::NAME`.
+- `add_service_named(name, service)` adds `service` under `name` (`package.Service`), as `add_service` does with `S::NAME`. A generated server answers its methods under that name too (an old name kept for clients that still use it, say): it matches a call by the method alone, once the router has chosen it by the service. As a fallback it answers any service's method of the same name.
 - `add_service_for_host(host, service)` serves `service` only to calls whose `:authority` is exactly `host` (port included if the client sent one), as gRPC C++'s `RegisterService(host, service)`. A call goes to its host's service, else the host-less one from `add_service`, else the fallback, else `Unimplemented`.
 - `fallback(service)` serves every call no added service takes, whatever its service name, so a proxy or a gateway can take whole services it doesn't know at build time. The handler reads what was called from `call.path()` (`/package.Service/Method`) and answers `Unimplemented` itself for what it can't serve. Without a fallback, unknown services end with `Unimplemented`, as before.
 - Authorization policies run first, for the fallback too: a denied call never reaches it.
