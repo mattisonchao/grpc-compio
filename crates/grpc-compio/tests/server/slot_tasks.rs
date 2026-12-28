@@ -154,6 +154,53 @@ fn a_closure_that_panics_beside_a_task_stops_the_slots() {
     });
 }
 
+/// A mailbox that only takes its messages.
+struct Idle;
+
+impl Mailbox for Idle {
+    type Message = ();
+
+    async fn on_message(&self, _slot: &SlotContext<Self>, _message: ()) {}
+}
+
+/// A task the mailbox's closure spawns, before the slot watches its tasks,
+/// is watched all the same: its error stops the slots.
+#[test]
+fn a_task_spawned_by_the_mailbox_closure_stops_the_slots() {
+    rt::block_on(async {
+        let handle = Slots::new("api", 2)
+            .mailbox(|slot| {
+                if slot.id().get() == 1 {
+                    slot.spawn(async { Err::<(), _>("the mailbox's task failed") });
+                }
+                Idle
+            })
+            .add_server(|slot| labeled(&slot, "A", any()))
+            .serve();
+        let ended = end_within(handle, SOON).await.unwrap_err();
+        assert_eq!(ended.to_string(), "the mailbox's task failed");
+    });
+}
+
+/// Two tasks spawned in a row: the second is watched as the first is, and
+/// its error stops the slots.
+#[test]
+fn the_second_of_two_tasks_spawned_in_a_row_stops_the_slots() {
+    rt::block_on(async {
+        let handle = Slots::new("api", 2)
+            .add_server(|slot| {
+                if slot.id().get() == 1 {
+                    slot.spawn(std::future::pending::<Result<(), &'static str>>());
+                    slot.spawn(async { Err::<(), _>("the second task failed") });
+                }
+                labeled(&slot, "A", any())
+            })
+            .serve();
+        let ended = end_within(handle, SOON).await.unwrap_err();
+        assert_eq!(ended.to_string(), "the second task failed");
+    });
+}
+
 /// Sets its flag when dropped.
 struct Dropped(Arc<AtomicBool>);
 
