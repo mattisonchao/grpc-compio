@@ -71,6 +71,7 @@ mod server_unary;
 mod shutdown_grace;
 mod shutdown_handshaking;
 mod slot_lanes;
+mod slot_tasks;
 mod slots;
 mod slots_bridge;
 mod slots_edges;

@@ -2643,6 +2643,7 @@ pub fn grpc_compio::server::SlotContext<M>::count(&self) -> u32
 pub fn grpc_compio::server::SlotContext<M>::cpu(&self) -> core::option::Option<usize>
 pub fn grpc_compio::server::SlotContext<M>::id(&self) -> grpc_compio::routing::SlotId
 pub fn grpc_compio::server::SlotContext<M>::slots_name(&self) -> &str
+pub fn grpc_compio::server::SlotContext<M>::spawn<F, E>(&self, F) where F: core::future::future::Future<Output = core::result::Result<(), E>> + 'static, E: core::convert::Into<grpc_compio::BoxError>
 impl<M> core::clone::Clone for grpc_compio::server::SlotContext<M>
 pub fn grpc_compio::server::SlotContext<M>::clone(&self) -> Self
 impl<M> core::fmt::Debug for grpc_compio::server::SlotContext<M>

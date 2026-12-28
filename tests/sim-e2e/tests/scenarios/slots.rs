@@ -70,6 +70,8 @@ enum Start {
     Failing(u32),
     /// This slot takes 10 minutes.
     Slow(u32),
+    /// As `Delayed`, but a task this slot spawns fails up to 300 ms later.
+    TaskFails(u32),
 }
 
 /// Starts the slots on a machine of their own. `arrived` counts the slots
@@ -102,6 +104,13 @@ fn start(how: Start, arrived: &Arc<AtomicU32>, ended: &Ended) -> IpAddr {
                                 }
                                 Start::Slow(slow) if slow == id => {
                                     rt::sleep(Duration::from_secs(600)).await;
+                                }
+                                Start::TaskFails(failing) if failing == id => {
+                                    let after = Duration::from_millis(rand::range(0..300u64));
+                                    slot.spawn(async move {
+                                        rt::sleep(after).await;
+                                        Err::<(), _>("the lease is lost")
+                                    });
                                 }
                                 _ => {}
                             }
@@ -173,6 +182,21 @@ fn a_slot_that_fails_while_others_wait_stops_all() {
         rt::sleep(Duration::from_secs(1)).await;
         let ended = ended.borrow_mut().take().expect("the slots stopped");
         assert!(ended.unwrap_err().contains("the shard is lost"));
+    });
+}
+
+/// A task spawned on a slot (`SlotContext::spawn`) that fails, before or
+/// after the slots serve, stops them all with its error.
+#[test]
+fn a_slot_task_that_fails_stops_all() {
+    rt::test(|| async {
+        let ended = Ended::default();
+        let failing = u32::try_from(rand::range(0..u64::from(SLOTS))).unwrap();
+        start(Start::TaskFails(failing), &Arc::default(), &ended);
+        // The delays are 300 ms at most, twice.
+        rt::sleep(Duration::from_secs(1)).await;
+        let ended = ended.borrow_mut().take().expect("the slots stopped");
+        assert!(ended.unwrap_err().contains("the lease is lost"));
     });
 }
 
