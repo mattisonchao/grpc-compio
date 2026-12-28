@@ -407,11 +407,6 @@ fn place(me: SlotId, key: RouteKey, owner: SlotId, steered: Option<SlotId>) -> P
     }
 }
 
-/// Marks, in its head's extensions, a call that was handed to another slot,
-/// so the server's observer can tell (`CallInfo::is_handed_off`).
-#[derive(Debug, Clone, Copy)]
-pub(crate) struct HandedOff;
-
 /// A call on its way between slots. Dropped without being run, it answers
 /// the client with `Unavailable`.
 pub(crate) struct Parcel(Option<Moving>);

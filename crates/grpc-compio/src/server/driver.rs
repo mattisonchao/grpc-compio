@@ -40,10 +40,10 @@ use super::stream::ServerStream;
 use crate::channelz::{Security, SocketCounters, SocketNode};
 use crate::codec::Chunk;
 use crate::credentials::AuthInfo;
-use crate::request::ConnectInfo;
+use crate::request::{CallArrived, ConnectInfo};
 use crate::routing::{Gauge, Slot, SlotId};
 use crate::server::redirect::{
-    Arrival, EndsWithTask, HandedEnd, HandedOff, Hinted, Moving, Parcel, Placed, Primed, Routed,
+    Arrival, EndsWithTask, HandedEnd, Hinted, Moving, Parcel, Placed, Primed, Routed,
 };
 use crate::service::OverloadEvent;
 use crate::transport::BoxedIo;
@@ -234,7 +234,9 @@ fn run_handed<G: 'static>(
     routes: &Rc<SlotRoutes>,
     running: G,
 ) {
-    call.head.extensions.insert(HandedOff);
+    let arrived = call.head.extensions.get_mut::<CallArrived>();
+    let arrived = arrived.expect("noted by the slot that took the call");
+    arrived.handed_off = true;
     let end = HandedEnd::new(call.ended);
     let with_task = EndsWithTask(end.clone());
     start_call(

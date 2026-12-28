@@ -52,7 +52,7 @@ pub(in crate::server) fn start_call<S: ServerStream, G: 'static>(
         head.uri.path(),
         head.extensions
             .get::<CallArrived>()
-            .map(|arrived| arrived.0),
+            .map(|arrived| arrived.at),
         deadline,
         &head.headers,
     );
@@ -102,7 +102,7 @@ pub(in crate::server) fn start_call<S: ServerStream, G: 'static>(
     let arrived = head
         .extensions
         .get::<CallArrived>()
-        .map(|arrived| arrived.0);
+        .map(|arrived| arrived.at);
     let mut trace = CallTrace::server(path, peer, call_type, from.parent, arrived);
     if let Some(propagator) = &routes.propagator {
         let metadata =
@@ -207,20 +207,16 @@ pub(in crate::server) fn authority_of(head: &http::request::Parts) -> Option<&st
     }
 }
 
-/// [`authority_of`] as the extension behind `Request::authority` on the
-/// server; `None` when the client named none, or a `Host` that is no
-/// authority.
-pub(in crate::server) fn received_authority(
-    head: &http::request::Parts,
-) -> Option<crate::request::ReceivedAuthority> {
-    let authority = match head.uri.authority() {
-        Some(authority) => authority.clone(),
+/// [`authority_of`] for `Request::authority` on the server; `None` when the
+/// client named none, or a `Host` that is no authority.
+pub(super) fn received_authority(head: &http::request::Parts) -> Option<http::uri::Authority> {
+    match head.uri.authority() {
+        Some(authority) => Some(authority.clone()),
         None => {
             let host = head.headers.get(http::header::HOST)?;
-            http::uri::Authority::try_from(host.as_bytes()).ok()?
+            http::uri::Authority::try_from(host.as_bytes()).ok()
         }
-    };
-    Some(crate::request::ReceivedAuthority(authority))
+    }
 }
 
 /// Where a call goes: its service, the interceptors before it, and its kind.

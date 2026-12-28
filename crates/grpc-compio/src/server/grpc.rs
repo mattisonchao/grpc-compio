@@ -419,11 +419,6 @@ fn with_trailers(mut status: Status, trailers: Option<MetadataMap>) -> Status {
 
 /// Builds the handler's `Request` from the call's head and `message`.
 fn to_request<T>(call: &mut Call, message: T) -> Request<T> {
-    let deadline = call.deadline();
     let (headers, extensions) = call.take_parts();
-    let mut request = Request::from_parts(MetadataMap::from_headers(headers), extensions, message);
-    if let Some(deadline) = deadline {
-        request.set_deadline(deadline);
-    }
-    request
+    Request::from_parts(MetadataMap::from_headers(headers), extensions, message)
 }

@@ -18,8 +18,6 @@ use crate::metadata::MetadataMap;
 #[cfg(feature = "server")]
 use crate::request::{CallArrived, ConnectInfo};
 #[cfg(feature = "server")]
-use crate::server::redirect::HandedOff;
-#[cfg(feature = "server")]
 use crate::{Code, rt};
 
 /// Sees every call start, and makes a [`CallSpan`] that sees its messages

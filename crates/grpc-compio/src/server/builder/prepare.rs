@@ -61,8 +61,17 @@ pub(in crate::server) fn prepare<S: ServerStream>(
     // Added before the observer starts, so it sees them as well. The
     // deadline and the observed duration both count from `arrived`.
     let arrived = rt::now();
+    // The server's cap applies whether or not the client set a timeout.
+    let timeout = [start.timeout, config.timeout].into_iter().flatten().min();
+    let deadline = timeout.map(|t| later(arrived, t));
+    let authority = received_authority(&head);
     head.extensions.insert(info);
-    head.extensions.insert(crate::request::CallArrived(arrived));
+    head.extensions.insert(CallArrived {
+        at: arrived,
+        deadline,
+        authority,
+        handed_off: false,
+    });
     if let Some(level) = config.default_compression_level {
         head.extensions
             .insert(crate::codec::compression::DefaultCompressionLevel(level));
@@ -77,14 +86,7 @@ pub(in crate::server) fn prepare<S: ServerStream>(
     }
     #[cfg(not(feature = "tls"))]
     let _ = peer_certs;
-    // The server's cap applies whether or not the client set a timeout.
-    let timeout = [start.timeout, config.timeout].into_iter().flatten().min();
-    Some((
-        head,
-        stream,
-        start.content_type,
-        timeout.map(|t| later(arrived, t)),
-    ))
+    Some((head, stream, start.content_type, deadline))
 }
 
 /// How a transport answers a request whose head is malformed.

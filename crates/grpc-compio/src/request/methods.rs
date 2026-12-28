@@ -147,7 +147,11 @@ impl<T> Request<T> {
     /// own configured timeout if that is sooner. `None` means the call may
     /// run indefinitely.
     pub fn deadline(&self) -> Option<Instant> {
-        self.extensions.get::<Deadline>().map(|d| d.0)
+        #[cfg(any(feature = "server", test))]
+        if let Some(arrived) = self.extensions.get::<CallArrived>() {
+            return arrived.deadline;
+        }
+        None
     }
 
     /// On the server, for a handler of a shielded service: what tells it
@@ -158,11 +162,6 @@ impl<T> Request<T> {
     #[cfg(feature = "server")]
     pub fn caller_gone(&self) -> Option<crate::server::CallerGone> {
         self.extensions.get::<crate::server::CallerGone>().cloned()
-    }
-
-    #[cfg(any(feature = "server", test))]
-    pub(crate) fn set_deadline(&mut self, deadline: Instant) {
-        self.extensions.insert(Deadline(deadline));
     }
 
     /// Client side: when `true`, the call waits (until its deadline) for the
@@ -265,10 +264,14 @@ impl<T> Request<T> {
     /// out with the channel's authority, unless `set_authority` is called
     /// on it.
     pub fn authority(&self) -> Option<&http::uri::Authority> {
-        match self.extensions.get::<CallAuthority>() {
-            Some(set) => Some(&set.0),
-            None => self.extensions.get::<ReceivedAuthority>().map(|a| &a.0),
+        if let Some(set) = self.extensions.get::<CallAuthority>() {
+            return Some(&set.0);
         }
+        #[cfg(any(feature = "server", test))]
+        if let Some(arrived) = self.extensions.get::<CallArrived>() {
+            return arrived.authority.as_ref();
+        }
+        None
     }
 
     /// Asks the server to give up on the call after `timeout`, by sending
