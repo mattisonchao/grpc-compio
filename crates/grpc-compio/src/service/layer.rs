@@ -64,12 +64,53 @@ use crate::service::CallType;
 /// let server = grpc_compio::server::Server::builder().layer(Gatekeeper::default());
 /// ```
 ///
+/// # A plain check
+///
+/// An async closure or function over [`&mut Call`](Call) is a layer too.
+/// `Ok` lets the call on, with what the closure changed in it; `Err` ends it
+/// with that status, and nothing after the layer runs.
+///
+/// ```
+/// use grpc_compio::Status;
+/// use grpc_compio::server::{Call, Server};
+///
+/// #[derive(Clone)]
+/// struct User(&'static str);
+///
+/// let server = Server::builder().layer(async |call: &mut Call| {
+///     // Health checks need no token.
+///     if call.path().starts_with("/grpc.health.v1.Health/") {
+///         return Ok(());
+///     }
+///     match call.headers().get("authorization") {
+///         Some(token) if token == "Bearer secret" => {
+///             // For the handler, in `Request::extensions`.
+///             call.extensions_mut().insert(User("ann"));
+///             Ok(())
+///         }
+///         _ => Err(Status::unauthenticated("no valid token")),
+///     }
+/// });
+/// ```
+///
 /// [`CallHook`]: super::CallHook
 /// [`CallHook::on_end`]: super::CallHook::on_end
 pub trait Layer: 'static {
     /// Serves `call`: go on with [`next.run(call)`](Next::run), or return a
     /// status without it. What it returns is the status the call ends with.
     fn call<'a>(&'a self, call: Call, next: Next<'a>) -> impl Future<Output = Status> + 'a;
+}
+
+impl<F> Layer for F
+where
+    F: AsyncFn(&mut Call) -> Result<(), Status> + 'static,
+{
+    async fn call(&self, mut call: Call, next: Next<'_>) -> Status {
+        match self(&mut call).await {
+            Ok(()) => next.run(call).await,
+            Err(status) => status,
+        }
+    }
 }
 
 /// The rest of a call's way: the layers after this one, then the service.
