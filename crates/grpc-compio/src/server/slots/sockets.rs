@@ -24,6 +24,57 @@ pub(super) fn reuse_port_socket(addr: SocketAddr) -> io::Result<std::net::TcpLis
     Ok(socket.into())
 }
 
+/// Fails with `AddrInUse` if another socket already holds `addr`, a port
+/// asked for, on TCP (`tcp`) or UDP (`udp`). The slots bind it with
+/// `SO_REUSEPORT`, and a socket of another process of the same user (or of
+/// another server in this one) that set it too would take them into its
+/// group without an error, and share their connections or datagrams.
+///
+/// A probe without `SO_REUSEPORT` can't join a group, so it fails where
+/// the slots would join one. Otherwise it is bound as the slots' sockets
+/// are: both IP versions on IPv6, and, for TCP, `SO_REUSEADDR`, so the
+/// connections an earlier server left (in TIME_WAIT) don't count, nor (on
+/// Linux) a socket bound with it that doesn't listen. It is closed again
+/// before the slots bind: a socket that takes the port in between still
+/// joins them, a window nothing short of the kernel closes.
+pub(super) fn check_unheld(addr: SocketAddr, tcp: bool, udp: bool) -> io::Result<()> {
+    if tcp {
+        let probe = socket2::Socket::new(
+            socket2::Domain::for_address(addr),
+            socket2::Type::STREAM,
+            Some(socket2::Protocol::TCP),
+        )?;
+        #[cfg(not(windows))]
+        probe.set_reuse_address(true)?;
+        listen_defaults::set_dual_stack(&probe, addr);
+        probe
+            .bind(&addr.into())
+            .map_err(|error| held(error, "TCP"))?;
+    }
+    #[cfg(feature = "http3")]
+    if udp {
+        crate::transport::http3::reuseport::check_unheld(addr)
+            .map_err(|error| held(error, "UDP"))?;
+    }
+    #[cfg(not(feature = "http3"))]
+    let _ = udp;
+    Ok(())
+}
+
+/// A probe's bind `error`, saying why a port in use fails the start.
+fn held(error: io::Error, protocol: &str) -> io::Error {
+    if error.kind() != io::ErrorKind::AddrInUse {
+        return error;
+    }
+    io::Error::new(
+        io::ErrorKind::AddrInUse,
+        format!(
+            "another socket holds the {protocol} port ({error}); \
+             the slots would share it with SO_REUSEPORT"
+        ),
+    )
+}
+
 /// The first slot's TCP listener of a server with HTTP/3, whose port the UDP
 /// sockets share. With port 0, a port that no TCP or UDP socket holds:
 /// the kernel's pick for a TCP listener can be a UDP port another

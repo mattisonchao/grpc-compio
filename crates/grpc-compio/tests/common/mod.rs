@@ -174,10 +174,10 @@ pub async fn rebind_with(addr: SocketAddr, options: impl Fn() -> ListenerOptions
 /// freed was bound again by a concurrent test, whose server then answered
 /// this test's calls (#138, and `wait_for_ready_waits_for_the_server`).
 ///
-/// On Linux a socket bound with `SO_REUSEPORT` that never listens holds the
-/// port: dials to it are refused while no server listens, servers made with
-/// [`HeldPort::listener`] (which sets the option too) serve next to it, and
-/// no other test can bind the port. Elsewhere (a bound socket that doesn't
+/// On Linux a socket bound with `SO_REUSEPORT` and `SO_REUSEADDR` that never
+/// listens holds the port: dials to it are refused while no server listens,
+/// servers made with [`HeldPort::listener`] (which sets the options too) or
+/// on `Slots` serve next to it, and no other test's port-0 bind gets it. Elsewhere (a bound socket that doesn't
 /// listen doesn't refuse a dial there) the port is freed, as before. On
 /// compio-sim each run's ports are its own.
 pub struct HeldPort {
@@ -193,6 +193,8 @@ impl HeldPort {
             use socket2::{Domain, Socket, Type};
             let holder = Socket::new(Domain::IPV4, Type::STREAM, None).unwrap();
             holder.set_reuse_port(true).unwrap();
+            // Slots check a port asked for with a bind that has only this.
+            holder.set_reuse_address(true).unwrap();
             holder
                 .bind(&SocketAddr::from(([127, 0, 0, 1], 0)).into())
                 .unwrap();

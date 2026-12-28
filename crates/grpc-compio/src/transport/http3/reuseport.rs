@@ -166,6 +166,13 @@ pub(crate) fn unshared_port(addr: SocketAddr) -> io::Result<u16> {
     Ok(probe.local_addr()?.port())
 }
 
+/// Fails with `AddrInUse` if a UDP socket holds `addr`'s port: a bind
+/// without `SO_REUSEPORT` can't share it, where a group would join a
+/// reuseport group there. The probe is closed again.
+pub(crate) fn check_unheld(addr: SocketAddr) -> io::Result<()> {
+    bind_one(addr, false).map(drop)
+}
+
 /// Attaches [`PROGRAM`] to the reuseport group of `socket` (any of them).
 /// Every slot in the group must then issue connection IDs that name it.
 /// Returns whether it's attached: never on other systems, and a failure
