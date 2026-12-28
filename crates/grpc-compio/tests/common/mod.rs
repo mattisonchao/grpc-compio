@@ -168,6 +168,30 @@ pub async fn rebind_with(addr: SocketAddr, options: impl Fn() -> ListenerOptions
     }
 }
 
+/// A loopback address on a port the system gives no one: below the
+/// ephemeral range (from 32768 on Linux by default, 49152 on macOS; some
+/// hosts lower it, to 15000 say), from which port 0 and outgoing
+/// connections take theirs. For a server that binds an address it is
+/// given: one that waits for a held port would otherwise wait out another
+/// test's socket on it. Each call takes another port of this process's
+/// share, free for TCP and UDP when it was checked.
+pub fn unassigned_addr() -> SocketAddr {
+    use std::sync::atomic::{AtomicU16, Ordering};
+
+    static NEXT: AtomicU16 = AtomicU16::new(0);
+    // A share of the range for each process, so the test binaries of
+    // different runs on one machine rarely meet.
+    let base = 10_000 + u16::try_from(std::process::id() % 2_500).unwrap();
+    for _ in 0..2_500 {
+        let port = base + NEXT.fetch_add(1, Ordering::Relaxed) % 2_500;
+        let addr = SocketAddr::from(([127, 0, 0, 1], port));
+        if std::net::TcpListener::bind(addr).is_ok() && std::net::UdpSocket::bind(addr).is_ok() {
+            return addr;
+        }
+    }
+    panic!("no free port below the ephemeral range");
+}
+
 /// A loopback port a test keeps for its whole run, so it can count on
 /// nothing listening there, and start (or restart) its own server there,
 /// without another test taking the port in between: a port picked and then

@@ -1,6 +1,7 @@
 //! A server restarts on the port it just served while that port still has
 //! connections on it (established, or in TIME_WAIT), as Go and C++ servers
-//! can: listeners set `SO_REUSEADDR`.
+//! can: listeners set `SO_REUSEADDR`. And right after the process that
+//! served it was killed, while the dead process's sockets close.
 
 use std::net::SocketAddr;
 use std::time::{Duration, Instant};
@@ -121,27 +122,47 @@ fn slots_bind_a_port_that_still_has_connections() {
     });
 }
 
-/// The port the child process of
-/// `slots_start_at_once_where_a_killed_process_served` serves on.
-const CHILD_PORT: &str = "GRPC_COMPIO_TEST_KILLED_SLOTS_PORT";
+/// The port a child process of the tests below serves on.
+const CHILD_PORT: &str = "GRPC_COMPIO_TEST_KILLED_SERVER_PORT";
+
+/// The address a child process serves on, from its parent.
+fn child_addr() -> SocketAddr {
+    let port = std::env::var(CHILD_PORT).expect("run by a parent test");
+    SocketAddr::from(([127, 0, 0, 1], port.parse::<u16>().unwrap()))
+}
+
+/// Runs this binary's ignored test `child` in a child process serving on
+/// `addr`, and kills it with SIGKILL once it has answered a call (so its
+/// accept loop runs, an accept in flight), as a crash would. Returns once
+/// the child is reaped.
+fn kill_a_child_serving(child: &str, addr: SocketAddr) {
+    let mut process = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--ignored", "--exact", child, "--test-threads=1"])
+        .env(CHILD_PORT, addr.port().to_string())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while std::net::TcpStream::connect(addr).is_err() {
+        assert!(process.try_wait().unwrap().is_none(), "{child} ended");
+        assert!(Instant::now() < deadline, "{child} never served");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    rt::block_on(async {
+        let mut h2 = connect(addr).await;
+        let answer = call(&mut h2, request("/test.Okay/Call", &[]), Bytes::new()).await;
+        assert_eq!(answer.code(), Code::Ok, "{child} answers");
+    });
+    process.kill().unwrap();
+    process.wait().unwrap();
+}
 
 /// Slots serving `addr`, with two slots, as a server process would.
 fn slots_on(addr: SocketAddr) -> grpc_compio::server::SlotsHandle {
     grpc_compio::server::Slots::new("api", 2)
         .add_server(move |_slot| Server::builder().listen(addr).add_service(Okay))
         .serve()
-}
-
-/// A port no other test gets from the system: below the ephemeral range
-/// (from 32768 on Linux by default, 49152 on macOS; some hosts lower it,
-/// to 15000 say), from which port 0 and outgoing connections take theirs.
-/// Free when it was checked.
-fn unassigned_port() -> SocketAddr {
-    let first = 10_000 + u16::try_from(std::process::id() % 4_000).unwrap();
-    (first..15_000)
-        .map(|port| SocketAddr::from(([127, 0, 0, 1], port)))
-        .find(|addr| std::net::TcpListener::bind(addr).is_ok())
-        .expect("a free port below the ephemeral range")
 }
 
 /// A server process killed and started again at once on its port. The
@@ -151,33 +172,40 @@ fn unassigned_port() -> SocketAddr {
 #[cfg(unix)]
 #[test]
 fn slots_start_at_once_where_a_killed_process_served() {
-    let addr = unassigned_port();
-    let mut child = std::process::Command::new(std::env::current_exe().unwrap())
-        .args([
-            "--ignored",
-            "--exact",
-            "restart::child_serving_slots",
-            "--test-threads=1",
-        ])
-        .env(CHILD_PORT, addr.port().to_string())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .spawn()
-        .unwrap();
-    let deadline = Instant::now() + Duration::from_secs(20);
-    while std::net::TcpStream::connect(addr).is_err() {
-        assert!(child.try_wait().unwrap().is_none(), "the child ended");
-        assert!(Instant::now() < deadline, "the child never served");
-        std::thread::sleep(Duration::from_millis(5));
-    }
-    // SIGKILL, then at once, as a supervisor restarts a crashed server.
-    child.kill().unwrap();
-    child.wait().unwrap();
+    let addr = crate::common::unassigned_addr();
+    kill_a_child_serving("restart::child_serving_slots", addr);
     rt::block_on(async {
         let handle = slots_on(addr);
         let ready = handle.ready().await;
         ready.expect("slots start where a killed process served");
         crate::common::stop_slots(handle).await;
+    });
+}
+
+/// The same for a server without slots (#278): its bind waits for the
+/// port.
+#[cfg(unix)]
+#[test]
+fn a_server_starts_at_once_where_a_killed_process_served() {
+    use futures_util::future::{Either, select};
+
+    let addr = crate::common::unassigned_addr();
+    kill_a_child_serving("restart::child_serving_alone", addr);
+    rt::block_on(async {
+        let stop = Trigger::default();
+        let router = Server::builder().listen(addr).add_service(Okay);
+        let mut serving =
+            std::pin::pin!(rt::spawn(router.serve_with_shutdown(stop.clone().wait())));
+        let serves = std::pin::pin!(async {
+            while rt::TcpStream::connect(addr).await.is_err() {
+                rt::sleep(Duration::from_millis(5)).await;
+            }
+        });
+        if let Either::Left((ended, _)) = select(serving.as_mut(), serves).await {
+            panic!("the server ended instead of serving where a killed process served: {ended:?}");
+        }
+        stop.fire();
+        serving.await.unwrap().unwrap();
     });
 }
 
@@ -187,11 +215,27 @@ fn slots_start_at_once_where_a_killed_process_served() {
 #[test]
 #[ignore = "run by slots_start_at_once_where_a_killed_process_served"]
 fn child_serving_slots() {
-    let port = std::env::var(CHILD_PORT).expect("run by the parent test");
-    let addr = SocketAddr::from(([127, 0, 0, 1], port.parse::<u16>().unwrap()));
+    let addr = child_addr();
     rt::block_on(async {
         let handle = slots_on(addr);
         handle.ready().await.unwrap();
         std::future::pending::<()>().await;
+    });
+}
+
+/// Run in a child process by
+/// `a_server_starts_at_once_where_a_killed_process_served`: serves until it
+/// is killed.
+#[test]
+#[ignore = "run by a_server_starts_at_once_where_a_killed_process_served"]
+fn child_serving_alone() {
+    let addr = child_addr();
+    rt::block_on(async {
+        let served = Server::builder()
+            .listen(addr)
+            .add_service(Okay)
+            .serve()
+            .await;
+        panic!("served until killed, not {served:?}");
     });
 }

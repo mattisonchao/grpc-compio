@@ -34,12 +34,13 @@ impl Server {
     /// [`serve`](crate::server::Router::serve) binds, or
     /// [`Slots`](crate::server::Slots) on every slot (with `SO_REUSEPORT`).
     /// Port 0 binds a port the system picks, the same one on every slot.
-    /// On slots, a port another socket already listens on fails the start
-    /// with [`Error::Bind`](crate::transport::Error::Bind) (`AddrInUse`),
-    /// even one that set `SO_REUSEPORT` and would let the slots in; so does
-    /// a UDP port held for HTTP/3. The start first gives the port a second
-    /// to come free, as it does a moment after the process that held it
-    /// was killed.
+    /// A port another socket already listens on fails the start with
+    /// [`Error::Bind`](crate::transport::Error::Bind) (`AddrInUse`), on
+    /// slots even one that set `SO_REUSEPORT` and would let them in; so does
+    /// a UDP port held for HTTP/3. The start first gives such a port a
+    /// second to come free, as it does a moment after the process that held
+    /// it was killed (with io_uring, the kernel closes a dead process's
+    /// sockets a little late).
     ///
     /// A server on slots with a [`bridge`](Self::bridge) may do without: it
     /// then takes only the calls that cross to it.

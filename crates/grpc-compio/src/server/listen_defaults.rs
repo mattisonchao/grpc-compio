@@ -25,6 +25,16 @@ pub(crate) const HELD_PORT_WAIT: Duration = Duration::from_secs(1);
 /// How often a held port is tried again meanwhile.
 const HELD_PORT_RETRY: Duration = Duration::from_millis(10);
 
+/// How long a server's bind of `addr` waits while the port is held:
+/// [`HELD_PORT_WAIT`] for a port asked for, none for port 0, where the
+/// system picks a free one (and `AddrInUse` means none is left).
+pub(crate) fn held_port_wait(addr: SocketAddr) -> Duration {
+    if addr.port() == 0 {
+        return Duration::ZERO;
+    }
+    HELD_PORT_WAIT
+}
+
 /// Runs `attempt` (a bind, or a probe of the port) again every few
 /// milliseconds while it fails with `AddrInUse`, until `limit` has passed;
 /// then that error is the result. It sleeps on the runtime

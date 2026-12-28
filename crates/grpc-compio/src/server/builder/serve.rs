@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::routing::{Lane, Slot};
+use crate::server::listen_defaults;
 use crate::server::slots::{Gate, Prepared, Serving, Shape, Signal, SlotServer, Sockets};
 
 /// A listener or socket in the server's settings, for the one server that
@@ -259,7 +260,9 @@ impl Router {
         }
     }
 
-    /// Binds `shape` for a server without peers.
+    /// Binds `shape` for a server without peers. A port asked for that is
+    /// still held, as a server killed a moment ago holds it, is waited for
+    /// ([`listen_defaults::while_held`]).
     async fn bind(&self, shape: Shape, bound: &mut Bound) -> Result<(), Error> {
         let addr = shape.addr;
         let options = || ListenerOptions::new().tcp(self.config.tcp);
@@ -271,12 +274,13 @@ impl Router {
                 return Ok(());
             }
             (false, _) => {
-                bound.udp = Some(crate::server::http3::bind_udp(addr)?);
+                bound.udp = Some(crate::server::http3::bind_udp(addr).await?);
                 return Ok(());
             }
             (true, false) => {}
         }
-        let listener = Listener::bind(addr, options())
+        let wait = listen_defaults::held_port_wait(addr);
+        let listener = listen_defaults::while_held(wait, || Listener::bind(addr, options()))
             .await
             .map_err(|source| Error::Bind { addr, source })?;
         bound.tcp = Some(listener);
