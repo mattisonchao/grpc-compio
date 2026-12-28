@@ -46,10 +46,6 @@ name = "compression"
 required-features = ["client", "server"]
 
 [[test]]
-name = "interceptor"
-required-features = ["client", "server"]
-
-[[test]]
 name = "observer"
 required-features = ["client", "server"]
 
@@ -58,7 +54,11 @@ name = "server"
 required-features = ["client", "server"]
 
 [[test]]
-name = "layers"
+name = "interceptors"
+required-features = ["client", "server"]
+
+[[test]]
+name = "with_interceptor"
 required-features = ["client", "server"]
 
 [[test]]

@@ -1,5 +1,5 @@
-//! Async closures and functions as layers: plain checks that see the whole
-//! call, change it, wait, and let it on or end it.
+//! Async closures and functions as interceptors: plain checks that see the
+//! whole call, change it, wait, and let it on or end it.
 
 use super::*;
 
@@ -36,14 +36,14 @@ async fn check(call: &mut Call) -> Result<(), Status> {
     }
 }
 
-/// A function as a server's layer checks every call of the router, by its
+/// A function as a server's interceptor checks every call of the router, by its
 /// method and its metadata.
 #[test]
 fn a_function_checks_every_service_by_method() {
     rt::test(|| async {
         let log = Log::default();
         let router = Server::builder()
-            .layer(check)
+            .interceptor(check)
             .add_service(Svc(log.clone()))
             .add_service(Who);
         let server = serve(router).await;
@@ -76,14 +76,14 @@ fn a_function_checks_every_service_by_method() {
 fn a_closure_changes_the_call_for_the_handler() {
     rt::test(|| async {
         let router = Server::builder()
-            .layer(async |call: &mut Call| {
+            .interceptor(async |call: &mut Call| {
                 let token = call.headers_mut().remove("authorization");
                 if token.is_some_and(|token| token == "Bearer ann") {
                     call.extensions_mut().insert(User("ann"));
                 }
                 Ok(())
             })
-            .layer(async |call: &mut Call| {
+            .interceptor(async |call: &mut Call| {
                 assert!(!call.headers().contains_key("authorization"));
                 if let Some(user) = call.extensions().get::<User>() {
                     let user = user.0.parse().unwrap();
@@ -126,7 +126,7 @@ fn a_closure_waits_no_longer_than_its_call() {
         let log = Log::default();
         let waiting = log.clone();
         let router = Server::builder()
-            .layer(async move |_: &mut Call| {
+            .interceptor(async move |_: &mut Call| {
                 waiting.borrow_mut().push("waits".into());
                 let _dropped = Dropped(waiting.clone());
                 rt::sleep(Duration::from_secs(3600)).await;
@@ -170,7 +170,7 @@ async fn until(log: &Log, count: usize) {
 fn a_closure_that_panics_ends_only_its_call() {
     rt::test(|| async {
         let router = Server::builder()
-            .layer(async |call: &mut Call| {
+            .interceptor(async |call: &mut Call| {
                 assert!(!call.headers().contains_key("x-panic"), "as the test asks");
                 Ok(())
             })

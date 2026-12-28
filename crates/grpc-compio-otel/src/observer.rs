@@ -84,14 +84,14 @@ use crate::server::{self, ServerSpan};
 ///   compressed when the call compresses, without the 5-byte prefixes,
 ///   metadata or HTTP/2 framing.
 ///
-/// A call is one or more attempts. The first starts with the call, before
-/// the channel's layers run and before the connection is picked; each ends
-/// when its status is known. A stream the server refuses unprocessed is
-/// retried transparently, as a new attempt that resends the request
-/// messages; retries and hedged attempts under the service config's policy
-/// start attempts the same way. The call's duration runs from its start
-/// until its status is delivered. The observer sees every call made on the
-/// channel, also those a layer or the channel fails before they are sent.
+/// A call is one or more attempts. The first starts with the call, before the
+/// channel's interceptors run and before the connection is picked; each ends
+/// when its status is known. A stream the server refuses unprocessed is retried
+/// transparently, as a new attempt that resends the request messages; retries
+/// and hedged attempts under the service config's policy start attempts the
+/// same way. The call's duration runs from its start until its status is
+/// delivered. The observer sees every call made on the channel, also those an
+/// interceptor or the channel fails before they are sent.
 ///
 /// [gRFC A96]'s per-call retry instruments (gRFC A45 in OpenTelemetry form)
 /// are experimental there, so they are off until

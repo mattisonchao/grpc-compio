@@ -1,4 +1,4 @@
-//! One service or one channel, wrapped by a layer.
+//! One service or one channel, wrapped by an interceptor.
 
 use std::fmt;
 #[cfg(any(feature = "client", feature = "server"))]
@@ -8,11 +8,11 @@ use std::pin::{Pin, pin};
 use std::rc::Rc;
 
 #[cfg(feature = "client")]
-use super::client_layer::{CallTarget, caught, guarded};
+use super::client_interceptor::{CallTarget, caught, guarded};
 #[cfg(feature = "server")]
-use super::{CallType, Layer, Next};
+use super::{CallType, Interceptor, Next};
 #[cfg(feature = "client")]
-use super::{ClientLayer, ClientNext};
+use super::{ClientInterceptor, ClientNext};
 #[cfg(feature = "client")]
 use crate::client::{ClientStream, GrpcService};
 #[cfg(feature = "server")]
@@ -20,15 +20,15 @@ use crate::server::{Call, NamedService, RequestSettings, Service};
 #[cfg(feature = "client")]
 use crate::{Request, Status};
 
-/// One service, or one channel, whose calls go through a layer first; named
-/// as tonic's. A generated server's and client's `with_interceptor` make
-/// one. For every call of a server or a channel, add the layer to it:
-/// [`Server::layer`](crate::server::Server::layer),
-/// [`Channel::layer`](crate::client::Channel::layer).
+/// One service, or one channel, whose calls go through an interceptor first;
+/// named as tonic's. A generated server's and client's `with_interceptor` make
+/// one. For every call of a server or a channel, add the interceptor to it:
+/// [`Server::interceptor`](crate::server::Server::interceptor),
+/// [`Channel::interceptor`](crate::client::Channel::interceptor).
 ///
-/// On a server, wrap a [`Service`](crate::server::Service) with a
-/// [`Layer`](super::Layer), a type or an async closure. The server's and the
-/// router's layers come first.
+/// On a server, wrap a [`Service`](crate::server::Service) with an
+/// [`Interceptor`](super::Interceptor), a type or an async closure. The
+/// server's and the router's interceptors come first.
 ///
 /// ```
 /// # use grpc_compio::server::{NamedService, Service};
@@ -37,11 +37,11 @@ use crate::{Request, Status};
 /// # impl Service for Greeter { async fn call(&self, _: Call) -> Status { Status::ok("") } }
 /// use grpc_compio::Status;
 /// use grpc_compio::server::{Call, Server};
-/// use grpc_compio::service::{InterceptedService, Layer, Next};
+/// use grpc_compio::service::{InterceptedService, Interceptor, Next};
 ///
 /// struct Audit;
 ///
-/// impl Layer for Audit {
+/// impl Interceptor for Audit {
 ///     async fn call(&self, call: Call, next: Next<'_>) -> Status {
 ///         let method = call.path().to_owned();
 ///         let status = next.run(call).await;
@@ -55,9 +55,10 @@ use crate::{Request, Status};
 ///
 /// On a client, wrap a channel, or anything else calls can be made on
 /// ([`GrpcService`](crate::client::GrpcService)), with a
-/// [`ClientLayer`](super::ClientLayer), and make calls on it as on the
-/// channel. The layer runs before all the channel does for a call: its
-/// observers don't see a call the layer refuses. Clones share the layer.
+/// [`ClientInterceptor`](super::ClientInterceptor), and make calls on it as on
+/// the channel. The interceptor runs before all the channel does for a call:
+/// its observers don't see a call the interceptor refuses. Clones share the
+/// interceptor.
 ///
 /// ```
 /// use grpc_compio::Request;
@@ -94,7 +95,7 @@ impl<S, I> InterceptedService<S, I> {
         &self.inner
     }
 
-    /// The layer.
+    /// The interceptor.
     pub fn interceptor(&self) -> &I {
         &self.interceptor
     }
@@ -123,7 +124,7 @@ impl<S: NamedService, I> NamedService for InterceptedService<S, I> {
 }
 
 #[cfg(feature = "server")]
-impl<S: Service, I: Layer> Service for InterceptedService<S, I> {
+impl<S: Service, I: Interceptor> Service for InterceptedService<S, I> {
     fn call_type(&self, method: &str) -> Option<CallType> {
         self.inner.call_type(method)
     }
@@ -142,8 +143,8 @@ impl<S: Service, I: Layer> Service for InterceptedService<S, I> {
 }
 
 #[cfg(feature = "client")]
-impl<S: GrpcService, I: ClientLayer> CallTarget for InterceptedService<S, I> {
-    /// Opens a call past the layer.
+impl<S: GrpcService, I: ClientInterceptor> CallTarget for InterceptedService<S, I> {
+    /// Opens a call past the interceptor.
     fn open<'a>(
         &'a self,
         path: &'a str,
@@ -155,7 +156,7 @@ impl<S: GrpcService, I: ClientLayer> CallTarget for InterceptedService<S, I> {
 }
 
 #[cfg(feature = "client")]
-impl<S: GrpcService, I: ClientLayer> GrpcService for InterceptedService<S, I> {
+impl<S: GrpcService, I: ClientInterceptor> GrpcService for InterceptedService<S, I> {
     async fn call(
         &self,
         path: &str,

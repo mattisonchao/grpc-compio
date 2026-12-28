@@ -1,10 +1,10 @@
-//! The layer examples of the interceptors-and-observers skill:
+//! The interceptor examples of the interceptors-and-observers skill:
 //!
-//! - [`CallMetrics`], a server [`Layer`] that counts calls by method and
+//! - [`CallMetrics`], a server [`Interceptor`] that counts calls by method and
 //!   status code and times them, ending exactly once even when a call is
 //!   cut short;
-//! - [`BearerAuth`], a [`ClientLayer`] that adds an `authorization` header
-//!   and opens the call again when the opening fails `UNAVAILABLE`.
+//! - [`BearerAuth`], a [`ClientInterceptor`] that adds an `authorization`
+//!   header and opens the call again when the opening fails `UNAVAILABLE`.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 use grpc_compio::client::ClientStream;
 use grpc_compio::metadata::{Ascii, MetadataValue};
 use grpc_compio::server::Call;
-use grpc_compio::service::{CallHook, ClientLayer, ClientNext, Layer, Next};
+use grpc_compio::service::{CallHook, ClientInterceptor, ClientNext, Interceptor, Next};
 use grpc_compio::{Code, Request, Status, rt};
 
 /// What [`CallMetrics`] recorded for one method.
@@ -28,13 +28,13 @@ pub struct MethodStats {
     pub slowest: Duration,
 }
 
-/// A server layer that counts and times every call, by method.
+/// A server interceptor that counts and times every call, by method.
 ///
-/// The layer starts the clock, and a hook stops it in
+/// The interceptor starts the clock, and a hook stops it in
 /// [`CallHook::on_end`], which runs once on every path: the handler's
 /// status, a deadline, a client reset, a broken connection. Code after
 /// `next.run(call).await` would miss the last three, because they cut the
-/// layer's future short.
+/// interceptor's future short.
 ///
 /// Add it per slot (it uses `Rc`, as everything per slot may):
 ///
@@ -42,7 +42,7 @@ pub struct MethodStats {
 /// use skill_interceptors_and_observers::CallMetrics;
 ///
 /// let metrics = CallMetrics::default();
-/// let server = grpc_compio::server::Server::builder().layer(metrics.clone());
+/// let server = grpc_compio::server::Server::builder().interceptor(metrics.clone());
 /// // ... later: metrics.snapshot()
 /// ```
 #[derive(Debug, Default, Clone)]
@@ -57,7 +57,7 @@ impl CallMetrics {
     }
 }
 
-impl Layer for CallMetrics {
+impl Interceptor for CallMetrics {
     async fn call(&self, mut call: Call, next: Next<'_>) -> Status {
         call.hook(Timer {
             method: call.path().to_owned(),
@@ -86,7 +86,7 @@ impl CallHook for Timer {
     }
 }
 
-/// A client layer that sends a bearer token with every call, and opens a
+/// A client interceptor that sends a bearer token with every call, and opens a
 /// call again, up to `retries` times, when the opening fails `UNAVAILABLE`
 /// (no connection could be made, say).
 ///
@@ -100,7 +100,7 @@ impl CallHook for Timer {
 ///
 /// let channel = Endpoint::from_static("http://[::1]:50051")
 ///     .connect_lazy()
-///     .layer(BearerAuth::new("secret").retries(2));
+///     .interceptor(BearerAuth::new("secret").retries(2));
 /// ```
 #[derive(Debug, Clone)]
 pub struct BearerAuth {
@@ -131,7 +131,7 @@ impl BearerAuth {
     }
 }
 
-impl ClientLayer for BearerAuth {
+impl ClientInterceptor for BearerAuth {
     async fn call(
         &self,
         path: &str,

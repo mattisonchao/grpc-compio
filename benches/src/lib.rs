@@ -443,22 +443,22 @@ pub fn tx_zerocopy() -> Option<usize> {
     std::env::var("GRPC_COMPIO_TX_ZEROCOPY").ok()?.parse().ok()
 }
 
-/// Whether grpc-compio runs every call through a layer that does nothing,
-/// on the server and the client, for measuring what a layer costs:
-/// `GRPC_COMPIO_BENCH_LAYER=1` for a bare layer, `=hook` for one that also
-/// attaches a hook that does nothing.
-pub fn bench_layer() -> Option<NoopLayer> {
-    match std::env::var("GRPC_COMPIO_BENCH_LAYER").as_deref() {
-        Ok("1") => Some(NoopLayer { hook: false }),
-        Ok("hook") => Some(NoopLayer { hook: true }),
+/// Whether grpc-compio runs every call through an interceptor that does
+/// nothing, on the server and the client, for measuring what an interceptor
+/// costs: `GRPC_COMPIO_BENCH_INTERCEPTOR=1` for a bare interceptor, `=hook` for
+/// one that also attaches a hook that does nothing.
+pub fn bench_interceptor() -> Option<NoopInterceptor> {
+    match std::env::var("GRPC_COMPIO_BENCH_INTERCEPTOR").as_deref() {
+        Ok("1") => Some(NoopInterceptor { hook: false }),
+        Ok("hook") => Some(NoopInterceptor { hook: true }),
         _ => None,
     }
 }
 
-/// A layer that only passes calls on, and may attach a hook that does
-/// nothing: see [`bench_layer`].
+/// An interceptor that only passes calls on, and may attach a hook that does
+/// nothing: see [`bench_interceptor`].
 #[derive(Debug, Clone, Copy)]
-pub struct NoopLayer {
+pub struct NoopInterceptor {
     hook: bool,
 }
 
@@ -466,7 +466,7 @@ struct NoopHook;
 
 impl grpc_compio::service::CallHook for NoopHook {}
 
-impl grpc_compio::service::Layer for NoopLayer {
+impl grpc_compio::service::Interceptor for NoopInterceptor {
     async fn call(
         &self,
         mut call: grpc_compio::server::Call,
@@ -479,7 +479,7 @@ impl grpc_compio::service::Layer for NoopLayer {
     }
 }
 
-impl grpc_compio::service::ClientLayer for NoopLayer {
+impl grpc_compio::service::ClientInterceptor for NoopInterceptor {
     async fn call(
         &self,
         path: &str,

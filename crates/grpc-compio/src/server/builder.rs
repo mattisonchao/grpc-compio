@@ -32,7 +32,8 @@ use crate::server::{
     Service, drive, head, trailers_only,
 };
 use crate::service::{
-    CallObserver, CallType, Layer, Next, Observer, OverloadEvent, ServerLayers, panic_message,
+    CallObserver, CallType, Interceptor, Next, Observer, OverloadEvent, ServerInterceptors,
+    panic_message,
 };
 use crate::trace::CallTrace;
 use crate::transport::Error;
@@ -191,7 +192,7 @@ impl fmt::Debug for Filter {
 pub struct Server {
     config: Config,
     observer: Observer,
-    layers: ServerLayers,
+    interceptors: ServerInterceptors,
     authz: crate::authz::Policies,
     call_filter: Option<Filter>,
     authenticate: Option<Check>,
@@ -237,8 +238,8 @@ pub(super) struct SlotRoutes {
     /// Takes the calls no service in `services` serves.
     fallback: Option<Rc<dyn DynService>>,
     pub(super) observer: Observer,
-    /// The layers every call goes through, outermost first.
-    layers: ServerLayers,
+    /// The interceptors every call goes through, outermost first.
+    interceptors: ServerInterceptors,
     pub(super) authz: crate::authz::Policies,
     /// The server-wide call filter, if any.
     pub(super) call_filter: Option<Filter>,

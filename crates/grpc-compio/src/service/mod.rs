@@ -1,33 +1,33 @@
-//! Hooks around calls: layers, which wrap each call of a server or a
+//! Hooks around calls: interceptors, which wrap each call of a server or a
 //! channel, and observers, which see every call start and end.
 //!
-//! There is no tower here. A [`Layer`] (a [`ClientLayer`] on a channel)
-//! covers what tonic's interceptors and tower's layers do (checking
+//! There is no tower here. An [`Interceptor`] (a [`ClientInterceptor`] on a
+//! channel) covers what tonic's interceptors and tower's layers do (checking
 //! credentials, adding metadata, timing calls, rewriting messages), and a
 //! [`CallObserver`] covers what metrics and tracing need.
 
 #[cfg(feature = "client")]
-mod client_layer;
+mod client_interceptor;
 mod hook;
 mod intercepted;
 #[cfg(feature = "server")]
-mod layer;
+mod interceptor;
 mod observer;
 mod propagator;
 #[cfg(test)]
 mod service_tests;
 
 #[cfg(feature = "client")]
-pub(crate) use self::client_layer::{CallTarget, ClientLayers};
+pub(crate) use self::client_interceptor::{CallTarget, ClientInterceptors};
 #[cfg(feature = "client")]
-pub use self::client_layer::{ClientLayer, ClientNext};
+pub use self::client_interceptor::{ClientInterceptor, ClientNext};
 pub use self::hook::CallHook;
 pub(crate) use self::hook::{HANDLER_PANICKED, Hooks, panic_message};
 pub use self::intercepted::InterceptedService;
 #[cfg(feature = "server")]
-pub(crate) use self::layer::{DynLayer, ServerLayers};
+pub(crate) use self::interceptor::{DynInterceptor, ServerInterceptors};
 #[cfg(feature = "server")]
-pub use self::layer::{Layer, Next};
+pub use self::interceptor::{Interceptor, Next};
 pub use self::observer::{CallInfo, CallObserver, CallSpan, CallType, OverloadEvent};
 #[cfg(feature = "client")]
 pub(crate) use self::observer::{ClientSpan, DynObserver, DynSpan, Spans};

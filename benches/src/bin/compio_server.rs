@@ -111,8 +111,8 @@ fn router(
             .tls_config(tls.clone())
             .expect("server TLS config");
     }
-    if let Some(layer) = benches::bench_layer() {
-        server = server.layer(layer);
+    if let Some(interceptor) = benches::bench_interceptor() {
+        server = server.interceptor(interceptor);
     }
     server.add_service(BenchServer::new(BenchService))
 }

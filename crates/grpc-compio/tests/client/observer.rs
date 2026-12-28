@@ -19,7 +19,9 @@ use grpc_compio::codec::ProstCodec;
 use grpc_compio::metadata::{MetadataMap, MetadataValue};
 use grpc_compio::server::Server;
 use grpc_compio::server::{Call, Grpc, NamedService, Service};
-use grpc_compio::service::{CallInfo, CallObserver, CallSpan, CallType, ClientLayer, ClientNext};
+use grpc_compio::service::{
+    CallInfo, CallObserver, CallSpan, CallType, ClientInterceptor, ClientNext,
+};
 use grpc_compio::{Code, GrpcMethod, Request, Response, Status, rt};
 use prost::Message;
 
@@ -370,7 +372,7 @@ fn endpoint_observer_sees_every_channel() {
 /// Refuses every call itself, without opening it.
 struct Refuse;
 
-impl ClientLayer for Refuse {
+impl ClientInterceptor for Refuse {
     async fn call(
         &self,
         _path: &str,
@@ -384,7 +386,7 @@ impl ClientLayer for Refuse {
 /// Never answers.
 struct Hang;
 
-impl ClientLayer for Hang {
+impl ClientInterceptor for Hang {
     async fn call(
         &self,
         _path: &str,
@@ -414,8 +416,14 @@ fn calls_that_never_open_are_observed() {
                 Event::End(Code::Unimplemented)
             ]
         );
-        // A layer refuses it: the observer sees it before the layers.
-        let c = Client::new(endpoint.connect_lazy().layer(Refuse).observer(log.clone()));
+        // An interceptor refuses it: the observer sees it before the
+        // interceptors.
+        let c = Client::new(
+            endpoint
+                .connect_lazy()
+                .interceptor(Refuse)
+                .observer(log.clone()),
+        );
         let err = c
             .unary(Request::new(num(1)), "/test.Svc/Echo", Codec::default())
             .await
@@ -429,11 +437,16 @@ fn calls_that_never_open_are_observed() {
             ]
         );
         // Dropped while opening.
-        let c = Client::new(endpoint.connect_lazy().layer(Hang).observer(log.clone()));
+        let c = Client::new(
+            endpoint
+                .connect_lazy()
+                .interceptor(Hang)
+                .observer(log.clone()),
+        );
         let call = c.unary(Request::new(num(1)), "/test.Svc/Echo", Codec::default());
         let timer = rt::sleep(Duration::from_millis(10));
         match select(Box::pin(call), Box::pin(timer)).await {
-            Either::Left(_) => panic!("the layer never answers"),
+            Either::Left(_) => panic!("the interceptor never answers"),
             Either::Right(_) => {}
         }
         assert_eq!(

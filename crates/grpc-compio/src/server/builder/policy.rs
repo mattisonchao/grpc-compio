@@ -306,19 +306,19 @@ impl Server {
         self
     }
 
-    /// Has every call the server serves go through `layer`, after the
-    /// layers added before it: the first added is the outermost. Layers of
-    /// the router (see [`Router::layer`]) come after these. See
-    /// [`Layer`](crate::service::Layer).
+    /// Has every call the server serves go through `interceptor`, after the
+    /// interceptors added before it: the first added is the outermost.
+    /// Interceptors of the router (see [`Router::interceptor`]) come after
+    /// these. See [`Interceptor`](crate::service::Interceptor).
     ///
     /// ```
     /// use grpc_compio::server::Call;
-    /// use grpc_compio::service::{Layer, Next};
+    /// use grpc_compio::service::{Interceptor, Next};
     /// use grpc_compio::Status;
     ///
     /// struct RequireToken;
     ///
-    /// impl Layer for RequireToken {
+    /// impl Interceptor for RequireToken {
     ///     async fn call(&self, call: Call, next: Next<'_>) -> Status {
     ///         match call.headers().get("authorization") {
     ///             Some(_) => next.run(call).await,
@@ -327,10 +327,10 @@ impl Server {
     ///     }
     /// }
     ///
-    /// let server = grpc_compio::server::Server::builder().layer(RequireToken);
+    /// let server = grpc_compio::server::Server::builder().interceptor(RequireToken);
     /// ```
-    pub fn layer(mut self, layer: impl Layer) -> Self {
-        self.layers.push(layer);
+    pub fn interceptor(mut self, interceptor: impl Interceptor) -> Self {
+        self.interceptors.push(interceptor);
         self
     }
 

@@ -158,13 +158,13 @@ impl Router {
         self
     }
 
-    /// Has every call the router serves go through `layer`: every service,
-    /// the [`fallback`](Self::fallback) and the server's own. It comes after
-    /// the server's layers ([`Server::layer`]) and the router's layers added
-    /// before it: the first added is the outermost. See
-    /// [`Layer`](crate::service::Layer).
-    pub fn layer(mut self, layer: impl Layer) -> Self {
-        self.routes.layers.push(layer);
+    /// Has every call the router serves go through `interceptor`: every
+    /// service, the [`fallback`](Self::fallback) and the server's own. It comes
+    /// after the server's interceptors ([`Server::interceptor`]) and the
+    /// router's interceptors added before it: the first added is the outermost.
+    /// See [`Interceptor`](crate::service::Interceptor).
+    pub fn interceptor(mut self, interceptor: impl Interceptor) -> Self {
+        self.routes.interceptors.push(interceptor);
         self
     }
 

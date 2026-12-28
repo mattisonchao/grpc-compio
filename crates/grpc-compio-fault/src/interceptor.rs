@@ -1,12 +1,12 @@
 use std::cell::Cell;
 
 use grpc_compio::client::ClientStream;
-use grpc_compio::service::{CallHook, ClientLayer, ClientNext};
+use grpc_compio::service::{CallHook, ClientInterceptor, ClientNext};
 use grpc_compio::{Request, Status};
 
 use super::{ActiveFault, FaultInjector};
 
-/// A [`ClientLayer`] injecting faults into the calls a channel makes: it
+/// A [`ClientInterceptor`] injecting faults into the calls a channel makes: it
 /// waits out a call's delay (within its deadline), then fails the call or
 /// opens it. An injected fault counts as active until the call ends.
 ///
@@ -24,7 +24,7 @@ use super::{ActiveFault, FaultInjector};
 /// ));
 /// let channel = Endpoint::from_static("http://[::1]:50051")
 ///     .connect_lazy()
-///     .layer(FaultLayer::new(FaultInjector::new(config)));
+///     .interceptor(FaultLayer::new(FaultInjector::new(config)));
 /// // Make generated clients with `channel` as usual.
 /// ```
 #[derive(Clone, Debug)]
@@ -33,7 +33,7 @@ pub struct FaultLayer {
 }
 
 impl FaultLayer {
-    /// A layer injecting `injector`'s faults.
+    /// An interceptor injecting `injector`'s faults.
     pub fn new(injector: FaultInjector) -> Self {
         FaultLayer { injector }
     }
@@ -44,7 +44,7 @@ impl FaultLayer {
     }
 }
 
-impl ClientLayer for FaultLayer {
+impl ClientInterceptor for FaultLayer {
     async fn call(
         &self,
         path: &str,

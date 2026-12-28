@@ -1,6 +1,6 @@
 [package]
 name = "skill-interceptors-and-observers"
-description = "The layer examples of the interceptors-and-observers skill (not published)"
+description = "The interceptor examples of the interceptors-and-observers skill (not published)"
 publish = false
 version.workspace = true
 edition.workspace = true

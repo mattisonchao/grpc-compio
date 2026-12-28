@@ -1,4 +1,5 @@
-//! Routing to owners behind one port, and layers that run once on the slot a call is handed to.
+//! Routing to owners behind one port, and interceptors that run once on the
+//! slot a call is handed to.
 
 use super::*;
 
@@ -62,13 +63,13 @@ fn slots_on_one_port_route_to_the_owner() {
     });
 }
 
-/// What the layered cluster's hooks saw, on every slot.
+/// What the intercepted cluster's hooks saw, on every slot.
 static HOPS: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
 /// Attaches a [`HopHook`] to every call.
-struct HopLayer;
+struct HopInterceptor;
 
-impl grpc_compio::service::Layer for HopLayer {
+impl grpc_compio::service::Interceptor for HopInterceptor {
     async fn call(&self, mut call: Call, next: grpc_compio::service::Next<'_>) -> Status {
         let method = call.path().to_owned();
         HOPS.lock().unwrap().push(format!("{method} start"));
@@ -96,8 +97,8 @@ impl grpc_compio::service::CallHook for HopHook {
     }
 }
 
-fn layered(server: Server) -> Server {
-    server.layer(HopLayer)
+fn intercepted(server: Server) -> Server {
+    server.interceptor(HopInterceptor)
 }
 
 /// What the hooks logged for calls to `method`.
@@ -127,20 +128,20 @@ async fn hops_until(method: &str, what: &str) -> Vec<String> {
     .unwrap_or_else(|_| panic!("no {what:?} for {method}: {:?}", logged(method)))
 }
 
-/// A call handed to another slot runs that slot's layers, once, and its
+/// A call handed to another slot runs that slot's interceptors, once, and its
 /// hooks end once, however the call ends.
 ///
-/// It waits on what the hooks log, not on time: a call is ended only once
-/// slot 1's layer has seen it. (A client deadline that could fire while the
-/// call was still being handed over failed it under a slow coverage build:
-/// the call then ended before slot 1's layer ran, so no hook ever ended,
+/// It waits on what the hooks log, not on time: a call is ended only once slot
+/// 1's interceptor has seen it. (A client deadline that could fire while the
+/// call was still being handed over failed it under a slow coverage build: the
+/// call then ended before slot 1's interceptor ran, so no hook ever ended,
 /// #153.) Whether a hook ended twice is checked once the cluster has
 /// stopped and every call is over, rather than after a pause.
 #[test]
-fn layers_run_once_on_the_slot_a_call_is_handed_to() {
+fn interceptors_run_once_on_the_slot_a_call_is_handed_to() {
     rt::test(|| async {
         HOPS.lock().unwrap().clear();
-        let cluster = Cluster::hashed(2, layered).await;
+        let cluster = Cluster::hashed(2, intercepted).await;
         let key = HashPlacement::new(2).key_on(1);
         let c = cluster.client(0);
         c.inner().ready().await.unwrap();
@@ -156,7 +157,7 @@ fn layers_run_once_on_the_slot_a_call_is_handed_to() {
         );
 
         // A call that never answers, ended by the client once slot 1's
-        // layer has it: its hook ends once.
+        // interceptor has it: its hook ends once.
         let sleeping = rt::spawn({
             let c = c.clone();
             async move {
@@ -189,7 +190,7 @@ fn layers_run_once_on_the_slot_a_call_is_handed_to() {
 
         c.inner().close();
         cluster.stop().await;
-        // Every call is over: each ran slot 1's layer once, and its hooks
+        // Every call is over: each ran slot 1's interceptor once, and its hooks
         // ended once.
         for method in [
             "/test.Shard/Where",

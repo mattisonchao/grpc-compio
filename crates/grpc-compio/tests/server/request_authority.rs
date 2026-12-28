@@ -1,7 +1,7 @@
 //! The authority the client named, from `:authority` or else `host`:
 //! `Request::authority` in every kind of call, `Call::authority` in a server
-//! layer and `RequestHead::authority` in an authenticator. Over HTTP/2 here;
-//! HTTP/3 and grpc-web over HTTP/1.1 have their own tests.
+//! interceptor and `RequestHead::authority` in an authenticator. Over HTTP/2
+//! here; HTTP/3 and grpc-web over HTTP/1.1 have their own tests.
 
 use crate::common;
 

@@ -3,7 +3,7 @@ use std::fmt;
 use std::rc::Rc;
 
 use grpc_compio::client::ClientStream;
-use grpc_compio::service::{CallHook, ClientLayer, ClientNext};
+use grpc_compio::service::{CallHook, ClientInterceptor, ClientNext};
 use grpc_compio::{Request, Status};
 
 use crate::pb::OrcaLoadReport;
@@ -59,7 +59,7 @@ impl CallHook for LoadReportHook {
     }
 }
 
-/// A [`ClientLayer`] that hands the load report of every call a channel
+/// A [`ClientInterceptor`] that hands the load report of every call a channel
 /// makes to a listener, through a [`LoadReportHook`] on each call. See
 /// there for when the listener runs.
 ///
@@ -74,7 +74,7 @@ impl CallHook for LoadReportHook {
 /// let seen = cpu.clone();
 /// let channel = Endpoint::from_static("http://[::1]:50051")
 ///     .connect_lazy()
-///     .layer(LoadReportLayer::new(move |report| {
+///     .interceptor(LoadReportLayer::new(move |report| {
 ///         seen.set(report.cpu_utilization);
 ///     }));
 /// // Make generated clients with `channel` as usual.
@@ -85,7 +85,7 @@ pub struct LoadReportLayer {
 }
 
 impl LoadReportLayer {
-    /// A layer calling `listener` with each call's report.
+    /// An interceptor calling `listener` with each call's report.
     pub fn new(listener: impl Fn(&OrcaLoadReport) + 'static) -> Self {
         LoadReportLayer {
             listener: Rc::new(listener),
@@ -99,7 +99,7 @@ impl fmt::Debug for LoadReportLayer {
     }
 }
 
-impl ClientLayer for LoadReportLayer {
+impl ClientInterceptor for LoadReportLayer {
     async fn call(
         &self,
         path: &str,

@@ -6,7 +6,7 @@
 //! |---|---|
 //! | [`streaming`] | the four kinds of call; `futures` channels in place of tokio's `mpsc` and `ReceiverStream` |
 //! | [`tls`] | mutual TLS: `ServerTlsConfig`, `ClientTlsConfig`, `Request::peer_certs` |
-//! | [`layers`] | a server `Layer` and a client interceptor in place of a tower stack |
+//! | [`interceptors`] | a server's and a client's interceptor in place of a tower stack |
 //! | [`health`] | `HealthReporter` in place of `tonic_health::server::health_reporter()` |
 //! | [`reflection`] | the reflection service, from the descriptor set `build.rs` writes |
 //! | [`per_slot`] | serving on every slot: a closure run on each instead of one `serve` on a multi-threaded runtime |
@@ -19,7 +19,7 @@
 
 pub mod echo;
 pub mod health;
-pub mod layers;
+pub mod interceptors;
 pub mod pb;
 pub mod per_slot;
 pub mod reflection;

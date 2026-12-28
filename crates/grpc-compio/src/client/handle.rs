@@ -11,7 +11,7 @@ use super::observe::ClientObservers;
 use super::resolver::{NameResolver, Resolution, ResolverRegistry};
 use super::{BalanceSender, GrpcService, registry};
 use crate::ConnectivityState;
-use crate::service::{CallTarget, ClientLayers, ClientNext};
+use crate::service::{CallTarget, ClientInterceptors, ClientNext};
 use crate::{Request, Status};
 
 /// A connection to one server, shared by every call made through it; or,
@@ -27,8 +27,8 @@ pub struct Channel {
     /// The call credentials every call carries, and what calls with their
     /// own need to apply them. `None` only for a channel with no endpoint.
     pub(super) credentials: Option<Rc<crate::credentials::Binding>>,
-    /// The layers every call goes through, outermost first.
-    pub(super) layers: ClientLayers,
+    /// The interceptors every call goes through, outermost first.
+    pub(super) interceptors: ClientInterceptors,
     /// The observers that see every call.
     pub(super) observers: ClientObservers,
 }
@@ -70,7 +70,7 @@ impl Channel {
             credentials: Some(endpoint.call_credentials_binding()),
             observers: ClientObservers::from_endpoint(endpoint.observers_value()),
             shared: ChannelShared::from_list(vec![endpoint], Policy::PickFirst),
-            layers: ClientLayers::default(),
+            interceptors: ClientInterceptors::default(),
         }
     }
 
@@ -95,7 +95,7 @@ impl Channel {
                 .map(|first| ClientObservers::from_endpoint(first.observers_value()))
                 .unwrap_or_default(),
             shared: ChannelShared::from_list(endpoints, Policy::RoundRobin),
-            layers: ClientLayers::default(),
+            interceptors: ClientInterceptors::default(),
         }
     }
 
@@ -132,7 +132,7 @@ impl Channel {
             credentials: None,
             observers: ClientObservers::default(),
             shared: ChannelShared::from_given(resolver),
-            layers: ClientLayers::default(),
+            interceptors: ClientInterceptors::default(),
         };
         (channel, sender)
     }
@@ -163,7 +163,7 @@ impl Channel {
             credentials: Some(template.call_credentials_binding()),
             observers: ClientObservers::from_endpoint(template.observers_value()),
             shared: ChannelShared::from_resolver(template, resolver, policy, registry),
-            layers: ClientLayers::default(),
+            interceptors: ClientInterceptors::default(),
         }
     }
 

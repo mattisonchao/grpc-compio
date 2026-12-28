@@ -15,7 +15,7 @@ use codegen_tests::pb::math_server::MathServer;
 use common::*;
 use grpc_compio::client::Endpoint;
 use grpc_compio::server::{Call, Server, Service};
-use grpc_compio::service::{Layer, Next};
+use grpc_compio::service::{Interceptor, Next};
 use grpc_compio::{Request, Status, rt};
 
 thread_local! {
@@ -52,10 +52,10 @@ fn a_wrapped_server_reports_the_safe_methods() {
     assert!(!by_type.is_idempotent("/test.Math/Echo"));
 }
 
-/// A layer that only passes calls on.
+/// An interceptor that only passes calls on.
 struct PassThrough;
 
-impl Layer for PassThrough {
+impl Interceptor for PassThrough {
     async fn call(&self, call: Call, next: Next<'_>) -> grpc_compio::Status {
         next.run(call).await
     }

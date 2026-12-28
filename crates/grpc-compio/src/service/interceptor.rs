@@ -1,4 +1,4 @@
-//! Layers: async code around a whole call on a server.
+//! Interceptors: async code around a whole call on a server.
 
 use std::fmt;
 use std::future::Future;
@@ -13,32 +13,33 @@ use crate::server::{Call, DynService};
 /// change the messages, response headers and final status, end the call
 /// early with a status, and time it.
 ///
-/// Add one to a server with [`Server::layer`](crate::server::Server::layer)
-/// or [`Router::layer`](crate::server::Router::layer), or to one service
-/// with [`InterceptedService`](super::InterceptedService) (a generated
-/// server's `with_interceptor`). The first layer added is the outermost: it
-/// sees the call first and its status last.
+/// Add one to a server with
+/// [`Server::interceptor`](crate::server::Server::interceptor) or
+/// [`Router::interceptor`](crate::server::Router::interceptor), or to one
+/// service with [`InterceptedService`](super::InterceptedService) (a generated
+/// server's `with_interceptor`). The first interceptor added is the outermost:
+/// it sees the call first and its status last.
 ///
-/// A layer runs on the slot that runs the call's handler (the one a call is
-/// handed to, with slot routing), after the server's
+/// An interceptor runs on the slot that runs the call's handler (the one a call
+/// is handed to, with slot routing), after the server's
 /// [call filters](crate::server::__internal::CallFilter), its
 /// [`Authenticate`](crate::server::Authenticate) check, its observer's start
-/// and its authorization policies, and before the service. Calls refused
-/// before that (by a call filter, the check, the policies, or for an unknown
-/// method) don't reach it, nor do calls the server sheds for overload; an
-/// observer sees those. A call waiting behind a connection's concurrency
-/// limit reaches it once it runs.
+/// and its authorization policies, and before the service. Calls refused before
+/// that (by a call filter, the check, the policies, or for an unknown method)
+/// don't reach it, nor do calls the server sheds for overload; an observer sees
+/// those. A call waiting behind a connection's concurrency limit reaches it
+/// once it runs.
 ///
-/// One value serves the calls running at once: it takes `&self`, and keeps
-/// any state in `Cell` or `RefCell` (never borrowed across an `.await`). The
-/// call's deadline and the client's reset cut it short as they do the
-/// handler; [`CallHook::on_end`] still runs then. A layer that panics ends
-/// the call `Unknown`, as a panicking handler does.
+/// One value serves the calls running at once: it takes `&self`, and keeps any
+/// state in `Cell` or `RefCell` (never borrowed across an `.await`). The call's
+/// deadline and the client's reset cut it short as they do the handler;
+/// [`CallHook::on_end`] still runs then. An interceptor that panics ends the
+/// call `Unknown`, as a panicking handler does.
 ///
 /// ```
 /// use std::cell::Cell;
 /// use grpc_compio::server::Call;
-/// use grpc_compio::service::{Layer, Next};
+/// use grpc_compio::service::{Interceptor, Next};
 /// use grpc_compio::{Status, rt};
 ///
 /// /// Refuses calls without a token; counts the slow ones.
@@ -47,7 +48,7 @@ use crate::server::{Call, DynService};
 ///     slow: Cell<u64>,
 /// }
 ///
-/// impl Layer for Gatekeeper {
+/// impl Interceptor for Gatekeeper {
 ///     async fn call(&self, call: Call, next: Next<'_>) -> Status {
 ///         if call.headers().get("authorization").is_none() {
 ///             return Status::unauthenticated("no token");
@@ -61,14 +62,14 @@ use crate::server::{Call, DynService};
 ///     }
 /// }
 ///
-/// let server = grpc_compio::server::Server::builder().layer(Gatekeeper::default());
+/// let server = grpc_compio::server::Server::builder().interceptor(Gatekeeper::default());
 /// ```
 ///
 /// # A plain check
 ///
-/// An async closure or function over [`&mut Call`](Call) is a layer too.
+/// An async closure or function over [`&mut Call`](Call) is an interceptor too.
 /// `Ok` lets the call on, with what the closure changed in it; `Err` ends it
-/// with that status, and nothing after the layer runs.
+/// with that status, and nothing after the interceptor runs.
 ///
 /// ```
 /// use grpc_compio::Status;
@@ -77,7 +78,7 @@ use crate::server::{Call, DynService};
 /// #[derive(Clone)]
 /// struct User(&'static str);
 ///
-/// let server = Server::builder().layer(async |call: &mut Call| {
+/// let server = Server::builder().interceptor(async |call: &mut Call| {
 ///     // Health checks need no token.
 ///     if call.path().starts_with("/grpc.health.v1.Health/") {
 ///         return Ok(());
@@ -95,13 +96,13 @@ use crate::server::{Call, DynService};
 ///
 /// [`CallHook`]: super::CallHook
 /// [`CallHook::on_end`]: super::CallHook::on_end
-pub trait Layer: 'static {
+pub trait Interceptor: 'static {
     /// Serves `call`: go on with [`next.run(call)`](Next::run), or return a
     /// status without it. What it returns is the status the call ends with.
     fn call<'a>(&'a self, call: Call, next: Next<'a>) -> impl Future<Output = Status> + 'a;
 }
 
-impl<F> Layer for F
+impl<F> Interceptor for F
 where
     F: AsyncFn(&mut Call) -> Result<(), Status> + 'static,
 {
@@ -113,76 +114,86 @@ where
     }
 }
 
-/// The rest of a call's way: the layers after this one, then the service.
+/// The rest of a call's way: the interceptors after this one, then the service.
 pub struct Next<'a> {
-    layers: &'a [Rc<dyn DynLayer>],
+    interceptors: &'a [Rc<dyn DynInterceptor>],
     service: &'a dyn DynService,
 }
 
 impl fmt::Debug for Next<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Next")
-            .field("layers", &self.layers.len())
+            .field("interceptors", &self.interceptors.len())
             .finish_non_exhaustive()
     }
 }
 
 impl<'a> Next<'a> {
-    pub(crate) fn new(layers: &'a [Rc<dyn DynLayer>], service: &'a dyn DynService) -> Self {
-        Next { layers, service }
+    pub(crate) fn new(
+        interceptors: &'a [Rc<dyn DynInterceptor>],
+        service: &'a dyn DynService,
+    ) -> Self {
+        Next {
+            interceptors,
+            service,
+        }
     }
 
     /// Runs the rest of the call, and returns the status it ends with.
     pub async fn run(self, call: Call) -> Status {
-        match self.layers.split_first() {
-            Some((layer, layers)) => {
+        match self.interceptors.split_first() {
+            Some((interceptor, interceptors)) => {
                 let next = Next {
-                    layers,
+                    interceptors,
                     service: self.service,
                 };
-                layer.call(call, next).await
+                interceptor.call(call, next).await
             }
             None => self.service.call(call).await,
         }
     }
 }
 
-/// A layer, boxed so layers of different types can share a server.
-pub(crate) trait DynLayer {
+/// An interceptor, boxed so interceptors of different types can share a server.
+pub(crate) trait DynInterceptor {
     fn call<'a>(&'a self, call: Call, next: Next<'a>)
     -> Pin<Box<dyn Future<Output = Status> + 'a>>;
 }
 
-impl<L: Layer> DynLayer for L {
+impl<I: Interceptor> DynInterceptor for I {
     fn call<'a>(
         &'a self,
         call: Call,
         next: Next<'a>,
     ) -> Pin<Box<dyn Future<Output = Status> + 'a>> {
-        Box::pin(Layer::call(self, call, next))
+        Box::pin(Interceptor::call(self, call, next))
     }
 }
 
-/// A server's layers, outermost first.
+/// A server's interceptors, outermost first.
 #[derive(Clone, Default)]
-pub(crate) struct ServerLayers(Option<Rc<[Rc<dyn DynLayer>]>>);
+pub(crate) struct ServerInterceptors(Option<Rc<[Rc<dyn DynInterceptor>]>>);
 
-impl ServerLayers {
-    /// These layers, then `layer`.
-    pub(crate) fn push(&mut self, layer: impl Layer) {
-        let mut layers: Vec<_> = self.0.as_deref().unwrap_or_default().to_vec();
-        layers.push(Rc::new(layer));
-        self.0 = Some(layers.into());
+impl ServerInterceptors {
+    /// These interceptors, then `interceptor`.
+    pub(crate) fn push(&mut self, interceptor: impl Interceptor) {
+        let mut interceptors: Vec<_> = self.0.as_deref().unwrap_or_default().to_vec();
+        interceptors.push(Rc::new(interceptor));
+        self.0 = Some(interceptors.into());
     }
 
-    /// The layers, unless there are none.
-    pub(crate) fn get(&self) -> Option<&Rc<[Rc<dyn DynLayer>]>> {
+    /// The interceptors, unless there are none.
+    pub(crate) fn get(&self) -> Option<&Rc<[Rc<dyn DynInterceptor>]>> {
         self.0.as_ref()
     }
 }
 
-impl fmt::Debug for ServerLayers {
+impl fmt::Debug for ServerInterceptors {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}", self.0.as_ref().map_or(0, |layers| layers.len()))
+        write!(
+            f,
+            "{}",
+            self.0.as_ref().map_or(0, |interceptors| interceptors.len())
+        )
     }
 }

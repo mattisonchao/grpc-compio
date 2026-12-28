@@ -1,4 +1,5 @@
-//! on_end runs exactly once on every path, and panics in layers and hooks end only their call.
+//! on_end runs exactly once on every path, and panics in interceptors and hooks
+//! end only their call.
 
 use super::*;
 
@@ -9,7 +10,7 @@ fn on_end_runs_exactly_once_on_every_path() {
     rt::test(|| async {
         let log = Log::default();
         let router = Server::builder()
-            .layer(Tagging(log.clone()))
+            .interceptor(Tagging(log.clone()))
             .add_service(Svc(Log::default()));
         let server = serve(router).await;
         let c = client(server.addr);
@@ -56,7 +57,7 @@ fn on_end_runs_once_at_the_deadline() {
         let log = Log::default();
         let router = Server::builder()
             .timeout(Duration::from_millis(50))
-            .layer(Tagging(log.clone()))
+            .interceptor(Tagging(log.clone()))
             .add_service(Svc(Log::default()));
         let server = serve(router).await;
         let c = client(server.addr);
@@ -79,7 +80,7 @@ fn on_end_runs_once_when_the_connection_goes_away() {
         let router = Server::builder()
             .max_connection_age(Duration::from_millis(100))
             .max_connection_age_grace(Duration::from_millis(100))
-            .layer(Tagging(log.clone()))
+            .interceptor(Tagging(log.clone()))
             .add_service(Svc(Log::default()));
         let server = serve(router).await;
         let c = client(server.addr);
@@ -97,15 +98,15 @@ fn on_end_runs_once_when_the_connection_goes_away() {
     });
 }
 
-/// A panic in a layer or in any hook ends that call `Unknown`, as a
+/// A panic in an interceptor or in any hook ends that call `Unknown`, as a
 /// handler's does, and the connection and server go on.
 #[test]
-fn a_panic_in_a_layer_or_hook_ends_only_that_call() {
+fn a_panic_in_an_interceptor_or_hook_ends_only_that_call() {
     struct PanicsOn(&'static str);
-    impl Layer for PanicsOn {
+    impl Interceptor for PanicsOn {
         async fn call(&self, call: Call, next: Next<'_>) -> Status {
             if call.headers().get("x-id").is_some_and(|v| v == self.0) {
-                panic!("the layer panicked");
+                panic!("the interceptor panicked");
             }
             next.run(call).await
         }
@@ -113,13 +114,13 @@ fn a_panic_in_a_layer_or_hook_ends_only_that_call() {
     rt::test(|| async {
         let log = Log::default();
         let router = Server::builder()
-            .layer(Tagging(log.clone()))
-            .layer(PanicsOn("panic-in-layer"))
+            .interceptor(Tagging(log.clone()))
+            .interceptor(PanicsOn("panic-in-interceptor"))
             .add_service(Svc(Log::default()));
         let server = serve(router).await;
         let c = client(server.addr);
         let cases = [
-            ("panic-in-layer", "hi"),
+            ("panic-in-interceptor", "hi"),
             ("request", "panic-in-hook"),
             ("panic-in-headers", "hi"),
             ("panic-in-end", "hi"),
@@ -167,7 +168,7 @@ fn with_propagate_a_hook_panic_ends_the_call_then_serve_panics() {
         let serve = Server::builder()
             .listener(listener)
             .handler_panics(HandlerPanics::Propagate)
-            .layer(Tagging(Log::default()))
+            .interceptor(Tagging(Log::default()))
             .add_service(Svc(Log::default()))
             .serve();
         let caller = rt::spawn(async move {

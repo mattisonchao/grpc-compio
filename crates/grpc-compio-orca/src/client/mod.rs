@@ -7,7 +7,7 @@
 //! that only sees the [`ClientStream`](grpc_compio::client::ClientStream)
 //! (a load balancer, say) attaches a [`LoadReportHook`] to it, and
 //! [`LoadReportLayer`] does that for every call a channel makes
-//! (`channel.layer(LoadReportLayer::new(listener))`).
+//! (`channel.interceptor(LoadReportLayer::new(listener))`).
 //!
 //! [`OobWatcher`] keeps a `StreamCoreMetrics` stream open to one server
 //! for any number of listeners.

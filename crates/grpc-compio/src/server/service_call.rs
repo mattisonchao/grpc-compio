@@ -88,9 +88,9 @@ impl Call {
         &self.head.headers
     }
 
-    /// The request headers, to change before the call goes on: a
-    /// [`Layer`](crate::service::Layer) changes what the service and its
-    /// handler see.
+    /// The request headers, to change before the call goes on: an
+    /// [`Interceptor`](crate::service::Interceptor) changes what the service
+    /// and its handler see.
     pub fn headers_mut(&mut self) -> &mut HeaderMap {
         &mut self.head.headers
     }

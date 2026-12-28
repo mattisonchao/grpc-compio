@@ -17,7 +17,7 @@ describe them.
   `xds.service.orca.v3.OpenRcaService/StreamCoreMetrics`, at the interval
   the client asks for but never faster than a configurable minimum.
 - **Client.** `client::load_report` reads a call's report from its
-  trailers, `client::LoadReportLayer` (added with `channel.layer(..)`)
+  trailers, `client::LoadReportLayer` (added with `channel.interceptor(..)`)
   hands every call's report to a listener, and `client::OobWatcher` keeps an out-of-band stream open for
   any number of listeners.
 

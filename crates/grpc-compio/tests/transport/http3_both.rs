@@ -291,7 +291,7 @@ impl grpc_compio::service::CallHook for AddHook {
 /// Server side: adds 100 to requests and 1000 to responses.
 struct ServerAdds(Rc<std::cell::RefCell<Vec<Code>>>);
 
-impl grpc_compio::service::Layer for ServerAdds {
+impl grpc_compio::service::Interceptor for ServerAdds {
     async fn call(&self, mut call: Call, next: grpc_compio::service::Next<'_>) -> Status {
         call.hook(AddHook {
             to_request: 100,
@@ -305,7 +305,7 @@ impl grpc_compio::service::Layer for ServerAdds {
 /// Client side: adds 10 to requests and 10000 to responses.
 struct ClientAdds(Rc<std::cell::RefCell<Vec<Code>>>);
 
-impl grpc_compio::service::ClientLayer for ClientAdds {
+impl grpc_compio::service::ClientInterceptor for ClientAdds {
     async fn call(
         &self,
         path: &str,
@@ -322,9 +322,9 @@ impl grpc_compio::service::ClientLayer for ClientAdds {
     }
 }
 
-/// Layers and hooks work the same on HTTP/3 as on h2, on both sides.
+/// Interceptors and hooks work the same on HTTP/3 as on h2, on both sides.
 #[test]
-fn layers_and_hooks_work_over_http3() {
+fn interceptors_and_hooks_work_over_http3() {
     rt::test(|| async {
         let pki = certs::Pki::new();
         let (listener, addr, socket) = one_port(std_udp).await;
@@ -335,7 +335,7 @@ fn layers_and_hooks_work_over_http3() {
             .http3_socket(socket)
             .tls_config(pki.server())
             .unwrap()
-            .layer(ServerAdds(Rc::clone(&server_ends)));
+            .interceptor(ServerAdds(Rc::clone(&server_ends)));
         let router = server.add_service(Svc::default());
         let serving = rt::spawn(router.serve_with_shutdown(stop.clone().wait()));
         let running = Running {
@@ -350,7 +350,7 @@ fn layers_and_hooks_work_over_http3() {
                 .client(http3)
                 .inner()
                 .clone()
-                .layer(ClientAdds(Rc::clone(&client_ends)));
+                .interceptor(ClientAdds(Rc::clone(&client_ends)));
             let c = Client::new(channel);
             let reply = c
                 .unary(

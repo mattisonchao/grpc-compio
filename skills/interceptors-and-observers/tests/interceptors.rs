@@ -1,6 +1,6 @@
-//! The layer examples end to end: the metrics layer counts and times calls
-//! that end every way, and the auth layer sends its token and retries an
-//! opening that fails. Runs on compio and on compio-sim.
+//! The interceptor examples end to end: the metrics interceptor counts and
+//! times calls that end every way, and the auth interceptor sends its token and
+//! retries an opening that fails. Runs on compio and on compio-sim.
 
 use std::cell::Cell;
 use std::future::poll_fn;
@@ -12,7 +12,7 @@ use grpc_compio::client::{Endpoint, Grpc as Client};
 use grpc_compio::codec::ProstCodec;
 use grpc_compio::server::{Call, Grpc, NamedService, Service};
 use grpc_compio::server::{Listener, ListenerOptions, Server};
-use grpc_compio::service::{ClientLayer, ClientNext};
+use grpc_compio::service::{ClientInterceptor, ClientNext};
 use grpc_compio::{Code, Request, Response, Status, rt};
 use skill_interceptors_and_observers::{BearerAuth, CallMetrics};
 
@@ -120,7 +120,7 @@ fn metrics_count_and_time_every_call() {
         let (addr, stop, serving) = serve(
             Server::builder()
                 .timeout(Duration::from_millis(50))
-                .layer(metrics.clone()),
+                .interceptor(metrics.clone()),
         )
         .await;
         let client = Client::new(
@@ -145,7 +145,7 @@ fn metrics_count_and_time_every_call() {
         let sleep = &stats["/test.Svc/Sleep"];
         assert_eq!(sleep.by_code[&Code::DeadlineExceeded], 1);
         // It waited about the server's 50 ms cap. The deadline counts from
-        // when the request arrived, a little before the layer's clock
+        // when the request arrived, a little before the interceptor's clock
         // starts, so the time measured can be just under 50 ms; a fast call
         // takes far less than 25.
         assert!(sleep.slowest >= Duration::from_millis(25), "{sleep:?}");
@@ -162,7 +162,7 @@ fn bearer_auth_sends_its_token() {
         let channel = Endpoint::from_shared(format!("http://{addr}"))
             .unwrap()
             .connect_lazy()
-            .layer(BearerAuth::new("secret"));
+            .interceptor(BearerAuth::new("secret"));
         let client = Client::new(channel);
         let (req, path) = call("/test.Svc/Echo");
         let reply = client.unary(req, path, Codec::default()).await.unwrap();
@@ -172,10 +172,10 @@ fn bearer_auth_sends_its_token() {
     });
 }
 
-/// Counts the openings that pass it, under the auth layer.
+/// Counts the openings that pass it, under the auth interceptor.
 struct CountOpenings(Rc<Cell<u32>>);
 
-impl ClientLayer for CountOpenings {
+impl ClientInterceptor for CountOpenings {
     async fn call(
         &self,
         path: &str,
@@ -197,8 +197,8 @@ fn bearer_auth_retries_an_opening_that_fails_unavailable() {
         let channel = Endpoint::from_shared(format!("http://{addr}"))
             .unwrap()
             .connect_lazy()
-            .layer(BearerAuth::new("t").retries(2))
-            .layer(CountOpenings(openings.clone()));
+            .interceptor(BearerAuth::new("t").retries(2))
+            .interceptor(CountOpenings(openings.clone()));
         let client = Client::new(channel);
         let (req, path) = call("/test.Svc/Echo");
         let err = client.unary(req, path, Codec::default()).await.unwrap_err();

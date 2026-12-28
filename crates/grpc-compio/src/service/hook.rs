@@ -9,14 +9,14 @@ use bytes::Bytes;
 use crate::Status;
 use crate::metadata::MetadataMap;
 
-/// What a call whose handler (or a layer or hook) panicked ends with, as
+/// What a call whose handler (or an interceptor or hook) panicked ends with, as
 /// gRPC C++ answers it.
 pub(crate) const HANDLER_PANICKED: &str = "Unexpected error in RPC handling";
 
-/// Sees, and may change, the messages, response headers and final status of
-/// one call. A [`Layer`](super::Layer) attaches one to a server call with
-/// [`Call::hook`](crate::server::Call::hook), and a
-/// [`ClientLayer`](super::ClientLayer) to a client call with
+/// Sees, and may change, the messages, response headers and final status of one
+/// call. An [`Interceptor`](super::Interceptor) attaches one to a server call
+/// with [`Call::hook`](crate::server::Call::hook), and a
+/// [`ClientInterceptor`](super::ClientInterceptor) to a client call with
 /// [`ClientStream::hook`](crate::client::ClientStream::hook).
 ///
 /// The hooks are sync and run inline with the call: one costs no future and
@@ -28,9 +28,9 @@ pub(crate) const HANDLER_PANICKED: &str = "Unexpected error in RPC handling";
 /// Names follow the call, not the side: requests go from client to server,
 /// responses back. Every hook has a default that changes nothing.
 ///
-/// With several hooks on one call, requests pass them in the order they
-/// were attached (outer layers first), and responses, response headers and
-/// the end in the opposite order.
+/// With several hooks on one call, requests pass them in the order they were
+/// attached (outer interceptors first), and responses, response headers and the
+/// end in the opposite order.
 ///
 /// An `Err` from a message hook ends the call with that status. A hook that
 /// panics ends the call `Unknown`, as a panicking handler does; the panic

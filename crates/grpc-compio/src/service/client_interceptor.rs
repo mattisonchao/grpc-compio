@@ -1,4 +1,4 @@
-//! Client layers: async code around each call a channel makes.
+//! Client interceptors: async code around each call a channel makes.
 
 use std::fmt;
 use std::future::{Future, poll_fn};
@@ -17,30 +17,32 @@ use crate::{Request, Status};
 /// [`CallHook`](super::CallHook) to the stream to see and change its
 /// messages, response headers and final status.
 ///
-/// Add one with [`Channel::layer`](crate::client::Channel::layer) or
-/// [`SlotAwareChannel::layer`](crate::client::SlotAwareChannel::layer). The
-/// first layer added is the outermost: it sees the call first. Layers run
-/// before the channel's call credentials and its config selector, and
-/// above the choice of connection and transport (HTTP/2 or HTTP/3).
+/// Add one with [`Channel::interceptor`](crate::client::Channel::interceptor)
+/// or
+/// [`SlotAwareChannel::interceptor`](crate::client::SlotAwareChannel::interceptor).
+/// The first interceptor added is the outermost: it sees the call first.
+/// Interceptors run before the channel's call credentials and its config
+/// selector, and above the choice of connection and transport (HTTP/2 or
+/// HTTP/3).
 ///
-/// The layer's future ends when the call is open (`next` gives its stream),
-/// before any response; what comes after, it follows with a hook. So it can
-/// retry an opening that fails (`Unavailable` before anything was sent,
+/// The interceptor's future ends when the call is open (`next` gives its
+/// stream), before any response; what comes after, it follows with a hook. So
+/// it can retry an opening that fails (`Unavailable` before anything was sent,
 /// say), as [`ClientNext`] can run more than once, but not a call whose
 /// messages already went out: the channel's retry policy (gRFC A6, from the
-/// service config) does that, replaying what was sent. A layer that panics
-/// fails the call `Unknown`.
+/// service config) does that, replaying what was sent. An interceptor that
+/// panics fails the call `Unknown`.
 ///
 /// ```
 /// use grpc_compio::client::ClientStream;
-/// use grpc_compio::service::{ClientLayer, ClientNext};
+/// use grpc_compio::service::{ClientInterceptor, ClientNext};
 /// use grpc_compio::{Code, Request, Status};
 ///
 /// /// Adds a token, and tries the opening again once when it is
 /// /// `Unavailable`.
 /// struct Token;
 ///
-/// impl ClientLayer for Token {
+/// impl ClientInterceptor for Token {
 ///     async fn call(
 ///         &self,
 ///         path: &str,
@@ -60,15 +62,15 @@ use crate::{Request, Status};
 ///
 /// let channel = grpc_compio::client::Endpoint::from_static("http://[::1]:50051")
 ///     .connect_lazy()
-///     .layer(Token);
+///     .interceptor(Token);
 /// ```
 ///
 /// # A plain check
 ///
 /// An async closure or function over the call's path and its
-/// [`&mut Request<()>`](Request), which holds its metadata and options, is a
-/// layer too. `Ok` opens the call with what the closure changed; `Err` fails
-/// it with that status, without sending it.
+/// [`&mut Request<()>`](Request), which holds its metadata and options, is an
+/// interceptor too. `Ok` opens the call with what the closure changed; `Err`
+/// fails it with that status, without sending it.
 ///
 /// ```
 /// use grpc_compio::Request;
@@ -78,7 +80,7 @@ use crate::{Request, Status};
 /// let token = MetadataValue::from_static("Bearer t");
 /// let channel = Endpoint::from_static("http://[::1]:50051")
 ///     .connect_lazy()
-///     .layer(async move |path: &str, request: &mut Request<()>| {
+///     .interceptor(async move |path: &str, request: &mut Request<()>| {
 ///         // The login itself has no token yet.
 ///         if path != "/acme.Auth/Login" {
 ///             request.metadata_mut().insert("authorization", token.clone());
@@ -86,7 +88,7 @@ use crate::{Request, Status};
 ///         Ok(())
 ///     });
 /// ```
-pub trait ClientLayer: 'static {
+pub trait ClientInterceptor: 'static {
     /// Opens the call to `path` with the metadata and options of `request`:
     /// go on with [`next.run`](ClientNext::run), or return an error without
     /// it.
@@ -98,7 +100,7 @@ pub trait ClientLayer: 'static {
     ) -> impl Future<Output = Result<ClientStream, Status>> + 'a;
 }
 
-impl<F> ClientLayer for F
+impl<F> ClientInterceptor for F
 where
     F: AsyncFn(&str, &mut Request<()>) -> Result<(), Status> + 'static,
 {
@@ -113,11 +115,11 @@ where
     }
 }
 
-/// The rest of a call's way out: the layers after this one, then the
+/// The rest of a call's way out: the interceptors after this one, then the
 /// channel. It is `Copy`: running it again opens the call again.
 #[derive(Clone, Copy)]
 pub struct ClientNext<'a> {
-    layers: &'a [Rc<dyn DynClientLayer>],
+    interceptors: &'a [Rc<dyn DynClientInterceptor>],
     target: &'a dyn CallTarget,
     max_response_size: usize,
 }
@@ -125,7 +127,7 @@ pub struct ClientNext<'a> {
 impl fmt::Debug for ClientNext<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("ClientNext")
-            .field("layers", &self.layers.len())
+            .field("interceptors", &self.interceptors.len())
             .field("max_response_size", &self.max_response_size)
             .finish_non_exhaustive()
     }
@@ -133,46 +135,49 @@ impl fmt::Debug for ClientNext<'_> {
 
 impl<'a> ClientNext<'a> {
     pub(crate) fn new(
-        layers: &'a [Rc<dyn DynClientLayer>],
+        interceptors: &'a [Rc<dyn DynClientInterceptor>],
         target: &'a dyn CallTarget,
         max_response_size: usize,
     ) -> Self {
         ClientNext {
-            layers,
+            interceptors,
             target,
             max_response_size,
         }
     }
 
-    /// Opens the call through the rest of the layers and the channel, and
+    /// Opens the call through the rest of the interceptors and the channel, and
     /// gives its stream.
     pub async fn run(self, path: &str, request: Request<()>) -> Result<ClientStream, Status> {
-        let Some((layer, layers)) = self.layers.split_first() else {
+        let Some((interceptor, interceptors)) = self.interceptors.split_first() else {
             return self
                 .target
                 .open(path, request, self.max_response_size)
                 .await;
         };
-        let next = ClientNext { layers, ..self };
-        let mut opening = caught(|| layer.call(path, request, next))?;
+        let next = ClientNext {
+            interceptors,
+            ..self
+        };
+        let mut opening = caught(|| interceptor.call(path, request, next))?;
         guarded(opening.as_mut()).await
     }
 }
 
-/// What `code`, of a layer, gives. A panic in it is logged, and is the
+/// What `code`, of an interceptor, gives. A panic in it is logged, and is the
 /// status its call fails with.
 pub(super) fn caught<T>(code: impl FnOnce() -> T) -> Result<T, Status> {
     catch_unwind(AssertUnwindSafe(code)).map_err(|payload| {
         tracing::error!(
             panic = panic_message(payload.as_ref()),
-            "a client layer panicked; the call fails UNKNOWN",
+            "a client interceptor panicked; the call fails UNKNOWN",
         );
         Status::unknown(HANDLER_PANICKED)
     })
 }
 
-/// Waits for `opening`, a layer's future: a panic in it fails its call, not
-/// the caller's task.
+/// Waits for `opening`, an interceptor's future: a panic in it fails its call,
+/// not the caller's task.
 pub(super) fn guarded<F>(mut opening: Pin<&mut F>) -> impl Future<Output = F::Output>
 where
     F: Future<Output = Result<ClientStream, Status>> + ?Sized,
@@ -182,7 +187,7 @@ where
     })
 }
 
-/// What a call opens on once past the layers: a channel, or what an
+/// What a call opens on once past the interceptors: a channel, or what an
 /// [`InterceptedService`](super::InterceptedService) wraps.
 pub(crate) trait CallTarget {
     fn open<'a>(
@@ -193,8 +198,9 @@ pub(crate) trait CallTarget {
     ) -> Pin<Box<dyn Future<Output = Result<ClientStream, Status>> + 'a>>;
 }
 
-/// A client layer, boxed so layers of different types can share a channel.
-pub(crate) trait DynClientLayer {
+/// A client interceptor, boxed so interceptors of different types can share a
+/// channel.
+pub(crate) trait DynClientInterceptor {
     fn call<'a>(
         &'a self,
         path: &'a str,
@@ -203,37 +209,41 @@ pub(crate) trait DynClientLayer {
     ) -> Pin<Box<dyn Future<Output = Result<ClientStream, Status>> + 'a>>;
 }
 
-impl<L: ClientLayer> DynClientLayer for L {
+impl<I: ClientInterceptor> DynClientInterceptor for I {
     fn call<'a>(
         &'a self,
         path: &'a str,
         request: Request<()>,
         next: ClientNext<'a>,
     ) -> Pin<Box<dyn Future<Output = Result<ClientStream, Status>> + 'a>> {
-        Box::pin(ClientLayer::call(self, path, request, next))
+        Box::pin(ClientInterceptor::call(self, path, request, next))
     }
 }
 
-/// A channel's layers, outermost first.
+/// A channel's interceptors, outermost first.
 #[derive(Clone, Default)]
-pub(crate) struct ClientLayers(Option<Rc<[Rc<dyn DynClientLayer>]>>);
+pub(crate) struct ClientInterceptors(Option<Rc<[Rc<dyn DynClientInterceptor>]>>);
 
-impl ClientLayers {
-    /// These layers, then `layer`.
-    pub(crate) fn push(&mut self, layer: impl ClientLayer) {
-        let mut layers: Vec<_> = self.0.as_deref().unwrap_or_default().to_vec();
-        layers.push(Rc::new(layer));
-        self.0 = Some(layers.into());
+impl ClientInterceptors {
+    /// These interceptors, then `interceptor`.
+    pub(crate) fn push(&mut self, interceptor: impl ClientInterceptor) {
+        let mut interceptors: Vec<_> = self.0.as_deref().unwrap_or_default().to_vec();
+        interceptors.push(Rc::new(interceptor));
+        self.0 = Some(interceptors.into());
     }
 
-    /// The layers, unless there are none.
-    pub(crate) fn get(&self) -> Option<&Rc<[Rc<dyn DynClientLayer>]>> {
+    /// The interceptors, unless there are none.
+    pub(crate) fn get(&self) -> Option<&Rc<[Rc<dyn DynClientInterceptor>]>> {
         self.0.as_ref()
     }
 }
 
-impl fmt::Debug for ClientLayers {
+impl fmt::Debug for ClientInterceptors {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}", self.0.as_ref().map_or(0, |layers| layers.len()))
+        write!(
+            f,
+            "{}",
+            self.0.as_ref().map_or(0, |interceptors| interceptors.len())
+        )
     }
 }

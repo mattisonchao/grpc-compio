@@ -136,8 +136,8 @@ impl CallStream for Silent {
     fn release_capacity(&mut self, _n: usize) {}
 }
 
-/// A stream that reached the caller without the channel's opening (a
-/// layer made it) still carries the call's spans: they see it end.
+/// A stream that reached the caller without the channel's opening (an
+/// interceptor made it) still carries the call's spans: they see it end.
 #[test]
 fn a_stream_made_past_the_opening_carries_the_spans() {
     crate::rt::test(|| async {

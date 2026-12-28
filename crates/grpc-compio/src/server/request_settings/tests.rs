@@ -53,9 +53,9 @@ impl crate::server::Service for Plain {
     }
 }
 
-struct PassLayer;
+struct PassInterceptor;
 
-impl crate::service::Layer for PassLayer {
+impl crate::service::Interceptor for PassInterceptor {
     async fn call(
         &self,
         call: crate::server::Call,
@@ -79,7 +79,7 @@ fn a_wrapper_passes_the_inner_services_settings_on() {
     use crate::server::Service;
     use crate::service::InterceptedService;
 
-    let by_type = InterceptedService::new(Small, PassLayer);
+    let by_type = InterceptedService::new(Small, PassInterceptor);
     assert_eq!(by_type.request_settings().max_len(), 10);
     let by_closure = InterceptedService::new(Small, async |_: &mut crate::server::Call| Ok(()));
     assert_eq!(by_closure.request_settings().max_len(), 10);

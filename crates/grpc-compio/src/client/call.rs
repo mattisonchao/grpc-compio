@@ -75,11 +75,11 @@ pub(crate) type HeadersHook = Box<dyn FnMut(&mut MetadataMap) -> Result<(), Stat
 /// response's headers, messages and trailers.
 ///
 /// Generated clients and [`Grpc`](super::Grpc) use it; a
-/// [`ClientLayer`](crate::service::ClientLayer) sees it too, and can hook
-/// the rest of the call with [`hook`](ClientStream::hook). To watch calls
-/// without changing them, set a [`CallObserver`](crate::service::CallObserver)
-/// on the channel. Dropping it before the response ends cancels the call
-/// (`RST_STREAM` with `CANCEL`).
+/// [`ClientInterceptor`](crate::service::ClientInterceptor) sees it too, and
+/// can hook the rest of the call with [`hook`](ClientStream::hook). To watch
+/// calls without changing them, set a
+/// [`CallObserver`](crate::service::CallObserver) on the channel. Dropping it
+/// before the response ends cancels the call (`RST_STREAM` with `CANCEL`).
 pub struct ClientStream {
     // Boxed: the stream is returned through every layer of a call's
     // opening, and moved each time; the call's state stays put (#259).
@@ -155,7 +155,7 @@ struct Call {
     /// What sees the call's events: its observers, and the slot-aware
     /// channel's hint reader.
     taps: Vec<Box<dyn Tap>>,
-    /// The hooks layers attached to the call.
+    /// The hooks interceptors attached to the call.
     call_hooks: Hooks,
     cancel: Option<CancellationHandle>,
     /// Its attempts, until it commits to one.
