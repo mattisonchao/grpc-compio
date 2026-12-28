@@ -17,6 +17,8 @@ type Log = Rc<RefCell<Vec<String>>>;
 #[derive(Clone, Copy)]
 enum Room {
     Yes,
+    /// Not the first time it is asked, then yes.
+    Later,
     Wait,
     Gone,
 }
@@ -96,6 +98,10 @@ impl ServerStream for Down {
     ) -> Poll<Result<(), StreamGone>> {
         match self.room {
             Room::Yes => Poll::Ready(Ok(())),
+            Room::Later => {
+                self.room = Room::Yes;
+                Poll::Pending
+            }
             Room::Wait => Poll::Pending,
             Room::Gone => Poll::Ready(Err(StreamGone)),
         }
@@ -175,6 +181,10 @@ impl CallStream for Up {
     ) -> Poll<Result<(), StreamClosed>> {
         match self.room {
             Room::Yes => Poll::Ready(Ok(())),
+            Room::Later => {
+                self.room = Room::Yes;
+                Poll::Pending
+            }
             Room::Wait => Poll::Pending,
             Room::Gone => Poll::Ready(Err(StreamClosed)),
         }
@@ -458,6 +468,42 @@ fn the_response_waits_for_room_and_trailers() {
     assert_eq!(
         logged(&log),
         ["up close", "down headers end=false status=-", "up reset"]
+    );
+}
+
+/// A piece one side has no room for waits in the relay, whole, and goes on
+/// before the next one once there is room; the window it holds is given back
+/// only then.
+#[test]
+fn a_piece_waits_for_room_and_goes_on() {
+    let log = Log::default();
+    let mut down = Down::new(&log);
+    down.data.push_back(Ok(Bytes::from_static(b"ab")));
+    down.room = Room::Later;
+    let mut up = Up::new(&log).answering(false);
+    up.room = Room::Later;
+    up.data.push_back(Ok(Bytes::from_static(b"cde")));
+    up.data.push_back(Ok(Bytes::from_static(b"f")));
+    up.trailers = Some(Some(ok_trailers()));
+    let stop = Shutdown::default();
+    let relay = Relay::new(down, Box::new(up), content_type());
+    let mut run = pin!(relay.run(None, stop.watch()));
+    let mut cx = Context::from_waker(Waker::noop());
+    assert!(run.as_mut().poll(&mut cx).is_pending());
+    assert_eq!(logged(&log), ["down headers end=false status=-"]);
+    assert!(run.as_mut().poll(&mut cx).is_ready());
+    assert_eq!(
+        logged(&log)[1..],
+        [
+            "up data 2",
+            "down release 2",
+            "up close",
+            "down data 3",
+            "up release 3",
+            "down data 1",
+            "up release 1",
+            "down trailers status=0",
+        ]
     );
 }
 
