@@ -415,6 +415,10 @@ impl<S: Service> Service for BackendMetrics<S> {
         self.inner.request_settings()
     }
 
+    fn is_shielded(&self) -> bool {
+        self.inner.is_shielded()
+    }
+
     async fn call(&self, mut call: Call) -> Status {
         let recorder = CallMetricRecorder::new();
         call.extensions_mut().insert(recorder.clone());

@@ -17,7 +17,9 @@
 //!    slot waits for them, and for the calls other slots handed it, to end.
 //!    A shutdown with a grace cancels the calls still running once the
 //!    grace has passed.
-//! 3. **Done**: every connection and handed call ended; the server returns.
+//! 3. **Done**: every connection and handed call ended, and every handler of
+//!    a shielded service, which may outlive its connection; the server
+//!    returns.
 //!
 //! Calls other slots hand over (inbox messages) are taken until the end,
 //! and counted like connections until they end: a server never returns
@@ -58,6 +60,10 @@ pub(crate) enum Event {
     /// A handed-over call this slot started has ended (here, or wherever
     /// it went on to).
     HandedEnded,
+    /// Whether handlers of shielded services are running. They may run on
+    /// after their connection ended, and the slot is done only once they
+    /// have ended too.
+    Shielded(bool),
     /// The deadline from [`SlotState::poll_timeout`] may have passed.
     Timer,
 }
@@ -101,6 +107,8 @@ pub(crate) struct SlotState {
     connections: HashSet<ConnId>,
     /// The handed-over calls started and not ended yet.
     handed: usize,
+    /// Handlers of shielded services are running.
+    shielded: bool,
     /// The most connections served at once; `None` for no limit.
     max_connections: Option<usize>,
     next_id: u64,
@@ -126,6 +134,7 @@ impl SlotState {
             phase: Phase::Accepting,
             connections: HashSet::new(),
             handed: 0,
+            shielded: false,
             max_connections: None,
             next_id: 0,
             delay: Duration::ZERO,
@@ -240,6 +249,10 @@ impl SlotState {
                 self.handed = self.handed.saturating_sub(1);
                 self.finish_if_empty(out);
             }
+            Event::Shielded(running) => {
+                self.shielded = running;
+                self.finish_if_empty(out);
+            }
             Event::Timer => {}
         }
         if let Some(until) = self.paused_until
@@ -269,6 +282,7 @@ impl SlotState {
         if matches!(self.phase, Phase::Draining | Phase::Exhausted)
             && self.connections.is_empty()
             && self.handed == 0
+            && !self.shielded
         {
             self.phase = Phase::Done;
             self.cancel_at = None;

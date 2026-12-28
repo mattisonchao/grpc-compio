@@ -45,8 +45,7 @@ fn drained_waits_for_every_watch() {
     let mut cx = Context::from_waker(&waker);
     let a = shutdown.watch();
     let b = shutdown.watch();
-    let mut drained = std::pin::pin!(shutdown.drained());
-    assert!(drained.as_mut().poll(&mut cx).is_pending());
+    assert!(shutdown.poll_drained(&mut cx).is_pending());
     drop(a);
     assert_eq!(count.0.load(Ordering::Relaxed), 0);
     // Slots are reused.
@@ -55,7 +54,7 @@ fn drained_waits_for_every_watch() {
     drop(b);
     drop(c);
     assert_eq!(count.0.load(Ordering::Relaxed), 1);
-    assert!(drained.as_mut().poll(&mut cx).is_ready());
+    assert!(shutdown.poll_drained(&mut cx).is_ready());
 }
 
 /// A shutdown prints whether it fired and how many watch it.

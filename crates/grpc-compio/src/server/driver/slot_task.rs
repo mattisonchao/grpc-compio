@@ -44,6 +44,9 @@ pub(in crate::server) async fn run_slot(
     let mut closed = None;
     // The listener was stopped and its pending accept is left to end.
     let mut accept_ending = false;
+    // Whether handlers of shielded services run, as the state machine last
+    // heard: they may outlive their connections.
+    let mut shielded = false;
     // Serves a connection the slot state machine registered as `id`.
     let spawn = |accepted: Accepted, steered: Option<SlotId>, id: ConnId| {
         let span = tracing::debug_span!(
@@ -84,6 +87,15 @@ pub(in crate::server) async fn run_slot(
         loop {
             let mut progressed = false;
             let now = rt::now();
+            // Read on every turn: a shielded call starts on its connection's
+            // task, before that connection can end, and only the last one
+            // to end wakes this task.
+            let running = routes.stop.poll_shielded(cx).is_pending();
+            if running != shielded {
+                shielded = running;
+                progressed = true;
+                state.handle(slot::Event::Shielded(running), now, &mut actions);
+            }
             if !signalled && let Poll::Ready(grace) = signal.as_mut().poll(cx) {
                 signalled = true;
                 progressed = true;

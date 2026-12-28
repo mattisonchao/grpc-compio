@@ -1,12 +1,27 @@
 use super::*;
 
 impl<S: ServerStream> CallState<S> {
+    /// The call's stream. Only a shielded call whose handler runs on alone
+    /// has none, and then nothing asks for it: its reads and sends fail
+    /// before they reach it, and it has ended.
+    pub(super) fn stream(&self) -> &S {
+        self.stream
+            .as_ref()
+            .expect("a stream until the handler runs alone")
+    }
+
+    pub(super) fn stream_mut(&mut self) -> &mut S {
+        self.stream
+            .as_mut()
+            .expect("a stream until the handler runs alone")
+    }
+
     /// Reads whatever request frames have arrived. Ready when the client is
     /// gone.
     pub(super) fn poll_inbound(&mut self, cx: &mut Context<'_>) -> Poll<()> {
         let mut news = false;
         while !self.inbound.ended && self.inbound.over_budget.is_none() {
-            match self.stream.poll_data(cx) {
+            match self.stream_mut().poll_data(cx) {
                 Poll::Pending => break,
                 Poll::Ready(Some(Err(_))) => return Poll::Ready(()),
                 Poll::Ready(Some(Ok(data))) => {
@@ -41,12 +56,12 @@ impl<S: ServerStream> CallState<S> {
             return Poll::Ready(());
         }
         while let Some(len) = self.outbound.outbox.next_len() {
-            match self.stream.poll_capacity(cx, len) {
+            match self.stream_mut().poll_capacity(cx, len) {
                 Poll::Pending => break,
                 Poll::Ready(Err(_)) => return self.lost_client(),
                 Poll::Ready(Ok(())) => {
                     let piece = self.outbound.outbox.pop().expect("next_len saw a piece");
-                    if self.stream.send_data(piece).is_err() {
+                    if self.stream_mut().send_data(piece).is_err() {
                         return self.lost_client();
                     }
                 }
@@ -63,6 +78,7 @@ impl<S: ServerStream> CallState<S> {
     /// The client went away mid-send: the call fails as cancelled.
     pub(super) fn lost_client(&mut self) -> Poll<()> {
         self.outbound.outbox.clear();
+        self.lost = true;
         self.fail(Status::cancelled("the client is gone"));
         Poll::Ready(())
     }
@@ -84,14 +100,15 @@ impl<S: ServerStream> CallState<S> {
         head.headers_mut()
             .insert(CONTENT_TYPE, self.outbound.content_type.clone());
         let size = header_limits::response_size(head.headers());
-        let limit = self.stream.peer_header_limit();
+        let limit = self.stream().peer_header_limit();
         if let Err(status) = header_limits::check_peer_limit(size, limit, "response metadata") {
             self.outbound.head = Head::Refused;
             self.outbound.outbox.clear();
             self.fail(status);
             return false;
         }
-        if self.stream.send_headers(head, false).is_err() {
+        if self.stream_mut().send_headers(head, false).is_err() {
+            self.lost = true;
             self.fail(Status::cancelled("the client is gone"));
             return false;
         }
@@ -104,7 +121,7 @@ impl<S: ServerStream> CallState<S> {
     pub(super) fn give_back(&mut self, waits: bool) {
         let n = self.inbound.returnable(waits);
         if n > 0 {
-            self.stream.release_capacity(n);
+            self.stream_mut().release_capacity(n);
             self.inbound.held -= n;
         }
     }
@@ -136,7 +153,7 @@ impl<S: ServerStream> CallState<S> {
     /// `status`, or the one that goes out instead when the header block
     /// carrying it would be too big for the client.
     pub(super) fn fit(&self, status: Status) -> Status {
-        let limit = self.stream.peer_header_limit();
+        let limit = self.stream().peer_header_limit();
         if limit.is_none() {
             return status;
         }
@@ -157,6 +174,30 @@ impl<S: ServerStream> CallState<S> {
         }
     }
 
+    /// Whether `status` is the one the reads and sends of a shielded call's
+    /// handler fail with once its caller is gone: a handler that ends with
+    /// it met the missing caller, and failed for no fault of its own.
+    pub(super) fn is_left(&self, status: &Status) -> bool {
+        self.left
+            .as_ref()
+            .is_some_and(|left| left.code() == status.code() && left.message() == status.message())
+    }
+
+    /// `outcome` ended the call for its client, and the handler of a
+    /// shielded call runs on: the call ends as it would otherwise, and the
+    /// handler's reads and sends fail `Cancelled` from now on.
+    pub(super) fn leave(&mut self, outcome: Outcome) {
+        let why = match outcome {
+            Outcome::Expired => "the deadline passed",
+            _ => "the client is gone",
+        };
+        self.finish(outcome);
+        self.left = Some(Status::cancelled(why));
+        // The stream goes now, as it would with the call's task: the
+        // transport ends it as it always did, and nothing uses it again.
+        self.stream = None;
+    }
+
     /// Ends the call: what is queued goes out, then the status, in trailers
     /// or as Trailers-Only. Only the first call does anything.
     pub(crate) fn finish(&mut self, outcome: Outcome) {
@@ -167,7 +208,7 @@ impl<S: ServerStream> CallState<S> {
         // No read takes what is buffered any more.
         self.inbound.release();
         let mut status = match outcome {
-            Outcome::Done(status) => status,
+            Outcome::Done(status) | Outcome::Lost(status) => status,
             Outcome::Panicked(_) => Status::unknown(HANDLER_PANICKED),
             Outcome::Expired => {
                 // Too late for the queued messages.
@@ -202,7 +243,7 @@ impl<S: ServerStream> CallState<S> {
         // h2 holds data beyond the window until it opens: at most the
         // outbox's limit plus one message.
         while let Some(piece) = self.outbound.outbox.pop() {
-            if self.stream.send_data(piece).is_err() {
+            if self.stream_mut().send_data(piece).is_err() {
                 return self.end_early();
             }
         }
@@ -211,7 +252,7 @@ impl<S: ServerStream> CallState<S> {
         // hook made it too big.
         status = self.fit(status);
         self.hooks.end(&mut status);
-        let limit = self.stream.peer_header_limit();
+        let limit = self.stream().peer_header_limit();
         let (end, status) = if self.outbound.head == Head::Sent {
             let mut trailers = HeaderMap::new();
             put_status(&status, &mut trailers);
@@ -225,7 +266,7 @@ impl<S: ServerStream> CallState<S> {
                         (trailers, too_big)
                     }
                 };
-            (self.stream.send_trailers(trailers), status)
+            (self.stream_mut().send_trailers(trailers), status)
         } else {
             let content_type = self.outbound.content_type.clone();
             let answer = trailers_only(
@@ -245,7 +286,7 @@ impl<S: ServerStream> CallState<S> {
                         (answer, too_big)
                     }
                 };
-            (self.stream.send_headers(answer, true), status)
+            (self.stream_mut().send_headers(answer, true), status)
         };
         // A client gone by now has nothing more to hear.
         let _ = end;

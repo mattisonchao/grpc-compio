@@ -64,7 +64,6 @@ pub(super) async fn run(
     }
     closing.fire();
     {
-        let mut drained = pin!(closing.drained());
         let mut cancel = pin!(cancel_at.map(rt::sleep_until));
         poll_fn(|cx| {
             if let Some(sleeping) = cancel.as_mut().as_pin_mut()
@@ -74,7 +73,10 @@ pub(super) async fn run(
                 tracing::debug!("the shutdown's grace passed: cancelling the HTTP/3 calls");
                 routes.stop.cancel();
             }
-            drained.as_mut().poll(cx)
+            // The handlers of shielded services may outlive their
+            // connections: they are waited for too.
+            std::task::ready!(closing.poll_drained(cx));
+            routes.stop.poll_shielded(cx)
         })
         .await;
     }

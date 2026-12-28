@@ -150,6 +150,16 @@ impl<T> Request<T> {
         self.extensions.get::<Deadline>().map(|d| d.0)
     }
 
+    /// On the server, for a handler of a shielded service: what tells it
+    /// that its caller is gone (the client reset the call, its connection
+    /// broke, or the deadline passed) while it runs on.
+    ///
+    /// `None` for any other request.
+    #[cfg(feature = "server")]
+    pub fn caller_gone(&self) -> Option<crate::server::CallerGone> {
+        self.extensions.get::<crate::server::CallerGone>().cloned()
+    }
+
     #[cfg(any(feature = "server", test))]
     pub(crate) fn set_deadline(&mut self, deadline: Instant) {
         self.extensions.insert(Deadline(deadline));

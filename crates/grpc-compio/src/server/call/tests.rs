@@ -569,3 +569,5 @@ fn a_trailers_only_answer_drops_a_content_length() {
     assert_eq!(answer.headers()["x-kept"], "1");
     assert_eq!(answer.headers()["grpc-status"], "5");
 }
+
+mod shield;

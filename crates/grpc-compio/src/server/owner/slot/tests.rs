@@ -194,6 +194,34 @@ fn a_grace_cancels_the_handed_calls_too() {
     assert_eq!(h.event(Event::HandedEnded), [Action::Finish]);
 }
 
+/// A shielded handler that outlived its connection keeps a draining slot
+/// until it ends; the grace still cancels it.
+#[test]
+fn a_draining_slot_waits_for_shielded_handlers() {
+    let mut h = Harness::new();
+    let a = h.accept();
+    assert_eq!(h.event(Event::Shielded(true)), []);
+    assert_eq!(h.event(Event::ShutdownRequested), [Action::GoAwayAll]);
+    h.event(Event::ShutdownGrace(ms(100)));
+    assert_eq!(h.event(Event::ConnectionEnded(a)), []);
+    assert_eq!(h.state.phase(), Phase::Draining);
+    assert_eq!(h.tick(ms(100)), [Action::CancelCalls]);
+    assert_eq!(h.event(Event::Shielded(false)), [Action::Finish]);
+}
+
+/// While accepting, shielded handlers come and go without ending anything;
+/// an exhausted slot waits for them as for its connections.
+#[test]
+fn an_exhausted_slot_waits_for_shielded_handlers() {
+    let mut h = Harness::new();
+    assert_eq!(h.event(Event::Shielded(true)), []);
+    assert_eq!(h.event(Event::Shielded(false)), []);
+    assert_eq!(h.state.phase(), Phase::Accepting);
+    assert_eq!(h.event(Event::Shielded(true)), []);
+    assert_eq!(h.event(Event::IncomingEnded), []);
+    assert_eq!(h.event(Event::Shielded(false)), [Action::Finish]);
+}
+
 #[test]
 fn connections_past_the_limit_are_refused_until_one_ends() {
     let mut h = Harness::new();

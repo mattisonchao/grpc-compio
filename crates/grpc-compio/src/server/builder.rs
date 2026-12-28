@@ -29,7 +29,7 @@ use crate::rt::sim::fault::Act;
 use crate::server::redirect::SlotRouting;
 use crate::server::{
     Call, CallFilter, CallHandle, CallState, Drive, DynService, NamedService, Outcome, Routes,
-    Service, drive, head, trailers_only,
+    Service, Shield, drive, head, trailers_only,
 };
 use crate::service::{
     CallObserver, CallType, Interceptor, Next, Observer, OverloadEvent, ServerInterceptors,

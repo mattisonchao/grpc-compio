@@ -151,6 +151,8 @@ use grpc_compio::server::__internal::EndOnShutdown as _;
 #[cfg(feature = "server")]
 use grpc_compio::server::Call as _;
 #[cfg(feature = "server")]
+use grpc_compio::server::CallerGone as _;
+#[cfg(feature = "server")]
 use grpc_compio::server::Grpc as _;
 #[cfg(feature = "server")]
 use grpc_compio::server::HandlerPanics as _;

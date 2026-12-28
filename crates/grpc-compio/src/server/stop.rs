@@ -6,8 +6,12 @@
 //! ([`EndOnShutdown`]) end then. Once the grace has passed, the slot cancels
 //! the calls still running ([`CallStop::cancel`]): each call watches for
 //! that.
+//!
+//! The handlers of shielded services may run on after their connection is
+//! gone, so they are counted here too, and the slot serves until they end.
 
 use std::cell::Cell;
+use std::task::{Context, Poll};
 use std::time::Duration;
 
 use super::shutdown::{Shutdown, Watch};
@@ -22,6 +26,8 @@ pub(crate) struct CallStop {
     started: Shutdown,
     /// Fires once the grace has passed.
     cancel: Shutdown,
+    /// Counts the calls of shielded services running (never fires).
+    shielded: Shutdown,
 }
 
 impl CallStop {
@@ -56,6 +62,20 @@ impl CallStop {
     /// Cancels every call still running, and any that starts later.
     pub(crate) fn cancel(&self) {
         self.cancel.fire();
+    }
+
+    /// The mark of a call of a shielded service, kept until its handler
+    /// ends: its handler may run on after its client and its connection are
+    /// gone, so the slot serves until no such mark is left
+    /// ([`poll_shielded`](Self::poll_shielded)).
+    pub(crate) fn shield(&self) -> Watch {
+        self.shielded.watch()
+    }
+
+    /// Ready once no handler of a shielded service is running; until then
+    /// `cx` is woken as the last one ends.
+    pub(crate) fn poll_shielded(&self, cx: &mut Context<'_>) -> Poll<()> {
+        self.shielded.poll_drained(cx)
     }
 }
 

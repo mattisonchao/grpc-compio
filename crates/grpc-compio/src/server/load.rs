@@ -78,6 +78,8 @@ impl LoadShed {
     /// Sheds a new call while `max` calls run on the slot. A call runs from
     /// when its handler starts until its status went out; a call the slot
     /// answers at once (an unknown method, a refused one) doesn't count.
+    /// The handler of a shielded service counts until it ends, also after
+    /// its caller has gone ([`Service::is_shielded`](super::Service::is_shielded)).
     pub fn concurrency_limit(mut self, max: impl Into<Option<usize>>) -> Self {
         self.concurrency_limit = max.into();
         self

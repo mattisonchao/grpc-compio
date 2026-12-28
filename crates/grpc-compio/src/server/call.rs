@@ -37,6 +37,7 @@ use http::{HeaderMap, HeaderValue, Response, StatusCode};
 use crate::codec::compression::compress;
 use crate::codec::{CompressionEncoding, MessageDeframer, Outbox, PREFIX_LEN, ToSend};
 use crate::metadata::MetadataMap;
+use crate::server::Shield;
 use crate::server::load::Buffered;
 use crate::server::shutdown::Watch;
 use crate::server::stream::ServerStream;
@@ -54,6 +55,9 @@ pub(super) const SHUTDOWN_CANCELLED: &str = "the server shut down";
 pub(crate) enum Outcome {
     /// With this status: the handler's, or that of a failed read or send.
     Done(Status),
+    /// With this status, of a send that found the client gone, while the
+    /// handler still runs (ended as `Done`).
+    Lost(Status),
     /// The deadline passed first.
     Expired,
     /// The client reset the stream or the connection broke: nothing can be
@@ -197,13 +201,21 @@ struct Outbound {
 
 /// One call's state, owned by its task.
 pub(crate) struct CallState<S: ServerStream> {
-    stream: S,
+    /// The call's stream; dropped once a shielded handler runs on alone,
+    /// as the end of the call's task drops it otherwise (see
+    /// [`stream`](Self::stream)).
+    stream: Option<S>,
     inbound: Inbound,
     outbound: Outbound,
     /// The call ended: reads fail and sends are dropped.
     finished: bool,
     /// The first failure of a read or a send; it becomes the call's status.
     failed: Option<Status>,
+    /// A send found the client gone.
+    lost: bool,
+    /// Why the handler of a shielded call runs on alone: its reads and sends
+    /// fail with it.
+    left: Option<Status>,
     observed: Option<ObservedCall>,
     trace: Option<CallTrace>,
     /// The hooks that interceptors attached to the call.
@@ -222,6 +234,11 @@ pin_project_lite::pin_project! {
     /// turn the request frames, a reset, the deadline, the handler and the
     /// outgoing messages.
     ///
+    /// The call of a shielded service (`shield`) ends for its client as any
+    /// other, when the client is gone or the deadline passes, but its
+    /// handler runs on: alone, polled by itself until it ends or the
+    /// shutdown's grace passes, with its token fired.
+    ///
     /// A struct rather than an `async fn`: an `async fn` keeps the space of
     /// its arguments in every state, so the handler would be stored twice,
     /// and the call's task is moved several times when it is spawned (#256).
@@ -231,6 +248,7 @@ pin_project_lite::pin_project! {
     {
         state: Rc<RefCell<CallState<S>>>,
         cancel: Watch,
+        shield: Option<Shield>,
         // The deadline and the handler are dropped (`None`) as soon as the
         // call ends, as an `async fn` would drop them.
         #[pin]
@@ -241,16 +259,18 @@ pin_project_lite::pin_project! {
 }
 
 /// A [`Drive`] for `handler`, which runs the call in `state` until its
-/// deadline, the server's shutdown (`cancel`) or its end.
+/// deadline, the server's shutdown (`cancel`) or its end; with a `shield`,
+/// the handler runs on past the deadline and its client.
 pub(crate) fn drive<S: ServerStream, H>(
     state: Rc<RefCell<CallState<S>>>,
     deadline: Option<Instant>,
-    cancel: Watch,
+    (cancel, shield): (Watch, Option<Shield>),
     handler: H,
 ) -> Drive<S, impl Future<Output = ()>, H> {
     Drive {
         state,
         cancel,
+        shield,
         deadline: deadline.map(crate::rt::sleep_until),
         handler: Some(handler),
     }
@@ -266,23 +286,67 @@ where
 
     fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Outcome> {
         let mut this = self.project();
-        let Some(handler) = this.handler.as_mut().as_pin_mut() else {
+        let Some(mut handler) = this.handler.as_mut().as_pin_mut() else {
             panic!("a call's Drive polled after it ended"); // coverage: unreachable (a task is never polled after it ended)
         };
-        // The server's shutdown outranks everything else.
-        let outcome = if this.cancel.poll_fired(cx).is_ready() {
-            Outcome::Cancelled
-        } else {
-            ready!(step(
+        let outcome = loop {
+            // The server's shutdown outranks everything else.
+            if this.cancel.poll_fired(cx).is_ready() {
+                break Outcome::Cancelled;
+            }
+            if let Some(shield) = this.shield.as_ref()
+                && shield.caller.is_gone()
+            {
+                break ready!(alone(cx, &**this.state, handler.as_mut()));
+            }
+            let outcome = ready!(step(
                 cx,
                 &**this.state,
                 this.deadline.as_mut().as_pin_mut(),
-                handler
-            ))
+                handler.as_mut()
+            ));
+            match (this.shield.as_ref(), outcome) {
+                (Some(shield), outcome @ (Outcome::Gone | Outcome::Expired | Outcome::Lost(_))) => {
+                    // The call ends for the client as it would; the
+                    // handler runs on, and hears of it.
+                    tracing::debug!(?outcome, "the caller is gone: the shielded handler runs on");
+                    this.state.borrow_mut().leave(outcome);
+                    shield.caller.fire();
+                    this.deadline.set(None);
+                }
+                (_, outcome) => break outcome,
+            }
         };
         this.handler.set(None);
         this.deadline.set(None);
         Poll::Ready(outcome)
+    }
+}
+
+/// Polls the handler of a shielded call whose caller is gone, alone. It has
+/// nobody to answer, so its end is logged, the only record of it: an error
+/// of its own as one, and an end that only met the missing caller (its
+/// reply, read or send failing as the caller had gone) as an end.
+fn alone<S: ServerStream>(
+    cx: &mut Context<'_>,
+    state: &RefCell<CallState<S>>,
+    handler: Pin<&mut impl Future<Output = Status>>,
+) -> Poll<Outcome> {
+    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| handler.poll(cx))) {
+        Ok(Poll::Pending) => Poll::Pending,
+        Ok(Poll::Ready(status)) => {
+            if status.code() == Code::Ok || state.borrow().is_left(&status) {
+                tracing::debug!("a shielded handler ended after its caller had gone");
+            } else {
+                tracing::debug!(
+                    code = ?status.code(),
+                    detail = status.message(),
+                    "a shielded handler ended with an error after its caller had gone",
+                );
+            }
+            Poll::Ready(Outcome::Done(status))
+        }
+        Err(payload) => Poll::Ready(Outcome::Panicked(payload)),
     }
 }
 
@@ -295,7 +359,8 @@ fn step<S: ServerStream>(
     loop {
         {
             let mut call = state.borrow_mut();
-            let gone = call.poll_inbound(cx).is_ready() || call.stream.poll_reset(cx).is_ready();
+            let gone =
+                call.poll_inbound(cx).is_ready() || call.stream_mut().poll_reset(cx).is_ready();
             if gone {
                 return Poll::Ready(Outcome::Gone);
             }
@@ -317,6 +382,9 @@ fn step<S: ServerStream>(
         let mut call = state.borrow_mut();
         // A failed read or send outranks the handler's own status.
         match (call.failed.take(), handled) {
+            (Some(status), Poll::Pending) if call.lost => {
+                return Poll::Ready(Outcome::Lost(status));
+            }
             (Some(status), _) | (None, Poll::Ready(status)) => {
                 return Poll::Ready(Outcome::Done(status));
             }
