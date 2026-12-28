@@ -275,9 +275,10 @@ fn a_dead_owner_is_forgotten() {
         process::kill(servers[1]);
         table.place(150, 2);
         // The cached owner is gone. A call sent before the channel noticed
-        // fails UNAVAILABLE (it may have reached the server, so it isn't
-        // sent again); the server is forgotten, and the next call goes to
-        // a seed, and on.
+        // fails UNAVAILABLE (it may have reached the server, and neither it
+        // nor a retry policy says it may run twice, so it isn't sent again:
+        // see `fail_over`); the server is forgotten, and the next call goes
+        // to a seed, and on.
         match unary(&c, 150).await {
             Ok(server) => assert_eq!(server, 2),
             Err(status) => assert_eq!(status.code(), Code::Unavailable),
