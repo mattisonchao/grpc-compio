@@ -551,7 +551,7 @@ dependencies = [
 
 [[package]]
 name = "grpc-compio"
-version = "0.13.0"
+version = "0.14.0"
 dependencies = [
  "base64",
  "bytes",
@@ -571,6 +571,7 @@ dependencies = [
  "libc",
  "nix",
  "percent-encoding",
+ "pin-project-lite",
  "prost",
  "rustix",
  "serde_json",
@@ -583,7 +584,7 @@ dependencies = [
 
 [[package]]
 name = "grpc-compio-otel"
-version = "0.13.0"
+version = "0.14.0"
 dependencies = [
  "grpc-compio",
  "nanometer",
@@ -851,9 +852,9 @@ dependencies = [
 
 [[package]]
 name = "nix"
-version = "0.31.4"
+version = "0.32.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2bc81ce8148d3b4f3274da811f11cdd824ae661ee4ef732cdb229825cf5be7f7"
+checksum = "77730ed34f01f4990cb2ea67fec715ecebc6fab9a6396cf83c5529b13f581bdc"
 dependencies = [
  "bitflags",
  "cfg-if",

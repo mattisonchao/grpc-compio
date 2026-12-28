@@ -923,7 +923,7 @@ dependencies = [
 
 [[package]]
 name = "grpc-compio"
-version = "0.13.0"
+version = "0.14.0"
 dependencies = [
  "base64",
  "bytes",
@@ -941,6 +941,7 @@ dependencies = [
  "libc",
  "nix",
  "percent-encoding",
+ "pin-project-lite",
  "prost",
  "quinn-proto",
  "rustix",
@@ -959,7 +960,7 @@ dependencies = [
 
 [[package]]
 name = "grpc-compio-build"
-version = "0.13.0"
+version = "0.14.0"
 dependencies = [
  "prettyplease",
  "proc-macro2",
@@ -971,18 +972,8 @@ dependencies = [
 ]
 
 [[package]]
-name = "grpc-compio-channelz"
-version = "0.13.0"
-dependencies = [
- "grpc-compio",
- "grpc-compio-build",
- "prost",
- "prost-types",
-]
-
-[[package]]
 name = "grpc-compio-fault"
-version = "0.13.0"
+version = "0.14.0"
 dependencies = [
  "grpc-compio",
 ]
@@ -1001,7 +992,7 @@ dependencies = [
 
 [[package]]
 name = "grpc-compio-rls"
-version = "0.13.0"
+version = "0.14.0"
 dependencies = [
  "grpc-compio",
  "grpc-compio-build",
@@ -1014,14 +1005,13 @@ dependencies = [
 
 [[package]]
 name = "grpc-compio-xds"
-version = "0.13.0"
+version = "0.14.0"
 dependencies = [
  "base64",
  "bytes",
  "futures-core",
  "grpc-compio",
  "grpc-compio-build",
- "grpc-compio-channelz",
  "grpc-compio-fault",
  "grpc-compio-rls",
  "http",
@@ -1302,9 +1292,9 @@ checksum = "1d87ecb2933e8aeadb3e3a02b828fed80a7528047e68b4f424523a0981a3a084"
 
 [[package]]
 name = "nix"
-version = "0.31.4"
+version = "0.32.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2bc81ce8148d3b4f3274da811f11cdd824ae661ee4ef732cdb229825cf5be7f7"
+checksum = "77730ed34f01f4990cb2ea67fec715ecebc6fab9a6396cf83c5529b13f581bdc"
 dependencies = [
  "bitflags",
  "cfg-if",
