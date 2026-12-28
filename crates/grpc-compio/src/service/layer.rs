@@ -1,4 +1,4 @@
-//! Layers: async code around a whole call, on a server or a channel.
+//! Layers: async code around a whole call on a server.
 
 use std::fmt;
 use std::future::Future;
@@ -6,8 +6,7 @@ use std::pin::Pin;
 use std::rc::Rc;
 
 use crate::Status;
-use crate::server::{Call, DynService, NamedService, RequestSettings, Service};
-use crate::service::CallType;
+use crate::server::{Call, DynService};
 
 /// Wraps every call a server serves: async code around the call that can
 /// read and change the request metadata, attach a [`CallHook`] to see and
@@ -16,24 +15,25 @@ use crate::service::CallType;
 ///
 /// Add one to a server with [`Server::layer`](crate::server::Server::layer)
 /// or [`Router::layer`](crate::server::Router::layer), or to one service
-/// with [`Layered`]. The first layer added is the outermost: it sees the
-/// call first and its status last.
+/// with [`InterceptedService`](super::InterceptedService) (a generated
+/// server's `with_interceptor`). The first layer added is the outermost: it
+/// sees the call first and its status last.
 ///
 /// A layer runs on the slot that runs the call's handler (the one a call is
 /// handed to, with slot routing), after the server's
-/// [call filters](crate::server::__internal::CallFilter), its observer's start and its
-/// authorization policies, and before the service. Calls refused before
-/// that (by a call filter, the policies, or for an unknown method) don't reach
-/// it, nor do calls the server sheds for overload; an observer sees those.
-/// A call waiting behind a connection's concurrency limit reaches it once
-/// it runs.
+/// [call filters](crate::server::__internal::CallFilter), its
+/// [`Authenticate`](crate::server::Authenticate) check, its observer's start
+/// and its authorization policies, and before the service. Calls refused
+/// before that (by a call filter, the check, the policies, or for an unknown
+/// method) don't reach it, nor do calls the server sheds for overload; an
+/// observer sees those. A call waiting behind a connection's concurrency
+/// limit reaches it once it runs.
 ///
-/// Like an [`Interceptor`](super::Interceptor), it is async and takes
-/// `&self`: one value serves the calls running at once, and keeps any state
-/// in `Cell` or `RefCell` (never borrowed across an `.await`). The call's
-/// deadline and the client's reset cut it short as they do the handler;
-/// [`CallHook::on_end`] still runs then. A layer that panics ends the call
-/// `Unknown`, as a panicking handler does.
+/// One value serves the calls running at once: it takes `&self`, and keeps
+/// any state in `Cell` or `RefCell` (never borrowed across an `.await`). The
+/// call's deadline and the client's reset cut it short as they do the
+/// handler; [`CallHook::on_end`] still runs then. A layer that panics ends
+/// the call `Unknown`, as a panicking handler does.
 ///
 /// ```
 /// use std::cell::Cell;
@@ -184,80 +184,5 @@ impl ServerLayers {
 impl fmt::Debug for ServerLayers {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{}", self.0.as_ref().map_or(0, |layers| layers.len()))
-    }
-}
-
-/// One service wrapped by a [`Layer`]: for a layer that only that service's
-/// calls go through. Server-wide layers come first.
-///
-/// ```
-/// # use grpc_compio::server::{Call, NamedService, Service};
-/// # use grpc_compio::service::{Layer, Layered, Next};
-/// # use grpc_compio::Status;
-/// # struct Greeter;
-/// # impl NamedService for Greeter { const NAME: &'static str = "helloworld.Greeter"; }
-/// # impl Service for Greeter { async fn call(&self, _: Call) -> Status { Status::ok("") } }
-/// struct Audit;
-///
-/// impl Layer for Audit {
-///     async fn call(&self, call: Call, next: Next<'_>) -> Status {
-///         let method = call.path().to_owned();
-///         let status = next.run(call).await;
-///         println!("{method}: {:?}", status.code());
-///         status
-///     }
-/// }
-///
-/// let router = grpc_compio::server::Server::builder().add_service(Layered::new(Greeter, Audit));
-/// ```
-pub struct Layered<S, L> {
-    inner: S,
-    layer: L,
-}
-
-impl<S, L> Layered<S, L> {
-    /// `inner`, whose calls go through `layer` first.
-    pub fn new(inner: S, layer: L) -> Self {
-        Layered { inner, layer }
-    }
-
-    /// The wrapped service.
-    pub fn inner(&self) -> &S {
-        &self.inner
-    }
-
-    /// The layer.
-    pub fn layer(&self) -> &L {
-        &self.layer
-    }
-}
-
-impl<S: fmt::Debug, L> fmt::Debug for Layered<S, L> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("Layered")
-            .field("inner", &self.inner)
-            .finish_non_exhaustive()
-    }
-}
-
-impl<S: NamedService, L> NamedService for Layered<S, L> {
-    const NAME: &'static str = S::NAME;
-}
-
-impl<S: Service, L: Layer> Service for Layered<S, L> {
-    fn call_type(&self, method: &str) -> Option<CallType> {
-        self.inner.call_type(method)
-    }
-
-    fn is_idempotent(&self, method: &str) -> bool {
-        self.inner.is_idempotent(method)
-    }
-
-    fn request_settings(&self) -> RequestSettings {
-        self.inner.request_settings()
-    }
-
-    fn call<'a>(&'a self, call: Call) -> impl Future<Output = Status> + 'a {
-        self.layer.call(call, Next::new(&[], &self.inner))
     }
 }

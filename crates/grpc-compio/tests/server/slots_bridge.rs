@@ -6,7 +6,7 @@ use grpc_compio::server::{
     Call, Server, ServerBridge, Service, Slot, SlotContext, SlotHandle, Slots,
 };
 use grpc_compio::service::InterceptedService;
-use grpc_compio::{Code, Request, Status, rt};
+use grpc_compio::{Code, Status, rt};
 
 use super::slot_lanes::{h2_on, steer};
 use super::slots::{any, expect_config, stop};
@@ -20,11 +20,10 @@ fn labeled(label: impl Into<String>) -> impl Service {
     InterceptedService::new(Labeled(label.into()), with_port)
 }
 
-fn with_port(mut request: Request<()>) -> Result<Request<()>, Status> {
-    let port = request.local_addr().map_or(0, |addr| addr.port());
-    let port = port.to_string().parse().expect("a number");
-    request.metadata_mut().insert("seen-port", port);
-    Ok(request)
+async fn with_port(call: &mut Call) -> Result<(), Status> {
+    let port = call.local_addr().map_or(0, |addr| addr.port());
+    call.headers_mut().insert("seen-port", port.into());
+    Ok(())
 }
 
 impl Service for Labeled {

@@ -154,30 +154,36 @@ impl<'a> ClientNext<'a> {
                 .await;
         };
         let next = ClientNext { layers, ..self };
-        // A layer that panics fails its call, not the caller's task.
-        let mut opening = match catch_unwind(AssertUnwindSafe(|| layer.call(path, request, next))) {
-            Ok(opening) => opening,
-            Err(payload) => return Err(panicked(payload)),
-        };
-        poll_fn(
-            |cx| match catch_unwind(AssertUnwindSafe(|| opening.as_mut().poll(cx))) {
-                Ok(poll) => poll,
-                Err(payload) => Poll::Ready(Err(panicked(payload))),
-            },
-        )
-        .await
+        let mut opening = caught(|| layer.call(path, request, next))?;
+        guarded(opening.as_mut()).await
     }
 }
 
-fn panicked(payload: Box<dyn std::any::Any + Send>) -> Status {
-    tracing::error!(
-        panic = panic_message(payload.as_ref()),
-        "a client layer panicked; the call fails UNKNOWN",
-    );
-    Status::unknown(HANDLER_PANICKED)
+/// What `code`, of a layer, gives. A panic in it is logged, and is the
+/// status its call fails with.
+pub(super) fn caught<T>(code: impl FnOnce() -> T) -> Result<T, Status> {
+    catch_unwind(AssertUnwindSafe(code)).map_err(|payload| {
+        tracing::error!(
+            panic = panic_message(payload.as_ref()),
+            "a client layer panicked; the call fails UNKNOWN",
+        );
+        Status::unknown(HANDLER_PANICKED)
+    })
 }
 
-/// What a call opens on once past the layers: a channel.
+/// Waits for `opening`, a layer's future: a panic in it fails its call, not
+/// the caller's task.
+pub(super) fn guarded<F>(mut opening: Pin<&mut F>) -> impl Future<Output = F::Output>
+where
+    F: Future<Output = Result<ClientStream, Status>> + ?Sized,
+{
+    poll_fn(move |cx| {
+        caught(|| opening.as_mut().poll(cx)).unwrap_or_else(|status| Poll::Ready(Err(status)))
+    })
+}
+
+/// What a call opens on once past the layers: a channel, or what an
+/// [`InterceptedService`](super::InterceptedService) wraps.
 pub(crate) trait CallTarget {
     fn open<'a>(
         &'a self,

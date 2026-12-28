@@ -175,13 +175,6 @@ impl Call {
         (std::mem::take(&mut self.head.headers), extensions)
     }
 
-    /// Puts back request headers and extensions, as an interceptor left
-    /// them.
-    pub(crate) fn set_parts(&mut self, headers: HeaderMap, extensions: Extensions) {
-        self.head.headers = headers;
-        self.head.extensions = extensions;
-    }
-
     /// A watch fired once the graceful shutdown of the call's server has
     /// started.
     pub(crate) fn shutdown_started(&self) -> Watch {

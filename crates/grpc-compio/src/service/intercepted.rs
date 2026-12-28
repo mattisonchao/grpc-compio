@@ -1,69 +1,87 @@
-//! A service or channel wrapped by an interceptor.
+//! One service or one channel, wrapped by a layer.
 
 use std::fmt;
+#[cfg(any(feature = "client", feature = "server"))]
+use std::future::Future;
+#[cfg(feature = "client")]
+use std::pin::{Pin, pin};
 use std::rc::Rc;
 
+#[cfg(feature = "client")]
+use super::client_layer::{CallTarget, caught, guarded};
 #[cfg(feature = "server")]
-use super::CallType;
-use super::Interceptor;
+use super::{CallType, Layer, Next};
+#[cfg(feature = "client")]
+use super::{ClientLayer, ClientNext};
 #[cfg(feature = "client")]
 use crate::client::{ClientStream, GrpcService};
 #[cfg(feature = "server")]
-use crate::metadata::MetadataMap;
-#[cfg(feature = "server")]
 use crate::server::{Call, NamedService, RequestSettings, Service};
+#[cfg(feature = "client")]
 use crate::{Request, Status};
 
-/// A service (server side) or a channel (client side) whose calls go
-/// through an [`Interceptor`] first, as tonic's `InterceptedService`.
+/// One service, or one channel, whose calls go through a layer first; named
+/// as tonic's. A generated server's and client's `with_interceptor` make
+/// one. For every call of a server or a channel, add the layer to it:
+/// [`Server::layer`](crate::server::Server::layer),
+/// [`Channel::layer`](crate::client::Channel::layer).
 ///
-/// On the server, wrap a service to serve:
+/// On a server, wrap a [`Service`](crate::server::Service) with a
+/// [`Layer`](super::Layer), a type or an async closure. The server's and the
+/// router's layers come first.
 ///
 /// ```
-/// # use grpc_compio::server::{Call, NamedService, Service};
-/// # use grpc_compio::service::InterceptedService;
-/// # use grpc_compio::{Request, Status};
+/// # use grpc_compio::server::{NamedService, Service};
 /// # struct Greeter;
 /// # impl NamedService for Greeter { const NAME: &'static str = "helloworld.Greeter"; }
 /// # impl Service for Greeter { async fn call(&self, _: Call) -> Status { Status::ok("") } }
-/// fn check(request: Request<()>) -> Result<Request<()>, Status> {
-///     match request.metadata().get("authorization") {
-///         Some(_) => Ok(request),
-///         None => Err(Status::unauthenticated("no token")),
+/// use grpc_compio::Status;
+/// use grpc_compio::server::{Call, Server};
+/// use grpc_compio::service::{InterceptedService, Layer, Next};
+///
+/// struct Audit;
+///
+/// impl Layer for Audit {
+///     async fn call(&self, call: Call, next: Next<'_>) -> Status {
+///         let method = call.path().to_owned();
+///         let status = next.run(call).await;
+///         println!("{method}: {:?}", status.code());
+///         status
 ///     }
 /// }
 ///
-/// let service = InterceptedService::new(Greeter, check);
-/// # fn is_service(_: impl Service + NamedService) {}
-/// # is_service(service);
+/// let router = Server::builder().add_service(InterceptedService::new(Greeter, Audit));
 /// ```
 ///
-/// On the client, wrap a channel, and make calls on it as on the channel.
-/// The interceptor sees each outgoing call before it is sent, and a
-/// rejection fails the call without sending it:
+/// On a client, wrap a channel, or anything else calls can be made on
+/// ([`GrpcService`](crate::client::GrpcService)), with a
+/// [`ClientLayer`](super::ClientLayer), and make calls on it as on the
+/// channel. The layer runs before all the channel does for a call: its
+/// observers don't see a call the layer refuses. Clones share the layer.
 ///
-/// ```no_run
-/// # use grpc_compio::client::{Endpoint, Grpc};
-/// # use grpc_compio::service::InterceptedService;
-/// # use grpc_compio::metadata::MetadataValue;
-/// # use grpc_compio::{Request, Status};
+/// ```
+/// use grpc_compio::Request;
+/// use grpc_compio::client::{Endpoint, Grpc};
+/// use grpc_compio::metadata::MetadataValue;
+/// use grpc_compio::service::InterceptedService;
+///
 /// let channel = Endpoint::from_static("http://[::1]:50051").connect_lazy();
 /// let token = MetadataValue::from_static("Bearer secret");
-/// let client = Grpc::new(InterceptedService::new(channel, move |mut req: Request<()>| {
-///     req.metadata_mut().insert("authorization", token.clone());
-///     Ok(req)
-/// }));
+/// let client = Grpc::new(InterceptedService::new(
+///     channel,
+///     async move |_: &str, request: &mut Request<()>| {
+///         request.metadata_mut().insert("authorization", token.clone());
+///         Ok(())
+///     },
+/// ));
 /// ```
-///
-/// On the server, the interceptor runs inside the call: the call's deadline and the
-/// client's reset cut it short as they do the handler.
 pub struct InterceptedService<S, I> {
     inner: S,
     interceptor: Rc<I>,
 }
 
 impl<S, I> InterceptedService<S, I> {
-    /// Wraps `inner` so its calls go through `interceptor` first.
+    /// `inner`, whose calls go through `interceptor` first.
     pub fn new(inner: S, interceptor: I) -> Self {
         InterceptedService {
             inner,
@@ -76,7 +94,7 @@ impl<S, I> InterceptedService<S, I> {
         &self.inner
     }
 
-    /// The interceptor.
+    /// The layer.
     pub fn interceptor(&self) -> &I {
         &self.interceptor
     }
@@ -105,7 +123,7 @@ impl<S: NamedService, I> NamedService for InterceptedService<S, I> {
 }
 
 #[cfg(feature = "server")]
-impl<S: Service, I: Interceptor> Service for InterceptedService<S, I> {
+impl<S: Service, I: Layer> Service for InterceptedService<S, I> {
     fn call_type(&self, method: &str) -> Option<CallType> {
         self.inner.call_type(method)
     }
@@ -118,106 +136,34 @@ impl<S: Service, I: Interceptor> Service for InterceptedService<S, I> {
         self.inner.request_settings()
     }
 
-    async fn call(&self, mut call: Call) -> Status {
-        match intercept(&*self.interceptor, &mut call).await {
-            Ok(()) => self.inner.call(call).await,
-            Err(status) => status,
-        }
+    fn call<'a>(&'a self, call: Call) -> impl Future<Output = crate::Status> + 'a {
+        self.interceptor.call(call, Next::new(&[], &self.inner))
     }
 }
 
 #[cfg(feature = "client")]
-impl<S: GrpcService, I: Interceptor> GrpcService for InterceptedService<S, I> {
+impl<S: GrpcService, I: ClientLayer> CallTarget for InterceptedService<S, I> {
+    /// Opens a call past the layer.
+    fn open<'a>(
+        &'a self,
+        path: &'a str,
+        request: Request<()>,
+        max_response_size: usize,
+    ) -> Pin<Box<dyn Future<Output = Result<ClientStream, Status>> + 'a>> {
+        Box::pin(self.inner.call(path, request, max_response_size))
+    }
+}
+
+#[cfg(feature = "client")]
+impl<S: GrpcService, I: ClientLayer> GrpcService for InterceptedService<S, I> {
     async fn call(
         &self,
         path: &str,
         request: Request<()>,
         max_response_size: usize,
     ) -> Result<ClientStream, Status> {
-        let request = self.interceptor.call(request).await?;
-        self.inner.call(path, request, max_response_size).await
+        let next = ClientNext::new(&[], self, max_response_size);
+        let opening = caught(|| self.interceptor.call(path, request, next))?;
+        guarded(pin!(opening)).await
     }
-}
-
-/// An [`Interceptor`] as a layer: on a server
-/// ([`Server::layer`](crate::server::Server::layer)) it checks every
-/// call the router serves, where [`InterceptedService`] wraps one service;
-/// on a channel ([`Channel::layer`](crate::client::Channel::layer)) it
-/// checks every call the channel makes.
-///
-/// ```
-/// use grpc_compio::service::InterceptorLayer;
-/// use grpc_compio::{Request, Status};
-///
-/// fn check(request: Request<()>) -> Result<Request<()>, Status> {
-///     match request.metadata().get("authorization") {
-///         Some(_) => Ok(request),
-///         None => Err(Status::unauthenticated("no token")),
-///     }
-/// }
-///
-/// let server = grpc_compio::server::Server::builder().layer(InterceptorLayer::new(check));
-/// ```
-#[derive(Debug, Clone, Copy, Default)]
-pub struct InterceptorLayer<I>(pub I);
-
-impl<I> InterceptorLayer<I> {
-    /// A layer that runs `interceptor` on every call.
-    pub fn new(interceptor: I) -> Self {
-        InterceptorLayer(interceptor)
-    }
-}
-
-/// A layer that runs `interceptor` on every call:
-/// [`InterceptorLayer::new`], as tonic's `service::interceptor`.
-pub fn interceptor<I>(interceptor: I) -> InterceptorLayer<I> {
-    InterceptorLayer(interceptor)
-}
-
-/// The old name of [`InterceptorLayer`].
-#[deprecated(since = "0.13.0", note = "renamed to `InterceptorLayer`, tonic's name")]
-pub type Intercept<I> = InterceptorLayer<I>;
-
-/// The old constructor of [`InterceptorLayer`], for `Intercept(f)`.
-#[deprecated(since = "0.13.0", note = "use `InterceptorLayer::new`, tonic's name")]
-#[allow(non_snake_case)]
-pub fn Intercept<I>(interceptor: I) -> InterceptorLayer<I> {
-    InterceptorLayer(interceptor)
-}
-
-#[cfg(feature = "server")]
-impl<I: Interceptor> super::Layer for InterceptorLayer<I> {
-    async fn call(&self, mut call: Call, next: super::Next<'_>) -> Status {
-        match intercept(&self.0, &mut call).await {
-            Ok(()) => next.run(call).await,
-            Err(status) => status,
-        }
-    }
-}
-
-#[cfg(feature = "client")]
-impl<I: Interceptor> super::ClientLayer for InterceptorLayer<I> {
-    async fn call(
-        &self,
-        path: &str,
-        request: Request<()>,
-        next: super::ClientNext<'_>,
-    ) -> Result<ClientStream, Status> {
-        let request = self.0.call(request).await?;
-        next.run(path, request).await
-    }
-}
-
-/// Runs `interceptor` on the metadata, extensions and deadline of `call`,
-/// and puts back what it returns.
-#[cfg(feature = "server")]
-async fn intercept(interceptor: &impl Interceptor, call: &mut Call) -> Result<(), Status> {
-    let (headers, extensions) = call.take_parts();
-    let mut request = Request::from_parts(MetadataMap::from_headers(headers), extensions, ());
-    if let Some(deadline) = call.deadline() {
-        request.set_deadline(deadline);
-    }
-    let (metadata, extensions, ()) = interceptor.call(request).await?.into_parts();
-    call.set_parts(metadata.into_headers(), extensions);
-    Ok(())
 }

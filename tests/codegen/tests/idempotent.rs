@@ -15,7 +15,7 @@ use codegen_tests::pb::math_server::MathServer;
 use common::*;
 use grpc_compio::client::Endpoint;
 use grpc_compio::server::{Call, Server, Service};
-use grpc_compio::service::{Layer, Layered, Next};
+use grpc_compio::service::{Layer, Next};
 use grpc_compio::{Request, Status, rt};
 
 thread_local! {
@@ -23,9 +23,9 @@ thread_local! {
     static SEEN: Cell<Option<bool>> = const { Cell::new(None) };
 }
 
-fn record(req: Request<()>) -> Result<Request<()>, Status> {
+async fn record(_: &str, req: &mut Request<()>) -> Result<(), Status> {
     SEEN.with(|seen| seen.set(Some(req.idempotent())));
-    Ok(req)
+    Ok(())
 }
 
 #[test]
@@ -41,15 +41,15 @@ fn the_server_reports_the_safe_methods() {
     assert!(!server.is_idempotent("/legacy.Calculator/Sum"));
 }
 
-/// A server wrapped in an interceptor or a layer still reports them.
+/// A wrapped server still reports them.
 #[test]
-fn wrapped_servers_report_the_safe_methods() {
-    let intercepted = MathServer::with_interceptor(Calc::default(), Ok);
-    assert!(intercepted.is_idempotent("/test.Math/Double"));
-    assert!(!intercepted.is_idempotent("/test.Math/Sum"));
-    let layered = Layered::new(MathServer::new(Calc::default()), PassThrough);
-    assert!(layered.is_idempotent("/test.Math/Count"));
-    assert!(!layered.is_idempotent("/test.Math/Echo"));
+fn a_wrapped_server_reports_the_safe_methods() {
+    let by_closure = MathServer::with_interceptor(Calc::default(), async |_: &mut Call| Ok(()));
+    assert!(by_closure.is_idempotent("/test.Math/Double"));
+    assert!(!by_closure.is_idempotent("/test.Math/Sum"));
+    let by_type = MathServer::with_interceptor(Calc::default(), PassThrough);
+    assert!(by_type.is_idempotent("/test.Math/Count"));
+    assert!(!by_type.is_idempotent("/test.Math/Echo"));
 }
 
 /// A layer that only passes calls on.

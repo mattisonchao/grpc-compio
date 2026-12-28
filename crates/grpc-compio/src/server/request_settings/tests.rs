@@ -75,12 +75,12 @@ fn a_hand_written_service_has_the_defaults() {
 }
 
 #[test]
-fn wrappers_pass_the_inner_services_settings_on() {
+fn a_wrapper_passes_the_inner_services_settings_on() {
     use crate::server::Service;
-    use crate::service::{InterceptedService, Layered};
+    use crate::service::InterceptedService;
 
-    let intercepted = InterceptedService::new(Small, |req: crate::Request<()>| Ok(req));
-    assert_eq!(intercepted.request_settings().max_len(), 10);
-    let layered = Layered::new(Small, PassLayer);
-    assert_eq!(layered.request_settings().max_len(), 10);
+    let by_type = InterceptedService::new(Small, PassLayer);
+    assert_eq!(by_type.request_settings().max_len(), 10);
+    let by_closure = InterceptedService::new(Small, async |_: &mut crate::server::Call| Ok(()));
+    assert_eq!(by_closure.request_settings().max_len(), 10);
 }

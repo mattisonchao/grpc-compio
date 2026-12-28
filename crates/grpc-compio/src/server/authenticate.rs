@@ -16,10 +16,9 @@ use super::builder::{HandlerPanics, PanicSlot};
 use super::call::SHUTDOWN_CANCELLED;
 use super::shutdown::Watch;
 use super::stream::ServerStream;
-use crate::metadata::MetadataMap;
 use crate::request::Connection;
-use crate::service::{HANDLER_PANICKED, Interceptor, InterceptorLayer, panic_message};
-use crate::{Request, Status, rt};
+use crate::service::{HANDLER_PANICKED, panic_message};
+use crate::{Status, rt};
 
 /// Checks who sends a request, before the server does anything for it: a
 /// token, say, whose keys it may have to fetch.
@@ -29,8 +28,8 @@ use crate::{Request, Status, rt};
 /// placement, and before any of the body is read. `Ok` lets the request go
 /// on, with what the check added to its [extensions](RequestHead::extensions_mut):
 /// the caller's identity, which the handler finds in
-/// [`Request::extensions`], on whichever slot it runs. `Err` answers the
-/// request with that status.
+/// [`Request::extensions`](crate::Request::extensions), on whichever slot it
+/// runs. `Err` answers the request with that status.
 ///
 /// While it waits, the call holds up no other. The call's deadline, a reset
 /// by the client and the end of a shutdown's grace end the wait; the check is
@@ -42,16 +41,12 @@ use crate::{Request, Status, rt};
 /// - [`CallFilter`](super::CallFilter) turns calls away at once, from their
 ///   head: by a header, a quota or the peer. It can't wait or add anything,
 ///   and runs first.
-/// - `Authenticate` may wait, and can add an identity. It runs next, before
-///   the call is routed: a caller it refuses makes the server read, place
-///   and hand over nothing.
-/// - [`Interceptor`] runs last, on the slot that handles the call, and may
-///   also change its metadata: for what belongs to one service, or needs
-///   that slot's state.
-///
-/// An [`InterceptorLayer`] is one too: give it to
-/// [`Server::authenticate`](super::Server::authenticate) to run an existing
-/// interceptor as this check.
+/// - `Authenticate` may wait, and can add an identity, but not change the
+///   call's metadata. It runs next, before the call is routed: a caller it
+///   refuses makes the server read, place and hand over nothing.
+/// - A [`Layer`](crate::service::Layer) runs last, on the slot that handles
+///   the call, and may also change its metadata: for what belongs to one
+///   service, or needs that slot's state.
 ///
 /// ```
 /// use std::sync::Arc;
@@ -108,17 +103,13 @@ where
 #[derive(Debug)]
 pub struct RequestHead<'a> {
     parts: &'a mut Parts,
-    deadline: Option<Instant>,
 }
 
 impl<'a> RequestHead<'a> {
     /// The request with this head: for tests, and for checking requests
     /// outside a server.
     pub fn new(parts: &'a mut Parts) -> Self {
-        RequestHead {
-            parts,
-            deadline: None,
-        }
+        RequestHead { parts }
     }
 
     fn connection(&self) -> Connection<'_> {
@@ -185,48 +176,6 @@ impl<'a> RequestHead<'a> {
     }
 }
 
-/// An [`Interceptor`] as an [`Authenticate`] check, so an application moves
-/// it before routing by changing one line: from `.layer(..)` to
-/// `.authenticate(..)`.
-///
-/// It works as it did, only earlier: what it changes in the call's metadata
-/// and extensions reaches the handler, though a [`RequestHead`] doesn't let
-/// other checks change headers.
-///
-/// ```
-/// use grpc_compio::server::Server;
-/// use grpc_compio::service::InterceptorLayer;
-/// use grpc_compio::{Request, Status};
-///
-/// fn check(request: Request<()>) -> Result<Request<()>, Status> {
-///     match request.metadata().get("authorization") {
-///         Some(token) if token == "Bearer secret" => Ok(request),
-///         _ => Err(Status::unauthenticated("no valid token")),
-///     }
-/// }
-///
-/// let server = Server::builder().authenticate(InterceptorLayer::new(check));
-/// ```
-impl<I: Interceptor> Authenticate for InterceptorLayer<I> {
-    async fn authenticate(&self, head: &mut RequestHead<'_>) -> Result<(), Status> {
-        // Copies: the head of a call that is refused, or given up on
-        // meanwhile, stays whole for the observer.
-        let metadata = MetadataMap::from_headers(head.parts.headers.clone());
-        let mut extensions = head.parts.extensions.clone();
-        if let Some(authority) = super::builder::received_authority(head.parts) {
-            extensions.insert(authority);
-        }
-        let mut request = Request::from_parts(metadata, extensions, ());
-        if let Some(deadline) = head.deadline {
-            request.set_deadline(deadline);
-        }
-        let (metadata, extensions, ()) = self.0.call(request).await?.into_parts();
-        head.parts.headers = metadata.into_headers();
-        head.parts.extensions = extensions;
-        Ok(())
-    }
-}
-
 /// An [`Authenticate`], object-safe.
 trait DynAuthenticate {
     fn check<'a>(
@@ -278,10 +227,7 @@ impl Check {
     ) -> Result<(), Status> {
         let mut panicked = None;
         let checked = {
-            let request = RequestHead {
-                parts: head,
-                deadline,
-            };
+            let request = RequestHead::new(head);
             // Made on the first poll, so a panic while making it is caught
             // too.
             let mut check = pin!(async { self.0.check(request).await });

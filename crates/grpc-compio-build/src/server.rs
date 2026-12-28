@@ -102,7 +102,7 @@ pub(crate) fn generate<S: Service>(service: &S, settings: &Settings<'_>) -> Toke
                     interceptor: F,
                 ) -> grpc_compio::service::InterceptedService<Self, F>
                 where
-                    F: grpc_compio::service::Interceptor,
+                    F: grpc_compio::service::Layer,
                 {
                     grpc_compio::service::InterceptedService::new(Self::new(inner), interceptor)
                 }

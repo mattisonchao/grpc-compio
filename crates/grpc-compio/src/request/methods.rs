@@ -287,30 +287,36 @@ impl<T> Request<T> {
 
     /// Typed values attached to this request.
     ///
-    /// Servers record connection details here, and interceptors can attach
-    /// their own values for handlers to read:
+    /// Servers record connection details here, and what runs before a
+    /// handler (an [`Authenticate`](crate::server::Authenticate) check, a
+    /// [`Layer`](crate::service::Layer)) attaches its own values for the
+    /// handler to read:
     ///
     /// ```rust
-    /// use grpc_compio::{Request, Status};
+    /// use grpc_compio::server::Call;
+    /// use grpc_compio::{Request, Response, Status};
     ///
     /// #[derive(Clone)]
     /// struct Caller(String);
     ///
-    /// fn authenticate(mut request: Request<()>) -> Result<Request<()>, Status> {
-    ///     let user = request
-    ///         .metadata()
+    /// /// Runs before the handler.
+    /// async fn authenticate(call: &mut Call) -> Result<(), Status> {
+    ///     let user = call
+    ///         .headers()
     ///         .get("x-user")
     ///         .and_then(|v| v.to_str().ok())
     ///         .ok_or_else(|| Status::unauthenticated("missing x-user"))?
     ///         .to_owned();
-    ///     request.extensions_mut().insert(Caller(user));
-    ///     Ok(request)
+    ///     call.extensions_mut().insert(Caller(user));
+    ///     Ok(())
     /// }
     ///
-    /// let mut request = Request::new(());
-    /// request.metadata_mut().insert("x-user", "ana".parse().unwrap());
-    /// let request = authenticate(request).unwrap();
-    /// assert_eq!(request.extensions().get::<Caller>().unwrap().0, "ana");
+    /// /// The handler.
+    /// async fn whoami(request: Request<()>) -> Result<Response<String>, Status> {
+    ///     let caller = request.extensions().get::<Caller>();
+    ///     let caller = caller.ok_or_else(|| Status::internal("no check ran"))?;
+    ///     Ok(Response::new(caller.0.clone()))
+    /// }
     /// ```
     pub fn extensions(&self) -> &Extensions {
         &self.extensions

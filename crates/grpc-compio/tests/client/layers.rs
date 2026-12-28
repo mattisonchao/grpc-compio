@@ -517,26 +517,6 @@ fn a_panic_in_a_layer_or_hook_fails_only_that_call() {
     });
 }
 
-/// An interceptor as a client layer sees every call of the channel.
-#[test]
-fn an_interceptor_as_a_layer_adds_metadata() {
-    fn user(mut request: Request<()>) -> Result<Request<()>, Status> {
-        request
-            .metadata_mut()
-            .insert("x-user", "bob".parse().unwrap());
-        Ok(request)
-    }
-    rt::test(|| async {
-        let server = start(Svc(Rc::default()), Server::builder()).await;
-        let c = Client::new(
-            channel(server.addr).layer(grpc_compio::service::InterceptorLayer::new(user)),
-        );
-        let reply = echo(&c, "1", "hi").await.unwrap();
-        assert_eq!(reply.metadata().get("x-user").unwrap(), "bob");
-        server.shutdown().await;
-    });
-}
-
 /// A closure as a client layer sees every call of the channel, with its
 /// method: it adds metadata to one, and fails another without sending it.
 #[test]

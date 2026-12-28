@@ -11,26 +11,26 @@ use codegen_tests::pb::math_server::MathServer;
 use common::*;
 use grpc_compio::client::Endpoint;
 use grpc_compio::metadata::MetadataValue;
-use grpc_compio::server::NamedService;
 use grpc_compio::server::Server;
+use grpc_compio::server::{Call, NamedService};
 use grpc_compio::{Code, Request, Status, rt};
 
 /// Lets calls with the token in, and tags them for `Calc` to echo.
-fn auth(mut req: Request<()>) -> Result<Request<()>, Status> {
-    match req.metadata().get("authorization") {
+async fn auth(call: &mut Call) -> Result<(), Status> {
+    match call.headers().get("authorization") {
         Some(t) if t == "Bearer ok" => {
-            req.metadata_mut()
-                .insert("x-tag", MetadataValue::from_static("checked"));
-            Ok(req)
+            call.headers_mut()
+                .insert("x-tag", "checked".parse().unwrap());
+            Ok(())
         }
         _ => Err(Status::unauthenticated("bad token")),
     }
 }
 
-fn add_token(mut req: Request<()>) -> Result<Request<()>, Status> {
+async fn add_token(_: &str, req: &mut Request<()>) -> Result<(), Status> {
     req.metadata_mut()
         .insert("authorization", MetadataValue::from_static("Bearer ok"));
-    Ok(req)
+    Ok(())
 }
 
 #[test]

@@ -20,7 +20,7 @@ use grpc_compio::metadata::MetadataMap;
 use grpc_compio::rt;
 use grpc_compio::server::{Call, Grpc, NamedService, Service};
 use grpc_compio::server::{HandlerPanics, Listener, ListenerOptions, Server};
-use grpc_compio::service::{CallHook, CallType, Layer, Layered, Next};
+use grpc_compio::service::{CallHook, CallType, InterceptedService, Layer, Next};
 use grpc_compio::{Code, Request, Response, Status};
 use prost::Message;
 
