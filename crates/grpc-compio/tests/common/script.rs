@@ -15,9 +15,17 @@ use http::HeaderMap;
 
 type Handler = dyn Fn(Call) -> Pin<Box<dyn Future<Output = Status>>>;
 
-/// Serves every call of `e2e.Slot` with one function.
+/// Serves every call of `e2e.Slot` with one function; shielded or not
+/// (`Service::is_shielded`).
 #[derive(Clone)]
-pub struct Script(Rc<Handler>);
+pub struct Script(Rc<Handler>, bool);
+
+impl Script {
+    /// The same service, shielded: its handlers run on after their caller.
+    pub fn shielded(self) -> Script {
+        Script(self.0, true)
+    }
+}
 
 impl NamedService for Script {
     const NAME: &'static str = "e2e.Slot";
@@ -27,6 +35,10 @@ impl Service for Script {
     fn call<'a>(&'a self, call: Call) -> impl Future<Output = Status> + 'a {
         (self.0)(call)
     }
+
+    fn is_shielded(&self) -> bool {
+        self.1
+    }
 }
 
 /// A service that runs `handler` for each call.
@@ -35,7 +47,7 @@ where
     F: Fn(Call) -> Fut + 'static,
     Fut: Future<Output = Status> + 'static,
 {
-    Script(Rc::new(move |call| Box::pin(handler(call))))
+    Script(Rc::new(move |call| Box::pin(handler(call))), false)
 }
 
 /// The path of `method` on the scripted service.

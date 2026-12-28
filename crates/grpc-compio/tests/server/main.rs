@@ -22,7 +22,6 @@ mod common;
 mod connection_scaling;
 mod decode_errors;
 mod end_on_shutdown;
-#[cfg(feature = "http1")]
 #[path = "../transport/events.rs"]
 mod events;
 mod fence;
@@ -68,6 +67,11 @@ mod route_by_config;
 mod send_window;
 mod server_streaming;
 mod server_unary;
+mod shielded;
+#[cfg(feature = "http1")]
+mod shielded_http1;
+#[cfg(feature = "http3")]
+mod shielded_http3;
 mod shutdown_grace;
 mod shutdown_handshaking;
 mod slot_lanes;
