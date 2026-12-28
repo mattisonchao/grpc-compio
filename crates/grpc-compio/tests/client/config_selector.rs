@@ -125,8 +125,8 @@ fn service_config_sets_timeout_and_size_limits() {
     });
 }
 
-/// Fails `/e2e.Slot/Denied`, and gives every other call a 0.1 s timeout.
-struct Selector;
+/// Fails `/e2e.Slot/Denied`, and gives every other call this timeout.
+struct Selector(Duration);
 
 impl ConfigSelector for Selector {
     fn select(&self, path: &str, _md: &MetadataMap) -> Result<CallConfig, Status> {
@@ -134,7 +134,7 @@ impl ConfigSelector for Selector {
             return Err(Status::permission_denied("no route"));
         }
         let mut config = CallConfig::default();
-        config.timeout = Some(100 * MS);
+        config.timeout = Some(self.0);
         Ok(config)
     }
 }
@@ -148,7 +148,7 @@ fn a_channel_selector_replaces_the_service_config() {
         // No service config: Sleep takes its second.
         call(&channel, "Sleep", 0).await.unwrap();
 
-        channel.set_config_selector(Selector);
+        channel.set_config_selector(Selector(100 * MS));
         let err = call(&channel, "Denied", 0).await.unwrap_err();
         assert_eq!(err.code(), Code::PermissionDenied);
         assert!(
@@ -363,8 +363,9 @@ fn the_earlier_deadline_wins() {
         let seen = Seen::default();
         let server = serve(&seen).await;
         let channel = Channel::from_endpoint(endpoint(server.addr));
-        channel.set_config_selector(Selector); // 0.1 s
-        // The call's own 0.05 s timeout is earlier.
+        // Far enough from the call's own 0.05 s for a busy machine, and
+        // still before Sleep ends by itself.
+        channel.set_config_selector(Selector(900 * MS));
         let mut request = Request::new(Blob::default());
         request.set_timeout(50 * MS);
         let start: Instant = rt::now();
@@ -373,7 +374,7 @@ fn the_earlier_deadline_wins() {
             .await
             .unwrap_err();
         assert_eq!(err.code(), Code::DeadlineExceeded);
-        assert!(rt::now() - start < 95 * MS, "{:?}", rt::now() - start);
+        assert!(rt::now() - start < 850 * MS, "{:?}", rt::now() - start);
 
         drop(channel);
         server.shutdown().await;
