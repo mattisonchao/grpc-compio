@@ -146,3 +146,78 @@ fn every_slot_on_the_ipv6_wildcard_takes_ipv4() {
     let alone = reuse_port_sockets("[::]:0".parse().unwrap(), 1).unwrap();
     accepts_ipv4(&alone[0]);
 }
+
+/// A port asked for that another listener holds with `SO_REUSEPORT`: the
+/// slots' sockets would join its group, so the probe fails first.
+#[cfg(unix)]
+#[test]
+fn a_port_another_group_listens_on_is_held() {
+    let other = reuse_port_socket(ANY.parse().unwrap()).unwrap();
+    let addr = other.local_addr().unwrap();
+    // What the probe stops: the slots' socket joins without an error.
+    drop(reuse_port_socket(addr).unwrap());
+    let error = check_unheld(addr, true, false).unwrap_err();
+    assert_eq!(error.kind(), io::ErrorKind::AddrInUse);
+    assert!(error.to_string().contains("TCP port"), "{error}");
+}
+
+/// A free port passes, and so do the sockets the slots may share a port
+/// with: an earlier server's connections in TIME_WAIT, and on Linux a
+/// socket bound with `SO_REUSEADDR` that doesn't listen.
+#[cfg(unix)]
+#[test]
+fn what_a_port_asked_for_may_have() {
+    use std::io::Read;
+
+    let addr = SocketAddr::new(
+        std::net::Ipv4Addr::LOCALHOST.into(),
+        free_tcp_port(ANY.parse().unwrap()).unwrap(),
+    );
+    check_unheld(addr, true, false).unwrap();
+
+    // The server closes first, so its side of the connection waits.
+    let earlier = reuse_port_socket(addr).unwrap();
+    earlier.set_nonblocking(false).unwrap();
+    let mut client = std::net::TcpStream::connect(addr).unwrap();
+    drop(earlier.accept().unwrap());
+    drop(earlier);
+    let mut rest = Vec::new();
+    client.read_to_end(&mut rest).unwrap();
+    drop(client);
+    check_unheld(addr, true, false).unwrap();
+
+    // Linux lets sockets with SO_REUSEADDR share a port while none listens
+    // (the test suites hold ports so); BSDs don't.
+    #[cfg(target_os = "linux")]
+    {
+        let bound =
+            socket2::Socket::new(socket2::Domain::IPV4, socket2::Type::STREAM, None).unwrap();
+        bound.set_reuse_address(true).unwrap();
+        bound.set_reuse_port(true).unwrap();
+        bound.bind(&addr.into()).unwrap();
+        check_unheld(addr, true, false).unwrap();
+    }
+}
+
+/// Errors other than a port in use come back as they are.
+#[test]
+fn other_bind_errors_are_kept() {
+    // TEST-NET-1: no interface of this machine has it.
+    let error = check_unheld("192.0.2.1:4000".parse().unwrap(), true, false).unwrap_err();
+    assert_eq!(error.kind(), io::ErrorKind::AddrNotAvailable, "{error}");
+    assert!(!error.to_string().contains("SO_REUSEPORT"), "{error}");
+}
+
+/// HTTP/3's UDP twin: a UDP reuseport group on the port would take the
+/// slots' UDP sockets in.
+#[cfg(all(unix, feature = "http3"))]
+#[test]
+fn a_udp_port_another_group_holds_is_held() {
+    let other = crate::transport::http3::reuseport::bind(ANY.parse().unwrap(), 1).unwrap();
+    let addr = other[0].local_addr().unwrap();
+    let error = check_unheld(addr, false, true).unwrap_err();
+    assert_eq!(error.kind(), io::ErrorKind::AddrInUse);
+    assert!(error.to_string().contains("UDP port"), "{error}");
+    drop(other);
+    check_unheld(addr, false, true).unwrap();
+}

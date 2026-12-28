@@ -191,6 +191,34 @@ fn listeners_that_cannot_work_are_config_errors() {
     });
 }
 
+/// Another process's server on the port, with `SO_REUSEPORT` as the slots
+/// set it: the slots would join its group and split its connections, so
+/// the start fails instead.
+#[cfg(unix)]
+#[test]
+fn a_port_another_server_listens_on_fails_the_start() {
+    rt::block_on(async {
+        let other =
+            socket2::Socket::new(socket2::Domain::IPV4, socket2::Type::STREAM, None).unwrap();
+        other.set_reuse_address(true).unwrap();
+        other.set_reuse_port(true).unwrap();
+        other.bind(&any().into()).unwrap();
+        other.listen(16).unwrap();
+        let addr = other.local_addr().unwrap().as_socket().unwrap();
+        let slots = Slots::new("api", 2)
+            .add_server(move |slot| labeled(&slot, "A", addr))
+            .serve();
+        match end_within(slots, SOON).await {
+            Err(Error::Bind { addr: at, source }) => {
+                assert_eq!(at, addr);
+                assert_eq!(source.kind(), std::io::ErrorKind::AddrInUse, "{source}");
+                assert!(source.to_string().contains("SO_REUSEPORT"), "{source}");
+            }
+            ended => panic!("expected Error::Bind, got {ended:?}"),
+        }
+    });
+}
+
 /// What the types print, and the reasons mail fails for.
 #[test]
 fn mail_says_where_it_goes_and_why_not() {

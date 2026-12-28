@@ -66,6 +66,13 @@ pub(super) fn bind_all(shapes: &[Option<Shape>], count: usize) -> Result<Bound, 
 /// Binds `shape` for `count` slots: the bound address, and each slot's
 /// sockets in slot order.
 fn bind(shape: Shape, count: usize) -> Result<(SocketAddr, Vec<Sockets>), Error> {
+    // Port 0 finds a port no socket holds by itself.
+    if shape.addr.port() != 0 {
+        sockets::check_unheld(shape.addr, shape.tcp, shape.udp).map_err(|source| Error::Bind {
+            addr: shape.addr,
+            source,
+        })?;
+    }
     #[cfg(feature = "http3")]
     if shape.udp {
         return bind_with_udp(shape, count);
