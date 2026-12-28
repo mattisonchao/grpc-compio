@@ -199,4 +199,8 @@ impl<S: Service> DynService for S {
     fn request_settings(&self) -> super::RequestSettings {
         Service::request_settings(self)
     }
+
+    fn is_shielded(&self) -> bool {
+        Service::is_shielded(self)
+    }
 }

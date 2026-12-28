@@ -15,7 +15,7 @@ use std::task::{Context, Poll, Waker};
 struct Inner {
     fired: Cell<bool>,
     watches: RefCell<Watches>,
-    /// The owner waiting in [`Shutdown::drained`].
+    /// The owner waiting in [`Shutdown::poll_drained`].
     drained: Cell<Option<Waker>>,
 }
 
@@ -32,7 +32,7 @@ struct Watches {
 pub(crate) struct Shutdown(Rc<Inner>);
 
 /// A task's end: tells it when the shutdown fired, and keeps the owner's
-/// [`Shutdown::drained`] waiting while it lives.
+/// [`Shutdown::poll_drained`] waiting while it lives.
 pub(crate) struct Watch {
     inner: Rc<Inner>,
     slot: usize,
@@ -88,17 +88,14 @@ impl Shutdown {
         wakers.into_iter().for_each(Waker::wake);
     }
 
-    /// Completes once no watch is left.
-    #[cfg_attr(not(feature = "http3"), allow(dead_code))]
-    pub(crate) async fn drained(&self) {
-        poll_fn(|cx| {
-            if self.0.watches.borrow().live == 0 {
-                return Poll::Ready(());
-            }
-            self.0.drained.set(Some(cx.waker().clone()));
-            Poll::Pending
-        })
-        .await;
+    /// Ready once no watch is left; until then `cx` is woken as the last
+    /// one goes. One owner waits: a second waker replaces the first.
+    pub(crate) fn poll_drained(&self, cx: &mut Context<'_>) -> Poll<()> {
+        if self.0.watches.borrow().live == 0 {
+            return Poll::Ready(());
+        }
+        self.0.drained.set(Some(cx.waker().clone()));
+        Poll::Pending
     }
 }
 

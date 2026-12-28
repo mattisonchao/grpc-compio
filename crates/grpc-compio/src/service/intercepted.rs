@@ -142,6 +142,10 @@ impl<S: Service, I: Interceptor> Service for InterceptedService<S, I> {
         self.inner.request_settings()
     }
 
+    fn is_shielded(&self) -> bool {
+        self.inner.is_shielded()
+    }
+
     fn call<'a>(&'a self, call: Call) -> impl Future<Output = crate::Status> + 'a {
         self.interceptor.call(call, Next::new(&[], &self.inner))
     }

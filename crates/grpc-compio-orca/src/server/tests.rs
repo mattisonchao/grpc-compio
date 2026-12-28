@@ -109,8 +109,8 @@ fn local_copy_follows_updates_from_other_threads() {
     assert_eq!(first.cpu_utilization, 0.0);
 }
 
-/// A service that takes request messages of up to 10 bytes, and calls
-/// `/pkg.Svc/Get` idempotent.
+/// A shielded service that takes request messages of up to 10 bytes, and
+/// calls `/pkg.Svc/Get` idempotent.
 struct Small;
 
 impl Service for Small {
@@ -124,6 +124,10 @@ impl Service for Small {
 
     fn is_idempotent(&self, method: &str) -> bool {
         method == "/pkg.Svc/Get"
+    }
+
+    fn is_shielded(&self) -> bool {
+        true
     }
 }
 
@@ -144,4 +148,10 @@ fn the_wrapped_services_idempotency_passes_through() {
     let wrapped = BackendMetrics::new(Small);
     assert!(wrapped.is_idempotent("/pkg.Svc/Get"));
     assert!(!wrapped.is_idempotent("/pkg.Svc/Put"));
+}
+
+/// A shielded service stays shielded when wrapped.
+#[test]
+fn the_wrapped_services_shielding_passes_through() {
+    assert!(BackendMetrics::new(Small).is_shielded());
 }

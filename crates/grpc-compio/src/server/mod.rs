@@ -17,6 +17,7 @@ pub(crate) mod authenticate;
 mod bridge;
 pub(crate) mod builder;
 mod call;
+mod caller_gone;
 mod commands;
 mod conn;
 mod driver;
@@ -75,6 +76,8 @@ pub use self::authenticate::{Authenticate, RequestHead};
 pub use self::bridge::ServerBridge;
 pub use self::builder::{HandlerPanics, Router, Server};
 pub(crate) use self::call::{CallState, Drive, Outcome, drive, trailers_only};
+pub use self::caller_gone::CallerGone;
+pub(crate) use self::caller_gone::Shield;
 #[cfg(feature = "client")]
 pub use self::forward::RemoteCalls;
 pub(crate) use self::gate::CallFilter;
@@ -113,7 +116,8 @@ pub trait NamedService {
 /// Generated `FooServer<T>` types implement this; it isn't `Send`, and the
 /// future it returns runs on the slot that accepted the call. The future is
 /// dropped if the call ends first: the client resets it, its deadline
-/// passes, or a read or send fails.
+/// passes, or a read or send fails; a shielded service's runs on instead
+/// ([`is_shielded`](Service::is_shielded)).
 pub trait Service: 'static {
     /// Serves `call` and returns the status it ends with.
     fn call<'a>(&'a self, call: Call) -> impl Future<Output = Status> + 'a;
@@ -149,6 +153,20 @@ pub trait Service: 'static {
     fn request_settings(&self) -> RequestSettings {
         RequestSettings::default()
     }
+
+    /// Whether the service's handlers are shielded from the end of their
+    /// call: they run on, to their end, after the client is gone (it reset
+    /// the call, or its connection broke) or the call's deadline passed,
+    /// instead of being dropped where they wait. The client sees the call
+    /// end as it would otherwise; the handler's reads and sends fail
+    /// `Cancelled` from then on, and its [`CallerGone`] tells it. Such a
+    /// handler still counts against the server's limits of concurrent calls
+    /// until it ends, and a shutdown waits for it, then cancels it once its
+    /// grace has passed. Generated services answer with their `shielded()`
+    /// option; `false` by default.
+    fn is_shielded(&self) -> bool {
+        false
+    }
 }
 
 /// The calls a handle can make on a running call: object-safe, so `Call`
@@ -182,4 +200,5 @@ pub(crate) trait DynService {
     #[cfg(feature = "http3")]
     fn is_idempotent(&self, method: &str) -> bool;
     fn request_settings(&self) -> RequestSettings;
+    fn is_shielded(&self) -> bool;
 }

@@ -33,3 +33,16 @@ fn starting_fires_the_start_watches_now_and_later() {
     // Starting cancels nothing.
     assert!(stop.watch().poll_fired(&mut cx).is_pending());
 }
+
+#[test]
+fn shielded_calls_are_counted_until_they_end() {
+    let stop = CallStop::default();
+    let mut cx = Context::from_waker(Waker::noop());
+    assert!(stop.poll_shielded(&mut cx).is_ready());
+    let (a, b) = (stop.shield(), stop.shield());
+    assert!(stop.poll_shielded(&mut cx).is_pending());
+    drop(a);
+    assert!(stop.poll_shielded(&mut cx).is_pending());
+    drop(b);
+    assert!(stop.poll_shielded(&mut cx).is_ready());
+}

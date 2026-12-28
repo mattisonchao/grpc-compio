@@ -182,6 +182,10 @@ mod server {
         fn request_settings(&self) -> crate::server::RequestSettings {
             crate::server::RequestSettings::default()
         }
+
+        fn is_shielded(&self) -> bool {
+            false
+        }
     }
 
     /// Passes every call on.

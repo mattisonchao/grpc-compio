@@ -3,7 +3,7 @@ use super::*;
 impl<S: ServerStream> CallState<S> {
     pub(crate) fn new(stream: S, content_type: HeaderValue, max_message_len: usize) -> Self {
         CallState {
-            stream,
+            stream: Some(stream),
             inbound: Inbound {
                 deframer: MessageDeframer::new(max_message_len),
                 ended: false,
@@ -21,6 +21,8 @@ impl<S: ServerStream> CallState<S> {
             },
             finished: false,
             failed: None,
+            lost: false,
+            left: None,
             observed: None,
             trace: None,
             hooks: Hooks::default(),
@@ -35,7 +37,7 @@ impl<S: ServerStream> CallState<S> {
     /// (`Route::ReadMessage`), if anything: as if it had just arrived, with
     /// only the window the read did not give back still held.
     pub(crate) fn preload(&mut self) {
-        let Some(ahead) = self.stream.take_read_ahead() else {
+        let Some(ahead) = self.stream_mut().take_read_ahead() else {
             return;
         };
         let read = ahead.len();
@@ -117,6 +119,9 @@ impl<S: ServerStream> CallState<S> {
         &mut self,
         cx: &mut Context<'_>,
     ) -> Poll<Result<Option<Bytes>, Status>> {
+        if let Some(left) = &self.left {
+            return Poll::Ready(Err(left.clone()));
+        }
         if self.finished {
             return Poll::Ready(Err(Status::cancelled("the call has ended")));
         }
@@ -139,7 +144,7 @@ impl<S: ServerStream> CallState<S> {
             use crate::rt::sim::fault::Act;
             // The site takes no other fault.
             if let Act::Reset(code) = act {
-                self.stream.reset(code);
+                self.stream_mut().reset(code);
                 let status = Status::cancelled("the server reset the stream");
                 return Poll::Ready(Err(self.fail(status)));
             }
@@ -185,12 +190,16 @@ impl<S: ServerStream> CallState<S> {
 
     /// Queues `message` once the outbox has room, compressing it first when
     /// it asks to be. A message after the call ended or failed is dropped
-    /// quietly.
+    /// quietly; one from a shielded handler whose caller is gone fails.
     pub(crate) fn poll_send(
         &mut self,
         cx: &mut Context<'_>,
         message: &mut Option<ToSend>,
     ) -> Poll<Result<(), Status>> {
+        if let Some(left) = &self.left {
+            *message = None;
+            return Poll::Ready(Err(left.clone()));
+        }
         if self.finished || self.failed.is_some() {
             *message = None;
             return Poll::Ready(Ok(()));

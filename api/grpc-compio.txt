@@ -2264,6 +2264,16 @@ pub fn grpc_compio::server::Call::take_parts(&mut self) -> (http::header::map::H
 pub fn grpc_compio::server::Call::uri(&self) -> &http::uri::Uri
 impl core::fmt::Debug for grpc_compio::server::Call
 pub fn grpc_compio::server::Call::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub struct grpc_compio::server::CallerGone(_)
+impl grpc_compio::server::CallerGone
+pub fn grpc_compio::server::CallerGone::gone(&self) -> impl core::future::future::Future<Output = ()> + '_
+pub fn grpc_compio::server::CallerGone::is_gone(&self) -> bool
+impl core::clone::Clone for grpc_compio::server::CallerGone
+pub fn grpc_compio::server::CallerGone::clone(&self) -> Self
+impl core::default::Default for grpc_compio::server::CallerGone
+pub fn grpc_compio::server::CallerGone::default() -> Self
+impl core::fmt::Debug for grpc_compio::server::CallerGone
+pub fn grpc_compio::server::CallerGone::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub struct grpc_compio::server::ExternalAcceptor
 impl grpc_compio::server::ExternalAcceptor
 pub fn grpc_compio::server::ExternalAcceptor::hand_over(&self, impl core::convert::Into<grpc_compio::server::Accepted>) -> core::result::Result<(), grpc_compio::server::HandOverError>
@@ -2753,11 +2763,13 @@ pub trait grpc_compio::server::Service: 'static
 pub fn grpc_compio::server::Service::call<'a>(&'a self, grpc_compio::server::Call) -> impl core::future::future::Future<Output = grpc_compio::Status> + 'a
 pub fn grpc_compio::server::Service::call_type(&self, &str) -> core::option::Option<grpc_compio::service::CallType>
 pub fn grpc_compio::server::Service::is_idempotent(&self, &str) -> bool
+pub fn grpc_compio::server::Service::is_shielded(&self) -> bool
 pub fn grpc_compio::server::Service::request_settings(&self) -> grpc_compio::server::RequestSettings
 impl<S: grpc_compio::server::Service, I: grpc_compio::service::Interceptor> grpc_compio::server::Service for grpc_compio::service::InterceptedService<S, I>
 pub fn grpc_compio::service::InterceptedService<S, I>::call<'a>(&'a self, grpc_compio::server::Call) -> impl core::future::future::Future<Output = grpc_compio::Status> + 'a
 pub fn grpc_compio::service::InterceptedService<S, I>::call_type(&self, &str) -> core::option::Option<grpc_compio::service::CallType>
 pub fn grpc_compio::service::InterceptedService<S, I>::is_idempotent(&self, &str) -> bool
+pub fn grpc_compio::service::InterceptedService<S, I>::is_shielded(&self) -> bool
 pub fn grpc_compio::service::InterceptedService<S, I>::request_settings(&self) -> grpc_compio::server::RequestSettings
 pub trait grpc_compio::server::SlotsObserver: 'static
 pub fn grpc_compio::server::SlotsObserver::on_start(&self, grpc_compio::server::SlotsStats)
@@ -2839,6 +2851,7 @@ impl<S: grpc_compio::server::Service, I: grpc_compio::service::Interceptor> grpc
 pub fn grpc_compio::service::InterceptedService<S, I>::call<'a>(&'a self, grpc_compio::server::Call) -> impl core::future::future::Future<Output = grpc_compio::Status> + 'a
 pub fn grpc_compio::service::InterceptedService<S, I>::call_type(&self, &str) -> core::option::Option<grpc_compio::service::CallType>
 pub fn grpc_compio::service::InterceptedService<S, I>::is_idempotent(&self, &str) -> bool
+pub fn grpc_compio::service::InterceptedService<S, I>::is_shielded(&self) -> bool
 pub fn grpc_compio::service::InterceptedService<S, I>::request_settings(&self) -> grpc_compio::server::RequestSettings
 pub struct grpc_compio::service::Next<'a>
 impl<'a> grpc_compio::service::Next<'a>
@@ -3295,6 +3308,7 @@ pub struct grpc_compio::Request<T>
 impl<T> grpc_compio::Request<T>
 pub fn grpc_compio::Request<T>::auth_info(&self) -> core::option::Option<grpc_compio::credentials::AuthInfo>
 pub fn grpc_compio::Request<T>::authority(&self) -> core::option::Option<&http::uri::authority::Authority>
+pub fn grpc_compio::Request<T>::caller_gone(&self) -> core::option::Option<grpc_compio::server::CallerGone>
 pub fn grpc_compio::Request<T>::cancellation_handle(&mut self) -> grpc_compio::CancellationHandle
 pub fn grpc_compio::Request<T>::deadline(&self) -> core::option::Option<std::time::Instant>
 pub fn grpc_compio::Request<T>::extensions(&self) -> &http::extensions::Extensions

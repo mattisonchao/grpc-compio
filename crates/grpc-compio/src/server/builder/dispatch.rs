@@ -274,11 +274,21 @@ pub(super) fn run_call<S: ServerStream, G>(
     open: G,
 ) -> RunCall<S, impl Future<Output = ()>, impl Future<Output = Status>, G> {
     let cancel = stop.watch();
+    // A shielded service's handler may outlive its connection: the slot
+    // serves on until it ends.
+    let shield = route
+        .service
+        .is_shielded()
+        .then(|| Shield::new(stop.shield()));
     let method = head.uri.clone();
     // Children the handler propagates from its request are cancelled
     // with the call, also when this task is dropped (the server stops).
     let parent = ParentCall::default();
     head.extensions.insert(parent.clone());
+    // The handler of a shielded service finds its token with the request.
+    if let Some(shield) = &shield {
+        head.extensions.insert(shield.caller.clone());
+    }
     let cancels_children = CancelChildren(Some(parent));
     let state = Rc::new(RefCell::new(state));
     let Route {
@@ -301,7 +311,7 @@ pub(super) fn run_call<S: ServerStream, G>(
         }
     };
     RunCall {
-        drive: drive(state.clone(), deadline, cancel, handler),
+        drive: drive(state.clone(), deadline, (cancel, shield), handler),
         state,
         method,
         cancels_children,
@@ -322,8 +332,12 @@ where
         let this = self.project();
         let outcome = ready!(this.drive.poll(cx));
         let mut children = std::mem::replace(this.cancels_children, CancelChildren(None));
-        if matches!(outcome, Outcome::Done(_) | Outcome::Panicked(_)) {
-            // A call that ends normally cancels nothing, as gRPC C++.
+        if matches!(
+            outcome,
+            Outcome::Done(_) | Outcome::Lost(_) | Outcome::Panicked(_)
+        ) {
+            // A call that ends normally cancels nothing, as gRPC C++; nor
+            // does a shielded handler that ran on after its caller.
             children.0 = None;
         }
         drop(children);

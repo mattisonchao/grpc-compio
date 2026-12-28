@@ -33,8 +33,10 @@ use crate::server::{Call, DynService};
 /// One value serves the calls running at once: it takes `&self`, and keeps any
 /// state in `Cell` or `RefCell` (never borrowed across an `.await`). The call's
 /// deadline and the client's reset cut it short as they do the handler;
-/// [`CallHook::on_end`] still runs then. An interceptor that panics ends the
-/// call `Unknown`, as a panicking handler does.
+/// [`CallHook::on_end`] still runs then. Around a shielded service
+/// ([`Service::is_shielded`](crate::server::Service::is_shielded)) it runs on
+/// with the handler instead, though the call has ended. An interceptor that
+/// panics ends the call `Unknown`, as a panicking handler does.
 ///
 /// ```
 /// use std::cell::Cell;
