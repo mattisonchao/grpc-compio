@@ -842,7 +842,8 @@ pub fn grpc_compio::client::Channel::shutdown(&self)
 pub fn grpc_compio::client::Channel::state(&self, bool) -> grpc_compio::ConnectivityState
 pub async fn grpc_compio::client::Channel::wait_for_state_change(&self, grpc_compio::ConnectivityState) -> grpc_compio::ConnectivityState
 impl grpc_compio::client::Channel
-pub fn grpc_compio::client::Channel::layer(self, impl grpc_compio::service::ClientLayer) -> Self
+pub fn grpc_compio::client::Channel::interceptor(self, impl grpc_compio::service::ClientInterceptor) -> Self
+pub fn grpc_compio::client::Channel::layer(self, impl grpc_compio::service::ClientInterceptor) -> Self
 pub fn grpc_compio::client::Channel::observer(self, impl grpc_compio::service::CallObserver) -> Self
 impl core::clone::Clone for grpc_compio::client::Channel
 pub fn grpc_compio::client::Channel::clone(&self) -> Self
@@ -1037,7 +1038,8 @@ pub fn grpc_compio::client::SendError<T>::fmt(&self, &mut core::fmt::Formatter<'
 pub struct grpc_compio::client::SlotAwareChannel
 impl grpc_compio::client::SlotAwareChannel
 pub fn grpc_compio::client::SlotAwareChannel::hint_memory(self, usize) -> Self
-pub fn grpc_compio::client::SlotAwareChannel::layer(self, impl grpc_compio::service::ClientLayer) -> Self
+pub fn grpc_compio::client::SlotAwareChannel::interceptor(self, impl grpc_compio::service::ClientInterceptor) -> Self
+pub fn grpc_compio::client::SlotAwareChannel::layer(self, impl grpc_compio::service::ClientInterceptor) -> Self
 pub fn grpc_compio::client::SlotAwareChannel::max_redirects(self, u32) -> Self
 pub fn grpc_compio::client::SlotAwareChannel::new(grpc_compio::client::Endpoint) -> Self
 pub fn grpc_compio::client::SlotAwareChannel::range_memory(self, usize) -> Self
@@ -1099,7 +1101,7 @@ impl grpc_compio::client::GrpcService for grpc_compio::client::Channel
 pub async fn grpc_compio::client::Channel::call(&self, &str, grpc_compio::Request<()>, usize) -> core::result::Result<grpc_compio::client::ClientStream, grpc_compio::Status>
 impl grpc_compio::client::GrpcService for grpc_compio::client::SlotAwareChannel
 pub async fn grpc_compio::client::SlotAwareChannel::call(&self, &str, grpc_compio::Request<()>, usize) -> core::result::Result<grpc_compio::client::ClientStream, grpc_compio::Status>
-impl<S: grpc_compio::client::GrpcService, I: grpc_compio::service::Interceptor> grpc_compio::client::GrpcService for grpc_compio::service::InterceptedService<S, I>
+impl<S: grpc_compio::client::GrpcService, I: grpc_compio::service::ClientInterceptor> grpc_compio::client::GrpcService for grpc_compio::service::InterceptedService<S, I>
 pub async fn grpc_compio::service::InterceptedService<S, I>::call(&self, &str, grpc_compio::Request<()>, usize) -> core::result::Result<grpc_compio::client::ClientStream, grpc_compio::Status>
 impl<S: grpc_compio::client::GrpcService> grpc_compio::client::GrpcService for grpc_compio::channelz::TrackedChannel<S>
 pub async fn grpc_compio::channelz::TrackedChannel<S>::call(&self, &str, grpc_compio::Request<()>, usize) -> core::result::Result<grpc_compio::client::ClientStream, grpc_compio::Status>
@@ -2247,13 +2249,16 @@ pub fn grpc_compio::server::Call::auth_info(&self) -> core::option::Option<grpc_
 pub fn grpc_compio::server::Call::authority(&self) -> core::option::Option<&str>
 pub fn grpc_compio::server::Call::call_type(&self) -> core::option::Option<grpc_compio::service::CallType>
 pub fn grpc_compio::server::Call::deadline(&self) -> core::option::Option<std::time::Instant>
+pub fn grpc_compio::server::Call::extensions(&self) -> &http::extensions::Extensions
 pub fn grpc_compio::server::Call::extensions_mut(&mut self) -> &mut http::extensions::Extensions
 pub fn grpc_compio::server::Call::headers(&self) -> &http::header::map::HeaderMap
 pub fn grpc_compio::server::Call::headers_mut(&mut self) -> &mut http::header::map::HeaderMap
 pub fn grpc_compio::server::Call::hook(&mut self, impl grpc_compio::service::CallHook)
+pub fn grpc_compio::server::Call::local_addr(&self) -> core::option::Option<core::net::socket_addr::SocketAddr>
 pub fn grpc_compio::server::Call::path(&self) -> &str
 pub fn grpc_compio::server::Call::path_and_query(&self) -> &str
 pub fn grpc_compio::server::Call::peer_certs(&self) -> core::option::Option<alloc::rcs::arc::Arc<alloc::vec::Vec<rustls_pki_types::CertificateDer<'static>>>>
+pub fn grpc_compio::server::Call::peer_cred(&self) -> core::option::Option<grpc_compio::transport::UCred>
 pub fn grpc_compio::server::Call::remote_addr(&self) -> core::option::Option<core::net::socket_addr::SocketAddr>
 pub fn grpc_compio::server::Call::take_parts(&mut self) -> (http::header::map::HeaderMap, http::extensions::Extensions)
 pub fn grpc_compio::server::Call::uri(&self) -> &http::uri::Uri
@@ -2485,7 +2490,8 @@ pub fn grpc_compio::server::Router::add_service_for_host<S: grpc_compio::server:
 pub fn grpc_compio::server::Router::add_service_named(self, &'static str, impl grpc_compio::server::Service) -> Self
 pub fn grpc_compio::server::Router::fallback(self, impl grpc_compio::server::Service) -> Self
 pub fn grpc_compio::server::Router::http_adapter(self, impl grpc_compio::server::HttpAdapter) -> Self
-pub fn grpc_compio::server::Router::layer(self, impl grpc_compio::service::Layer) -> Self
+pub fn grpc_compio::server::Router::interceptor(self, impl grpc_compio::service::Interceptor) -> Self
+pub fn grpc_compio::server::Router::layer(self, impl grpc_compio::service::Interceptor) -> Self
 pub fn grpc_compio::server::Router::listen(self, core::net::socket_addr::SocketAddr) -> Self
 pub fn grpc_compio::server::Router::listener(self, grpc_compio::server::Listener) -> Self
 impl grpc_compio::server::Router
@@ -2532,7 +2538,8 @@ pub fn grpc_compio::server::Server::default_compression_level(self, impl core::c
 pub fn grpc_compio::server::Server::handler_panics(self, grpc_compio::server::HandlerPanics) -> Self
 pub fn grpc_compio::server::Server::handshaker_with<H, F>(self, F) -> core::result::Result<Self, grpc_compio::transport::Error> where H: grpc_compio::transport::ServerHandshaker, F: core::ops::function::Fn() -> H + core::marker::Send + core::marker::Sync + 'static
 pub fn grpc_compio::server::Server::http_adapter(self, impl grpc_compio::server::HttpAdapter) -> Self
-pub fn grpc_compio::server::Server::layer(self, impl grpc_compio::service::Layer) -> Self
+pub fn grpc_compio::server::Server::interceptor(self, impl grpc_compio::service::Interceptor) -> Self
+pub fn grpc_compio::server::Server::layer(self, impl grpc_compio::service::Interceptor) -> Self
 pub fn grpc_compio::server::Server::load_shed(self, grpc_compio::server::LoadShed) -> Self
 pub fn grpc_compio::server::Server::local_credentials(self, bool) -> Self
 pub fn grpc_compio::server::Server::max_connections(self, impl core::convert::Into<core::option::Option<usize>>) -> Self
@@ -2705,8 +2712,6 @@ pub trait grpc_compio::server::Authenticate: 'static
 pub fn grpc_compio::server::Authenticate::authenticate(&self, &mut grpc_compio::server::RequestHead<'_>) -> impl core::future::future::Future<Output = core::result::Result<(), grpc_compio::Status>>
 impl<F> grpc_compio::server::Authenticate for F where F: core::ops::async_function::AsyncFn(&mut grpc_compio::server::RequestHead<'_>) -> core::result::Result<(), grpc_compio::Status> + 'static
 pub async fn F::authenticate(&self, &mut grpc_compio::server::RequestHead<'_>) -> core::result::Result<(), grpc_compio::Status>
-impl<I: grpc_compio::service::Interceptor> grpc_compio::server::Authenticate for grpc_compio::service::InterceptorLayer<I>
-pub async fn grpc_compio::service::InterceptorLayer<I>::authenticate(&self, &mut grpc_compio::server::RequestHead<'_>) -> core::result::Result<(), grpc_compio::Status>
 pub trait grpc_compio::server::BodyTranslator: core::marker::Send + 'static
 pub fn grpc_compio::server::BodyTranslator::request_data(&mut self, bytes::bytes::Bytes) -> core::result::Result<bytes::bytes::Bytes, grpc_compio::Status>
 pub fn grpc_compio::server::BodyTranslator::request_end(&mut self) -> core::result::Result<(), grpc_compio::Status>
@@ -2744,23 +2749,16 @@ pub trait grpc_compio::server::NamedService
 pub const grpc_compio::server::NamedService::NAME: &'static str
 impl<S: grpc_compio::server::NamedService, I> grpc_compio::server::NamedService for grpc_compio::service::InterceptedService<S, I>
 pub const grpc_compio::service::InterceptedService<S, I>::NAME: &'static str
-impl<S: grpc_compio::server::NamedService, L> grpc_compio::server::NamedService for grpc_compio::service::Layered<S, L>
-pub const grpc_compio::service::Layered<S, L>::NAME: &'static str
 pub trait grpc_compio::server::Service: 'static
 pub fn grpc_compio::server::Service::call<'a>(&'a self, grpc_compio::server::Call) -> impl core::future::future::Future<Output = grpc_compio::Status> + 'a
 pub fn grpc_compio::server::Service::call_type(&self, &str) -> core::option::Option<grpc_compio::service::CallType>
 pub fn grpc_compio::server::Service::is_idempotent(&self, &str) -> bool
 pub fn grpc_compio::server::Service::request_settings(&self) -> grpc_compio::server::RequestSettings
 impl<S: grpc_compio::server::Service, I: grpc_compio::service::Interceptor> grpc_compio::server::Service for grpc_compio::service::InterceptedService<S, I>
-pub async fn grpc_compio::service::InterceptedService<S, I>::call(&self, grpc_compio::server::Call) -> grpc_compio::Status
+pub fn grpc_compio::service::InterceptedService<S, I>::call<'a>(&'a self, grpc_compio::server::Call) -> impl core::future::future::Future<Output = grpc_compio::Status> + 'a
 pub fn grpc_compio::service::InterceptedService<S, I>::call_type(&self, &str) -> core::option::Option<grpc_compio::service::CallType>
 pub fn grpc_compio::service::InterceptedService<S, I>::is_idempotent(&self, &str) -> bool
 pub fn grpc_compio::service::InterceptedService<S, I>::request_settings(&self) -> grpc_compio::server::RequestSettings
-impl<S: grpc_compio::server::Service, L: grpc_compio::service::Layer> grpc_compio::server::Service for grpc_compio::service::Layered<S, L>
-pub fn grpc_compio::service::Layered<S, L>::call<'a>(&'a self, grpc_compio::server::Call) -> impl core::future::future::Future<Output = grpc_compio::Status> + 'a
-pub fn grpc_compio::service::Layered<S, L>::call_type(&self, &str) -> core::option::Option<grpc_compio::service::CallType>
-pub fn grpc_compio::service::Layered<S, L>::is_idempotent(&self, &str) -> bool
-pub fn grpc_compio::service::Layered<S, L>::request_settings(&self) -> grpc_compio::server::RequestSettings
 pub trait grpc_compio::server::SlotsObserver: 'static
 pub fn grpc_compio::server::SlotsObserver::on_start(&self, grpc_compio::server::SlotsStats)
 pub type grpc_compio::server::SlotHandle<M> = grpc_compio::server::SlotsHandle<M, grpc_compio::server::slots::handle::One>
@@ -2833,45 +2831,15 @@ impl<S: core::clone::Clone, I> core::clone::Clone for grpc_compio::service::Inte
 pub fn grpc_compio::service::InterceptedService<S, I>::clone(&self) -> Self
 impl<S: core::fmt::Debug, I> core::fmt::Debug for grpc_compio::service::InterceptedService<S, I>
 pub fn grpc_compio::service::InterceptedService<S, I>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-impl<S: grpc_compio::client::GrpcService, I: grpc_compio::service::Interceptor> grpc_compio::client::GrpcService for grpc_compio::service::InterceptedService<S, I>
+impl<S: grpc_compio::client::GrpcService, I: grpc_compio::service::ClientInterceptor> grpc_compio::client::GrpcService for grpc_compio::service::InterceptedService<S, I>
 pub async fn grpc_compio::service::InterceptedService<S, I>::call(&self, &str, grpc_compio::Request<()>, usize) -> core::result::Result<grpc_compio::client::ClientStream, grpc_compio::Status>
 impl<S: grpc_compio::server::NamedService, I> grpc_compio::server::NamedService for grpc_compio::service::InterceptedService<S, I>
 pub const grpc_compio::service::InterceptedService<S, I>::NAME: &'static str
 impl<S: grpc_compio::server::Service, I: grpc_compio::service::Interceptor> grpc_compio::server::Service for grpc_compio::service::InterceptedService<S, I>
-pub async fn grpc_compio::service::InterceptedService<S, I>::call(&self, grpc_compio::server::Call) -> grpc_compio::Status
+pub fn grpc_compio::service::InterceptedService<S, I>::call<'a>(&'a self, grpc_compio::server::Call) -> impl core::future::future::Future<Output = grpc_compio::Status> + 'a
 pub fn grpc_compio::service::InterceptedService<S, I>::call_type(&self, &str) -> core::option::Option<grpc_compio::service::CallType>
 pub fn grpc_compio::service::InterceptedService<S, I>::is_idempotent(&self, &str) -> bool
 pub fn grpc_compio::service::InterceptedService<S, I>::request_settings(&self) -> grpc_compio::server::RequestSettings
-pub struct grpc_compio::service::InterceptorLayer<I>(pub I)
-impl<I> grpc_compio::service::InterceptorLayer<I>
-pub fn grpc_compio::service::InterceptorLayer<I>::new(I) -> Self
-impl<I: core::clone::Clone> core::clone::Clone for grpc_compio::service::InterceptorLayer<I>
-pub fn grpc_compio::service::InterceptorLayer<I>::clone(&self) -> Self
-impl<I: core::default::Default> core::default::Default for grpc_compio::service::InterceptorLayer<I>
-pub fn grpc_compio::service::InterceptorLayer<I>::default() -> Self
-impl<I: core::fmt::Debug> core::fmt::Debug for grpc_compio::service::InterceptorLayer<I>
-pub fn grpc_compio::service::InterceptorLayer<I>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-impl<I: core::marker::Copy> core::marker::Copy for grpc_compio::service::InterceptorLayer<I>
-impl<I: grpc_compio::service::Interceptor> grpc_compio::server::Authenticate for grpc_compio::service::InterceptorLayer<I>
-pub async fn grpc_compio::service::InterceptorLayer<I>::authenticate(&self, &mut grpc_compio::server::RequestHead<'_>) -> core::result::Result<(), grpc_compio::Status>
-impl<I: grpc_compio::service::Interceptor> grpc_compio::service::ClientLayer for grpc_compio::service::InterceptorLayer<I>
-pub async fn grpc_compio::service::InterceptorLayer<I>::call(&self, &str, grpc_compio::Request<()>, grpc_compio::service::ClientNext<'_>) -> core::result::Result<grpc_compio::client::ClientStream, grpc_compio::Status>
-impl<I: grpc_compio::service::Interceptor> grpc_compio::service::Layer for grpc_compio::service::InterceptorLayer<I>
-pub async fn grpc_compio::service::InterceptorLayer<I>::call(&self, grpc_compio::server::Call, grpc_compio::service::Next<'_>) -> grpc_compio::Status
-pub struct grpc_compio::service::Layered<S, L>
-impl<S, L> grpc_compio::service::Layered<S, L>
-pub fn grpc_compio::service::Layered<S, L>::inner(&self) -> &S
-pub fn grpc_compio::service::Layered<S, L>::layer(&self) -> &L
-pub fn grpc_compio::service::Layered<S, L>::new(S, L) -> Self
-impl<S: core::fmt::Debug, L> core::fmt::Debug for grpc_compio::service::Layered<S, L>
-pub fn grpc_compio::service::Layered<S, L>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-impl<S: grpc_compio::server::NamedService, L> grpc_compio::server::NamedService for grpc_compio::service::Layered<S, L>
-pub const grpc_compio::service::Layered<S, L>::NAME: &'static str
-impl<S: grpc_compio::server::Service, L: grpc_compio::service::Layer> grpc_compio::server::Service for grpc_compio::service::Layered<S, L>
-pub fn grpc_compio::service::Layered<S, L>::call<'a>(&'a self, grpc_compio::server::Call) -> impl core::future::future::Future<Output = grpc_compio::Status> + 'a
-pub fn grpc_compio::service::Layered<S, L>::call_type(&self, &str) -> core::option::Option<grpc_compio::service::CallType>
-pub fn grpc_compio::service::Layered<S, L>::is_idempotent(&self, &str) -> bool
-pub fn grpc_compio::service::Layered<S, L>::request_settings(&self) -> grpc_compio::server::RequestSettings
 pub struct grpc_compio::service::Next<'a>
 impl<'a> grpc_compio::service::Next<'a>
 pub async fn grpc_compio::service::Next<'a>::run(self, grpc_compio::server::Call) -> grpc_compio::Status
@@ -2904,24 +2872,18 @@ pub fn grpc_compio::service::CallSpan::on_response_message(&self, &[u8])
 pub fn grpc_compio::service::CallSpan::on_response_trailers(&self, &grpc_compio::metadata::MetadataMap)
 pub fn grpc_compio::service::CallSpan::on_retry_stats(&self, grpc_compio::client::RetryStats)
 pub fn grpc_compio::service::CallSpan::on_transparent_retry(&self)
-pub trait grpc_compio::service::ClientLayer: 'static
-pub fn grpc_compio::service::ClientLayer::call<'a>(&'a self, &'a str, grpc_compio::Request<()>, grpc_compio::service::ClientNext<'a>) -> impl core::future::future::Future<Output = core::result::Result<grpc_compio::client::ClientStream, grpc_compio::Status>> + 'a
-impl<I: grpc_compio::service::Interceptor> grpc_compio::service::ClientLayer for grpc_compio::service::InterceptorLayer<I>
-pub async fn grpc_compio::service::InterceptorLayer<I>::call(&self, &str, grpc_compio::Request<()>, grpc_compio::service::ClientNext<'_>) -> core::result::Result<grpc_compio::client::ClientStream, grpc_compio::Status>
+pub trait grpc_compio::service::ClientInterceptor: 'static
+pub fn grpc_compio::service::ClientInterceptor::call<'a>(&'a self, &'a str, grpc_compio::Request<()>, grpc_compio::service::ClientNext<'a>) -> impl core::future::future::Future<Output = core::result::Result<grpc_compio::client::ClientStream, grpc_compio::Status>> + 'a
+impl<F> grpc_compio::service::ClientInterceptor for F where F: core::ops::async_function::AsyncFn(&str, &mut grpc_compio::Request<()>) -> core::result::Result<(), grpc_compio::Status> + 'static
+pub async fn F::call(&self, &str, grpc_compio::Request<()>, grpc_compio::service::ClientNext<'_>) -> core::result::Result<grpc_compio::client::ClientStream, grpc_compio::Status>
 pub trait grpc_compio::service::Interceptor: 'static
-pub fn grpc_compio::service::Interceptor::call(&self, grpc_compio::Request<()>) -> impl core::future::future::Future<Output = core::result::Result<grpc_compio::Request<()>, grpc_compio::Status>>
-impl<F> grpc_compio::service::Interceptor for F where F: core::ops::function::Fn(grpc_compio::Request<()>) -> core::result::Result<grpc_compio::Request<()>, grpc_compio::Status> + 'static
-pub fn F::call(&self, grpc_compio::Request<()>) -> impl core::future::future::Future<Output = core::result::Result<grpc_compio::Request<()>, grpc_compio::Status>>
-pub trait grpc_compio::service::Layer: 'static
-pub fn grpc_compio::service::Layer::call<'a>(&'a self, grpc_compio::server::Call, grpc_compio::service::Next<'a>) -> impl core::future::future::Future<Output = grpc_compio::Status> + 'a
-impl<I: grpc_compio::service::Interceptor> grpc_compio::service::Layer for grpc_compio::service::InterceptorLayer<I>
-pub async fn grpc_compio::service::InterceptorLayer<I>::call(&self, grpc_compio::server::Call, grpc_compio::service::Next<'_>) -> grpc_compio::Status
+pub fn grpc_compio::service::Interceptor::call<'a>(&'a self, grpc_compio::server::Call, grpc_compio::service::Next<'a>) -> impl core::future::future::Future<Output = grpc_compio::Status> + 'a
+impl<F> grpc_compio::service::Interceptor for F where F: core::ops::async_function::AsyncFn(&mut grpc_compio::server::Call) -> core::result::Result<(), grpc_compio::Status> + 'static
+pub async fn F::call(&self, grpc_compio::server::Call, grpc_compio::service::Next<'_>) -> grpc_compio::Status
 pub trait grpc_compio::service::TracePropagator: core::marker::Send + core::marker::Sync + 'static
 pub fn grpc_compio::service::TracePropagator::extract(&self, &grpc_compio::metadata::MetadataMap, &tracing::span::Span)
 pub fn grpc_compio::service::TracePropagator::inject(&self, &tracing::span::Span, &mut grpc_compio::metadata::MetadataMap)
-pub fn grpc_compio::service::Intercept<I>(I) -> grpc_compio::service::InterceptorLayer<I>
-pub fn grpc_compio::service::interceptor<I>(I) -> grpc_compio::service::InterceptorLayer<I>
-pub type grpc_compio::service::Intercept<I> = grpc_compio::service::InterceptorLayer<I>
+pub type grpc_compio::service::Layered<S, I> = grpc_compio::service::InterceptedService<S, I>
 pub mod grpc_compio::transport
 pub use grpc_compio::transport::AsyncRead
 pub use grpc_compio::transport::AsyncWrite
