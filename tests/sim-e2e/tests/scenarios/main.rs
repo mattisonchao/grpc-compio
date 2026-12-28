@@ -15,6 +15,7 @@ mod cluster;
 mod discovery;
 mod endpoints;
 mod example_kv;
+mod fail_over;
 mod fault;
 mod forward;
 mod health;
