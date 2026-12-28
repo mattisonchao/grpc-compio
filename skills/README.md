@@ -8,7 +8,7 @@ Each skill is a folder with a `SKILL.md`: a short guide for one task, readable h
 |---|---|
 | [getting-started](getting-started/SKILL.md) | Install grpc-compio and run a first server and client (the helloworld example) |
 | [streaming](streaming/SKILL.md) | Write the four kinds of call and understand flow control (the routeguide example) |
-| [migrating-from-tonic](migrating-from-tonic/SKILL.md) | Port a tonic program: features, codegen, the per-slot model, layers instead of tower, and complete examples (TLS, streaming, layers, health, reflection, every slot) |
+| [migrating-from-tonic](migrating-from-tonic/SKILL.md) | Port a tonic program: features, codegen, the per-slot model, interceptors instead of tower, and complete examples (TLS, streaming, interceptors, health, reflection, every slot) |
 
 ## Build services and clients
 
@@ -22,7 +22,7 @@ Each skill is a folder with a `SKILL.md`: a short guide for one task, readable h
 | [slot-routing](slot-routing/SKILL.md) | Run each call on the slot that owns its key: `route_by` with your own Router and Placement, the hop and the `compio-owner-slot` hint, steering with SlotAwareChannel, and redirecting or forwarding calls for keys other servers own |
 | [performance](performance/SKILL.md) | Tune for throughput, latency and memory: slots, io_uring or polling, buffer pools, HTTP/2 windows and frames, HTTP/3, slot routing and limits, with measured numbers |
 | [errors-and-metadata](errors-and-metadata/SKILL.md) | Return statuses and rich error details, read and write metadata and trailers |
-| [interceptors-and-observers](interceptors-and-observers/SKILL.md) | Check or add metadata on every call, and observe calls for metrics |
+| [interceptors-and-observers](interceptors-and-observers/SKILL.md) | Run code around every call (check it, change its metadata and messages, end it early, open it again), find out who calls, and observe calls for metrics |
 | [tls](tls/SKILL.md) | Serve and call over TLS and mutual TLS |
 | [credentials-and-authorization](credentials-and-authorization/SKILL.md) | Send call and channel credentials, reload certificates, check server names, and authorize calls with RBAC policies |
 | [compression](compression/SKILL.md) | Compress messages with gzip, deflate or zstd |

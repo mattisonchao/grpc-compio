@@ -206,7 +206,7 @@ pub(crate) struct CallState<S: ServerStream> {
     failed: Option<Status>,
     observed: Option<ObservedCall>,
     trace: Option<CallTrace>,
-    /// The hooks interceptors attached to the call.
+    /// The hooks that interceptors attached to the call.
     hooks: Hooks,
     /// The response-header hooks ran.
     headers_hooked: bool,

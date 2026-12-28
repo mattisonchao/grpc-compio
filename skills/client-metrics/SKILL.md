@@ -14,7 +14,7 @@ sequenceDiagram
     participant O as Your observer
     App->>Ch: call(path, request)
     Ch->>O: on_start(CallInfo): path, metadata, call_type
-    Note over Ch: layers, pick, the stream opens
+    Note over Ch: interceptors, pick, the stream opens
     Ch->>O: span: each message sent and received, headers, trailers
     Ch->>O: span: on_end(status, elapsed)
 ```
@@ -63,5 +63,5 @@ cargo test -p skill-client-metrics
 ## See also
 
 - [observability](../observability/SKILL.md): OpenTelemetry metrics (gRFC A66 names), built on the same observer.
-- [interceptors-and-observers](../interceptors-and-observers/SKILL.md): `CallObserver` on the server, and layers to change calls.
+- [interceptors-and-observers](../interceptors-and-observers/SKILL.md): `CallObserver` on the server, and interceptors to change calls.
 - API: [`grpc_compio::service::CallObserver`](https://docs.rs/grpc-compio/latest/grpc_compio/service/trait.CallObserver.html), [`Channel::observer`](https://docs.rs/grpc-compio/latest/grpc_compio/client/struct.Channel.html#method.observer).
