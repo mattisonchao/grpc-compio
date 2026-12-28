@@ -10,12 +10,19 @@
 # workload once on each build, base first in even rounds and head first in
 # odd ones, so a slow drift on the machine hits both alike.
 #
+# The client opens one connection per slot, and the kernel picks the slot of
+# each: with two slots, half of the time both get the same one. Such a run
+# measures something else (server-stream is 2.7 times slower), so it is run
+# again, until the slots share the work.
+#
 # Settings (environment):
 #   ROUNDS=8           rounds (8: a regression needs at least 7 of them worse)
 #   THREADS=2          server slots, and client slots (each)
 #   DURATION=2         seconds measured per run
 #   WARMUP=0.5         seconds run before measuring
 #   WORKLOADS="rpc:size:concurrency:transport:routing ..." (default below)
+#   SPREAD_TRIES=6     how often a workload is run for the slots to share the
+#                      work; the last run counts if they never do
 #   PORT=11051         runs take the ports from here on, two each. Keep them
 #                      below the ports the system gives to connections
 #                      (Linux: 32768 and up): one held by an earlier run's
@@ -36,7 +43,7 @@
 set -euo pipefail
 
 if [ $# -ne 2 ]; then
-    sed -n '2,35p' "$0" >&2
+    sed -n '2,42p' "$0" >&2
     exit 2
 fi
 BASE=$1
@@ -48,6 +55,7 @@ WARMUP=${WARMUP:-0.5}
 WORKLOADS=${WORKLOADS:-unary:0:16:h2:none unary:1024:256:h2:none unary:65536:16:h2:none server-stream:1024:16:h2:none ping-pong:1024:16:h2:none unary:1024:16:h3:none unary:0:256:h2:hop unary:0:256:h2:steer}
 OUT=${OUT:-benches/regress}
 PORT=${PORT:-11051}
+SPREAD_TRIES=${SPREAD_TRIES:-6}
 CLIENT_DIR=${CLIENT_DIR:-}
 
 mkdir -p "$OUT"
@@ -62,11 +70,24 @@ cleanup() {
 }
 trap cleanup EXIT
 
+# spread: whether the slots of the running server shared the work: each of
+# its bench-N threads used at least 70% of the busiest one's CPU time. (Yes
+# where there is no /proc to tell.)
+spread() {
+    local task
+    for task in /proc/"$SERVER"/task/*; do
+        if [[ $(cat "$task/comm" 2>/dev/null) = bench-* ]]; then
+            sed 's/.*) //' "$task/stat" 2>/dev/null || true
+        fi
+    done | awk '{ t = $12 + $13; if (NR == 1 || t < min) min = t; if (t > max) max = t }
+        END { exit !(min >= 0.7 * max) }'
+}
+
 port=$PORT
 # attempt BIN_DIR RPC SIZE CONCURRENCY TRANSPORT ROUTING: sets LINE to the
-# RESULT line, or to nothing if the server or the client failed. (Not in a
-# subshell: it keeps `port` and `SERVER` up to date for the next run and
-# for the cleanup.)
+# RESULT line, or to nothing if the server or the client failed, and SPREAD
+# to 1 if the slots shared the work, or to nothing. (Not in a subshell: it
+# keeps `port` and `SERVER` up to date for the next run and for the cleanup.)
 attempt() {
     local bin=$1 rpc=$2 size=$3 conc=$4 transport=$5 routing=$6
     # Two ports per run: `--routing bridge` and `forward` put their far end
@@ -90,6 +111,8 @@ attempt() {
             --duration "$DURATION" --warmup "$WARMUP" 2>/dev/null | grep '^RESULT' || true)
     fi
     if ! kill -0 "$SERVER" 2>/dev/null; then LINE=; fi
+    SPREAD=
+    if spread; then SPREAD=1; fi
     kill "$SERVER" 2>/dev/null || true
     wait "$SERVER" 2>/dev/null || true
     SERVER=
@@ -131,6 +154,11 @@ run() {
         echo "round $round $side $rpc $size $conc $transport $routing failed; retrying (server: $(tail -n 1 "$LOG"))" >&2
         attempt "$bin" "$rpc" "$size" "$conc" "$transport" "$routing"
     fi
+    local tries=1
+    while [ -n "$LINE" ] && [ -z "$SPREAD" ] && [ "$tries" -lt "$SPREAD_TRIES" ]; do
+        tries=$((tries + 1))
+        attempt "$bin" "$rpc" "$size" "$conc" "$transport" "$routing"
+    done
     local line=$LINE
     if [ -z "$line" ]; then
         # A failed run: no numbers. bench-compare counts it against the side.
