@@ -12,7 +12,7 @@ use super::bridge::{AnyPosts, End};
 use super::context::{Boxes, SlotContext};
 use super::into::Making;
 use super::post::{Close, Post, Refused, Ticket};
-use crate::routing::{Slot as RoutingSlot, SlotId};
+use crate::routing::SlotId;
 use crate::rt;
 
 /// How long a message may keep others waiting before each warning.
@@ -352,10 +352,10 @@ pub(super) struct Mail<M> {
     pub(super) starters: Vec<Starter<M>>,
 }
 
-/// Starts one slot's mailbox, on that slot. Dropped instead, it closes it.
-pub(super) type Starter<M> = Box<
-    dyn FnOnce(RoutingSlot, Arc<str>, Arc<str>) -> Making<(SlotContext<M>, Option<Running>)> + Send,
->;
+/// Starts one slot's mailbox, on that slot, from the slot without one.
+/// Dropped instead, it closes it.
+pub(super) type Starter<M> =
+    Box<dyn FnOnce(SlotContext) -> Making<(SlotContext<M>, Option<Running>)> + Send>;
 
 /// Slots without mailboxes.
 pub(super) fn none() -> MailMaker<()> {
@@ -364,10 +364,8 @@ pub(super) fn none() -> MailMaker<()> {
         starters: names
             .iter()
             .map(|_| {
-                Box::new(|slot, name, set| {
-                    let context = SlotContext::new(slot, name, set, Rc::new(()), Boxes::default());
-                    Box::pin(std::future::ready(Ok((context, None)))) as Making<_>
-                }) as Starter<()>
+                Box::new(|context| Box::pin(std::future::ready(Ok((context, None)))) as Making<_>)
+                    as Starter<()>
             })
             .collect(),
     })
@@ -410,16 +408,10 @@ fn starter<M: Mailbox>(
     post: Arc<Post<M::Message>>,
     boxes: Boxes,
 ) -> Starter<M> {
-    Box::new(move |slot, name, set| {
+    Box::new(move |bare: SlotContext| {
         Box::pin(async move {
-            let making = make(SlotContext::new(
-                slot.clone(),
-                name.clone(),
-                set.clone(),
-                Rc::new(()),
-                Boxes::default(),
-            ));
-            let context = SlotContext::new(slot, name, set, Rc::new(making.await?), boxes);
+            let local = make(bare.clone()).await?;
+            let context = bare.with_mailbox(Rc::new(local), boxes);
             let told = context.clone();
             let running = Running {
                 on_shutdown: Some(Box::pin(async move {

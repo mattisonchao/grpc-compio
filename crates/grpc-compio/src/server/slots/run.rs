@@ -5,6 +5,7 @@ use std::cell::Cell;
 use std::future::{Future, poll_fn};
 use std::io;
 use std::pin::{Pin, pin};
+use std::rc::Rc;
 use std::sync::Arc;
 use std::task::{Context, Poll};
 use std::time::Duration;
@@ -16,6 +17,7 @@ use super::into::Making;
 use super::mailbox::{Running, Starter};
 use super::server::{AnyServer, Prepared};
 use super::set::{Phase, Set, Stop};
+use super::tasks::{Failed, Tasks};
 use super::watching::Watching;
 use crate::BoxError;
 use crate::routing::{Slot as RoutingSlot, SlotId};
@@ -106,7 +108,12 @@ async fn noticing(set: &Arc<Set>, slot: usize, work: impl Future<Output = ()>) {
 /// A slot's work: mailbox, servers, and the stop in the reverse order.
 async fn whole<M: 'static>(set: &Arc<Set>, plan: SlotPlan<M>) {
     let slot = plan.slot.id().index();
-    let making = set.warning(slot, (plan.mailbox)(plan.slot, plan.name, plan.set));
+    let tasks = Rc::new(Tasks::default());
+    // However the slot ends, the tasks spawned on it end with it.
+    let cancel = Cancel(tasks.clone());
+    let bare = SlotContext::new(plan.slot, plan.name, plan.set, tasks);
+    let making = (plan.mailbox)(bare);
+    let making = set.warning(slot, making);
     let (context, mut mailbox) = match set.unless_stopped(making).await {
         Some(Ok(made)) => made,
         Some(Err(error)) => return set.fail(slot, into_error(error)),
@@ -139,6 +146,8 @@ async fn whole<M: 'static>(set: &Arc<Set>, plan: SlotPlan<M>) {
     if let Err(error) = beside(set, &context, &mut mailbox, &mut telling, stopped).await {
         set.fail(slot, error);
     }
+    // Before the mailbox's stop: nothing watches the tasks after this.
+    drop(cancel);
     if let Some(mailbox) = mailbox {
         finish(set, slot, mailbox).await;
     }
@@ -192,8 +201,17 @@ async fn tell(
     Ok(())
 }
 
+/// Cancels a slot's tasks once dropped.
+struct Cancel(Rc<Tasks>);
+
+impl Drop for Cancel {
+    fn drop(&mut self) {
+        self.0.close();
+    }
+}
+
 /// `work`, unless the slot's mailbox panics first, in a message or in
-/// `on_shutdown`.
+/// `on_shutdown`, or one of its tasks fails.
 async fn beside<M>(
     set: &Set,
     context: &SlotContext<M>,
@@ -206,6 +224,14 @@ async fn beside<M>(
         if poll_ended(mailbox, cx).is_ready() {
             // It ends by itself only once closed.
             return Poll::Ready(Err(panicked(set, context.id())));
+        }
+        // A task's panic ends the slot where it is, as a server's does; its
+        // error stops the set, the calls with their grace, as a server's.
+        while let Poll::Ready(failed) = context.tasks().poll_failed(cx) {
+            match failed {
+                Failed::Panicked => return Poll::Ready(Err(panicked(set, context.id()))),
+                Failed::Error(error) => set.fail(context.id().index(), into_error(error)),
+            }
         }
         if let Some(tell) = telling
             && let Poll::Ready(told) = tell.as_mut().poll(cx)

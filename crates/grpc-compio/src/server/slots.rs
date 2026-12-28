@@ -30,6 +30,7 @@ mod server;
 mod set;
 mod sockets;
 mod stats;
+mod tasks;
 #[cfg(feature = "http3")]
 mod votes;
 mod watching;
