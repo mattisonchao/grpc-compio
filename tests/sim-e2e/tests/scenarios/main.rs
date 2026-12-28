@@ -26,6 +26,7 @@ mod http_server;
 mod otel;
 mod placements;
 mod redirect;
+mod shielded;
 mod sites;
 mod slot_lanes;
 mod slots;
