@@ -923,7 +923,7 @@ dependencies = [
 
 [[package]]
 name = "grpc-compio"
-version = "0.14.0"
+version = "0.15.0"
 dependencies = [
  "base64",
  "bytes",
@@ -960,7 +960,7 @@ dependencies = [
 
 [[package]]
 name = "grpc-compio-build"
-version = "0.14.0"
+version = "0.15.0"
 dependencies = [
  "prettyplease",
  "proc-macro2",
@@ -973,7 +973,7 @@ dependencies = [
 
 [[package]]
 name = "grpc-compio-fault"
-version = "0.14.0"
+version = "0.15.0"
 dependencies = [
  "grpc-compio",
 ]
@@ -992,7 +992,7 @@ dependencies = [
 
 [[package]]
 name = "grpc-compio-rls"
-version = "0.14.0"
+version = "0.15.0"
 dependencies = [
  "grpc-compio",
  "grpc-compio-build",
@@ -1005,7 +1005,7 @@ dependencies = [
 
 [[package]]
 name = "grpc-compio-xds"
-version = "0.14.0"
+version = "0.15.0"
 dependencies = [
  "base64",
  "bytes",
