@@ -2,6 +2,206 @@
 
 The notable changes of each release, from 0.8.0 on; older releases are on [GitHub Releases](https://github.com/mattisonchao/grpc-compio/releases). Each entry is drafted by `just release-notes <milestone>`; its Highlights and Upgrading sections are written by hand.
 
+## [0.14.0] - 2026-12-29
+
+### Highlights
+
+grpc-compio 0.14 has one API around a call, `Interceptor`, where 0.13 had layers and interceptors, and lets handlers that change state run to their end with `shielded()`. It also fixes what turned up since 0.13.0: an HTTP/3 memory leak, connections closed over a harmless race, and servers that couldn't start again right after a crash. The fixes prepared for a 0.13.1, which was never published, are all here.
+
+- **One API around a call.** `Interceptor` does what `Layer` did, and `ClientInterceptor` what `ClientLayer` did: async code around the whole call, before and after the handler. A plain check is an async closure, `Server::builder().interceptor(async |call: &mut Call| ..)`: it sees the method, the authority and the metadata, may wait, and changes the call in place. `InterceptedService` wraps one service or one client with either. Upgrading has every old name with its replacement.
+- **Handlers that must finish.** `ChangesServer::new(changes).shielded()` lets a service's handlers run on to their end after the client is gone or the deadline passed, where they are otherwise dropped at the `await` they are in. The client sees the call end as before, and the handler hears of it from `Request::caller_gone()`. Such a handler still counts against the server's limits, and a shutdown waits for it, up to its grace. It is off by default, and meant for callers you trust.
+- **HTTP/3 no longer leaks memory on long-lived connections.** compio-quic queues a waker each time an accept is polled and finds nothing, so an HTTP/3 connection's queue grew with every wake, by about 35 bytes per call, on servers and clients alike. On a server that also serves HTTP/2 over TLS, those wakes counted too.
+- **DATA behind a client's own RST_STREAM no longer closes the connection.** A client that reset a call while its DATA was on the way could make the server answer GOAWAY `PROTOCOL_ERROR`, which failed every other call on the connection. gRPC Java clients do this when a client-streaming call ends early.
+- **Starting, and starting again.** A server started again at once after a crash no longer fails with "Address already in use": with io_uring the kernel closes a dead process's sockets a few milliseconds late, and the server now waits up to a second for its port. Slots fail to start on a port another process listens on, where they silently shared it. `[::]` takes IPv4 clients whatever the system's default is, and the accept queue is the system's largest; `Server::listen_only_v6` and `Server::listen_backlog` change either.
+- **Tasks a slot stands or falls with.** `SlotContext::spawn` runs a task beside a slot's servers. If it panics or returns an error, the slots stop and the handle returns it.
+- **A call moves on when its server dies.** With seeds, `SlotAwareChannel` sends a call marked idempotent again, once, on another server when its own is lost before answering, and the next attempt of a retry policy tries the other servers first. Any other call still fails `UNAVAILABLE`, as it may have run.
+- **Less work per call.** A server spends about 7% less CPU on a small call than with 0.13.0, and 2% less on one steered to its slot; one handed to another slot takes 3% more (108 paired rounds on CI). A message is decoded where it was received instead of being copied first, opening a call copies 78% less memory on the client, a slot no longer wakes itself through its eventfd, and a call handed to another slot wakes the slot that accepted it twice instead of three times when it does work after its response.
+- **Also:** a generated service answers under a second name (`add_service_named`); `Request::authority()` works on the server; health `Watch` streams end when the server shuts down instead of holding it up; a connection closed for a protocol error is logged as a warning, with the client's address and the reason, at most once a minute per slot; and a forwarding server drops a target it hasn't called for five minutes.
+
+### Upgrading
+
+**Renamed.** The old names still compile, as deprecated aliases, but for the two traits: a trait has no alias that warns, and the compiler names each `impl` to rename.
+
+| 0.13 | 0.14 |
+|---|---|
+| `Server::layer(l)`, `Router::layer(l)` | `Server::interceptor(l)`, `Router::interceptor(l)` |
+| `Channel::layer(l)`, `SlotAwareChannel::layer(l)` | `Channel::interceptor(l)`, `SlotAwareChannel::interceptor(l)` |
+| `service::Layered::new(service, l)` | `service::InterceptedService::new(service, l)`; `Layered::layer()` is `interceptor()`, with no alias |
+| grpc-compio-fault `FaultLayer` | `FaultInterceptor` |
+| grpc-compio-orca `client::LoadReportLayer` | `client::LoadReportInterceptor` |
+| `impl service::Layer for T` | `impl service::Interceptor for T`; nothing else in it changes. No alias |
+| `impl service::ClientLayer for T` | `impl service::ClientInterceptor for T`; nothing else in it changes. No alias |
+
+**Removed**, with the replacement. `service::Interceptor` keeps its name with another signature, so the compiler finds each use:
+
+| 0.13 | 0.14 |
+|---|---|
+| A server's interceptor: a function `fn(Request<()>) -> Result<Request<()>, Status>`, or a closure of that shape | An async function or closure over the call, which it changes in place: `async fn check(call: &mut Call) -> Result<(), Status>`, `async \|call: &mut Call\| Ok(())` |
+| A client's interceptor of the same shape | An async function or closure over the call's path and its request: `async \|path: &str, request: &mut Request<()>\| Ok(())` |
+| `impl Interceptor for T`, with `call(&self, request: Request<()>) -> Result<Request<()>, Status>` | On a server, `impl Interceptor for T`, with `call(&self, call: Call, next: Next<'_>) -> Status`. On a client, `impl ClientInterceptor for T`, with `call(&self, path: &str, request: Request<()>, next: ClientNext<'_>) -> Result<ClientStream, Status>`. Go on with `next.run(..).await`, or return the status |
+| `server.layer(InterceptorLayer::new(f))`, `service::interceptor(f)`, `service::Intercept(f)` | `server.interceptor(f)`: nothing to wrap |
+| `channel.layer(InterceptorLayer::new(f))` | `channel.interceptor(f)` |
+| `XServer::with_interceptor(svc, f)`, `XClient::with_interceptor(channel, f)`, `InterceptedService::new(s, f)` | The same, with the new `f` |
+| A client's type that names a function pointer: `XClient<InterceptedService<Channel, fn(Request<()>) -> ..>>` | `XClient<Channel>`, made with `channel.interceptor(f)`; or a type that implements `ClientInterceptor`. An async function has no such pointer |
+| `server.authenticate(InterceptorLayer::new(f))` | `server.authenticate(async \|request: &mut RequestHead<'_>\| ..)`. A check can't change the call's metadata: that part moves into an `Interceptor`, which finds the identity the check added in `call.extensions()`. A header added there reaches the handler, but no longer the server's router (`route_by`), which runs before it |
+
+What a server's closure read from its `Request<()>` is on the `Call`:
+
+| 0.13 | 0.14 |
+|---|---|
+| `request.metadata()`, `request.metadata_mut()` | `call.headers()`, `call.headers_mut()`: the `http::HeaderMap` itself |
+| `request.metadata().get_bin(key)` | `MetadataMap::from_headers(call.headers().clone()).get_bin(key)` |
+| `request.extensions()`, `extensions_mut()`, `deadline()`, `local_addr()`, `remote_addr()`, `peer_certs()`, `peer_cred()`, `auth_info()` | The same names on `call` |
+| not to be seen | `call.path()`, `call.authority()`, `call.call_type()` |
+| `Ok(request)` | `Ok(())` |
+
+A server's, before and after:
+
+```rust
+// 0.13
+fn check(mut request: Request<()>) -> Result<Request<()>, Status> {
+    match request.metadata().get("authorization") {
+        Some(token) if token == "Bearer alice" => {
+            request.extensions_mut().insert(User("alice"));
+            Ok(request)
+        }
+        _ => Err(Status::unauthenticated("bad token")),
+    }
+}
+let server = Server::builder().layer(InterceptorLayer::new(check));
+
+// 0.14
+async fn check(call: &mut Call) -> Result<(), Status> {
+    match call.headers().get("authorization") {
+        Some(token) if token == "Bearer alice" => {
+            call.extensions_mut().insert(User("alice"));
+            Ok(())
+        }
+        _ => Err(Status::unauthenticated("bad token")),
+    }
+}
+let server = Server::builder().interceptor(check);
+```
+
+A client's:
+
+```rust
+// 0.13
+let client = EchoClient::with_interceptor(channel, move |mut request: Request<()>| {
+    request.metadata_mut().insert("authorization", token.clone());
+    Ok(request)
+});
+
+// 0.14
+let client = EchoClient::with_interceptor(channel, async move |_: &str, request: &mut Request<()>| {
+    request.metadata_mut().insert("authorization", token.clone());
+    Ok(())
+});
+```
+
+**What behaves differently:** an interceptor around a client (`with_interceptor`, `InterceptedService`) that panics fails its call `UNKNOWN`, as one on a channel always did. It took the caller's task with it.
+
+**Other changes in behaviour:**
+
+- A server on slots fails to start, with `Error::Bind` (`AddrInUse`), on a port another process still holds after a second, even one that set `SO_REUSEPORT`. To run a new process beside the old one on one port, give each slot a listener of its own, `Listener::bind(addr, ListenerOptions::new().reuse_port(true))`, through `Server::listener`.
+- A port that stays in use fails the start of any server a second later than before.
+- `[::]` takes IPv4 clients too where the system says otherwise (`net.ipv6.bindv6only=1`); `Server::listen_only_v6(true)` keeps IPv6 alone.
+- A decoded `bytes` field that is a `Bytes` shares the buffer it was received in, as in tonic. Copy it (`Bytes::copy_from_slice`) before keeping it for long.
+- A generated server set as the fallback answers any service's method of the same name, where it answered `Unimplemented` to every service but its own.
+- A health `Watch` stream ends with `CANCELLED` when its server starts to shut down.
+- A connection the server closes for an error it raised is logged at warn, where it was debug.
+
+<!-- override #243 [Testing]: The `framing` fuzz target builds again, and CI builds the fuzz targets on every pull request -->
+<!-- override #244 [Added and improved]: A connection the server closes for an error is logged as a warning, with the client's address and the reason -->
+<!-- override #246 [Added and improved]: A slot no longer wakes itself through its eventfd on every call -->
+<!-- override #247 [Fixed]: A forwarding server drops the channels of a target it hasn't called for five minutes, where it kept every target's forever -->
+<!-- override #254 [Added and improved]: A message is decoded where it was received, without copying it first -->
+<!-- override #256 [Added and improved]: A server call's task is a third of the size, so spawning it copies less -->
+<!-- override #259 [Added and improved]: Opening a call copies 78% less memory on the client -->
+<!-- override #261 [Fixed]: DATA behind a client's own RST_STREAM no longer closes the HTTP/2 connection -->
+<!-- override #267 [Fixed]: Listening sockets take both IP versions on an IPv6 address, and the system's largest accept queue -->
+<!-- override #269 [Breaking changes]: One API around a call: `Interceptor` and `ClientInterceptor`, with what `Layer` and `ClientLayer` did -->
+<!-- override #271 [Added and improved]: Shielded services, whose handlers run on after the client is gone or the deadline passed -->
+<!-- override #278 [Fixed]: A server started again right after a crash no longer fails with "Address already in use" -->
+<!-- refs #244: 5c109b56 d1fb024d -->
+<!-- refs #246: f5e1243c -->
+<!-- refs #254: c8fd781c f89ec08c -->
+<!-- refs #256: 830a6d61 -->
+<!-- refs #259: bb13d155 3b3979e9 dd40da46 -->
+<!-- refs #261: 46bbc64b 328315a4 -->
+<!-- refs #271: 66464a34 709186f5 ecc9109c c744ad12 4fa3317b -->
+<!-- refs #278: 54440917 -->
+
+<!-- BEGIN GENERATED by scripts/release/notes.sh 0.14.0; edits between the markers are overwritten -->
+
+### Breaking changes
+
+- One API around a call: `Interceptor` and `ClientInterceptor`, with what `Layer` and `ClientLayer` did (#269; 96907c7e, 4c93b473, 557dce2d, c41380d0, fcacccc7, 0f491d80, 227ced84, 9b66b374)
+
+### Fixed
+
+- A forwarding server drops the channels of a target it hasn't called for five minutes, where it kept every target's forever (#247; 21544848)
+- DATA behind a client's own RST_STREAM no longer closes the HTTP/2 connection (#261; bc6a4b7c, a89fed4c, 46bbc64b, 328315a4)
+- Listening sockets take both IP versions on an IPv6 address, and the system's largest accept queue (#267; 2634f512)
+- A server started again right after a crash no longer fails with "Address already in use" (#278; d5eb2b31, 54440917)
+
+### Added and improved
+
+- A connection the server closes for an error is logged as a warning, with the client's address and the reason (#244; 90528fa7, 5c109b56, d1fb024d)
+- A slot no longer wakes itself through its eventfd on every call (#246; f5e1243c)
+- A message is decoded where it was received, without copying it first (#254; c8fd781c, f89ec08c)
+- A server call's task is a third of the size, so spawning it copies less (#256; 830a6d61)
+- Opening a call copies 78% less memory on the client (#259; bb13d155, 3b3979e9, dd40da46)
+- Shielded services, whose handlers run on after the client is gone or the deadline passed (#271; 66464a34, 709186f5, ecc9109c, c744ad12, 4fa3317b)
+
+### Testing
+
+- The `framing` fuzz target builds again, and CI builds the fuzz targets on every pull request (#243; 5ac21ec6, c4309b46)
+- tests: HTTP/3 beside an own listener picks again when its UDP twin is taken (95c23d86)
+- tests: no port is picked free and then bound again unguarded (25e3f1d4)
+- tests: the slow-reader check waits for the server to stop, not 500 ms (47ffa8cb)
+- tests: the redirect sim scenario follows redirects through SlotAwareChannel (3a0e88d1)
+- tests: a Host that is no authority leaves a served Request without one (b968d7df)
+- tests: slot tasks spawned before the slot watches them stop it too (2399eebd)
+- tests: a piece the relay holds for room goes on before the next one (18812b94)
+- tests: a sim scenario loses a server with calls in flight (c912600f)
+- tests: a sim scenario hands calls between slots under faults (ac5d9091)
+- tests: a call is cancelled once the server has it (76adf308)
+- tests: only the call that sleeps meets the 50 ms cap (07ad78f6)
+- tests: two tests no longer need a fast machine (1041a149)
+
+### Dependencies
+
+- build(deps): bump the cargo-minor-and-patch group with 6 updates (8b996ced)
+- build(deps): bump actions/setup-node (9869ecf5)
+- build(deps): bump nix from 0.31.4 to 0.32.0 (9c2d259a)
+
+### Other
+
+- server: HTTP/3 accepts no longer queue a waker per poll (37e82c88)
+- client: the HTTP/3 connection no longer queues a waker per call (4ee94f4c)
+- http3: tests for the accept gate's remaining paths (d3ecbaca)
+- lint: the lints clippy 1.101 adds (d8c560bf)
+- ci: the fuzz targets build keeps -D warnings (c19a1423)
+- server, build: a generated server answers its methods under a second name (12b491fd)
+- server: Request::authority answers the call's authority on the server (c6184e24)
+- health: Watch streams end CANCELLED when their server's shutdown starts (15e92182)
+- server: slots fail to start on a port another socket listens on (5520b4e3)
+- server: slots wait up to a second for a held port before failing (f0d6d287)
+- server: SlotContext::spawn runs a task the slot stands or falls with (17d2eb1b)
+- version: main moves to 0.14.0 (6800c393)
+- ci: the macOS retry leaves a run alone that a newer one replaced (ba7446f7)
+- client: a call lost with its server moves to another when it may run twice (73aa32fd)
+- server: a handed-off call ends with its last frame (3e2cd9c2)
+- server: Server::listen_backlog and Server::listen_only_v6 (0a56adfe)
+- client: slot_aware.rs back within the file-size budget (48a0e8bd)
+- benches: a benchmark server stops when its far end cannot start (3ba593f2)
+- benches: only runs whose slots share the work are compared (c0bcb6f7)
+- server: what the server notes of a call is one extension (74f392e4)
+- server: the tasks of a slot are gone before the slot ends (51c5738e)
+
+<!-- END GENERATED -->
+
 ## [0.13.0] - 2026-12-23
 
 ### Highlights
